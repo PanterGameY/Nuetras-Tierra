@@ -30,8 +30,18 @@ const ICE_SERVERS := [
 	{
 		"urls": [
 			"stun:stun.l.google.com:19302",
-			"stun:stun1.l.google.com:19302"
+			"stun:stun1.l.google.com:19302",
+			"stun:stun.cloudflare.com:3478"
 		]
+	},
+	{
+		"urls": [
+			"turn:openrelay.metered.ca:80",
+			"turn:openrelay.metered.ca:443",
+			"turn:openrelay.metered.ca:443?transport=tcp"
+		],
+		"username": "openrelayproject",
+		"credential": "openrelayproject"
 	}
 ]
 
@@ -43,6 +53,8 @@ var webrtc_peer: WebRTCMultiplayerPeer = null
 var _ws: WebSocketPeer = null
 var _ws_conectado: bool = false
 var _peers_rtc: Dictionary = {} # peer_id (int) -> WebRTCPeerConnection
+var _remote_desc_set: Dictionary = {} # peer_id (int) -> bool
+var _pending_candidates: Dictionary = {} # peer_id (int) -> Array[Dictionary]
 var _cola_mensajes_ws: Array[Dictionary] = []
 var _list_poll_timer: float = 0.0
 var _ws_reintentos: int = 0
@@ -101,10 +113,10 @@ func _process(delta: float) -> void:
 			if _ws_conectado:
 				_ws_conectado = false
 				estado_senalizacion_cambiado.emit(false, "DESCONECTADO DE SEÑALIZACIÓN (%d)" % code)
-			elif _ws_reintentos < 5:
+			elif _ws_reintentos < 12:
 				_ws_reintentos += 1
 				_ws_retry_timer = 4.0
-				estado_senalizacion_cambiado.emit(false, "DESPERTANDO SERVIDOR WEBRTC (%d/5)..." % _ws_reintentos)
+				estado_senalizacion_cambiado.emit(false, "DESPERTANDO SERVIDOR WEBRTC (%d/12)..." % _ws_reintentos)
 			else:
 				_ws_reintentos = 0
 				estado_senalizacion_cambiado.emit(false, "NO SE PUDO CONECTAR AL SERVIDOR WEBRTC")
@@ -316,6 +328,8 @@ func _procesar_mensaje_ws(raw: String) -> void:
 				if pc:
 					pc.close()
 				_peers_rtc.erase(remote_id)
+			_remote_desc_set.erase(remote_id)
+			_pending_candidates.erase(remote_id)
 			if webrtc_peer and webrtc_peer.has_peer(remote_id):
 				webrtc_peer.remove_peer(remote_id)
 
@@ -330,6 +344,11 @@ func _procesar_mensaje_ws(raw: String) -> void:
 			var pc := _obtener_o_crear_peer_rtc(from_id)
 			if pc:
 				pc.set_remote_description(msg_type, sdp)
+				_remote_desc_set[from_id] = true
+				if _pending_candidates.has(from_id):
+					for cand in _pending_candidates[from_id]:
+						pc.add_ice_candidate(str(cand.get("media", "")), int(cand.get("index", 0)), str(cand.get("name", "")))
+					_pending_candidates.erase(from_id)
 
 		"candidate":
 			var from_id := int(data.get("from_id", 0))
@@ -337,6 +356,11 @@ func _procesar_mensaje_ws(raw: String) -> void:
 			var index := int(data.get("index", 0))
 			var cand_name := String(data.get("name", ""))
 			if from_id <= 0:
+				return
+			if not _remote_desc_set.get(from_id, false):
+				if not _pending_candidates.has(from_id):
+					_pending_candidates[from_id] = []
+				_pending_candidates[from_id].append({"media": media, "index": index, "name": cand_name})
 				return
 			var pc := _obtener_o_crear_peer_rtc(from_id)
 			if pc:
@@ -415,7 +439,8 @@ func _on_rtc_ice_candidate(media: String, index: int, cand_name: String, remote_
 func _on_peer_connected(id: int) -> void:
 	print("[Network/WebRTC] Peer P2P conectado: ", id)
 	if is_host and partida_en_curso:
-		_rpc_cargar_escena_multijugador.rpc_id(id, MULTIJUGADOR_SCENE)
+		var escena_actual := "res://mundo/editor_mapas/EditorMapas.tscn" if (current_map_path != "" or (current_map_name != "" and current_map_name.to_lower() != "principal")) else MULTIJUGADOR_SCENE
+		_rpc_cargar_escena_multijugador.rpc_id(id, escena_actual, current_map_name, current_map_path)
 
 func _on_peer_disconnected(id: int) -> void:
 	print("[Network/WebRTC] Peer P2P desconectado: ", id)
@@ -518,6 +543,11 @@ func _cargar_escena_multijugador_local(escena_destino: String, map_name: String 
 		Engine.set_meta("nt_mp_modo_activo", true)
 	else:
 		Engine.set_meta("nt_mp_modo_activo", false)
+		Engine.set_meta("nt_editor_mapa_ruta", "")
+		Engine.set_meta("nt_editor_mapa_nombre", "")
+		Engine.set_meta("nt_jugar_directo", false)
+		if Engine.has_meta("nt_mp_spawn_pos"):
+			Engine.remove_meta("nt_mp_spawn_pos")
 	partida_iniciada.emit(escena_destino)
 	var escena_final := escena_destino if ResourceLoader.exists(escena_destino) else "res://mundo/principal/Principal.tscn"
 	print("[Network/WebRTC] Cargando escena multijugador P2P con pantalla de carga: ", escena_final, " | Mapa: ", map_name)
@@ -564,6 +594,8 @@ func _limpiar_solo_webrtc() -> void:
 		if pc:
 			pc.close()
 	_peers_rtc.clear()
+	_remote_desc_set.clear()
+	_pending_candidates.clear()
 	if is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer():
 		multiplayer.multiplayer_peer = null
 	if webrtc_peer:

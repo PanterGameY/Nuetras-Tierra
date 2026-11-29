@@ -382,6 +382,7 @@ func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: Str
 
 		var es_local := (peer_id == multiplayer.get_unique_id())
 		var player: Node3D = null
+		var pos_segura := _ajustar_pos_sobre_suelo(get_parent(), pos, 0.25)
 
 		if es_local:
 			var scene = load(PLAYER_SCENE) as PackedScene
@@ -395,7 +396,7 @@ func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: Str
 		player.name = node_name
 		# CRÍTICO: Asignar autoridad ANTES de add_child() para que jugador3D._ready() detecte si es local o remoto
 		player.set_multiplayer_authority(peer_id)
-		player.position = pos
+		player.position = pos_segura
 
 		_add_synchronizer(player, peer_id, {
 			".:global_position": SceneReplicationConfig.REPLICATION_MODE_ALWAYS,
@@ -414,6 +415,8 @@ func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: Str
 		if es_local:
 			if _timer_handshake_cliente:
 				_timer_handshake_cliente.stop()
+			_activar_camara_y_terreno(player)
+			_estabilizar_entidad_en_suelo(player, pos_segura, 0.28)
 			_activar_camara_deferred.call_deferred(player)
 
 	elif type == "vehicle":
@@ -429,11 +432,15 @@ func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: Str
 			return
 
 		var vehicle = scene.instantiate()
+		var es_veh_local := (peer_id == multiplayer.get_unique_id())
+		var pos_veh_segura := _ajustar_pos_sobre_suelo(get_parent(), pos, 0.35)
 		vehicle.name = node_name
 		vehicle.set_meta("modelo_id", modelo_resuelto)
 		# CRÍTICO: Asignar autoridad ANTES de add_child()
 		vehicle.set_multiplayer_authority(peer_id)
-		vehicle.position = pos
+		vehicle.position = pos_veh_segura
+		if es_veh_local and vehicle is RigidBody3D:
+			(vehicle as RigidBody3D).freeze = true
 
 		_add_synchronizer(vehicle, peer_id, {
 			".:global_position": SceneReplicationConfig.REPLICATION_MODE_ALWAYS,
@@ -452,6 +459,8 @@ func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: Str
 
 		var parent_target: Node = _contenedor_vehiculos if is_instance_valid(_contenedor_vehiculos) else get_parent()
 		parent_target.add_child(vehicle, true)
+		if es_veh_local and vehicle is RigidBody3D:
+			_estabilizar_entidad_en_suelo(vehicle, pos_veh_segura, 0.38)
 
 		if _personalizacion_vehiculos.has(peer_id):
 			var pdata: Dictionary = _personalizacion_vehiculos[peer_id]
@@ -514,7 +523,7 @@ func _crear_capsula_jugador_remoto(_peer_id: int) -> CharacterBody3D:
 
 	return cuerpo
 
-func _activar_camara_deferred(player_node: Node) -> void:
+func _activar_camara_y_terreno(player_node: Node) -> void:
 	if not is_instance_valid(player_node):
 		return
 	var cam = player_node.find_child("Camera3D", true, false) as Camera3D
@@ -537,7 +546,48 @@ func _activar_camara_deferred(player_node: Node) -> void:
 					t.set_clipmap_target(cam)
 			if cam and ctrl_terr.has_method("aplicar_distancia_renderizado"):
 				ctrl_terr.aplicar_distancia_renderizado(450.0, cam)
+
+func _activar_camara_deferred(player_node: Node) -> void:
+	_activar_camara_y_terreno(player_node)
 	_limpiar_nodos_default()
+
+func _estabilizar_entidad_en_suelo(entidad: Node3D, pos_base: Vector3, margen_y: float) -> void:
+	if not is_instance_valid(entidad) or not is_inside_tree():
+		return
+	var raiz := get_parent()
+	for _f in range(36):
+		await get_tree().physics_frame
+		if not is_instance_valid(entidad) or not is_inside_tree():
+			return
+		var pos_suelo := _ajustar_pos_sobre_suelo(raiz, pos_base, margen_y)
+		var tiene_colision := false
+		if raiz is Node3D:
+			var mundo := (raiz as Node3D).get_world_3d()
+			if mundo and mundo.direct_space_state:
+				var q := PhysicsRayQueryParameters3D.create(
+					Vector3(pos_base.x, maxf(pos_suelo.y + 20.0, 40.0), pos_base.z),
+					Vector3(pos_base.x, pos_suelo.y - 10.0, pos_base.z),
+					1
+				)
+				var res := mundo.direct_space_state.intersect_ray(q)
+				if not res.is_empty():
+					var hit_col = res["collider"]
+					if not (hit_col is VehicleBody3D or hit_col is RigidBody3D or hit_col is CharacterBody3D):
+						tiene_colision = true
+						pos_suelo.y = maxf(pos_suelo.y, (res["position"] as Vector3).y + margen_y)
+		if tiene_colision or _f >= 24:
+			if entidad is CharacterBody3D:
+				if not (entidad.get("_conduciendo") == true):
+					if entidad.global_position.y < pos_suelo.y - 0.1 or not tiene_colision:
+						entidad.global_position = Vector3(pos_base.x, pos_suelo.y, pos_base.z)
+					(entidad as CharacterBody3D).velocity = Vector3.ZERO
+			elif entidad is RigidBody3D:
+				var rb := entidad as RigidBody3D
+				rb.global_position = Vector3(pos_base.x, pos_suelo.y, pos_base.z)
+				rb.linear_velocity = Vector3.ZERO
+				rb.angular_velocity = Vector3.ZERO
+				rb.freeze = false
+			return
 
 func _on_peer_connected(peer_id: int) -> void:
 	print("[MultiplayerManager] Peer conectado a la partida: ", peer_id)

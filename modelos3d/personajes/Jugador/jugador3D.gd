@@ -285,8 +285,9 @@ func _ready():
 	# Esperar un frame para dar tiempo a que la UI y colisiones del mapa se registren
 	await get_tree().process_frame
 
+	var es_multijugador := multiplayer and multiplayer.has_multiplayer_peer()
 	var datos = get_node_or_null("/root/DatosUsuario")
-	if not _es_modo_prueba() and datos and datos.guardado_player_scene != "":
+	if not es_multijugador and not _es_modo_prueba() and datos and datos.guardado_player_scene != "":
 		var current_scene_path = get_tree().current_scene.scene_file_path if get_tree() and get_tree().current_scene else ""
 		if current_scene_path == datos.guardado_player_scene:
 			if datos.guardado_player_pos != Vector3.ZERO:
@@ -1688,11 +1689,24 @@ func _rescatar_a_superficie_segura() -> void:
 				velocity = Vector3.ZERO
 				_vel_horizontal = Vector3.ZERO
 				return
-	# 3. Última posición segura registrada o spawn principal seguro
+	# 3. Última posición segura registrada o spawn de la escena actual
 	if _tiene_pos_segura:
 		global_position = _ultima_pos_segura + Vector3(0.0, 0.28, 0.0)
 	else:
-		global_position = Vector3(30.4923, 1.2, 786.3555)
+		var fallback_spawn := Vector3(30.4923, 1.2, 786.3555)
+		var cs := get_tree().current_scene if get_tree() else null
+		if cs:
+			var sp_node := cs.get_node_or_null("PuntosSpawn/PuntosJugadores/SpawnJugador1") as Node3D
+			if sp_node:
+				fallback_spawn = sp_node.global_position + Vector3(0.0, 0.35, 0.0)
+			else:
+				var ctrl_sp := cs.find_child("ControladorSpawn", true, false)
+				if ctrl_sp and ctrl_sp.has_method("obtener_transform_spawn"):
+					var xf: Transform3D = ctrl_sp.call("obtener_transform_spawn")
+					fallback_spawn = xf.origin + Vector3(0.0, 0.35, 0.0)
+				elif Engine.has_meta("nt_mp_spawn_pos") and Engine.get_meta("nt_mp_spawn_pos") is Vector3:
+					fallback_spawn = (Engine.get_meta("nt_mp_spawn_pos") as Vector3) + Vector3(0.0, 0.35, 0.0)
+		global_position = fallback_spawn
 	velocity = Vector3.ZERO
 	_vel_horizontal = Vector3.ZERO
 
