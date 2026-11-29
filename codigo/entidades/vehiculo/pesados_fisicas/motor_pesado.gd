@@ -125,6 +125,13 @@ var _motor_estaba_encendido: bool = false
 
 # --- Compatibilidad con Sistemas de Falla / Diagnóstico ---
 var temperatura_motor: float = 85.0
+var bateria_porcentaje: float = 96.0
+var bateria_voltaje: float = 24.4
+var nivel_aceite: float = 92.0
+var presion_aceite_psi: float = 0.0
+var nivel_agua: float = 94.0
+var nivel_refrigerante: float = 95.0
+var estado_mecanico: float = 98.0
 var falla_motor_activa: bool = false
 var tipo_falla: String = ""
 var _alerta_sin_combustible_emitida: bool = false
@@ -355,6 +362,9 @@ func _physics_process(delta: float) -> void:
 		fuerza_ruedas = 0.0
 		freno_motor_activo = false
 		auto_hold_activo = false
+		var iv_fuera := _get_iv()
+		var enc_fuera: bool = (iv_fuera != null and iv_fuera.get("motor_encendido") == true and nivel_combustible_l > 0.0)
+		_actualizar_telemetria_diagnostico(delta, enc_fuera, 0.0)
 		if is_instance_valid(_humo_dano):
 			_humo_dano.emitting = motor_danado and (coche.activo if coche else false)
 		if is_instance_valid(_humo_aceleracion) and _humo_aceleracion.has_method("actualizar"):
@@ -400,6 +410,8 @@ func _physics_process(delta: float) -> void:
 					cel.call("notificar", "🚨 ¡TE QUEDASTE SIN COMBUSTIBLE! Llama al Auxilio Mecánico desde la Tableta.", "alerta")
 		elif nivel_combustible_l > 25.0:
 			_alerta_sin_combustible_emitida = false
+
+	_actualizar_telemetria_diagnostico(delta, encendido, pedal_raw)
 
 	# Detectar transición de encendido/apagado para efectos de sonido
 	if not is_instance_valid(sonidos_nodo):
@@ -665,3 +677,45 @@ func _get_iv() -> Node:
 	if is_inside_tree():
 		_iv_cache = get_node_or_null("/root/InputVehiculo")
 	return _iv_cache
+
+func _actualizar_telemetria_diagnostico(delta: float, encendido: bool, pedal: float) -> void:
+	if encendido:
+		var rpm_f := clampf((rpm_motor - rpm_idle) / maxf(rpm_limite_pesado - rpm_idle, 1.0), 0.0, 1.0)
+		var temp_obj := lerpf(86.0, 96.0, clampf(pedal * 0.65 + rpm_f * 0.35, 0.0, 1.0))
+		if motor_danado:
+			temp_obj += 16.0
+		temperatura_motor = move_toward(temperatura_motor, temp_obj, delta * 0.9)
+		bateria_porcentaje = minf(100.0, bateria_porcentaje + delta * 0.12)
+		bateria_voltaje = lerpf(bateria_voltaje, 27.6 + rpm_f * 0.4, clampf(delta * 4.0, 0.0, 1.0))
+		var psi_obj := lerpf(42.0, 68.0, rpm_f) * clampf(nivel_aceite / 100.0, 0.3, 1.0)
+		if motor_danado:
+			psi_obj *= 0.6
+		presion_aceite_psi = lerpf(presion_aceite_psi, psi_obj, clampf(delta * 5.0, 0.0, 1.0))
+		nivel_aceite = maxf(10.0, nivel_aceite - delta * 0.0008 * (1.0 + rpm_f))
+		nivel_refrigerante = maxf(15.0, nivel_refrigerante - delta * (0.004 if motor_danado else 0.0004))
+		estado_mecanico = maxf(25.0, estado_mecanico - delta * (0.08 if motor_danado else 0.0005))
+	else:
+		temperatura_motor = move_toward(temperatura_motor, 38.0, delta * 0.15)
+		bateria_voltaje = lerpf(bateria_voltaje, 23.2 + (bateria_porcentaje / 100.0) * 1.2, clampf(delta * 3.0, 0.0, 1.0))
+		presion_aceite_psi = move_toward(presion_aceite_psi, 0.0, delta * 35.0)
+
+func obtener_estado_motor() -> Dictionary:
+	var iv := _get_iv()
+	var encendido: bool = (iv != null and iv.get("motor_encendido") == true and nivel_combustible_l > 0.0)
+	var rpm_actual: float = rpm_motor if (encendido and coche and coche.activo) else (rpm_idle if encendido else 0.0)
+	return {
+		"encendido": encendido,
+		"rpm": rpm_actual,
+		"bateria_pct": bateria_porcentaje,
+		"bateria_v": bateria_voltaje,
+		"aceite_pct": nivel_aceite,
+		"aceite_psi": presion_aceite_psi,
+		"agua_pct": nivel_agua,
+		"refrigerante_pct": nivel_refrigerante,
+		"temperatura_c": temperatura_motor,
+		"combustible_l": nivel_combustible_l,
+		"combustible_max_l": capacidad_combustible_l,
+		"estado_mecanico_pct": estado_mecanico if not motor_danado else minf(estado_mecanico, 45.0),
+		"danado": motor_danado,
+		"falla": tipo_falla,
+	}

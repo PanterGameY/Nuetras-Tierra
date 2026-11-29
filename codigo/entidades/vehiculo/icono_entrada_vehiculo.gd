@@ -329,7 +329,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not visible or not _activo or _cooldown_subida > 0.0:
 		return
 
-	if event.is_action_pressed("interactuar") or event.is_action_pressed("ui_accept"):
+	if event.is_action_pressed("interactuar"):
 		if is_instance_valid(jugador_cerca):
 			var mi_dist: float = global_position.distance_squared_to(jugador_cerca.global_position)
 			var otros = get_tree().get_nodes_in_group("icono_entrada_vehiculo")

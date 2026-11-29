@@ -125,6 +125,28 @@ var skin_original: String
 var metallic_original: float
 var roughness_original: float
 var specular_original: float
+var bomper_original: String = "original"
+var bomper_trasero_original: String = "original"
+var exosto_original: String = "original"
+var parrilla_original: String = "original"
+var tanque_original: String = "original"
+var escalera_original: String = "original"
+var filtro_aire_original: String = "original"
+
+# Sistema Universal de Puntos 3D, Enfoque y Selector por Pieza (en panel derecho)
+var _hotspots_3d: Array = []
+var _hotspot_tex: ImageTexture = null
+var _panel_selector_pieza: PanelContainer = null
+var _lbl_titulo_selector_pieza: Label = null
+var _grid_numeros_pieza: GridContainer = null
+var _btn_color_pieza: Button = null
+var _editando_pieza_universal: bool = false
+var _pieza_titulo_actual: String = ""
+var _pieza_opciones_actual: Array = []
+var _pieza_id_seleccionado: String = ""
+var _pieza_aplicar_cb: Callable = Callable()
+var _pieza_resolver_mesh_cb: Callable = Callable()
+var btn_cromado: Button = null
 
 # Estilos de pestañas
 var style_active: StyleBoxFlat
@@ -293,7 +315,6 @@ func configurar_taller(taller: Node, customizer: CustomizerComponent) -> void:
 	# Construir e inicializar todos los componentes extendidos dinámicamente
 	_crear_pestanas_nuevas()
 	_inicializar_nueva_ui_objetos()
-	_crear_panel_camaras()
 	_generar_opciones()
 	_update_labels()
 	
@@ -302,6 +323,7 @@ func configurar_taller(taller: Node, customizer: CustomizerComponent) -> void:
 	
 	# Inicializar menú principal de categorías
 	_inicializar_menu_categorias()
+	_inicializar_hotspot_bomper()
 
 	# Conectar señal de selección de malla para actualizar la UI
 	if customizer_ref and customizer_ref.has_signal("mesh_selected"):
@@ -469,114 +491,6 @@ func _seleccionar_slot_color(index: int) -> void:
 	if slider_specular: slider_specular.value = spec
 	
 	_update_labels()
-
-func _crear_panel_camaras() -> void:
-	if has_node("FloatingCameraPanel"):
-		return
-	# Crear panel de presets de enfoque en la izquierda de la pantalla
-	var cam_panel = PanelContainer.new()
-	cam_panel.name = "FloatingCameraPanel"
-	add_child(cam_panel)
-	
-	var sb = StyleBoxFlat.new()
-	sb.bg_color = Color(0.06, 0.07, 0.08, 0.88)
-	for side in ["left", "top", "right", "bottom"]:
-		sb.set("border_width_" + side, 1)
-	sb.border_color = Color(0.78, 0.81, 0.85, 0.22)
-	for corner in ["top_left", "top_right", "bottom_left", "bottom_right"]:
-		sb.set("corner_radius_" + corner, 12)
-	sb.content_margin_left = 12
-	sb.content_margin_right = 12
-	sb.content_margin_top = 15
-	sb.content_margin_bottom = 15
-	cam_panel.add_theme_stylebox_override("panel", sb)
-	
-	# Anclas a la izquierda centro
-	cam_panel.anchor_left = 0.0
-	cam_panel.anchor_top = 0.5
-	cam_panel.anchor_right = 0.0
-	cam_panel.anchor_bottom = 0.5
-	cam_panel.offset_left = 40
-	cam_panel.offset_right = 230
-	cam_panel.offset_top = -185
-	cam_panel.offset_bottom = 185
-	cam_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	
-	var vbox = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
-	cam_panel.add_child(vbox)
-	
-	var label = Label.new()
-	label.text = "ENFOQUE 3D"
-	var font_path := "res://recursos/fonts/Moderniz.otf"
-	if ResourceLoader.exists(font_path):
-		label.add_theme_font_override("font", load(font_path))
-	label.add_theme_font_size_override("font_size", 22)
-	label.add_theme_color_override("font_color", Color(0.95, 0.8, 0.0))
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(label)
-	
-	var presets = [
-		{"name": "📷 GENERAL", "method": "enfocar_carroceria"},
-		{"name": "📷 RUEDAS", "method": "enfocar_rines"},
-		{"name": "📷 PLACAS", "method": "enfocar_placas"},
-		{"name": "📷 NEON", "method": "enfocar_neon"}
-
-	]
-	
-	for pr in presets:
-		var btn = Button.new()
-		btn.text = pr["name"]
-		btn.focus_mode = Control.FOCUS_NONE
-		btn.custom_minimum_size = Vector2(180, 50)
-		
-		var btn_sb = StyleBoxFlat.new()
-		btn_sb.bg_color = Color(0.08, 0.08, 0.12, 0.8)
-		btn_sb.border_width_left = 3
-		btn_sb.border_color = Color(0.95, 0.8, 0.0, 0.5)
-		for corner in ["top_left", "top_right", "bottom_left", "bottom_right"]:
-			btn_sb.set("corner_radius_" + corner, 10)
-		
-		var btn_sb_hover = btn_sb.duplicate() as StyleBoxFlat
-		btn_sb_hover.bg_color = Color(0.14, 0.14, 0.2, 0.9)
-		btn_sb_hover.border_color = Color(0.95, 0.8, 0.0, 1.0)
-		btn_sb_hover.shadow_color = Color(0.95, 0.8, 0.0, 0.15)
-		btn_sb_hover.shadow_size = 5
-		
-		btn.add_theme_stylebox_override("normal", btn_sb)
-		btn.add_theme_stylebox_override("hover", btn_sb_hover)
-		btn.add_theme_stylebox_override("pressed", btn_sb)
-		if ResourceLoader.exists(font_path):
-			btn.add_theme_font_override("font", load(font_path))
-		btn.add_theme_font_size_override("font_size", 20)
-		btn.add_theme_color_override("font_color", Color(0.9, 0.9, 0.9))
-		
-		btn.pressed.connect(func():
-			if taller_ref and taller_ref.has_method(pr["method"]):
-				taller_ref.call(pr["method"])
-		)
-		vbox.add_child(btn)
-
-	# Botón para activar modo selección de objeto en la cámara
-	var select_btn = Button.new()
-	select_btn.text = "Seleccionar Objeto"
-	select_btn.toggle_mode = true
-	select_btn.focus_mode = Control.FOCUS_NONE
-	select_btn.custom_minimum_size = Vector2(180, 50)
-	if ResourceLoader.exists(font_path):
-		select_btn.add_theme_font_override("font", load(font_path))
-	select_btn.add_theme_font_size_override("font_size", 20)
-	select_btn.pressed.connect(func():
-		if select_btn.pressed:
-			if taller_ref and taller_ref.has_method("set_selection_mode"):
-				taller_ref.call("set_selection_mode", true)
-			select_btn.text = "Cancelar selección"
-		else:
-			if taller_ref and taller_ref.has_method("set_selection_mode"):
-				taller_ref.call("set_selection_mode", false)
-			select_btn.text = "Seleccionar Objeto"
-	)
-	vbox.add_child(select_btn)
 
 func _crear_tarjeta_seccion(titulo: String, parent_node: Node) -> VBoxContainer:
 	var card = PanelContainer.new()
@@ -883,6 +797,7 @@ func _on_color_changed(color: Color) -> void:
 
 func _on_material_changed(_val = null) -> void:
 	_aplicar_cambios()
+	_actualizar_estilo_btn_cromado()
 
 func _on_configurar_pressed() -> void:
 	if card_sliders and color_picker and btn_configurar:
@@ -1199,6 +1114,10 @@ func _on_guardar_pressed() -> void:
 					customizer_ref.neon_color_actual.to_html(false),
 					customizer_ref.neon_intensity_actual
 				)
+	_editando_pieza_universal = false
+	if is_instance_valid(_panel_selector_pieza):
+		_panel_selector_pieza.visible = false
+	_ocultar_hotspots_3d()
 	_salir_ui()
 
 func _on_cancelar_pressed() -> void:
@@ -1216,6 +1135,24 @@ func _on_cancelar_pressed() -> void:
 			customizer_ref.aplicar_placa(plate_text_original, plate_city_original, plate_is_public_original)
 			if skin_original != "":
 				customizer_ref.aplicar_skin(skin_original)
+			if customizer_ref.has_method("aplicar_bomper_delantero"):
+				customizer_ref.aplicar_bomper_delantero(bomper_original)
+			if customizer_ref.has_method("aplicar_bomper_trasero"):
+				customizer_ref.aplicar_bomper_trasero(bomper_trasero_original)
+			if customizer_ref.has_method("aplicar_exosto"):
+				customizer_ref.aplicar_exosto(exosto_original)
+			if customizer_ref.has_method("aplicar_parrilla_delantera"):
+				customizer_ref.aplicar_parrilla_delantera(parrilla_original)
+			if customizer_ref.has_method("aplicar_tanque"):
+				customizer_ref.aplicar_tanque(tanque_original)
+			if customizer_ref.has_method("aplicar_escalera"):
+				customizer_ref.aplicar_escalera(escalera_original)
+			if customizer_ref.has_method("aplicar_filtro_aire"):
+				customizer_ref.aplicar_filtro_aire(filtro_aire_original)
+	_editando_pieza_universal = false
+	if is_instance_valid(_panel_selector_pieza):
+		_panel_selector_pieza.visible = false
+	_ocultar_hotspots_3d()
 	_salir_ui()
 
 func _salir_ui() -> void:
@@ -1358,6 +1295,23 @@ func _inicializar_nueva_ui_objetos() -> void:
 	container_materiales_objeto.add_theme_constant_override("separation", 15)
 	container_materiales_objeto.visible = false
 	vbox_pintura.add_child(container_materiales_objeto)
+
+	# 4. Botón rápido de acabado CROMADO dentro de Pintura/Color
+	if not is_instance_valid(btn_cromado):
+		btn_cromado = Button.new()
+		btn_cromado.name = "BtnCromado"
+		btn_cromado.text = "CROMADO"
+		btn_cromado.focus_mode = Control.FOCUS_NONE
+		btn_cromado.custom_minimum_size = Vector2(0, 66)
+		btn_cromado.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if font: btn_cromado.add_theme_font_override("font", font)
+		btn_cromado.add_theme_font_size_override("font_size", 24)
+		btn_cromado.visible = false
+		btn_cromado.pressed.connect(_on_cromado_pressed)
+		vbox_pintura.add_child(btn_cromado)
+		if is_instance_valid(btn_configurar):
+			vbox_pintura.move_child(btn_cromado, btn_configurar.get_index())
+		_actualizar_estilo_btn_cromado()
 	
 	_refrescar_lista_objetos()
 	_mostrar_view_a()
@@ -1426,6 +1380,7 @@ func _abrir_pintura_general_completa() -> void:
 	index_material_seleccionado = -1
 	slot_color_seleccionado = 0
 	if scroll_objetos: scroll_objetos.visible = false
+	if is_instance_valid(_panel_selector_pieza): _panel_selector_pieza.visible = false
 	if container_materiales_objeto: container_materiales_objeto.visible = false
 	if btn_volver_objetos: btn_volver_objetos.visible = false
 	var col: Color = customizer_ref.color_actual
@@ -1436,6 +1391,8 @@ func _abrir_pintura_general_completa() -> void:
 	if color_preview:
 		color_preview.color = col
 		color_preview.visible = true
+	if is_instance_valid(btn_cromado):
+		btn_cromado.visible = true
 	if btn_configurar:
 		btn_configurar.visible = true
 	if card_sliders:
@@ -1443,6 +1400,7 @@ func _abrir_pintura_general_completa() -> void:
 	if slider_metallic: slider_metallic.value = customizer_ref.metallic_actual
 	if slider_roughness: slider_roughness.value = customizer_ref.roughness_actual
 	if slider_specular: slider_specular.value = customizer_ref.specular_actual
+	_actualizar_estilo_btn_cromado()
 	_update_labels()
 
 func _refrescar_lista_objetos() -> void:
@@ -1554,24 +1512,29 @@ func _on_volver_objetos_pressed() -> void:
 		
 	mesh_seleccionado_actual = null
 	index_material_seleccionado = -1
+	_editando_pieza_universal = false
 	
 	_mostrar_view_a()
 
 func _mostrar_view_a() -> void:
 	if btn_volver_objetos: btn_volver_objetos.visible = false
+	if is_instance_valid(_panel_selector_pieza): _panel_selector_pieza.visible = false
 	if container_materiales_objeto: container_materiales_objeto.visible = false
 	if color_picker: color_picker.visible = false
 	if color_preview: color_preview.visible = false
+	if is_instance_valid(btn_cromado): btn_cromado.visible = false
 	if btn_configurar: btn_configurar.visible = false
 	if card_sliders: card_sliders.visible = false
 	if scroll_objetos: scroll_objetos.visible = true
 
 func _mostrar_view_b() -> void:
 	if scroll_objetos: scroll_objetos.visible = false
+	if is_instance_valid(_panel_selector_pieza): _panel_selector_pieza.visible = false
 	if btn_volver_objetos: btn_volver_objetos.visible = false
 	if container_materiales_objeto: container_materiales_objeto.visible = true
 	if color_picker: color_picker.visible = false
 	if color_preview: color_preview.visible = false
+	if is_instance_valid(btn_cromado): btn_cromado.visible = false
 	if btn_configurar: btn_configurar.visible = false
 	if card_sliders: card_sliders.visible = false
 
@@ -1747,6 +1710,8 @@ func _seleccionar_material_slot_objeto(index: int) -> void:
 		color_preview.color = col
 		color_preview.visible = true
 		
+	if is_instance_valid(btn_cromado):
+		btn_cromado.visible = true
 	if btn_configurar:
 		btn_configurar.visible = true
 		
@@ -1761,7 +1726,84 @@ func _seleccionar_material_slot_objeto(index: int) -> void:
 	if slider_roughness: slider_roughness.value = rough
 	if slider_specular: slider_specular.value = spec
 	
+	_actualizar_estilo_btn_cromado()
 	_update_labels()
+
+func _es_material_cromado_actual() -> bool:
+	if customizer_ref and is_instance_valid(mesh_seleccionado_actual) and index_material_seleccionado >= 0 and index_material_seleccionado < materiales_mesh_seleccionado.size():
+		var mat = materiales_mesh_seleccionado[index_material_seleccionado].get("material")
+		if customizer_ref.has_method("es_material_cromado") and customizer_ref.es_material_cromado(mat):
+			return true
+	var met := slider_metallic.value if slider_metallic else 0.0
+	var rough := slider_roughness.value if slider_roughness else 0.5
+	return met >= 0.95 and rough <= 0.12
+
+func _actualizar_estilo_btn_cromado() -> void:
+	if not is_instance_valid(btn_cromado):
+		return
+	var activo := _es_material_cromado_actual()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.78, 0.84, 0.92, 0.25) if activo else Color(0.09, 0.10, 0.12, 0.90)
+	sb.border_color = Color(0.88, 0.68, 0.28, 0.95) if activo else Color(0.78, 0.81, 0.85, 0.35)
+	sb.set_border_width_all(2 if activo else 1)
+	sb.set_corner_radius_all(12)
+	sb.shadow_color = Color(0.85, 0.90, 0.98, 0.22) if activo else Color(0, 0, 0, 0.35)
+	sb.shadow_size = 6
+	var sb_h := sb.duplicate() as StyleBoxFlat
+	sb_h.border_color = Color(0.95, 0.82, 0.45, 1.0)
+	btn_cromado.add_theme_stylebox_override("normal", sb)
+	btn_cromado.add_theme_stylebox_override("hover", sb_h)
+	btn_cromado.add_theme_stylebox_override("pressed", sb)
+	btn_cromado.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0) if activo else Color(0.86, 0.90, 0.95))
+	btn_cromado.text = "CROMADO ACTIVO" if activo else "CROMADO"
+
+func _on_cromado_pressed() -> void:
+	_reproducir_sonido_seleccion()
+	var ya_es_cromado := _es_material_cromado_actual()
+	if customizer_ref and is_instance_valid(mesh_seleccionado_actual) and index_material_seleccionado >= 0 and index_material_seleccionado < materiales_mesh_seleccionado.size():
+		var entry: Dictionary = materiales_mesh_seleccionado[index_material_seleccionado]
+		var idx: int = int(entry.get("surface_idx", 0))
+		if ya_es_cromado:
+			var mat_std = customizer_ref.quitar_cromado_a_mesh_material(mesh_seleccionado_actual, idx, color_seleccionado, 0.25, 0.20, 0.50)
+			if mat_std:
+				entry["material"] = mat_std
+			if slider_metallic: slider_metallic.value = 0.25
+			if slider_roughness: slider_roughness.value = 0.20
+			if slider_specular: slider_specular.value = 0.50
+		else:
+			var mat_cromo = customizer_ref.aplicar_cromado_a_mesh_material(mesh_seleccionado_actual, idx)
+			if mat_cromo:
+				entry["material"] = mat_cromo
+			color_seleccionado = Color(0.92, 0.94, 0.97, 1.0)
+			if color_picker:
+				color_picker.set_color_hsv(color_seleccionado.h, color_seleccionado.s, color_seleccionado.v)
+			if slider_metallic: slider_metallic.value = 1.0
+			if slider_roughness: slider_roughness.value = 0.05
+			if slider_specular: slider_specular.value = 0.95
+		if index_material_seleccionado < container_materiales_objeto.get_child_count():
+			var card = container_materiales_objeto.get_child(index_material_seleccionado) as PanelContainer
+			if card:
+				var swatch_border = card.find_child("SwatchBorder", true, false) as PanelContainer
+				if swatch_border:
+					var sb = swatch_border.get_theme_stylebox("panel").duplicate() as StyleBoxFlat
+					if sb:
+						sb.bg_color = color_seleccionado
+						swatch_border.add_theme_stylebox_override("panel", sb)
+		_update_labels()
+	else:
+		if ya_es_cromado:
+			if slider_metallic: slider_metallic.value = 0.25
+			if slider_roughness: slider_roughness.value = 0.20
+			if slider_specular: slider_specular.value = 0.50
+		else:
+			color_seleccionado = Color(0.92, 0.94, 0.97, 1.0)
+			if color_picker:
+				color_picker.set_color_hsv(color_seleccionado.h, color_seleccionado.s, color_seleccionado.v)
+			if slider_metallic: slider_metallic.value = 1.0
+			if slider_roughness: slider_roughness.value = 0.05
+			if slider_specular: slider_specular.value = 0.95
+		_aplicar_cambios()
+	_actualizar_estilo_btn_cromado()
 
 func _reproducir_sonido_seleccion() -> void:
 	var path := "res://recursos/sonidos_vehiculo/efectos/seleccion1.mp3"
@@ -1776,6 +1818,7 @@ func _reproducir_sonido_seleccion() -> void:
 			player.finished.connect(func(): player.queue_free())
 
 func _process(_delta: float) -> void:
+	_actualizar_posiciones_hotspots_3d()
 	if taller_ref and is_instance_valid(taller_ref) and not is_dragging_cam_slider:
 		if slider_cam_zoom:
 			slider_cam_zoom.value = taller_ref.target_distance
@@ -1913,6 +1956,8 @@ func _inicializar_menu_categorias() -> void:
 func _ir_a_menu_principal() -> void:
 	if container_menu_categorias: container_menu_categorias.visible = true
 	if tab_container: tab_container.visible = false
+	_editando_pieza_universal = false
+	if is_instance_valid(_panel_selector_pieza): _panel_selector_pieza.visible = false
 	
 	var custom_tab_bar = get_node_or_null("PanelFondo/CustomTabBar")
 	if custom_tab_bar: custom_tab_bar.visible = false
@@ -1945,7 +1990,591 @@ func _abrir_categoria(tab_idx: int, _focus_method: String) -> void:
 func _on_volver_menu_principal_pressed() -> void:
 	_reproducir_sonido_seleccion()
 	
+	if _editando_pieza_universal:
+		if is_instance_valid(mesh_seleccionado_actual):
+			# Volver del editor de color al selector numérico de piezas
+			_mostrar_vista_selector_pieza()
+			return
+		_editando_pieza_universal = false
+		_ir_a_menu_principal()
+		return
+
 	if tab_container and tab_container.current_tab == 0 and (is_instance_valid(mesh_seleccionado_actual) or (scroll_objetos and not scroll_objetos.visible)):
 		_on_volver_objetos_pressed()
 	else:
 		_ir_a_menu_principal()
+
+func _obtener_textura_hotspot_3d() -> ImageTexture:
+	if is_instance_valid(_hotspot_tex):
+		return _hotspot_tex
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for y in range(64):
+		for x in range(64):
+			var d := Vector2(x - 31.5, y - 31.5).length()
+			if d <= 26.0 and d >= 18.0:
+				img.set_pixel(x, y, Color(0.88, 0.68, 0.28, 0.95))
+			elif d < 18.0:
+				img.set_pixel(x, y, Color(0.06, 0.07, 0.08, 0.88))
+	_hotspot_tex = ImageTexture.create_from_image(img)
+	return _hotspot_tex
+
+func _registrar_hotspot_3d(sprite_name: String, btn_name: String, punto_cb: Callable, press_cb: Callable, dir_local: Vector3 = Vector3(0, 0, -1)) -> void:
+	for h in _hotspots_3d:
+		if str(h.get("btn_name", "")) == btn_name:
+			h["punto_cb"] = punto_cb
+			h["press_cb"] = press_cb
+			h["dir_local"] = dir_local
+			var p_existing: Node3D = punto_cb.call() if punto_cb.is_valid() else null
+			if is_instance_valid(p_existing) and not is_instance_valid(h.get("sprite")):
+				var spr_ex := p_existing.get_node_or_null(sprite_name) as Sprite3D
+				if is_instance_valid(spr_ex):
+					spr_ex.no_depth_test = false
+					h["sprite"] = spr_ex
+			return
+
+	var spr: Sprite3D = null
+	var punto: Node3D = punto_cb.call() if punto_cb.is_valid() else null
+	if is_instance_valid(punto):
+		spr = punto.get_node_or_null(sprite_name) as Sprite3D
+		if not is_instance_valid(spr):
+			spr = Sprite3D.new()
+			spr.name = sprite_name
+			spr.texture = _obtener_textura_hotspot_3d()
+			spr.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			spr.pixel_size = 0.0095
+			spr.no_depth_test = false
+			spr.render_priority = 2
+			punto.add_child(spr)
+		else:
+			spr.no_depth_test = false
+		spr.visible = visible
+
+	var btn := get_node_or_null(btn_name) as Button
+	if not is_instance_valid(btn):
+		btn = Button.new()
+		btn.name = btn_name
+		btn.text = ""
+		btn.custom_minimum_size = Vector2(140, 140)
+		btn.size = Vector2(140, 140)
+		btn.flat = true
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.mouse_filter = Control.MOUSE_FILTER_STOP
+		btn.pressed.connect(press_cb)
+		add_child(btn)
+		move_child(btn, 0)
+
+	_hotspots_3d.append({
+		"sprite_name": sprite_name,
+		"btn_name": btn_name,
+		"punto_cb": punto_cb,
+		"press_cb": press_cb,
+		"dir_local": dir_local,
+		"sprite": spr,
+		"btn": btn,
+	})
+
+func _ocultar_hotspots_3d() -> void:
+	for h in _hotspots_3d:
+		var spr := h.get("sprite") as Sprite3D
+		var btn := h.get("btn") as Button
+		if is_instance_valid(spr):
+			spr.visible = false
+		if is_instance_valid(btn):
+			btn.visible = false
+
+func _inicializar_hotspot_bomper() -> void:
+	if not customizer_ref:
+		return
+	if "bomper_delantero_id" in customizer_ref:
+		bomper_original = str(customizer_ref.bomper_delantero_id)
+	if "bomper_trasero_id" in customizer_ref:
+		bomper_trasero_original = str(customizer_ref.bomper_trasero_id)
+	if "exosto_id" in customizer_ref:
+		exosto_original = str(customizer_ref.exosto_id)
+	if "parrilla_delantera_id" in customizer_ref:
+		parrilla_original = str(customizer_ref.parrilla_delantera_id)
+	if "tanque_id" in customizer_ref:
+		tanque_original = str(customizer_ref.tanque_id)
+	if "escalera_id" in customizer_ref:
+		escalera_original = str(customizer_ref.escalera_id)
+	if "filtro_aire_id" in customizer_ref:
+		filtro_aire_original = str(customizer_ref.filtro_aire_id)
+
+	if customizer_ref.has_method("obtener_punto_bomper_delantero"):
+		_registrar_hotspot_3d(
+			"Punto3DBomperSprite",
+			"BtnPuntoBomper3D",
+			func(): return customizer_ref.obtener_punto_bomper_delantero() if customizer_ref else null,
+			_on_punto_bomper_pressed,
+			Vector3(0.0, 0.0, -1.0)
+		)
+
+	if customizer_ref.has_method("obtener_punto_bomper_trasero"):
+		_registrar_hotspot_3d(
+			"Punto3DBomperTraseroSprite",
+			"BtnPuntoBomperTrasero3D",
+			func(): return customizer_ref.obtener_punto_bomper_trasero() if customizer_ref else null,
+			_on_punto_bomper_trasero_pressed,
+			Vector3(0.0, 0.0, 1.0)
+		)
+
+	if customizer_ref.has_method("obtener_punto_exosto_izq"):
+		_registrar_hotspot_3d(
+			"Punto3DExostoIzqSprite",
+			"BtnPuntoExostoIzq3D",
+			func(): return customizer_ref.obtener_punto_exosto_izq() if customizer_ref else null,
+			func(): _on_punto_exosto_pressed(true),
+			Vector3(-1.0, 0.0, 0.0)
+		)
+
+	if customizer_ref.has_method("obtener_punto_exosto_der"):
+		_registrar_hotspot_3d(
+			"Punto3DExostoDerSprite",
+			"BtnPuntoExostoDer3D",
+			func(): return customizer_ref.obtener_punto_exosto_der() if customizer_ref else null,
+			func(): _on_punto_exosto_pressed(false),
+			Vector3(1.0, 0.0, 0.0)
+		)
+
+	if customizer_ref.has_method("obtener_punto_parrilla_delantera"):
+		_registrar_hotspot_3d(
+			"Punto3DParrillaSprite",
+			"BtnPuntoParrilla3D",
+			func(): return customizer_ref.obtener_punto_parrilla_delantera() if customizer_ref else null,
+			_on_punto_parrilla_pressed,
+			Vector3(0.0, 0.0, -1.0)
+		)
+
+	if customizer_ref.has_method("obtener_punto_tanque_izq"):
+		_registrar_hotspot_3d(
+			"Punto3DTanqueIzqSprite",
+			"BtnPuntoTanqueIzq3D",
+			func(): return customizer_ref.obtener_punto_tanque_izq() if customizer_ref else null,
+			func(): _on_punto_tanque_pressed(true),
+			Vector3(-1.0, 0.0, 0.0)
+		)
+
+	if customizer_ref.has_method("obtener_punto_tanque_der"):
+		_registrar_hotspot_3d(
+			"Punto3DTanqueDerSprite",
+			"BtnPuntoTanqueDer3D",
+			func(): return customizer_ref.obtener_punto_tanque_der() if customizer_ref else null,
+			func(): _on_punto_tanque_pressed(false),
+			Vector3(1.0, 0.0, 0.0)
+		)
+
+	if customizer_ref.has_method("obtener_punto_escalera_izq"):
+		_registrar_hotspot_3d(
+			"Punto3DEscaleraIzqSprite",
+			"BtnPuntoEscaleraIzq3D",
+			func(): return customizer_ref.obtener_punto_escalera_izq() if customizer_ref else null,
+			func(): _on_punto_escalera_pressed(true),
+			Vector3(-1.0, 0.0, 0.0)
+		)
+
+	if customizer_ref.has_method("obtener_punto_escalera_der"):
+		_registrar_hotspot_3d(
+			"Punto3DEscaleraDerSprite",
+			"BtnPuntoEscaleraDer3D",
+			func(): return customizer_ref.obtener_punto_escalera_der() if customizer_ref else null,
+			func(): _on_punto_escalera_pressed(false),
+			Vector3(1.0, 0.0, 0.0)
+		)
+
+	if customizer_ref.has_method("obtener_punto_filtro_izq"):
+		_registrar_hotspot_3d(
+			"Punto3DFiltroIzqSprite",
+			"BtnPuntoFiltroIzq3D",
+			func(): return customizer_ref.obtener_punto_filtro_izq() if customizer_ref else null,
+			func(): _on_punto_filtro_pressed(true),
+			Vector3(-1.0, 0.0, 0.0)
+		)
+
+	if customizer_ref.has_method("obtener_punto_filtro_der"):
+		_registrar_hotspot_3d(
+			"Punto3DFiltroDerSprite",
+			"BtnPuntoFiltroDer3D",
+			func(): return customizer_ref.obtener_punto_filtro_der() if customizer_ref else null,
+			func(): _on_punto_filtro_pressed(false),
+			Vector3(1.0, 0.0, 0.0)
+		)
+
+	_construir_selector_pieza_universal()
+
+func _obtener_normal_mundo_hotspot(punto: Node3D, dir_local: Vector3) -> Vector3:
+	var veh := customizer_ref.get_parent() as Node3D if customizer_ref else null
+	if veh and is_instance_valid(veh):
+		return (veh.global_transform.basis * dir_local).normalized()
+	return (punto.global_transform.basis * dir_local).normalized()
+
+func _actualizar_posiciones_hotspots_3d() -> void:
+	var cam := get_viewport().get_camera_3d()
+	for h in _hotspots_3d:
+		var btn := h.get("btn") as Button
+		var spr := h.get("sprite") as Sprite3D
+		var punto_cb: Callable = h.get("punto_cb", Callable())
+		var dir_local: Vector3 = h.get("dir_local", Vector3(0.0, 0.0, -1.0))
+		if not is_instance_valid(btn):
+			continue
+		if not visible or not customizer_ref or not punto_cb.is_valid():
+			btn.visible = false
+			if is_instance_valid(spr):
+				spr.visible = false
+			continue
+		var punto: Node3D = punto_cb.call()
+		if not is_instance_valid(punto):
+			btn.visible = false
+			if is_instance_valid(spr):
+				spr.visible = false
+			continue
+		if not is_instance_valid(spr):
+			var sname := str(h.get("sprite_name", ""))
+			spr = punto.get_node_or_null(sname) as Sprite3D
+			if not is_instance_valid(spr) and sname != "":
+				spr = Sprite3D.new()
+				spr.name = sname
+				spr.texture = _obtener_textura_hotspot_3d()
+				spr.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				spr.pixel_size = 0.0095
+				spr.no_depth_test = false
+				spr.render_priority = 2
+				punto.add_child(spr)
+			h["sprite"] = spr
+
+		if not cam or cam.is_position_behind(punto.global_position):
+			btn.visible = false
+			if is_instance_valid(spr):
+				spr.visible = false
+			continue
+
+		var world_normal := _obtener_normal_mundo_hotspot(punto, dir_local)
+		var dir_to_cam := (cam.global_position - punto.global_position).normalized()
+		# Ocultar por completo si la cámara está del lado opuesto o demasiado rasante
+		if world_normal.dot(dir_to_cam) <= 0.18:
+			btn.visible = false
+			if is_instance_valid(spr):
+				spr.visible = false
+			continue
+
+		if is_instance_valid(spr):
+			spr.global_position = punto.global_position + world_normal * 0.18
+			spr.visible = true
+
+		var p2d := cam.unproject_position(punto.global_position + world_normal * 0.12)
+		btn.visible = true
+		btn.position = p2d - btn.size * 0.5
+
+# ═══════════════════════════════════════════════════════════════════════
+# Sistema Universal de Puntos 3D, Enfoque y Selector por Pieza
+# ═══════════════════════════════════════════════════════════════════════
+
+func _enfocar_hotspot_camara(punto: Node3D, dir_local: Vector3 = Vector3(0.0, 0.0, -1.0), distance: float = 3.6, pitch: float = -8.0, offset_altura: float = 0.12) -> void:
+	if not taller_ref or not is_instance_valid(taller_ref) or not is_instance_valid(punto):
+		return
+	if not taller_ref.has_method("enfocar_nodo"):
+		return
+	var world_normal := _obtener_normal_mundo_hotspot(punto, dir_local)
+	var yaw_rad := atan2(world_normal.x, world_normal.z)
+	var yaw := rad_to_deg(yaw_rad)
+	# Desplazar el pivote hacia la derecha en espacio de cámara para encuadrar la pieza
+	# ligeramente a la izquierda de la pantalla (zona visible libre del panel derecho)
+	var cam_right := Vector3(cos(yaw_rad), 0.0, -sin(yaw_rad))
+	var offset := cam_right * (distance * 0.24) + Vector3(0.0, offset_altura, 0.0)
+	taller_ref.enfocar_nodo(punto, distance, yaw, pitch, offset)
+
+func _abrir_pieza_desde_hotspot(punto: Node3D, dir_local: Vector3, distance: float, pitch: float, offset_altura: float, titulo: String, opciones: Array, id_actual: String, aplicar_cb: Callable) -> void:
+	_reproducir_sonido_seleccion()
+	if not customizer_ref:
+		return
+	if is_instance_valid(punto):
+		_enfocar_hotspot_camara(punto, dir_local, distance, pitch, offset_altura)
+	abrir_selector_pieza_universal(
+		titulo,
+		opciones,
+		id_actual,
+		aplicar_cb,
+		func(pid: String) -> MeshInstance3D:
+			return _obtener_mesh_por_opciones(opciones, pid)
+	)
+
+func _on_punto_bomper_pressed() -> void:
+	if not customizer_ref: return
+	var opciones: Array = customizer_ref.obtener_opciones_bomper_delantero() if customizer_ref.has_method("obtener_opciones_bomper_delantero") else []
+	var actual: String = str(customizer_ref.bomper_delantero_id) if "bomper_delantero_id" in customizer_ref else "original"
+	_abrir_pieza_desde_hotspot(
+		customizer_ref.obtener_punto_bomper_delantero(),
+		Vector3(0.0, 0.0, -1.0), 3.6, -8.0, 0.12,
+		"PARACHOQUES DELANTERO", opciones, actual,
+		func(bid: String): if customizer_ref and customizer_ref.has_method("aplicar_bomper_delantero"): customizer_ref.aplicar_bomper_delantero(bid)
+	)
+
+func _on_punto_bomper_trasero_pressed() -> void:
+	if not customizer_ref: return
+	var opciones: Array = customizer_ref.obtener_opciones_bomper_trasero() if customizer_ref.has_method("obtener_opciones_bomper_trasero") else []
+	var actual: String = str(customizer_ref.bomper_trasero_id) if "bomper_trasero_id" in customizer_ref else "original"
+	_abrir_pieza_desde_hotspot(
+		customizer_ref.obtener_punto_bomper_trasero(),
+		Vector3(0.0, 0.0, 1.0), 3.8, -8.0, 0.12,
+		"PARACHOQUES TRASERO", opciones, actual,
+		func(bid: String): if customizer_ref and customizer_ref.has_method("aplicar_bomper_trasero"): customizer_ref.aplicar_bomper_trasero(bid)
+	)
+
+func _on_punto_exosto_pressed(es_izquierdo: bool = true) -> void:
+	if not customizer_ref: return
+	var punto: Node3D = customizer_ref.obtener_punto_exosto_izq() if es_izquierdo else customizer_ref.obtener_punto_exosto_der()
+	var dir_focus := Vector3(-1.0 if es_izquierdo else 1.0, 0.0, 0.25).normalized()
+	var opciones: Array = customizer_ref.obtener_opciones_exosto() if customizer_ref.has_method("obtener_opciones_exosto") else []
+	var actual: String = str(customizer_ref.exosto_id) if "exosto_id" in customizer_ref else "original"
+	_abrir_pieza_desde_hotspot(
+		punto, dir_focus, 4.3, -6.0, 0.28,
+		"EXOSTOS", opciones, actual,
+		func(eid: String): if customizer_ref and customizer_ref.has_method("aplicar_exosto"): customizer_ref.aplicar_exosto(eid)
+	)
+
+func _on_punto_parrilla_pressed() -> void:
+	if not customizer_ref: return
+	var opciones: Array = customizer_ref.obtener_opciones_parrilla_delantera() if customizer_ref.has_method("obtener_opciones_parrilla_delantera") else []
+	var actual: String = str(customizer_ref.parrilla_delantera_id) if "parrilla_delantera_id" in customizer_ref else "original"
+	_abrir_pieza_desde_hotspot(
+		customizer_ref.obtener_punto_parrilla_delantera(),
+		Vector3(0.0, 0.0, -1.0), 3.3, -4.0, 0.08,
+		"PARRILLA DELANTERA", opciones, actual,
+		func(pid: String): if customizer_ref and customizer_ref.has_method("aplicar_parrilla_delantera"): customizer_ref.aplicar_parrilla_delantera(pid)
+	)
+
+func _on_punto_tanque_pressed(es_izquierdo: bool = true) -> void:
+	if not customizer_ref: return
+	var punto: Node3D = customizer_ref.obtener_punto_tanque_izq() if es_izquierdo else customizer_ref.obtener_punto_tanque_der()
+	var dir_focus := Vector3(-1.0 if es_izquierdo else 1.0, 0.0, -0.18).normalized()
+	var opciones: Array = customizer_ref.obtener_opciones_tanque() if customizer_ref.has_method("obtener_opciones_tanque") else []
+	var actual: String = str(customizer_ref.tanque_id) if "tanque_id" in customizer_ref else "original"
+	_abrir_pieza_desde_hotspot(
+		punto, dir_focus, 3.8, -8.0, 0.14,
+		"TANQUES DE COMBUSTIBLE", opciones, actual,
+		func(tid: String): if customizer_ref and customizer_ref.has_method("aplicar_tanque"): customizer_ref.aplicar_tanque(tid)
+	)
+
+func _on_punto_escalera_pressed(es_izquierdo: bool = true) -> void:
+	if not customizer_ref: return
+	var punto: Node3D = customizer_ref.obtener_punto_escalera_izq() if es_izquierdo else customizer_ref.obtener_punto_escalera_der()
+	var dir_focus := Vector3(-1.0 if es_izquierdo else 1.0, 0.0, -0.15).normalized()
+	var opciones: Array = customizer_ref.obtener_opciones_escalera() if customizer_ref.has_method("obtener_opciones_escalera") else []
+	var actual: String = str(customizer_ref.escalera_id) if "escalera_id" in customizer_ref else "original"
+	_abrir_pieza_desde_hotspot(
+		punto, dir_focus, 3.3, -8.0, 0.08,
+		"ESCALERAS", opciones, actual,
+		func(eid: String): if customizer_ref and customizer_ref.has_method("aplicar_escalera"): customizer_ref.aplicar_escalera(eid)
+	)
+
+func _on_punto_filtro_pressed(es_izquierdo: bool = true) -> void:
+	if not customizer_ref: return
+	var punto: Node3D = customizer_ref.obtener_punto_filtro_izq() if es_izquierdo else customizer_ref.obtener_punto_filtro_der()
+	var dir_focus := Vector3(-1.0 if es_izquierdo else 1.0, 0.0, -0.22).normalized()
+	var opciones: Array = customizer_ref.obtener_opciones_filtro_aire() if customizer_ref.has_method("obtener_opciones_filtro_aire") else []
+	var actual: String = str(customizer_ref.filtro_aire_id) if "filtro_aire_id" in customizer_ref else "original"
+	_abrir_pieza_desde_hotspot(
+		punto, dir_focus, 3.2, -6.0, 0.06,
+		"FILTROS DE AIRE", opciones, actual,
+		func(fid: String): if customizer_ref and customizer_ref.has_method("aplicar_filtro_aire"): customizer_ref.aplicar_filtro_aire(fid)
+	)
+
+func abrir_selector_pieza_universal(titulo: String, opciones: Array, id_actual: String, aplicar_cb: Callable, resolver_mesh_cb: Callable = Callable()) -> void:
+	_pieza_titulo_actual = titulo
+	_pieza_opciones_actual = opciones
+	_pieza_id_seleccionado = id_actual
+	_pieza_aplicar_cb = aplicar_cb
+	_pieza_resolver_mesh_cb = resolver_mesh_cb
+	_abrir_categoria(0, "")
+	_construir_selector_pieza_universal()
+	_mostrar_vista_selector_pieza()
+
+func _construir_selector_pieza_universal() -> void:
+	if is_instance_valid(_panel_selector_pieza):
+		return
+
+	var vbox_pintura := get_node_or_null("PanelFondo/TabContainer/Pintura/VBoxPintura") as VBoxContainer
+	if not vbox_pintura:
+		return
+
+	_panel_selector_pieza = PanelContainer.new()
+	_panel_selector_pieza.name = "PanelSelectorPiezaUniversal"
+	_panel_selector_pieza.visible = false
+	_panel_selector_pieza.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.07, 0.08, 0.88)
+	sb.border_color = Color(0.78, 0.81, 0.85, 0.22)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(14)
+	sb.shadow_color = Color(0, 0, 0, 0.45)
+	sb.shadow_size = 10
+	_panel_selector_pieza.add_theme_stylebox_override("panel", sb)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 22)
+	margin.add_theme_constant_override("margin_right", 22)
+	margin.add_theme_constant_override("margin_top", 26)
+	margin.add_theme_constant_override("margin_bottom", 26)
+	_panel_selector_pieza.add_child(margin)
+
+	var vbox := VBoxContainer.new()
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.add_theme_constant_override("separation", 24)
+	margin.add_child(vbox)
+
+	var font_p := load("res://recursos/fonts/Moderniz.otf") if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf") else null
+
+	_lbl_titulo_selector_pieza = Label.new()
+	_lbl_titulo_selector_pieza.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if font_p: _lbl_titulo_selector_pieza.add_theme_font_override("font", font_p)
+	_lbl_titulo_selector_pieza.add_theme_font_size_override("font_size", 24)
+	_lbl_titulo_selector_pieza.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
+	vbox.add_child(_lbl_titulo_selector_pieza)
+
+	_grid_numeros_pieza = GridContainer.new()
+	_grid_numeros_pieza.columns = 3
+	_grid_numeros_pieza.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_grid_numeros_pieza.add_theme_constant_override("h_separation", 18)
+	_grid_numeros_pieza.add_theme_constant_override("v_separation", 18)
+	vbox.add_child(_grid_numeros_pieza)
+
+	_btn_color_pieza = Button.new()
+	_btn_color_pieza.name = "BtnColorPieza"
+	_btn_color_pieza.text = "COLOR"
+	_btn_color_pieza.focus_mode = Control.FOCUS_NONE
+	_btn_color_pieza.custom_minimum_size = Vector2(0, 84)
+	_btn_color_pieza.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if font_p: _btn_color_pieza.add_theme_font_override("font", font_p)
+	_btn_color_pieza.add_theme_font_size_override("font_size", 28)
+
+	var sb_col := StyleBoxFlat.new()
+	sb_col.bg_color = Color(0.88, 0.68, 0.28, 0.92)
+	sb_col.set_corner_radius_all(12)
+	sb_col.shadow_color = Color(0.88, 0.68, 0.28, 0.28)
+	sb_col.shadow_size = 8
+	var sb_col_h := sb_col.duplicate() as StyleBoxFlat
+	sb_col_h.bg_color = Color(0.95, 0.76, 0.35, 1.0)
+	_btn_color_pieza.add_theme_stylebox_override("normal", sb_col)
+	_btn_color_pieza.add_theme_stylebox_override("hover", sb_col_h)
+	_btn_color_pieza.add_theme_stylebox_override("pressed", sb_col)
+	_btn_color_pieza.add_theme_color_override("font_color", Color(0.06, 0.07, 0.08, 1.0))
+	_btn_color_pieza.pressed.connect(_on_btn_color_pieza_pressed)
+	vbox.add_child(_btn_color_pieza)
+
+	vbox_pintura.add_child(_panel_selector_pieza)
+	if is_instance_valid(container_materiales_objeto):
+		vbox_pintura.move_child(_panel_selector_pieza, container_materiales_objeto.get_index())
+	else:
+		vbox_pintura.move_child(_panel_selector_pieza, 0)
+
+func _mostrar_vista_selector_pieza() -> void:
+	_editando_pieza_universal = true
+	mesh_seleccionado_actual = null
+	index_material_seleccionado = -1
+	if customizer_ref:
+		customizer_ref.desactivar_xray()
+	if btn_volver_objetos: btn_volver_objetos.visible = false
+	if scroll_objetos: scroll_objetos.visible = false
+	if container_materiales_objeto: container_materiales_objeto.visible = false
+	if color_picker: color_picker.visible = false
+	if color_preview: color_preview.visible = false
+	if is_instance_valid(btn_cromado): btn_cromado.visible = false
+	if btn_configurar: btn_configurar.visible = false
+	if card_sliders: card_sliders.visible = false
+
+	if is_instance_valid(_lbl_titulo_selector_pieza):
+		_lbl_titulo_selector_pieza.text = _pieza_titulo_actual
+	_refrescar_selector_pieza_universal()
+	if is_instance_valid(_panel_selector_pieza):
+		_panel_selector_pieza.visible = true
+		_panel_selector_pieza.scale = Vector2(0.94, 0.94)
+		_panel_selector_pieza.modulate.a = 0.0
+		var tw := create_tween().set_parallel(true)
+		tw.tween_property(_panel_selector_pieza, "scale", Vector2.ONE, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(_panel_selector_pieza, "modulate:a", 1.0, 0.20).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+func _refrescar_selector_pieza_universal() -> void:
+	if not is_instance_valid(_grid_numeros_pieza):
+		return
+	for c in _grid_numeros_pieza.get_children():
+		_grid_numeros_pieza.remove_child(c)
+		c.queue_free()
+	var font_p := load("res://recursos/fonts/Moderniz.otf") if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf") else null
+
+	for i in range(_pieza_opciones_actual.size()):
+		var opc: Dictionary = _pieza_opciones_actual[i]
+		var oid := str(opc.get("id", ""))
+		var activo := (oid == _pieza_id_seleccionado)
+		var btn := Button.new()
+		btn.custom_minimum_size = Vector2(0, 118)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.text = str(i + 1)
+		if font_p: btn.add_theme_font_override("font", font_p)
+		btn.add_theme_font_size_override("font_size", 42)
+
+		var sb_c := StyleBoxFlat.new()
+		sb_c.bg_color = Color(0.88, 0.68, 0.28, 0.24) if activo else Color(0.08, 0.09, 0.11, 0.84)
+		sb_c.border_color = Color(0.88, 0.68, 0.28, 0.98) if activo else Color(0.78, 0.81, 0.85, 0.24)
+		sb_c.set_border_width_all(3 if activo else 1)
+		sb_c.set_corner_radius_all(12)
+		sb_c.shadow_color = Color(0.88, 0.68, 0.28, 0.20) if activo else Color(0, 0, 0, 0.35)
+		sb_c.shadow_size = 6
+		var sb_h := sb_c.duplicate() as StyleBoxFlat
+		sb_h.border_color = Color(0.88, 0.68, 0.28, 0.98)
+		btn.add_theme_stylebox_override("normal", sb_c)
+		btn.add_theme_stylebox_override("hover", sb_h)
+		btn.add_theme_stylebox_override("pressed", sb_c)
+		btn.add_theme_color_override("font_color", Color(0.98, 0.88, 0.62) if activo else Color(0.92, 0.94, 0.96))
+		btn.pressed.connect(func():
+			_reproducir_sonido_seleccion()
+			_pieza_id_seleccionado = oid
+			if _pieza_aplicar_cb.is_valid():
+				_pieza_aplicar_cb.call(oid)
+			_refrescar_selector_pieza_universal()
+		)
+		_grid_numeros_pieza.add_child(btn)
+
+	if is_instance_valid(_btn_color_pieza):
+		var tiene_mesh := false
+		if _pieza_id_seleccionado != "" and _pieza_resolver_mesh_cb.is_valid():
+			var m = _pieza_resolver_mesh_cb.call(_pieza_id_seleccionado)
+			tiene_mesh = is_instance_valid(m)
+		_btn_color_pieza.visible = tiene_mesh
+
+func _on_btn_color_pieza_pressed() -> void:
+	_reproducir_sonido_seleccion()
+	if not customizer_ref or not _pieza_resolver_mesh_cb.is_valid():
+		return
+	var mesh = _pieza_resolver_mesh_cb.call(_pieza_id_seleccionado)
+	if not is_instance_valid(mesh):
+		return
+	customizer_ref.desactivar_xray()
+	mesh_seleccionado_actual = mesh
+	_mostrar_view_b()
+	_refrescar_materiales_objeto()
+
+func _obtener_mesh_por_opciones(opciones: Array, opcion_id: String) -> MeshInstance3D:
+	if not customizer_ref:
+		return null
+	var parent := customizer_ref.get_parent()
+	if not parent:
+		return null
+	for opc in opciones:
+		if str(opc.get("id", "")) == opcion_id:
+			var nombres: Array = opc.get("nodos", [])
+			for nom in nombres:
+				var nodo := parent.find_child(str(nom), true, false)
+				if nodo is MeshInstance3D and nodo.mesh != null:
+					return nodo
+				if nodo:
+					for m in nodo.find_children("*", "MeshInstance3D", true, false):
+						if m is MeshInstance3D and m.mesh != null:
+							return m
+	return null
+
+func _obtener_mesh_bomper(bid: String) -> MeshInstance3D:
+	if not customizer_ref or not customizer_ref.has_method("obtener_opciones_bomper_delantero"):
+		return null
+	return _obtener_mesh_por_opciones(customizer_ref.obtener_opciones_bomper_delantero(), bid)

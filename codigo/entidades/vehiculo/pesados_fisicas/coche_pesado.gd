@@ -175,6 +175,8 @@ func _ready() -> void:
 	_sonido_choque.configurar(self)
 	_inicializar_plumillas()
 	_inicializar_capo()
+	_inicializar_motor_animacion()
+	_inicializar_punto_motor()
 	_inicializar_mangueras()
 
 func _buscar_ruedas_recursivo(node: Node) -> void:
@@ -218,6 +220,7 @@ func _aplicar_fisica_aire(delta: float, ruedas_suelo: int) -> void:
 func _physics_process(delta: float) -> void:
 	_actualizar_plumillas(delta)
 	_actualizar_punto_capo()
+	_actualizar_punto_motor()
 	_actualizar_punto_mangueras()
 	_actualizar_malla_mangueras()
 	if not es_autoridad_local():
@@ -785,6 +788,9 @@ func alternar_capo() -> void:
 	else:
 		_animar_capo_tween()
 
+	if not _capo_abierto and _motor_panel_abierto:
+		cerrar_estado_motor()
+
 	_aplicar_rebote_suspension_capo(_capo_abierto)
 
 func _animar_capo_tween() -> void:
@@ -1111,3 +1117,465 @@ func _construir_malla_espiral(p_ini: Vector3, p_fin: Vector3, vueltas: int, radi
 
 	st.generate_normals()
 	return st.commit()
+
+
+# ─── Animación del Motor Diésel (Ventilador, Poleas y Vibración) + Punto 3D e Interfaz de Diagnóstico ───
+var _motor_mesh_bloque: Node3D = null
+var _motor_ventilador: Node3D = null
+var _motor_polea_ciguenal: Node3D = null
+var _motor_polea_alternador: Node3D = null
+var _motor_polea_tensor: Node3D = null
+var _motor_base_pos: Vector3 = Vector3.ZERO
+var _motor_base_rot: Vector3 = Vector3.ZERO
+var _motor_vib_tiempo: float = 0.0
+var _motor_vel_giro: float = 0.0
+var _motor_ang_acum: float = 0.0
+
+var _sprite_motor: Sprite3D = null
+var _label_motor: Label3D = null
+var _canvas_motor_btn: CanvasLayer = null
+var _btn_motor: Button = null
+
+var _canvas_estado_motor: CanvasLayer = null
+var _panel_estado_motor: PanelContainer = null
+var _motor_panel_abierto: bool = false
+var _motor_mouse_previo: int = Input.MOUSE_MODE_VISIBLE
+var _lbl_motor_badge: Label = null
+var _ui_motor_cards: Dictionary = {}
+
+
+func _process(delta: float) -> void:
+	_actualizar_animacion_motor(delta)
+	if _motor_panel_abierto:
+		_refrescar_ui_estado_motor()
+
+
+func _inicializar_motor_animacion() -> void:
+	_motor_mesh_bloque = find_child("Motor_Diesel_T800", true, false) as Node3D
+	_motor_ventilador = find_child("Motor_Ventilador", true, false) as Node3D
+	_motor_polea_ciguenal = find_child("Motor_Polea_Ciguenal", true, false) as Node3D
+	_motor_polea_alternador = find_child("Motor_Polea_Alternador", true, false) as Node3D
+	_motor_polea_tensor = find_child("Motor_Polea_Tensor", true, false) as Node3D
+	if is_instance_valid(_motor_mesh_bloque):
+		_motor_base_pos = _motor_mesh_bloque.position
+		_motor_base_rot = _motor_mesh_bloque.rotation
+	if is_instance_valid(_capo_anim):
+		for anim_nm in ["Anim_Abrir_Capo", "Anim_Cerrar_Capo"]:
+			if _capo_anim.has_animation(anim_nm):
+				var anim_res: Animation = _capo_anim.get_animation(anim_nm)
+				for ti in range(anim_res.get_track_count() - 1, -1, -1):
+					var tp := str(anim_res.track_get_path(ti))
+					if not tp.contains("Capo_Pivot"):
+						anim_res.remove_track(ti)
+
+
+func _actualizar_animacion_motor(delta: float) -> void:
+	if not is_instance_valid(_motor_mesh_bloque):
+		return
+	var iv := _get_iv()
+	var tiene_comb: bool = (not is_instance_valid(motor)) or (float(motor.get("nivel_combustible_l")) > 0.0)
+	var encendido: bool = (iv != null and iv.get("motor_encendido") == true and tiene_comb)
+
+	var rpm_obj: float = 0.0
+	if encendido:
+		if is_instance_valid(motor) and "rpm_motor" in motor and activo:
+			rpm_obj = maxf(650.0, float(motor.get("rpm_motor")))
+		else:
+			rpm_obj = 650.0
+
+	# Velocidad angular visual (rad/s) con inercia de arranque/parada
+	var vel_obj: float = (rpm_obj / 650.0) * 16.0 if encendido else 0.0
+	_motor_vel_giro = move_toward(_motor_vel_giro, vel_obj, delta * (28.0 if encendido else 12.0))
+
+	if _motor_vel_giro > 0.01:
+		_motor_ang_acum = fmod(_motor_ang_acum + _motor_vel_giro * delta, TAU * 100.0)
+		if is_instance_valid(_motor_ventilador):
+			_motor_ventilador.rotation.z = _motor_ang_acum
+		if is_instance_valid(_motor_polea_ciguenal):
+			_motor_polea_ciguenal.rotation.z = _motor_ang_acum
+		if is_instance_valid(_motor_polea_alternador):
+			_motor_polea_alternador.rotation.z = _motor_ang_acum * 2.0
+		if is_instance_valid(_motor_polea_tensor):
+			_motor_polea_tensor.rotation.z = -_motor_ang_acum * 2.0
+
+		_motor_vib_tiempo += delta * lerpf(28.0, 62.0, clampf((rpm_obj - 650.0) / 1550.0, 0.0, 1.0))
+		var amp_factor: float = clampf(_motor_vel_giro / 16.0, 0.0, 1.4)
+		var sacudida_z: float = sin(_motor_vib_tiempo) * 0.0085 * amp_factor + sin(_motor_vib_tiempo * 2.3) * 0.003 * amp_factor
+		var sacudida_y: float = cos(_motor_vib_tiempo * 1.7) * 0.0022 * amp_factor
+		_motor_mesh_bloque.rotation = _motor_base_rot + Vector3(0.0, 0.0, sacudida_z)
+		_motor_mesh_bloque.position = _motor_base_pos + Vector3(0.0, sacudida_y, 0.0)
+	else:
+		_motor_mesh_bloque.rotation = _motor_mesh_bloque.rotation.lerp(_motor_base_rot, clampf(delta * 10.0, 0.0, 1.0))
+		_motor_mesh_bloque.position = _motor_mesh_bloque.position.lerp(_motor_base_pos, clampf(delta * 10.0, 0.0, 1.0))
+
+
+func _inicializar_punto_motor() -> void:
+	var ancla: Node3D = _motor_mesh_bloque if is_instance_valid(_motor_mesh_bloque) else motor
+	if not is_instance_valid(ancla):
+		return
+
+	_sprite_motor = Sprite3D.new()
+	_sprite_motor.name = "Punto3DMotor"
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for y in range(64):
+		for x in range(64):
+			var d := Vector2(x - 31.5, y - 31.5).length()
+			if d <= 26.0 and d >= 18.0:
+				img.set_pixel(x, y, Color(0.88, 0.68, 0.28, 0.95))
+			elif d < 18.0:
+				img.set_pixel(x, y, Color(0.06, 0.07, 0.08, 0.88))
+	_sprite_motor.texture = ImageTexture.create_from_image(img)
+	_sprite_motor.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_sprite_motor.pixel_size = 0.0062
+	_sprite_motor.no_depth_test = true
+	_sprite_motor.render_priority = 5
+	_sprite_motor.position = Vector3(0.0, 0.58, 0.05) if is_instance_valid(_motor_mesh_bloque) else Vector3(0.0, 0.45, 0.75)
+	_sprite_motor.visible = false
+	ancla.add_child(_sprite_motor)
+
+	_label_motor = Label3D.new()
+	_label_motor.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_label_motor.pixel_size = 0.0032
+	_label_motor.no_depth_test = true
+	_label_motor.render_priority = 6
+	_label_motor.position = Vector3(0.0, 0.30, 0.0)
+	_label_motor.font_size = 28
+	_label_motor.outline_size = 6
+	_label_motor.modulate = Color(0.88, 0.68, 0.28)
+	_label_motor.outline_modulate = Color(0.06, 0.07, 0.08, 0.95)
+	if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf"):
+		_label_motor.font = load("res://recursos/fonts/Moderniz.otf")
+	_label_motor.text = "VER MOTOR"
+	_sprite_motor.add_child(_label_motor)
+
+	var sb := StaticBody3D.new()
+	sb.name = "HitboxMotor"
+	sb.collision_layer = 2
+	sb.collision_mask = 0
+	sb.position = _sprite_motor.position
+	add_collision_exception_with(sb)
+	var script_inter := GDScript.new()
+	script_inter.source_code = """extends StaticBody3D
+var _cb: Callable
+func interactuar() -> void:
+	if _cb.is_valid():
+		_cb.call()
+"""
+	script_inter.reload()
+	sb.set_script(script_inter)
+	sb.set("_cb", Callable(self, "abrir_estado_motor"))
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(1.1, 0.9, 1.3)
+	cs.shape = box
+	sb.add_child(cs)
+	ancla.add_child(sb)
+
+	_canvas_motor_btn = CanvasLayer.new()
+	_canvas_motor_btn.name = "CanvasMotorPunto3D"
+	_canvas_motor_btn.layer = 125
+	add_child(_canvas_motor_btn)
+
+	_btn_motor = Button.new()
+	_btn_motor.custom_minimum_size = Vector2(180, 180)
+	_btn_motor.size = Vector2(180, 180)
+	_btn_motor.flat = true
+	_btn_motor.focus_mode = Control.FOCUS_NONE
+	_btn_motor.visible = false
+	_btn_motor.pressed.connect(abrir_estado_motor)
+	_canvas_motor_btn.add_child(_btn_motor)
+
+
+func _actualizar_punto_motor() -> void:
+	if not is_instance_valid(_sprite_motor) or not is_instance_valid(_btn_motor):
+		return
+	var tree := get_tree()
+	if not tree:
+		return
+	var j := tree.get_first_node_in_group("jugador") as Node3D
+	if not is_instance_valid(j):
+		j = tree.get_first_node_in_group("player") as Node3D
+
+	var mostrar: bool = (not activo) and _capo_abierto and not _motor_panel_abierto and is_instance_valid(j) and (_sprite_motor.global_position.distance_to(j.global_position) <= 4.8)
+	_sprite_motor.visible = mostrar
+	if mostrar:
+		var cam := get_viewport().get_camera_3d()
+		if is_instance_valid(cam) and not cam.is_position_behind(_sprite_motor.global_position):
+			var sp := cam.unproject_position(_sprite_motor.global_position)
+			_btn_motor.global_position = sp - _btn_motor.size * 0.5
+			_btn_motor.visible = true
+		else:
+			_btn_motor.visible = false
+	else:
+		_btn_motor.visible = false
+
+
+func _construir_ui_estado_motor() -> void:
+	if is_instance_valid(_canvas_estado_motor):
+		return
+
+	_canvas_estado_motor = CanvasLayer.new()
+	_canvas_estado_motor.name = "CanvasEstadoMotor"
+	_canvas_estado_motor.layer = 140
+	add_child(_canvas_estado_motor)
+
+	var overlay := ColorRect.new()
+	overlay.name = "OverlayFondo"
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.color = Color(0.02, 0.03, 0.04, 0.55)
+	_canvas_estado_motor.add_child(overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_canvas_estado_motor.add_child(center)
+
+	_panel_estado_motor = PanelContainer.new()
+	_panel_estado_motor.name = "PanelEstadoMotor"
+	var vp_size := get_viewport().get_visible_rect().size
+	var pw := minf(1140.0, maxf(760.0, vp_size.x - 80.0))
+	var ph := minf(700.0, maxf(520.0, vp_size.y - 60.0))
+	_panel_estado_motor.custom_minimum_size = Vector2(pw, ph)
+	_panel_estado_motor.pivot_offset = Vector2(pw * 0.5, ph * 0.5)
+
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.07, 0.08, 0.94)
+	sb.border_color = Color(0.78, 0.81, 0.85, 0.22)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(12)
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	sb.shadow_size = 10
+	_panel_estado_motor.add_theme_stylebox_override("panel", sb)
+	center.add_child(_panel_estado_motor)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 32)
+	margin.add_theme_constant_override("margin_right", 32)
+	margin.add_theme_constant_override("margin_top", 28)
+	margin.add_theme_constant_override("margin_bottom", 28)
+	_panel_estado_motor.add_child(margin)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 22)
+	margin.add_child(vbox)
+
+	var font_p: Font = load("res://recursos/fonts/Moderniz.otf") if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf") else null
+
+	# Cabecera
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 18)
+	vbox.add_child(header)
+
+	var titulo := Label.new()
+	titulo.text = "ESTADO DEL MOTOR  ·  CUMMINS ISX15"
+	titulo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if font_p: titulo.add_theme_font_override("font", font_p)
+	titulo.add_theme_font_size_override("font_size", 32)
+	titulo.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
+	header.add_child(titulo)
+
+	_lbl_motor_badge = Label.new()
+	_lbl_motor_badge.text = "APAGADO"
+	_lbl_motor_badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	if font_p: _lbl_motor_badge.add_theme_font_override("font", font_p)
+	_lbl_motor_badge.add_theme_font_size_override("font_size", 22)
+	_lbl_motor_badge.add_theme_color_override("font_color", Color(0.78, 0.28, 0.26, 0.95))
+	header.add_child(_lbl_motor_badge)
+
+	var btn_cerrar := Button.new()
+	btn_cerrar.text = "CERRAR"
+	btn_cerrar.custom_minimum_size = Vector2(180, 62)
+	btn_cerrar.focus_mode = Control.FOCUS_NONE
+	if font_p: btn_cerrar.add_theme_font_override("font", font_p)
+	btn_cerrar.add_theme_font_size_override("font_size", 24)
+	var sb_cerrar := StyleBoxFlat.new()
+	sb_cerrar.bg_color = Color(0.78, 0.28, 0.26, 0.92)
+	sb_cerrar.set_corner_radius_all(10)
+	sb_cerrar.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
+	sb_cerrar.shadow_size = 4
+	var sb_cerrar_h := sb_cerrar.duplicate() as StyleBoxFlat
+	sb_cerrar_h.bg_color = Color(0.88, 0.34, 0.32, 1.0)
+	btn_cerrar.add_theme_stylebox_override("normal", sb_cerrar)
+	btn_cerrar.add_theme_stylebox_override("hover", sb_cerrar_h)
+	btn_cerrar.add_theme_stylebox_override("pressed", sb_cerrar)
+	btn_cerrar.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	btn_cerrar.pressed.connect(cerrar_estado_motor)
+	header.add_child(btn_cerrar)
+
+	var sep := HSeparator.new()
+	vbox.add_child(sep)
+
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 20)
+	grid.add_theme_constant_override("v_separation", 20)
+	vbox.add_child(grid)
+
+	var defs := [
+		{"id": "bateria", "titulo": "BATERIA 24V"},
+		{"id": "aceite", "titulo": "ACEITE DE MOTOR"},
+		{"id": "refrigerante", "titulo": "REFRIGERANTE"},
+		{"id": "agua", "titulo": "AGUA AUXILIAR"},
+		{"id": "combustible", "titulo": "COMBUSTIBLE DIESEL"},
+		{"id": "mecanico", "titulo": "MOTOR Y CORREAS"},
+	]
+	_ui_motor_cards.clear()
+	for d in defs:
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		var sb_card := StyleBoxFlat.new()
+		sb_card.bg_color = Color(0.09, 0.10, 0.12, 0.90)
+		sb_card.border_color = Color(0.78, 0.81, 0.85, 0.20)
+		sb_card.set_border_width_all(1)
+		sb_card.set_corner_radius_all(10)
+		card.add_theme_stylebox_override("panel", sb_card)
+		grid.add_child(card)
+
+		var cm := MarginContainer.new()
+		cm.add_theme_constant_override("margin_left", 20)
+		cm.add_theme_constant_override("margin_right", 20)
+		cm.add_theme_constant_override("margin_top", 18)
+		cm.add_theme_constant_override("margin_bottom", 18)
+		card.add_child(cm)
+
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 10)
+		cm.add_child(cv)
+
+		var lbl_t := Label.new()
+		lbl_t.text = str(d["titulo"])
+		if font_p: lbl_t.add_theme_font_override("font", font_p)
+		lbl_t.add_theme_font_size_override("font_size", 20)
+		lbl_t.add_theme_color_override("font_color", Color(0.78, 0.81, 0.85, 0.90))
+		cv.add_child(lbl_t)
+
+		var lbl_v := Label.new()
+		lbl_v.text = "--"
+		if font_p: lbl_v.add_theme_font_override("font", font_p)
+		lbl_v.add_theme_font_size_override("font_size", 32)
+		lbl_v.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.98))
+		cv.add_child(lbl_v)
+
+		var pb := ProgressBar.new()
+		pb.min_value = 0.0
+		pb.max_value = 100.0
+		pb.value = 100.0
+		pb.show_percentage = false
+		pb.custom_minimum_size = Vector2(0, 16)
+		var sb_bg := StyleBoxFlat.new()
+		sb_bg.bg_color = Color(0.04, 0.05, 0.06, 0.9)
+		sb_bg.set_corner_radius_all(6)
+		var sb_fill := StyleBoxFlat.new()
+		sb_fill.bg_color = Color(0.88, 0.68, 0.28, 0.95)
+		sb_fill.set_corner_radius_all(6)
+		pb.add_theme_stylebox_override("background", sb_bg)
+		pb.add_theme_stylebox_override("fill", sb_fill)
+		cv.add_child(pb)
+
+		var lbl_sub := Label.new()
+		lbl_sub.text = ""
+		lbl_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl_sub.add_theme_font_size_override("font_size", 18)
+		lbl_sub.add_theme_color_override("font_color", Color(0.62, 0.66, 0.72, 0.92))
+		cv.add_child(lbl_sub)
+
+		_ui_motor_cards[str(d["id"])] = {
+			"valor": lbl_v,
+			"barra": pb,
+			"fill": sb_fill,
+			"detalle": lbl_sub,
+		}
+
+
+func _actualizar_tarjeta_motor(id: String, valor_txt: String, pct: float, detalle: String) -> void:
+	if not _ui_motor_cards.has(id):
+		return
+	var c: Dictionary = _ui_motor_cards[id]
+	var lbl_v := c["valor"] as Label
+	var pb := c["barra"] as ProgressBar
+	var sb_fill := c["fill"] as StyleBoxFlat
+	var lbl_d := c["detalle"] as Label
+	lbl_v.text = valor_txt
+	pb.value = clampf(pct, 0.0, 100.0)
+	lbl_d.text = detalle
+	var col_estado := Color(0.28, 0.82, 0.52, 0.95) if pct >= 60.0 else (Color(0.88, 0.68, 0.28, 0.95) if pct >= 30.0 else Color(0.78, 0.28, 0.26, 0.95))
+	sb_fill.bg_color = col_estado
+	lbl_v.add_theme_color_override("font_color", col_estado)
+
+
+func _refrescar_ui_estado_motor() -> void:
+	if _ui_motor_cards.is_empty():
+		return
+	var st: Dictionary = {}
+	if is_instance_valid(motor) and motor.has_method("obtener_estado_motor"):
+		st = motor.call("obtener_estado_motor")
+	else:
+		var iv := _get_iv()
+		var enc: bool = iv != null and iv.get("motor_encendido") == true
+		st = {
+			"encendido": enc, "rpm": 650.0 if enc else 0.0,
+			"bateria_pct": 96.0, "bateria_v": 27.6 if enc else 24.4,
+			"aceite_pct": 92.0, "aceite_psi": 44.0 if enc else 0.0,
+			"agua_pct": 94.0, "refrigerante_pct": 95.0, "temperatura_c": 85.0 if enc else 42.0,
+			"combustible_l": 400.0, "combustible_max_l": 400.0,
+			"estado_mecanico_pct": 98.0, "danado": false, "falla": "",
+		}
+
+	var encendido: bool = bool(st.get("encendido", false))
+	if is_instance_valid(_lbl_motor_badge):
+		_lbl_motor_badge.text = "ENCENDIDO  %d RPM" % int(round(float(st.get("rpm", 0.0)))) if encendido else "APAGADO"
+		_lbl_motor_badge.add_theme_color_override("font_color", Color(0.28, 0.82, 0.52, 0.95) if encendido else Color(0.78, 0.28, 0.26, 0.95))
+
+	var bat_pct := float(st.get("bateria_pct", 96.0))
+	var bat_v := float(st.get("bateria_v", 24.4))
+	_actualizar_tarjeta_motor("bateria", "%.1f V" % bat_v, bat_pct, "Carga: %d%% · %s" % [int(round(bat_pct)), "Alternador cargando" if encendido else "En reposo"])
+
+	var ac_pct := float(st.get("aceite_pct", 92.0))
+	var ac_psi := float(st.get("aceite_psi", 0.0))
+	_actualizar_tarjeta_motor("aceite", "%d%%" % int(round(ac_pct)), ac_pct, "Presion: %d PSI · %s" % [int(round(ac_psi)), "Normal" if ac_pct >= 50.0 else "Nivel bajo"])
+
+	var ref_pct := float(st.get("refrigerante_pct", 95.0))
+	var temp_c := float(st.get("temperatura_c", 85.0))
+	_actualizar_tarjeta_motor("refrigerante", "%d%%" % int(round(ref_pct)), ref_pct, "Temp. motor: %d C · %s" % [int(round(temp_c)), "Sobrecalentamiento" if temp_c > 103.0 else "Temperatura optima"])
+
+	var agua_pct := float(st.get("agua_pct", 94.0))
+	_actualizar_tarjeta_motor("agua", "%d%%" % int(round(agua_pct)), agua_pct, "Deposito limpio · Nivel operativo")
+
+	var comb_l := float(st.get("combustible_l", 400.0))
+	var comb_max := maxf(1.0, float(st.get("combustible_max_l", 400.0)))
+	var comb_pct := (comb_l / comb_max) * 100.0
+	_actualizar_tarjeta_motor("combustible", "%d L" % int(round(comb_l)), comb_pct, "Capacidad: %d L (%d%%)" % [int(round(comb_max)), int(round(comb_pct))])
+
+	var mec_pct := float(st.get("estado_mecanico_pct", 98.0))
+	var danado: bool = bool(st.get("danado", false))
+	_actualizar_tarjeta_motor("mecanico", "%d%%" % int(round(mec_pct)), mec_pct, "Falla detectada: %s" % str(st.get("falla", "Mecanica")) if danado else ("Ventilador y correas girando" if encendido else "Correas y turbo en buen estado"))
+
+
+func abrir_estado_motor() -> void:
+	if not _capo_abierto:
+		return
+	_construir_ui_estado_motor()
+	_motor_panel_abierto = true
+	_motor_mouse_previo = Input.mouse_mode
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_refrescar_ui_estado_motor()
+	if is_instance_valid(_canvas_estado_motor):
+		_canvas_estado_motor.visible = true
+	if is_instance_valid(_panel_estado_motor):
+		_panel_estado_motor.scale = Vector2(0.92, 0.92)
+		_panel_estado_motor.modulate.a = 0.0
+		var tw := create_tween().set_parallel(true)
+		tw.tween_property(_panel_estado_motor, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(_panel_estado_motor, "modulate:a", 1.0, 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+func cerrar_estado_motor() -> void:
+	_motor_panel_abierto = false
+	if is_instance_valid(_canvas_estado_motor):
+		_canvas_estado_motor.visible = false
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = _motor_mouse_previo
+

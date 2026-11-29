@@ -41,6 +41,80 @@ var rims_color_actual: Color = Color.WHITE
 var rims_metallic_actual: float = 0.8
 var rims_roughness_actual: float = 0.2
 var modelo_rines: String = "original"
+var bomper_delantero_id: String = "original"
+var bomper_trasero_id: String = "original"
+var exosto_id: String = "original"
+var parrilla_delantera_id: String = "original"
+var tanque_id: String = "original"
+var escalera_id: String = "original"
+var filtro_aire_id: String = "original"
+
+const BOMPER_DELANTERO_OPCIONES := [
+	{"id": "original", "nombre": "ORIGINAL", "desc": "Defensa cromada de fábrica", "nodos": ["parachoques_delantero", "Accesorio_parachoquesD"]},
+	{"id": "texas", "nombre": "TEXAS CURVO", "desc": "Clásico envolvente con bisel", "nodos": ["Bomper_Texas"]},
+	{"id": "heavy", "nombre": "HEAVY DUTY", "desc": "Aerodinámico con toma inferior", "nodos": ["Bomper_HeavyDuty"]},
+	{"id": "offroad", "nombre": "OFF-ROAD", "desc": "Defensa alta con mataburro", "nodos": ["Bomper_OffRoad"]},
+	{"id": "lowrider", "nombre": "LOW-RIDER", "desc": "Alargado deportivo con faldón", "nodos": ["Bomper_LowRider"]},
+]
+
+const BOMPER_TRASERO_OPCIONES := [
+	{"id": "original", "nombre": "ORIGINAL", "nodos": ["parachoques_trasero"]},
+	{"id": "tbar", "nombre": "T-BAR", "nodos": ["Bomper_Trasero_TBar"]},
+	{"id": "california", "nombre": "CALIFORNIA", "nodos": ["Bomper_Trasero_California"]},
+	{"id": "tubular", "nombre": "TUBULAR", "nodos": ["Bomper_Trasero_Tubular"]},
+	{"id": "offroad", "nombre": "OFF-ROAD", "nodos": ["Bomper_Trasero_OffRoad"]},
+	{"id": "lowrider", "nombre": "LOW-RIDER", "nodos": ["Bomper_Trasero_LowRider"]},
+	{"id": "deportivov", "nombre": "DEPORTIVO V", "nodos": ["Bomper_Trasero_DeportivoV"]},
+]
+
+const EXOSTO_OPCIONES := [
+	{"id": "original", "nombre": "ORIGINAL", "nodos": ["GuardaEscape", "GuardaEscape_001"]},
+	{"id": "curvo", "nombre": "CURVO CLASICO", "nodos": ["Exosto_CurvoClasico"]},
+	{"id": "miter", "nombre": "MITER CUT", "nodos": ["Exosto_MiterCut"]},
+	{"id": "bull", "nombre": "BULL HAULER", "nodos": ["Exosto_BullHauler"]},
+	{"id": "aussie", "nombre": "AUSSIE ALTO", "nodos": ["Exosto_AussieAlto"]},
+	{"id": "lateral", "nombre": "DOBLE LATERAL", "nodos": ["Exosto_LateralDoble"]},
+]
+
+const PARRILLA_DELANTERA_OPCIONES := [
+	{"id": "original", "nombre": "ORIGINAL", "nodos": ["Rejilla_radiador"]},
+	{"id": "vertical", "nombre": "BARRAS VERTICALES", "nodos": ["Parrilla_BarrasVerticales"]},
+	{"id": "panal", "nombre": "PANAL DEPORTIVO", "nodos": ["Parrilla_PanalDeportiva"]},
+	{"id": "cruz", "nombre": "CRUZ BILLET", "nodos": ["Parrilla_CruzBillet"]},
+	{"id": "offroad", "nombre": "ARMADA OFF-ROAD", "nodos": ["Parrilla_ArmadaOffRoad"]},
+	{"id": "diamante", "nombre": "DIAMANTE CLASICA", "nodos": ["Parrilla_DiamanteClasica"]},
+]
+
+const TANQUE_OPCIONES := [
+	{"id": "original", "nombre": "ORIGINAL", "nodos": ["Cylinder", "Cylinder_002", "Tanques_combustible_002", "Tanques_combustible_003"]},
+	{"id": "cilindrico", "nombre": "CILINDRICO PELDANO", "nodos": ["Tanque_CilindricoPeldano"]},
+	{"id": "cuadrado", "nombre": "CUADRADO PESADO", "nodos": ["Tanque_CuadradoPesado"]},
+	{"id": "doblebala", "nombre": "DOBLE BALA", "nodos": ["Tanque_DobleBala"]},
+	{"id": "faldon", "nombre": "FALDON AERO", "nodos": ["Tanque_AerodinamicoFaldon"]},
+	{"id": "octagonal", "nombre": "OCTAGONAL BLINDADO", "nodos": ["Tanque_OctagonalBlindado"]},
+	{"id": "largo", "nombre": "LARGO EXTRA", "nodos": ["Tanque_LargoExtraCapacidad"]},
+	{"id": "lowrider", "nombre": "LOW-RIDER", "nodos": ["Tanque_LowRiderRecortado"]},
+	{"id": "retro", "nombre": "RETRO REMACHADO", "nodos": ["Tanque_RetroRemachado"]},
+]
+
+const ESCALERA_OPCIONES := [
+	{"id": "original", "nombre": "ORIGINAL", "nodos": ["Cube_002"]},
+	{"id": "clasica", "nombre": "CLASICA PELDANOS", "nodos": ["Escalera_ClasicaPeldanos"]},
+	{"id": "cajon", "nombre": "CAJON CROMO", "nodos": ["Escalera_CajonCromo"]},
+	{"id": "offroad", "nombre": "TUBULAR OFF-ROAD", "nodos": ["Escalera_TubularOffRoad"]},
+	{"id": "lowrider", "nombre": "FALDON LOW-RIDER", "nodos": ["Escalera_FaldonLowRider"]},
+	{"id": "doble", "nombre": "ESCALONES DOBLES", "nodos": ["Escalera_EscalonesDobles"]},
+]
+
+const FILTRO_AIRE_OPCIONES := [
+	{"id": "ninguno", "nombre": "SIN FILTROS", "nodos": [], "sin_malla": true},
+	{"id": "original", "nombre": "ORIGINAL", "nodos": ["Filtro_aire"]},
+	{"id": "vortox", "nombre": "VORTOX CROMO", "nodos": ["Filtro_VortoxCromo"]},
+	{"id": "cono", "nombre": "CONO DEPORTIVO", "nodos": ["Filtro_ConoDeportivo"]},
+	{"id": "ciclone", "nombre": "CICLONICO OFF-ROAD", "nodos": ["Filtro_PreFiltroCiclone"]},
+	{"id": "retro", "nombre": "DOBLE TOMA RETRO", "nodos": ["Filtro_DobleTomaRetro"]},
+	{"id": "aero", "nombre": "AERO BISELADO", "nodos": ["Filtro_AerodinamicoBiselado"]},
+]
 
 var materiales_detectados: Array = []
 var meshes_materiales_mapeo: Dictionary = {}
@@ -50,6 +124,13 @@ func _ready() -> void:
 	await get_tree().process_frame
 	detectar_materiales_personalizables()
 	detectar_meshes_personalizables()
+	aplicar_bomper_delantero(bomper_delantero_id)
+	aplicar_bomper_trasero(bomper_trasero_id)
+	aplicar_exosto(exosto_id)
+	aplicar_parrilla_delantera(parrilla_delantera_id)
+	aplicar_tanque(tanque_id)
+	aplicar_escalera(escalera_id)
+	aplicar_filtro_aire(filtro_aire_id)
 	cargar_personalizacion()
 
 func detectar_materiales_personalizables() -> void:
@@ -312,20 +393,41 @@ func _obtener_clave_vehiculo() -> String:
 		return "T800_A"
 	return pname
 
+const MATERIAL_CROMO_PATH := "res://modelos3d/vehiculos/materiales/cromo.tres"
+const SHADER_CROMO_PATH := "res://materiales/Vehiculos/cromo_automotriz.gdshader"
+
+func es_material_cromado(mat: Material) -> bool:
+	var sm := mat as ShaderMaterial
+	if sm and sm.shader:
+		var sp: String = sm.shader.resource_path.to_lower()
+		return sp == SHADER_CROMO_PATH.to_lower() or "cromo" in sp
+	return false
+
 func _leer_color_material(mat: Material) -> Dictionary:
 	if mat is StandardMaterial3D:
-		return {"color": mat.albedo_color, "metallic": mat.metallic, "roughness": mat.roughness, "specular": mat.metallic_specular}
+		return {"color": mat.albedo_color, "metallic": mat.metallic, "roughness": mat.roughness, "specular": mat.metallic_specular, "cromado": false}
 	elif mat is ShaderMaterial:
 		var col = null
-		for param in ["albedo", "paint_color", "albedo_color", "base_color", "color"]:
+		for param in ["albedo", "paint_color", "albedo_color", "base_color", "color", "color_cromo"]:
 			col = mat.get_shader_parameter(param)
 			if col != null:
 				break
 		if col == null:
 			col = Color.WHITE
 		var met = mat.get_shader_parameter("metallic")
+		if met == null:
+			met = mat.get_shader_parameter("metalico")
 		var rough = mat.get_shader_parameter("roughness")
-		return {"color": col, "metallic": float(met) if met != null else 0.0, "roughness": float(rough) if rough != null else 0.5, "specular": 0.5}
+		if rough == null:
+			rough = mat.get_shader_parameter("rugosidad_base")
+		var spec = mat.get_shader_parameter("especular")
+		return {
+			"color": col,
+			"metallic": float(met) if met != null else 0.0,
+			"roughness": float(rough) if rough != null else 0.5,
+			"specular": float(spec) if spec != null else 0.5,
+			"cromado": es_material_cromado(mat)
+		}
 	return {}
 
 func guardar_personalizacion() -> void:
@@ -363,7 +465,8 @@ func guardar_personalizacion() -> void:
 						"color": (info["color"] as Color).to_html(),
 						"metallic": info["metallic"],
 						"roughness": info["roughness"],
-						"specular": info["specular"]
+						"specular": info["specular"],
+						"cromado": bool(info.get("cromado", false))
 					}
 
 		var dict = {
@@ -380,7 +483,14 @@ func guardar_personalizacion() -> void:
 			"neon_intensity": neon_intensity_actual,
 			"plate_text": plate_text_actual,
 			"plate_city": plate_city_actual,
-			"plate_is_public": plate_is_public_actual
+			"plate_is_public": plate_is_public_actual,
+			"bomper_delantero": bomper_delantero_id,
+			"bomper_trasero": bomper_trasero_id,
+			"exosto": exosto_id,
+			"parrilla_delantera": parrilla_delantera_id,
+			"tanque": tanque_id,
+			"escalera": escalera_id,
+			"filtro_aire": filtro_aire_id
 		}
 		du.get("vehiculos_personalizados")[parent_name] = dict
 		du.save_local(true)
@@ -420,6 +530,8 @@ func cargar_personalizacion() -> void:
 						var key := String(mesh.name) + ":" + str(s_idx)
 						if meshes_colores.has(key):
 							var mc: Dictionary = meshes_colores[key]
+							if bool(mc.get("cromado", false)):
+								aplicar_cromado_a_mesh_material(mesh, s_idx)
 							aplicar_color_a_mesh_material(
 								mesh,
 								s_idx,
@@ -432,6 +544,13 @@ func cargar_personalizacion() -> void:
 			aplicar_camber_ruedas(float(data.get("wheel_camber", 0.0)))
 			aplicar_neon(bool(data.get("neon_enabled", false)), Color.html(data.get("neon_color", "0000ff")), float(data.get("neon_intensity", 1.0)))
 			aplicar_placa(str(data.get("plate_text", "ABC 123")), str(data.get("plate_city", "BOGOTÁ")), bool(data.get("plate_is_public", false)))
+			aplicar_bomper_delantero(str(data.get("bomper_delantero", "original")))
+			aplicar_bomper_trasero(str(data.get("bomper_trasero", "original")))
+			aplicar_exosto(str(data.get("exosto", "original")))
+			aplicar_parrilla_delantera(str(data.get("parrilla_delantera", "original")))
+			aplicar_tanque(str(data.get("tanque", "original")))
+			aplicar_escalera(str(data.get("escalera", "original")))
+			aplicar_filtro_aire(str(data.get("filtro_aire", "original")))
 			if data.has("skin") and data["skin"] != "":
 				aplicar_skin(data["skin"])
 
@@ -449,8 +568,23 @@ func crear_snapshot() -> Dictionary:
 			slots.append({"color": col, "metallic": float(met) if met != null else 0.0, "roughness": float(rough) if rough != null else 0.5, "specular": 0.5})
 		else:
 			slots.append({})
+	var mesh_overrides: Array = []
+	if meshes_detectados.is_empty():
+		detectar_meshes_personalizables()
+	for mesh in meshes_detectados:
+		if not is_instance_valid(mesh):
+			continue
+		var surf_ov: Array = []
+		for si in range(mesh.get_surface_override_material_count()):
+			surf_ov.append(mesh.get_surface_override_material(si))
+		mesh_overrides.append({
+			"mesh": mesh,
+			"override": mesh.material_override,
+			"surfaces": surf_ov
+		})
 	return {
 		"slots": slots,
+		"mesh_overrides": mesh_overrides,
 		"color": color_actual, "metallic": metallic_actual, "roughness": roughness_actual, "specular": specular_actual,
 		"color_sec": color_sec_actual, "metallic_sec": metallic_sec_actual, "roughness_sec": roughness_sec_actual, "specular_sec": specular_sec_actual,
 		"glass_color": glass_color_actual, "glass_opacity": glass_opacity_actual,
@@ -458,12 +592,28 @@ func crear_snapshot() -> Dictionary:
 		"wheel_offset": wheel_offset_actual, "wheel_camber": wheel_camber_actual,
 		"neon_enabled": neon_enabled_actual, "neon_color": neon_color_actual, "neon_intensity": neon_intensity_actual,
 		"plate_text": plate_text_actual, "plate_city": plate_city_actual, "plate_is_public": plate_is_public_actual,
-		"skin": skin_actual_path
+		"skin": skin_actual_path,
+		"bomper_delantero": bomper_delantero_id,
+		"bomper_trasero": bomper_trasero_id,
+		"exosto": exosto_id,
+		"parrilla_delantera": parrilla_delantera_id,
+		"tanque": tanque_id,
+		"escalera": escalera_id,
+		"filtro_aire": filtro_aire_id
 	}
 
 func restaurar_snapshot(snap: Dictionary) -> void:
 	if snap.is_empty():
 		return
+	var mesh_overrides: Array = snap.get("mesh_overrides", [])
+	for mo in mesh_overrides:
+		var m := mo.get("mesh") as MeshInstance3D
+		if not is_instance_valid(m):
+			continue
+		m.material_override = mo.get("override")
+		var surfs: Array = mo.get("surfaces", [])
+		for si in range(min(surfs.size(), m.get_surface_override_material_count())):
+			m.set_surface_override_material(si, surfs[si])
 	var slots: Array = snap.get("slots", [])
 	for i in range(min(slots.size(), materiales_detectados.size())):
 		var s: Dictionary = slots[i]
@@ -484,6 +634,13 @@ func restaurar_snapshot(snap: Dictionary) -> void:
 	aplicar_camber_ruedas(float(snap.get("wheel_camber", 0.0)))
 	aplicar_neon(bool(snap.get("neon_enabled", false)), snap.get("neon_color", Color.BLUE), float(snap.get("neon_intensity", 1.0)))
 	aplicar_placa(str(snap.get("plate_text", "ABC 123")), str(snap.get("plate_city", "BOGOTÁ")), bool(snap.get("plate_is_public", false)))
+	aplicar_bomper_delantero(str(snap.get("bomper_delantero", "original")))
+	aplicar_bomper_trasero(str(snap.get("bomper_trasero", "original")))
+	aplicar_exosto(str(snap.get("exosto", "original")))
+	aplicar_parrilla_delantera(str(snap.get("parrilla_delantera", "original")))
+	aplicar_tanque(str(snap.get("tanque", "original")))
+	aplicar_escalera(str(snap.get("escalera", "original")))
+	aplicar_filtro_aire(str(snap.get("filtro_aire", "original")))
 	var sk := str(snap.get("skin", ""))
 	if sk != "":
 		aplicar_skin(sk)
@@ -570,6 +727,141 @@ func _apply_color_to_node_meshes(node: Node, color: Color, metallic: float, roug
 					mat.set_shader_parameter("roughness", roughness)
 	for c in node.get_children():
 		_apply_color_to_node_meshes(c, color, metallic, roughness)
+
+func _obtener_opciones_variante(tabla: Array) -> Array:
+	var disponibles: Array = []
+	var parent := get_parent()
+	if not parent:
+		return disponibles
+	var hay_mallas := false
+	for opc in tabla:
+		for nom in opc.get("nodos", []):
+			if parent.find_child(str(nom), true, false) != null:
+				hay_mallas = true
+				break
+		if hay_mallas:
+			break
+	if not hay_mallas:
+		return disponibles
+	for opc in tabla:
+		if opc.get("sin_malla", false):
+			disponibles.append(opc)
+			continue
+		for nom in opc.get("nodos", []):
+			if parent.find_child(str(nom), true, false) != null:
+				disponibles.append(opc)
+				break
+	return disponibles
+
+func _buscar_nodo_vehiculo(nombre: String) -> Node3D:
+	var parent := get_parent()
+	if not parent:
+		return null
+	return parent.find_child(nombre, true, false) as Node3D
+
+func _aplicar_variante_nodos(tabla: Array, id_solicitado: String) -> String:
+	var elegido := id_solicitado if not id_solicitado.is_empty() else "original"
+	var parent := get_parent()
+	if not parent:
+		return elegido
+	var encontrado := false
+	var nodos_activos: Array = []
+	for opc in tabla:
+		if str(opc.get("id", "")) == elegido:
+			encontrado = true
+			nodos_activos = opc.get("nodos", [])
+			break
+	if not encontrado and not tabla.is_empty():
+		for opc in tabla:
+			if str(opc.get("id", "")) == "original":
+				encontrado = true
+				elegido = "original"
+				nodos_activos = opc.get("nodos", [])
+				break
+		if not encontrado:
+			elegido = str(tabla[0].get("id", "original"))
+			nodos_activos = tabla[0].get("nodos", [])
+	for opc in tabla:
+		for nom in opc.get("nodos", []):
+			var nodo := parent.find_child(str(nom), true, false) as Node3D
+			if nodo:
+				nodo.visible = (str(nom) in nodos_activos)
+	return elegido
+
+func obtener_opciones_bomper_delantero() -> Array:
+	return _obtener_opciones_variante(BOMPER_DELANTERO_OPCIONES)
+
+func obtener_punto_bomper_delantero() -> Node3D:
+	return _buscar_nodo_vehiculo("Punto_Bomper_Delantero")
+
+func aplicar_bomper_delantero(bomper_id: String) -> void:
+	bomper_delantero_id = _aplicar_variante_nodos(BOMPER_DELANTERO_OPCIONES, bomper_id)
+
+func obtener_opciones_bomper_trasero() -> Array:
+	return _obtener_opciones_variante(BOMPER_TRASERO_OPCIONES)
+
+func obtener_punto_bomper_trasero() -> Node3D:
+	return _buscar_nodo_vehiculo("Punto_Bomper_Trasero")
+
+func aplicar_bomper_trasero(bomper_id: String) -> void:
+	bomper_trasero_id = _aplicar_variante_nodos(BOMPER_TRASERO_OPCIONES, bomper_id)
+
+func obtener_opciones_exosto() -> Array:
+	return _obtener_opciones_variante(EXOSTO_OPCIONES)
+
+func obtener_punto_exosto_izq() -> Node3D:
+	return _buscar_nodo_vehiculo("Punto_Exostos_Izq")
+
+func obtener_punto_exosto_der() -> Node3D:
+	return _buscar_nodo_vehiculo("Punto_Exostos_Der")
+
+func aplicar_exosto(eid: String) -> void:
+	exosto_id = _aplicar_variante_nodos(EXOSTO_OPCIONES, eid)
+
+func obtener_opciones_parrilla_delantera() -> Array:
+	return _obtener_opciones_variante(PARRILLA_DELANTERA_OPCIONES)
+
+func obtener_punto_parrilla_delantera() -> Node3D:
+	return _buscar_nodo_vehiculo("Punto_Parrilla_Delantera")
+
+func aplicar_parrilla_delantera(pid: String) -> void:
+	parrilla_delantera_id = _aplicar_variante_nodos(PARRILLA_DELANTERA_OPCIONES, pid)
+
+func obtener_opciones_tanque() -> Array:
+	return _obtener_opciones_variante(TANQUE_OPCIONES)
+
+func obtener_punto_tanque_izq() -> Node3D:
+	return _buscar_nodo_vehiculo("Punto_Tanque_Izq")
+
+func obtener_punto_tanque_der() -> Node3D:
+	return _buscar_nodo_vehiculo("Punto_Tanque_Der")
+
+func aplicar_tanque(tid: String) -> void:
+	tanque_id = _aplicar_variante_nodos(TANQUE_OPCIONES, tid)
+
+func obtener_opciones_escalera() -> Array:
+	return _obtener_opciones_variante(ESCALERA_OPCIONES)
+
+func obtener_punto_escalera_izq() -> Node3D:
+	return _buscar_nodo_vehiculo("Punto_Escalera_Izq")
+
+func obtener_punto_escalera_der() -> Node3D:
+	return _buscar_nodo_vehiculo("Punto_Escalera_Der")
+
+func aplicar_escalera(eid: String) -> void:
+	escalera_id = _aplicar_variante_nodos(ESCALERA_OPCIONES, eid)
+
+func obtener_opciones_filtro_aire() -> Array:
+	return _obtener_opciones_variante(FILTRO_AIRE_OPCIONES)
+
+func obtener_punto_filtro_izq() -> Node3D:
+	return _buscar_nodo_vehiculo("Punto_Filtro_Izq")
+
+func obtener_punto_filtro_der() -> Node3D:
+	return _buscar_nodo_vehiculo("Punto_Filtro_Der")
+
+func aplicar_filtro_aire(fid: String) -> void:
+	filtro_aire_id = _aplicar_variante_nodos(FILTRO_AIRE_OPCIONES, fid)
 
 func aplicar_rines(modelo: String) -> void:
 	modelo_rines = modelo
@@ -805,10 +1097,7 @@ func aplicar_color_a_mesh_material(mesh: MeshInstance3D, surface_idx: int, color
 	var mat_actual = mat_original
 	if mat_original.resource_path != "":
 		mat_actual = mat_original.duplicate()
-		if surface_idx == -1:
-			mesh.material_override = mat_actual
-		else:
-			mesh.set_surface_override_material(surface_idx, mat_actual)
+		_asignar_material_a_mesh(mesh, surface_idx, mat_actual)
 			
 	if mat_actual is StandardMaterial3D:
 		mat_actual.albedo_color = color
@@ -820,36 +1109,24 @@ func aplicar_color_a_mesh_material(mesh: MeshInstance3D, surface_idx: int, color
 		if mat_actual.shader:
 			for u in mat_actual.shader.get_shader_uniform_list():
 				uniform_names.append(u.get("name", ""))
-		for param in ["albedo", "paint_color", "albedo_color", "base_color", "color"]:
+		for param in ["albedo", "paint_color", "albedo_color", "base_color", "color", "color_cromo"]:
 			if param in uniform_names or mat_actual.get_shader_parameter(param) != null:
 				mat_actual.set_shader_parameter(param, color)
 				break
 		if "metallic" in uniform_names or mat_actual.get_shader_parameter("metallic") != null:
 			mat_actual.set_shader_parameter("metallic", metallic)
+		elif "metalico" in uniform_names or mat_actual.get_shader_parameter("metalico") != null:
+			mat_actual.set_shader_parameter("metalico", metallic)
 		if "roughness" in uniform_names or mat_actual.get_shader_parameter("roughness") != null:
 			mat_actual.set_shader_parameter("roughness", roughness)
+		elif "rugosidad_base" in uniform_names or mat_actual.get_shader_parameter("rugosidad_base") != null:
+			mat_actual.set_shader_parameter("rugosidad_base", roughness)
+		if "especular" in uniform_names or mat_actual.get_shader_parameter("especular") != null:
+			mat_actual.set_shader_parameter("especular", specular)
 			
-	if mesh in xray_backups:
-		if surface_idx == -1:
-			xray_backups[mesh] = mat_actual
-			
-	var mat_idx = materiales_detectados.find(mat_original)
-	if mat_idx != -1:
-		materiales_detectados[mat_idx] = mat_actual
-	else:
-		if not materiales_detectados.has(mat_actual):
-			materiales_detectados.append(mat_actual)
-			
-	if not meshes_materiales_mapeo.has(mat_actual):
-		meshes_materiales_mapeo[mat_actual] = []
-	var found = false
-	for entry in meshes_materiales_mapeo[mat_actual]:
-		if entry["mesh"] == mesh and entry["index"] == surface_idx:
-			found = true
-			break
-	if not found:
-		meshes_materiales_mapeo[mat_actual].append({"mesh": mesh, "index": surface_idx})
+	_registrar_material_mesh(mesh, surface_idx, mat_original, mat_actual)
 
+	var mat_idx = materiales_detectados.find(mat_actual)
 	if mat_idx == 0:
 		color_actual = color
 		metallic_actual = metallic
@@ -857,3 +1134,49 @@ func aplicar_color_a_mesh_material(mesh: MeshInstance3D, surface_idx: int, color
 		specular_actual = specular
 
 	return mat_actual
+
+func _asignar_material_a_mesh(mesh: MeshInstance3D, surface_idx: int, mat: Material) -> void:
+	if surface_idx == -1:
+		mesh.material_override = mat
+	else:
+		mesh.set_surface_override_material(surface_idx, mat)
+
+func _registrar_material_mesh(mesh: MeshInstance3D, surface_idx: int, mat_anterior: Material, mat_nuevo: Material) -> void:
+	if mesh in xray_backups and surface_idx == -1:
+		xray_backups[mesh] = mat_nuevo
+	var mat_idx := materiales_detectados.find(mat_anterior)
+	if mat_idx != -1:
+		materiales_detectados[mat_idx] = mat_nuevo
+	elif not materiales_detectados.has(mat_nuevo):
+		materiales_detectados.append(mat_nuevo)
+	if not meshes_materiales_mapeo.has(mat_nuevo):
+		meshes_materiales_mapeo[mat_nuevo] = []
+	for entry in meshes_materiales_mapeo[mat_nuevo]:
+		if entry["mesh"] == mesh and entry["index"] == surface_idx:
+			return
+	meshes_materiales_mapeo[mat_nuevo].append({"mesh": mesh, "index": surface_idx})
+
+func aplicar_cromado_a_mesh_material(mesh: MeshInstance3D, surface_idx: int) -> Material:
+	if not is_instance_valid(mesh) or not ResourceLoader.exists(MATERIAL_CROMO_PATH):
+		return null
+	var mat_anterior: Material = mesh.material_override if surface_idx == -1 else (mesh.get_surface_override_material(surface_idx) if mesh.get_surface_override_material(surface_idx) else (mesh.get_active_material(surface_idx) if mesh.mesh else null))
+	var base_cromo := load(MATERIAL_CROMO_PATH) as Material
+	if not base_cromo:
+		return null
+	var mat_cromo := base_cromo.duplicate() as Material
+	_asignar_material_a_mesh(mesh, surface_idx, mat_cromo)
+	_registrar_material_mesh(mesh, surface_idx, mat_anterior, mat_cromo)
+	return mat_cromo
+
+func quitar_cromado_a_mesh_material(mesh: MeshInstance3D, surface_idx: int, color: Color, metallic: float = 0.25, roughness: float = 0.20, specular: float = 0.50) -> Material:
+	if not is_instance_valid(mesh):
+		return null
+	var mat_anterior: Material = mesh.material_override if surface_idx == -1 else (mesh.get_surface_override_material(surface_idx) if mesh.get_surface_override_material(surface_idx) else (mesh.get_active_material(surface_idx) if mesh.mesh else null))
+	var mat_std := StandardMaterial3D.new()
+	mat_std.albedo_color = color
+	mat_std.metallic = metallic
+	mat_std.roughness = roughness
+	mat_std.metallic_specular = specular
+	_asignar_material_a_mesh(mesh, surface_idx, mat_std)
+	_registrar_material_mesh(mesh, surface_idx, mat_anterior, mat_std)
+	return mat_std
