@@ -436,13 +436,6 @@ func aplicar_configuracion_camara(cfg_cam: Dictionary) -> void:
 	if cam_interna and is_instance_valid(cam_interna) and cam_interna.has_method("aplicar_configuracion_camara"):
 		cam_interna.call("aplicar_configuracion_camara", cfg_cam)
 
-func centrar_camara_detras() -> void:
-	var vehicle = get_parent()
-	if vehicle:
-		var veh_yaw = rad_to_deg(vehicle.global_transform.basis.get_euler().y)
-		_brazo_yaw = veh_yaw + 180.0
-		_brazo_pitch = -12.0
-
 func set_external_camera(cam: Camera3D) -> void:
 	external_camera_target = cam
 

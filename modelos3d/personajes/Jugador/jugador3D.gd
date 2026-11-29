@@ -955,6 +955,10 @@ func _aplicar_camara(delta, idir, run):
 	else:
 		if _cabeza:
 			_cabeza.visible = true
+		if _modelo and not _conduciendo and not _modelo.visible:
+			_modelo.show()
+		spring_arm.position = _spring_arm_pos_base
+		spring_arm.spring_length = _zoom_guardado if _zoom_guardado > 0.25 else zoom_default
 		spring_arm.rotation = Vector3(_camara_pitch, _camara_yaw - rotation.y, _camara_tilt)
 		
 		# Solo centrar la cámara si el jugador está rotando hacia la dirección de movimiento
@@ -979,10 +983,14 @@ func _set_agachado(v):
 			anim_player.play(ANIM_AGACHARSE, -1, -1, true)
 
 func _set_primera_persona(v):
-	# Modo primera persona obligatorio a pie: sin modelo 3D bloqueando la vista
-	_primera_persona = true
-	if spring_arm:
+	var activar_1p := bool(v)
+	var estaba_1p := bool(_primera_persona)
+	_primera_persona = activar_1p
+	if spring_arm and not estaba_1p and activar_1p and spring_arm.spring_length > 0.25:
 		_zoom_guardado = spring_arm.spring_length
+	# Si el jugador está dentro de un vehículo, solo guardar la preferencia sin tocar cámaras del camión
+	if _conduciendo:
+		return
 	var cam_activa: Camera3D = get_camara_activa()
 	if is_instance_valid(cam_activa):
 		cam_activa.fov = fov_base
@@ -992,9 +1000,15 @@ func _set_primera_persona(v):
 	if _camara_1p:
 		_camara_1p.fov = fov_base
 	if _cabeza:
-		_cabeza.visible = false
-	if _modelo and not _conduciendo and not is_instance_valid(caja_agarrada):
-		_modelo.hide()
+		_cabeza.visible = not activar_1p
+	if _modelo and not _conduciendo:
+		if activar_1p and not is_instance_valid(caja_agarrada):
+			_modelo.hide()
+		elif not activar_1p:
+			_modelo.show()
+	if spring_arm and not activar_1p:
+		spring_arm.position = _spring_arm_pos_base
+		spring_arm.spring_length = _zoom_guardado if _zoom_guardado > 0.25 else zoom_default
 	if _vigneta_layer:
 		_vigneta_layer.hide()
 
@@ -1026,7 +1040,7 @@ func _salir_del_vehiculo():
 	_conduciendo = false
 	_vehiculo_actual = null
 	_asiento_cache = null
-	_set_primera_persona(true)
+	_set_primera_persona(_primera_persona)
 	
 	mostrar_interfaz_pie()
 	var cam_activa: Camera3D = get_camara_activa()
@@ -1052,7 +1066,7 @@ func restaurar_camara_salida_vehiculo() -> void:
 	_conduciendo = false
 	_vehiculo_actual = null
 	_asiento_cache = null
-	_set_primera_persona(true)
+	_set_primera_persona(_primera_persona)
 	var cam_activa: Camera3D = get_camara_activa()
 	if is_instance_valid(cam_activa):
 		cam_activa.fov = fov_base
@@ -1417,6 +1431,8 @@ func aplicar_configuracion_camara(cfg_cam: Dictionary) -> void:
 			_camera.fov = f
 		if is_instance_valid(_camara_1p):
 			_camara_1p.fov = f
+	if cfg_cam.has("pj_primera_persona"):
+		_set_primera_persona(bool(cfg_cam["pj_primera_persona"]))
 
 func _ajustar_zoom(d):
 	# Desactivado zoom hacia 3ra persona a pie

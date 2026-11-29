@@ -350,6 +350,7 @@ func obtener_config_camara(cfg_in: ConfigFile = null) -> Dictionary:
 		"inercia": bool(cfg.get_value("controles", "camara_inercia", true)),
 		"auto_centrado": bool(cfg.get_value("controles", "camara_auto_centrado", false)),
 		"fov": clampf(float(cfg.get_value("controles", "camara_fov", 72)), 55.0, 90.0),
+		"pj_primera_persona": bool(cfg.get_value("controles", "pj_primera_persona", true)),
 	}
 
 func restablecer_config_camara() -> Dictionary:
@@ -363,6 +364,7 @@ func restablecer_config_camara() -> Dictionary:
 	cfg.set_value("controles", "camara_inercia", true)
 	cfg.set_value("controles", "camara_auto_centrado", false)
 	cfg.set_value("controles", "camara_fov", 72)
+	cfg.set_value("controles", "pj_primera_persona", true)
 	cfg.set_value("controles", "sensibilidad_camara", 0.0025)
 	cfg.save(SAVE_PATH)
 	aplicar_configuracion_camara(cfg)

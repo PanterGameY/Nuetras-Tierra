@@ -4583,21 +4583,12 @@ func _setup_app_settings(_parent: Control, categoria_activa: String = "") -> voi
 				inner.add_child(_make_settings_toggle("AUTO-CENTRAR CAMARA CAMION", bool(cfg_cam.get("auto_centrado", false)), func(on: bool):
 					guardar_camara.call("camara_auto_centrado", on)
 				))
-
-				inner.add_child(_make_settings_button("CENTRAR CAMARA AHORA", func():
-					var veh := _obtener_vehiculo_local_tableta()
-					if veh:
-						var cm := veh.find_child("CameraManager", true, false)
-						if cm and cm.has_method("centrar_camara_detras"):
-							cm.call("centrar_camara_detras")
-							notificar("Cámara centrada detrás del vehículo", "exito")
-							return
-					notificar("Sube a un vehículo para centrar su cámara", "info")
-				))
 			else:
 				inner.add_child(_make_settings_button("ALTERNAR 1A / 3A PERSONA", func():
-					if player and player.has_method("_set_primera_persona"):
-						player.call("_set_primera_persona", not player.get("_primera_persona"))
+					var es_1p: bool = bool(player.get("_primera_persona")) if player else bool(cfg_cam.get("pj_primera_persona", true))
+					var nuevo_1p := not es_1p
+					guardar_camara.call("pj_primera_persona", nuevo_1p)
+					notificar("Cámara del personaje: " + ("1ª persona" if nuevo_1p else "3ª persona"), "exito")
 				))
 
 			inner.add_child(_make_settings_button("RESTABLECER CAMARA POR DEFECTO", func():
