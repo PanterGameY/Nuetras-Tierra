@@ -2844,13 +2844,18 @@ func adaptar_terreno_en_tramo(segmentos: Array) -> bool:
 		if _nivelar_segmento(s, terrain, true):
 			modificado = true
 	if modificado:
-		terrain.data.update_maps(0)
+		terrain.data.update_maps(3)
 		terrain.data.calc_height_range()
 		if (controlador_terreno as ControladorTerreno).has_signal("terreno_modificado"):
 			(controlador_terreno as ControladorTerreno).terreno_modificado.emit()
 	if equipamiento_controller and equipamiento_controller.has_method("actualizar_puentes_y_tuneles_automaticos"):
 		equipamiento_controller.actualizar_puentes_y_tuneles_automaticos()
 	return modificado
+
+func _segmento_tiene_tunel(seg: RoadSegment) -> bool:
+	if equipamiento_controller and equipamiento_controller.has_method("obtener_tramos_tunel_segmento"):
+		return not equipamiento_controller.obtener_tramos_tunel_segmento(seg).is_empty()
+	return false
 
 func nivelar_terreno_para_punto(rp: RoadPoint) -> void:
 	if not is_instance_valid(rp) or not controlador_terreno or not is_instance_valid(controlador_terreno):
@@ -2871,12 +2876,12 @@ func nivelar_terreno_para_punto(rp: RoadPoint) -> void:
 			continue
 		var off_start := float(seg.start_point.get_meta("offset_y", 0.0)) if is_instance_valid(seg.start_point) else 0.0
 		var off_end := float(seg.end_point.get_meta("offset_y", 0.0)) if is_instance_valid(seg.end_point) else 0.0
-		if absf(off_start) >= 1.2 or absf(off_end) >= 1.2:
+		if not _segmento_tiene_tunel(seg) and (absf(off_start) >= 1.2 or absf(off_end) >= 1.2):
 			continue
 		if _nivelar_segmento(seg, terrain, false):
 			modificado = true
 	if modificado:
-		terrain.data.update_maps(0)
+		terrain.data.update_maps(3)
 		terrain.data.calc_height_range()
 		if (controlador_terreno as ControladorTerreno).has_signal("terreno_modificado"):
 			(controlador_terreno as ControladorTerreno).terreno_modificado.emit()
@@ -2899,19 +2904,21 @@ func nivelar_terreno_bajo_carreteras() -> void:
 	for seg in segs:
 		if not is_instance_valid(seg) or not seg.curve:
 			continue
-		# No deformar el terreno automáticamente bajo viaductos elevados ni túneles
+		# No deformar el terreno automáticamente bajo viaductos elevados (pero sí proteger túneles)
 		var off_start := float(seg.start_point.get_meta("offset_y", 0.0)) if is_instance_valid(seg.start_point) else 0.0
 		var off_end := float(seg.end_point.get_meta("offset_y", 0.0)) if is_instance_valid(seg.end_point) else 0.0
-		if absf(off_start) >= 1.2 or absf(off_end) >= 1.2:
+		if not _segmento_tiene_tunel(seg) and (absf(off_start) >= 1.2 or absf(off_end) >= 1.2):
 			continue
 		if _nivelar_segmento(seg, terrain, false):
 			modificado = true
 			
 	if modificado:
-		terrain.data.update_maps(0) # 0 = TERRAIN_3D_MAPTYPE_HEIGHT
+		terrain.data.update_maps(3) # Actualizar alturas (0) + mapa de control/huecos (1)
 		terrain.data.calc_height_range()
 		if (controlador_terreno as ControladorTerreno).has_signal("terreno_modificado"):
 			(controlador_terreno as ControladorTerreno).terreno_modificado.emit()
+		if equipamiento_controller and equipamiento_controller.has_method("actualizar_puentes_y_tuneles_automaticos"):
+			equipamiento_controller.actualizar_puentes_y_tuneles_automaticos()
 
 func _flatten_curve(curve: Curve3D, normalization_value: float) -> void:
 	for i in range(curve.point_count):
@@ -2963,6 +2970,10 @@ func _nivelar_segmento(seg: RoadSegment, terrain: Terrain3D, forzar_adaptacion: 
 
 	var world_to_local := seg.global_transform.inverse()
 	var curve_len := flattened_curve.get_baked_length()
+	var tramos_tunel: Array = []
+	if equipamiento_controller and equipamiento_controller.has_method("obtener_tramos_tunel_segmento"):
+		tramos_tunel = equipamiento_controller.obtener_tramos_tunel_segmento(seg)
+	var portal_hole_half := maxf(1.8 * vertex_spacing, 1.8)
 	var modificado := false
 
 	# Bucle sobre cada vértice de la cuadrícula: elimina por completo el traspaso o aletas de terreno
@@ -3009,26 +3020,65 @@ func _nivelar_segmento(seg: RoadSegment, terrain: Terrain3D, forzar_adaptacion: 
 
 						var curr_h = terrain.data.get_height(world_pos)
 						if not is_nan(curr_h):
-							# Si la montaña supera los 12.0m por encima de la vía, conservar la montaña intacta para generar túnel
-							var es_montana_tunel: bool = (curr_h >= target_road_bed + 12.0)
-							# Si la vía va en viaducto (umbral_altura_puente+ sobre el terreno), no rellenar el valle salvo que se fuerce
-							var es_valle_puente: bool = (not forzar_adaptacion) and (target_road_bed - curr_h >= umbral_altura_puente)
-							if not es_montana_tunel and not es_valle_puente:
-								if lat_dist <= half_w + edge_margin:
-									if absf(curr_h - target_road_bed) > 0.02:
-										terrain.data.set_height(world_pos, target_road_bed)
+							var manejado_por_tunel := false
+							if not tramos_tunel.is_empty():
+								manejado_por_tunel = _aplicar_regla_vertice_tunel(terrain, world_pos, closest_offset, lat_dist, half_w, vertex_spacing, portal_hole_half, target_road_bed, curr_h, tramos_tunel)
+								if manejado_por_tunel:
+									# _aplicar_regla_vertice_tunel devuelve true cuando gestionó este vértice (con o sin cambio)
+									if _ultimo_cambio_tunel:
 										modificado = true
-								elif lat_dist <= half_w + edge_margin + edge_falloff:
-									var factor: float = (lat_dist - (half_w + edge_margin)) / edge_falloff
-									var desired := lerpf(target_road_bed, curr_h, factor)
-									if absf(curr_h - desired) > 0.02:
-										terrain.data.set_height(world_pos, desired)
-										modificado = true
+							if not manejado_por_tunel:
+								if terrain.data.get_control_hole(world_pos):
+									terrain.data.set_control_hole(world_pos, false)
+									modificado = true
+								# Si la montaña supera los 12.0m por encima de la vía, conservar la montaña intacta para generar túnel
+								var es_montana_tunel: bool = (curr_h >= target_road_bed + 12.0)
+								# Si la vía va en viaducto (umbral_altura_puente+ sobre el terreno), no rellenar el valle salvo que se fuerce
+								var es_valle_puente: bool = (not forzar_adaptacion) and (target_road_bed - curr_h >= umbral_altura_puente)
+								if not es_montana_tunel and not es_valle_puente:
+									if lat_dist <= half_w + edge_margin:
+										if absf(curr_h - target_road_bed) > 0.02:
+											terrain.data.set_height(world_pos, target_road_bed)
+											modificado = true
+									elif lat_dist <= half_w + edge_margin + edge_falloff:
+										var factor: float = (lat_dist - (half_w + edge_margin)) / edge_falloff
+										var desired := lerpf(target_road_bed, curr_h, factor)
+										if absf(curr_h - desired) > 0.02:
+											terrain.data.set_height(world_pos, desired)
+											modificado = true
 
 			z += vertex_spacing
 		x += vertex_spacing
 
 	return modificado
+
+var _ultimo_cambio_tunel: bool = false
+
+## Protege la montaña y el interior del túnel sin deformarla:
+## - No modifica alturas de la montaña dentro del tramo de túnel.
+## - Desactiva colisión física en Terrain3D solo en la franja interior transitable cuando la montaña cruza el gálibo
+##   (terreno_pincel.gdshader mantiene la cima sólida y recorta únicamente el volumen interior del túnel).
+func _aplicar_regla_vertice_tunel(terrain: Terrain3D, world_pos: Vector3, closest_offset: float, lat_dist: float, half_w: float, vertex_spacing: float, _portal_hole_half: float, target_road_bed: float, curr_h: float, tramos_tunel: Array) -> bool:
+	_ultimo_cambio_tunel = false
+	var margen_boca := 0.8
+	var hole_open_half := half_w + 0.35
+
+	for t in tramos_tunel:
+		if not bool(t.get("elevado", true)):
+			continue
+		var s_ini := float(t["s_inicio"])
+		var s_fin := float(t["s_fin"])
+		var s_col_ini := s_ini - (margen_boca if bool(t["portal_entrada"]) else 0.0)
+		var s_col_fin := s_fin + (margen_boca if bool(t["portal_salida"]) else 0.0)
+
+		if closest_offset >= s_col_ini and closest_offset <= s_col_fin:
+			var requiere_hueco_colision := (lat_dist <= hole_open_half) and (curr_h > target_road_bed + 0.25)
+			if bool(terrain.data.get_control_hole(world_pos)) != requiere_hueco_colision:
+				terrain.data.set_control_hole(world_pos, requiere_hueco_colision)
+				_ultimo_cambio_tunel = true
+			return true
+
+	return false
 
 func finalizar_tramo_actual() -> void:
 	_ultimo_road_point = null

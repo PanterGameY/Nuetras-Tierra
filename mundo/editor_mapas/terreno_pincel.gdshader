@@ -68,6 +68,8 @@ uniform bool flat_terrain_normals = false;
 uniform bool textures_enabled = true;
 uniform float blend_sharpness : hint_range(0, 1) = 0.5;
 uniform int info_vista_modo : hint_range(0, 3) = 0; // 0: Normal, 1: Curvas, 2: Pendientes, 3: Altura
+uniform int _tunel_count = 0;
+uniform highp sampler2D _tunel_data : filter_nearest, repeat_disable;
 group_uniforms;
 
 group_uniforms auto_shader;
@@ -95,6 +97,7 @@ varying float v_vertex_xz_dist;
 varying vec3 v_normal;
 varying vec3 v_camera_pos;
 varying mat3 TBN;
+varying float v_es_camara_raton;
 
 ////////////////////////
 // Vertex
@@ -228,9 +231,34 @@ void vertex() {
 	uint control = floatBitsToUint(texelFetch(_control_maps, v_region, 0)).r;
 	bool hole = DECODE_HOLE(control);
 
+	// Mantener intacta la malla de montaña encima de los túneles (los huecos allí solo desactivan colisión física)
+	bool en_tunel_xz = false;
+	if (_tunel_count > 0 && hole) {
+		vec2 vxz = v_vertex.xz;
+		for (int ti = 0; ti < 64; ti++) {
+			if (ti >= _tunel_count) {
+				break;
+			}
+			vec4 ta = texelFetch(_tunel_data, ivec2(ti, 0), 0);
+			vec4 tb = texelFetch(_tunel_data, ivec2(ti, 1), 0);
+			vec2 d2 = vxz - ta.xz;
+			vec2 f2 = vec2(ta.w, tb.w);
+			float flen = length(f2);
+			f2 = (flen > 0.0001) ? (f2 / flen) : vec2(0.0, 1.0);
+			vec2 l2 = vec2(-f2.y, f2.x);
+			if (abs(dot(d2, f2)) <= tb.z + 2.0 && abs(dot(d2, l2)) <= tb.x + 2.0) {
+				en_tunel_xz = true;
+				break;
+			}
+		}
+	}
+
+	bool es_camara_raton = (CAMERA_VISIBLE_LAYERS == _mouse_layer);
+	v_es_camara_raton = es_camara_raton ? 1.0 : 0.0;
+
 	// Show holes to all cameras except mouse camera (on exactly 1 layer)
-	if ( !(CAMERA_VISIBLE_LAYERS == _mouse_layer) &&
-			(hole || (_background_mode == 0u && is_none_bg(UV)))) {
+	if ( !es_camara_raton &&
+			((hole && !en_tunel_xz) || (_background_mode == 0u && is_none_bg(UV)))) {
 		v_vertex.x = 0. / 0.;
 	} else {
 		// Set final vertex height, and vertex normal.
@@ -301,6 +329,27 @@ float noise_macro(vec2 p) {
 }
 
 void fragment() {
+	// Recorte volumétrico exacto del interior del túnel sin deformar ni perforar la cima de la montaña
+	if (_tunel_count > 0 && v_es_camara_raton < 0.5) {
+		for (int ti = 0; ti < 64; ti++) {
+			if (ti >= _tunel_count) {
+				break;
+			}
+			vec4 ta = texelFetch(_tunel_data, ivec2(ti, 0), 0);
+			vec4 tb = texelFetch(_tunel_data, ivec2(ti, 1), 0);
+			vec3 dv = v_vertex - ta.xyz;
+			if (abs(dv.y) <= tb.y) {
+				vec2 f2 = vec2(ta.w, tb.w);
+				float flen = length(f2);
+				f2 = (flen > 0.0001) ? (f2 / flen) : vec2(0.0, 1.0);
+				vec2 l2 = vec2(-f2.y, f2.x);
+				if (abs(dot(dv.xz, f2)) <= tb.z && abs(dot(dv.xz, l2)) <= tb.x) {
+					discard;
+				}
+			}
+		}
+	}
+
 	// Recover UVs
 	vec2 uv = UV;
 	vec2 uv2 = UV2;

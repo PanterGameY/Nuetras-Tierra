@@ -324,14 +324,15 @@ func _physics_process(_delta: float) -> void:
 		elif not conduciendo and is_instance_valid(_instancia_jugador):
 			if t.collision_target != _instancia_jugador:
 				t.collision_target = _instancia_jugador
-	# Red de seguridad anti-caída al vacío si Terrain3D tarda 1-2 frames en construir colisión dinámica (solo consulta terreno, no techos)
+	# Red de seguridad anti-caída al vacío si Terrain3D tarda 1-2 frames en construir colisión dinámica (solo consulta terreno, no techos ni túneles)
 	if is_instance_valid(_instancia_jugador) and not _instancia_jugador.get("_conduciendo"):
 		if ctrl_terr and "terrain" in ctrl_terr and is_instance_valid(ctrl_terr.terrain) and ctrl_terr.terrain.data:
-			var h_terr: float = ctrl_terr.terrain.data.get_height(_instancia_jugador.global_position)
-			if not is_nan(h_terr) and not is_inf(h_terr) and _instancia_jugador.global_position.y < h_terr - 2.5:
-				_instancia_jugador.global_position.y = h_terr + 0.35
-				if _instancia_jugador is CharacterBody3D:
-					(_instancia_jugador as CharacterBody3D).velocity.y = 0.0
+			if not bool(ctrl_terr.terrain.data.get_control_hole(_instancia_jugador.global_position)):
+				var h_terr: float = ctrl_terr.terrain.data.get_height(_instancia_jugador.global_position)
+				if not is_nan(h_terr) and not is_inf(h_terr) and _instancia_jugador.global_position.y < h_terr - 2.5:
+					_instancia_jugador.global_position.y = h_terr + 0.35
+					if _instancia_jugador is CharacterBody3D:
+						(_instancia_jugador as CharacterBody3D).velocity.y = 0.0
 
 	_actualizar_deteccion_garaje()
 

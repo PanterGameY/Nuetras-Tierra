@@ -3,6 +3,9 @@ extends Node3D
 
 const RoadSegment = preload("res://addons/road-generator/nodes/road_segment.gd")
 
+const TUNEL_UMBRAL_AUTO: float = 12.0
+const TUNEL_UMBRAL_TECHO: float = 6.2
+
 ## ControladorEquipamientoVias.gd
 ## Administra la selección de tramos de carreteras (de Punto A a Punto B) y la generación
 ## procedural de Aceras (andenes con sardinel), Bermas, Barreras de contención (guardrails),
@@ -1489,6 +1492,9 @@ func limpiar_equipamiento_tramo() -> Dictionary:
 				if _equipamiento_por_clave.has(clave):
 					_equipamiento_por_clave[clave]["tunel_activo"] = false
 				_limpiar_subtipo_en_segmento(seg, "TunelMontana")
+			if controlador_carreteras and controlador_carreteras.has_method("nivelar_terreno_bajo_carreteras"):
+				controlador_carreteras.nivelar_terreno_bajo_carreteras()
+			sincronizar_tuneles_shader()
 			equipamiento_actualizado.emit()
 			return {"exito": true, "mensaje": "¡Portales de túnel removidos del tramo!"}
 			
@@ -2218,6 +2224,9 @@ func _instanciar_pilar_en_curva(nodo_puente: Node3D, seg: RoadSegment, curve: Cu
 
 # 7. TÚNELES DE MONTAÑA PROCEDURALES (PORTALES MODULARES E ILUMINACIÓN) ───────
 
+const MAX_TUNELES_SHADER: int = 64
+var _tex_tuneles_shader: ImageTexture = null
+
 func aplicar_tuneles(segmentos: Array[RoadSegment]) -> void:
 	for seg in segmentos:
 		if not is_instance_valid(seg):
@@ -2228,15 +2237,300 @@ func aplicar_tuneles(segmentos: Array[RoadSegment]) -> void:
 		_equipamiento_por_clave[clave]["tunel_activo"] = true
 		_limpiar_subtipo_en_segmento(seg, "TunelMontana")
 		_generar_tunel_en_segmento(seg)
+	sincronizar_tuneles_shader()
 	equipamiento_actualizado.emit()
 
-func _generar_tunel_en_segmento(seg: RoadSegment) -> void:
+## Sincroniza los volúmenes 3D de todos los túneles activos con el shader de Terrain3D
+## para recortar únicamente los píxeles del terreno que atraviesan el túnel sin deformar la montaña.
+func sincronizar_tuneles_shader() -> void:
+	if not controlador_carreteras or not is_instance_valid(controlador_carreteras):
+		return
+	var ctrl_ter = controlador_carreteras.controlador_terreno
+	if not ctrl_ter or not is_instance_valid(ctrl_ter):
+		return
+	var terrain = ctrl_ter.get("terrain")
+	if not terrain or not is_instance_valid(terrain) or not terrain.material:
+		return
+
+	var cajas: Array[Dictionary] = []
+	if is_instance_valid(road_container) and road_container.has_method("get_segments"):
+		var segs: Array = road_container.get_segments()
+		for seg in segs:
+			if not seg or not is_instance_valid(seg):
+				continue
+			var tramos := obtener_tramos_tunel_segmento(seg)
+			if tramos.is_empty():
+				continue
+			var curve := _obtener_curva_segmento(seg)
+			if not curve:
+				continue
+			var clen := curve.get_baked_length()
+			if clen < 2.0:
+				continue
+			var half_w := _obtener_ancho_via(seg.start_point if seg.start_point else null) * 0.5
+			for tramo in tramos:
+				var s_ini: float = maxf(0.0, float(tramo["s_inicio"]) - (1.4 if bool(tramo["portal_entrada"]) else 0.0))
+				var s_fin: float = minf(clen, float(tramo["s_fin"]) + (1.4 if bool(tramo["portal_salida"]) else 0.0))
+				var long_t := s_fin - s_ini
+				if long_t <= 0.5:
+					continue
+				var n_sub: int = maxi(1, int(ceil(long_t / 6.0)))
+				var ds := long_t / float(n_sub)
+				for k in range(n_sub):
+					var sa := s_ini + float(k) * ds
+					var sb := minf(s_ini + float(k + 1) * ds, s_fin)
+					var pa: Vector3 = seg.to_global(curve.sample_baked(sa)) if seg.is_inside_tree() else (seg.position + curve.sample_baked(sa))
+					var pb: Vector3 = seg.to_global(curve.sample_baked(sb)) if seg.is_inside_tree() else (seg.position + curve.sample_baked(sb))
+					var diff := pb - pa
+					var dir_xz := Vector2(diff.x, diff.z)
+					var len_xz := dir_xz.length()
+					if len_xz < 0.05:
+						continue
+					dir_xz /= len_xz
+					var min_y := minf(pa.y, pb.y)
+					var max_y := maxf(pa.y, pb.y)
+					# Recortar desde 3cm debajo del asfalto hasta +5.75m (dentro de la losa superior de 5.4..6.2m)
+					var y_bot := min_y - 0.03
+					var y_top := max_y + 5.75
+					var caja := {
+						"cx": (pa.x + pb.x) * 0.5,
+						"cy": (y_bot + y_top) * 0.5,
+						"cz": (pa.z + pb.z) * 0.5,
+						"dx": dir_xz.x,
+						"dz": dir_xz.y,
+						"hw": half_w + 0.45,
+						"hh": (y_top - y_bot) * 0.5,
+						"hl": len_xz * 0.5 + 0.35
+					}
+					# Fusionar tramos rectos consecutivos al mismo nivel para ahorrar cajas
+					var fusionada := false
+					if not cajas.is_empty():
+						var prev: Dictionary = cajas.back()
+						var dot_d: float = float(prev["dx"]) * float(caja["dx"]) + float(prev["dz"]) * float(caja["dz"])
+						var prev_end_x: float = float(prev["cx"]) + float(prev["dx"]) * (float(prev["hl"]) - 0.35)
+						var prev_end_z: float = float(prev["cz"]) + float(prev["dz"]) * (float(prev["hl"]) - 0.35)
+						if dot_d > 0.9992 and absf(float(prev["cy"]) - float(caja["cy"])) < 0.12 and absf(float(prev["hh"]) - float(caja["hh"])) < 0.12 and absf(float(prev["hw"]) - float(caja["hw"])) < 0.05:
+							var dist_join := Vector2(pa.x - prev_end_x, pa.z - prev_end_z).length()
+							if dist_join < 0.5:
+								var start_x: float = float(prev["cx"]) - float(prev["dx"]) * (float(prev["hl"]) - 0.35)
+								var start_z: float = float(prev["cz"]) - float(prev["dz"]) * (float(prev["hl"]) - 0.35)
+								var span_x := pb.x - start_x
+								var span_z := pb.z - start_z
+								var total_len := Vector2(span_x, span_z).length()
+								prev["cx"] = (start_x + pb.x) * 0.5
+								prev["cz"] = (start_z + pb.z) * 0.5
+								prev["hl"] = total_len * 0.5 + 0.35
+								fusionada = true
+					if not fusionada:
+						if cajas.size() < MAX_TUNELES_SHADER:
+							cajas.append(caja)
+
+	var count := mini(cajas.size(), MAX_TUNELES_SHADER)
+	var img := Image.create(MAX_TUNELES_SHADER, 2, false, Image.FORMAT_RGBAF)
+	for i in range(count):
+		var c: Dictionary = cajas[i]
+		img.set_pixel(i, 0, Color(float(c["cx"]), float(c["cy"]), float(c["cz"]), float(c["dx"])))
+		img.set_pixel(i, 1, Color(float(c["hw"]), float(c["hh"]), float(c["hl"]), float(c["dz"])))
+	if _tex_tuneles_shader == null:
+		_tex_tuneles_shader = ImageTexture.create_from_image(img)
+	else:
+		_tex_tuneles_shader.update(img)
+
+	terrain.material.set_shader_param("_tunel_count", count)
+	terrain.material.set_shader_param("_tunel_data", _tex_tuneles_shader.get_rid())
+
+func _pose_en_curva_segmento(seg: RoadSegment, curve: Curve3D, clen: float, s: float) -> Transform3D:
+	var s_clamped := clampf(s, 0.0, clen)
+	var p_local := curve.sample_baked(s_clamped)
+	var p_mundo: Vector3 = seg.to_global(p_local) if seg.is_inside_tree() else (seg.position + p_local)
+	var s0 := maxf(s_clamped - 0.5, 0.0)
+	var s1 := minf(s_clamped + 0.5, clen)
+	var p0: Vector3 = seg.to_global(curve.sample_baked(s0)) if seg.is_inside_tree() else (seg.position + curve.sample_baked(s0))
+	var p1: Vector3 = seg.to_global(curve.sample_baked(s1)) if seg.is_inside_tree() else (seg.position + curve.sample_baked(s1))
+	var dir := p1 - p0
+	dir.y = 0.0
+	dir = dir.normalized() if dir.length_squared() > 0.001 else Vector3.FORWARD
+	var lat := dir.cross(Vector3.UP).normalized()
+	if lat.length_squared() < 0.001:
+		lat = Vector3.RIGHT
+	var b := Basis(lat, Vector3.UP, dir).orthonormalized()
+	return Transform3D(b, p_mundo)
+
+## Calcula los intervalos de túnel (entrada/salida sobre la curva del segmento) de forma determinística
+## para alinear nivelado/huecos de Terrain3D con los portales y revestimiento 3D.
+func obtener_tramos_tunel_segmento(seg: RoadSegment) -> Array[Dictionary]:
+	var resultado: Array[Dictionary] = []
+	if not is_instance_valid(seg):
+		return resultado
+	var curve := _obtener_curva_segmento(seg)
+	if not curve:
+		return resultado
+	var clen := curve.get_baked_length()
+	if clen < 4.0:
+		return resultado
+
+	var clave := _obtener_clave_segmento(seg)
+	var tunel_forzado: bool = _equipamiento_por_clave.get(clave, {}).get("tunel_activo", false)
+	var terreno = controlador_carreteras.controlador_terreno if (controlador_carreteras and is_instance_valid(controlador_carreteras)) else null
+
+	var num_muestras: int = maxi(10, int(ceil(clen / 1.5)))
+	var dists: Array[float] = []
+	var rels: Array[float] = []
+	var max_rel: float = -999.0
+
+	for i in range(num_muestras + 1):
+		var s: float = (float(i) / float(num_muestras)) * clen
+		var p_mundo: Vector3 = seg.to_global(curve.sample_baked(s)) if seg.is_inside_tree() else (seg.position + curve.sample_baked(s))
+		var alt_terr: float = p_mundo.y
+		if terreno and terreno.has_method("obtener_altura"):
+			alt_terr = float(terreno.obtener_altura(p_mundo))
+		var rel: float = alt_terr - p_mundo.y
+		dists.append(s)
+		rels.append(rel)
+		max_rel = maxf(max_rel, rel)
+
+	if tunel_forzado:
+		resultado.append({
+			"s_inicio": clampf(1.5, 0.0, clen * 0.25),
+			"s_fin": clampf(clen - 1.5, clen * 0.75, clen),
+			"portal_entrada": true,
+			"portal_salida": true,
+			"forzado": true,
+			"elevado": max_rel >= 1.5
+		})
+		return resultado
+
+	# Verificar también extremo por offset_y negativo en casos extremos
+	var extremo_bajo := false
+	for rp_ext in [seg.start_point, seg.end_point]:
+		if is_instance_valid(rp_ext) and float(rp_ext.get_meta("offset_y", 0.0)) <= -TUNEL_UMBRAL_AUTO:
+			extremo_bajo = true
+			break
+
+	if max_rel < TUNEL_UMBRAL_AUTO and not extremo_bajo:
+		return resultado
+
+	# Detectar sub-tramos donde el terreno cubre el techo del túnel y contienen un núcleo >= TUNEL_UMBRAL_AUTO
+	var intervalos_crudos: Array[Dictionary] = []
+	var en_tramo := false
+	var idx_ini: int = 0
+	var pico_tramo: float = -999.0
+
+	for i in range(num_muestras + 1):
+		var sobre_techo := rels[i] >= TUNEL_UMBRAL_TECHO
+		if sobre_techo:
+			if not en_tramo:
+				en_tramo = true
+				idx_ini = i
+				pico_tramo = rels[i]
+			else:
+				pico_tramo = maxf(pico_tramo, rels[i])
+		elif en_tramo:
+			if pico_tramo >= TUNEL_UMBRAL_AUTO:
+				intervalos_crudos.append({"s_a": dists[idx_ini], "s_b": dists[i - 1], "i_a": idx_ini, "i_b": i - 1})
+			en_tramo = false
+	if en_tramo and pico_tramo >= TUNEL_UMBRAL_AUTO:
+		intervalos_crudos.append({"s_a": dists[idx_ini], "s_b": dists[num_muestras], "i_a": idx_ini, "i_b": num_muestras})
+
+	# Fallback si se disparó únicamente por offset_y de extremo sin muestras altas intermedias
+	if intervalos_crudos.is_empty():
+		resultado.append({
+			"s_inicio": clampf(1.5, 0.0, clen * 0.25),
+			"s_fin": clampf(clen - 1.5, clen * 0.75, clen),
+			"portal_entrada": true,
+			"portal_salida": true,
+			"forzado": false,
+			"elevado": true
+		})
+		return resultado
+
+	# Unir intervalos separados por menos de 10m para evitar portales muy seguidos en crestas
+	var fusionados: Array[Dictionary] = [intervalos_crudos[0]]
+	for j in range(1, intervalos_crudos.size()):
+		var prev: Dictionary = fusionados.back()
+		var act: Dictionary = intervalos_crudos[j]
+		if float(act["s_a"]) - float(prev["s_b"]) < 10.0:
+			prev["s_b"] = act["s_b"]
+			prev["i_b"] = act["i_b"]
+		else:
+			fusionados.append(act)
+
+	for iv in fusionados:
+		var s_a: float = float(iv["s_a"])
+		var s_b: float = float(iv["s_b"])
+		var portal_entrada: bool = (int(iv["i_a"]) > 0) or (rels[0] < TUNEL_UMBRAL_TECHO)
+		var portal_salida: bool = (int(iv["i_b"]) < num_muestras) or (rels[num_muestras] < TUNEL_UMBRAL_TECHO)
+		var s_inicio: float = clampf(s_a, 1.5, maxf(1.5, clen - 5.5)) if portal_entrada else 0.0
+		var s_fin: float = clampf(s_b, minf(clen - 1.5, s_inicio + 4.0), clen - 1.5) if portal_salida else clen
+		if s_fin - s_inicio < 4.0:
+			var centro := (s_inicio + s_fin) * 0.5
+			s_inicio = clampf(centro - 2.0, 1.5 if portal_entrada else 0.0, maxf(0.0, clen - 4.0))
+			s_fin = clampf(s_inicio + 4.0, 4.0, clen - 1.5 if portal_salida else clen)
+		resultado.append({
+			"s_inicio": s_inicio,
+			"s_fin": s_fin,
+			"portal_entrada": portal_entrada,
+			"portal_salida": portal_salida,
+			"forzado": false,
+			"elevado": true
+		})
+
+	return resultado
+
+func _crear_portal_tunel(nodo_tunel: Node3D, seg: RoadSegment, curve: Curve3D, clen: float, s_portal: float, ancho_via: float, mat_portal: StandardMaterial3D, mat_franjas: StandardMaterial3D) -> void:
+	var portal_body := StaticBody3D.new()
+	portal_body.name = "Portal_%.0f" % s_portal
+	nodo_tunel.add_child(portal_body)
+
+	var xf_portal := _pose_en_curva_segmento(seg, curve, clen, s_portal)
+	if portal_body.is_inside_tree():
+		portal_body.global_transform = xf_portal
+	else:
+		portal_body.transform = xf_portal
+
+	# Profundidad ampliada (3.6m) para cubrir la transición de entrada sin mostrar huecos del terreno
+	var arco_mesh := MeshInstance3D.new()
+	var box_arco := BoxMesh.new()
+	box_arco.size = Vector3(ancho_via + 2.8, 1.5, 3.6)
+	arco_mesh.mesh = box_arco
+	arco_mesh.position = Vector3(0, 5.85, 0)
+	arco_mesh.material_override = mat_portal
+	portal_body.add_child(arco_mesh)
+
+	var franja_mesh := MeshInstance3D.new()
+	var box_franja := BoxMesh.new()
+	box_franja.size = Vector3(ancho_via + 2.4, 0.4, 3.7)
+	franja_mesh.mesh = box_franja
+	franja_mesh.position = Vector3(0, 5.0, 0)
+	franja_mesh.material_override = mat_franjas
+	portal_body.add_child(franja_mesh)
+
+	for lado_col in [-1.0, 1.0]:
+		var col_m := MeshInstance3D.new()
+		var col_b := BoxMesh.new()
+		col_b.size = Vector3(1.4, 6.2, 3.6)
+		col_m.mesh = col_b
+		col_m.position = Vector3(lado_col * ((ancho_via * 0.5) + 0.7), 3.1, 0)
+		col_m.material_override = mat_portal
+		portal_body.add_child(col_m)
+
+		var c_shape := CollisionShape3D.new()
+		var b_shape := BoxShape3D.new()
+		b_shape.size = Vector3(1.4, 6.2, 3.6)
+		c_shape.shape = b_shape
+		c_shape.position = col_m.position
+		portal_body.add_child(c_shape)
+
+func _generar_tunel_en_segmento(seg: RoadSegment, tramos_override: Array[Dictionary] = []) -> void:
 	_inicializar_contenedor_equipamiento()
 	var curve = _obtener_curva_segmento(seg)
 	if not curve:
 		return
 	var clen = curve.get_baked_length()
 	if clen < 4.0:
+		return
+	var tramos: Array[Dictionary] = tramos_override if not tramos_override.is_empty() else obtener_tramos_tunel_segmento(seg)
+	if tramos.is_empty():
 		return
 		
 	var clave_seg_t := _obtener_clave_segmento(seg)
@@ -2257,138 +2551,76 @@ func _generar_tunel_en_segmento(seg: RoadSegment) -> void:
 	mat_franjas.emission_enabled = true
 	mat_franjas.emission = Color(0.92, 0.72, 0.15)
 	mat_franjas.emission_energy_multiplier = 0.6
-	
-	# Construir portal en boca de entrada (s = 1.5m) y salida (s = clen - 1.5m)
-	for s_portal in [1.5, clen - 1.5]:
-		var p_local = curve.sample_baked(s_portal)
-		var p_mundo = seg.to_global(p_local) if seg.is_inside_tree() else (seg.position + p_local)
-		var dir := Vector3.FORWARD
-		if s_portal < clen * 0.5:
-			var p_sig = seg.to_global(curve.sample_baked(minf(s_portal + 1.0, clen))) if seg.is_inside_tree() else (seg.position + curve.sample_baked(minf(s_portal + 1.0, clen)))
-			dir = (p_sig - p_mundo)
-		else:
-			var p_ant = seg.to_global(curve.sample_baked(maxf(s_portal - 1.0, 0.0))) if seg.is_inside_tree() else (seg.position + curve.sample_baked(maxf(s_portal - 1.0, 0.0)))
-			dir = (p_mundo - p_ant)
-		dir.y = 0.0
-		dir = dir.normalized() if dir.length_squared() > 0.001 else Vector3.FORWARD
-		var lat := dir.cross(Vector3.UP).normalized()
-		if lat.length_squared() < 0.001:
-			lat = Vector3.RIGHT
-		
-		var portal_body := StaticBody3D.new()
-		portal_body.name = "Portal_%.0f" % s_portal
-		nodo_tunel.add_child(portal_body)
-		
-		var b := Basis()
-		b.x = lat
-		b.y = Vector3.UP
-		b.z = dir
-		var xf_portal := Transform3D(b.orthonormalized(), p_mundo)
-		if portal_body.is_inside_tree():
-			portal_body.global_transform = xf_portal
-		else:
-			portal_body.transform = xf_portal
-		
-		# Arco superior del portal
-		var arco_mesh := MeshInstance3D.new()
-		var box_arco := BoxMesh.new()
-		box_arco.size = Vector3(ancho_via + 2.4, 1.4, 2.5)
-		arco_mesh.mesh = box_arco
-		arco_mesh.position = Vector3(0, 5.8, 0)
-		arco_mesh.material_override = mat_portal
-		portal_body.add_child(arco_mesh)
-		
-		# Franja reflectiva superior de gálibo
-		var franja_mesh := MeshInstance3D.new()
-		var box_franja := BoxMesh.new()
-		box_franja.size = Vector3(ancho_via + 2.0, 0.4, 2.6)
-		franja_mesh.mesh = box_franja
-		franja_mesh.position = Vector3(0, 5.0, 0)
-		franja_mesh.material_override = mat_franjas
-		portal_body.add_child(franja_mesh)
-		
-		# Columnas laterales del portal
-		for lado_col in [-1.0, 1.0]:
-			var col_m := MeshInstance3D.new()
-			var col_b := BoxMesh.new()
-			col_b.size = Vector3(1.2, 6.0, 2.5)
-			col_m.mesh = col_b
-			col_m.position = Vector3(lado_col * ((ancho_via * 0.5) + 0.6), 3.0, 0)
-			col_m.material_override = mat_portal
-			portal_body.add_child(col_m)
-			
-			var c_shape := CollisionShape3D.new()
-			var b_shape := BoxShape3D.new()
-			b_shape.size = Vector3(1.2, 6.0, 2.5)
-			c_shape.shape = b_shape
-			c_shape.position = col_m.position
-			portal_body.add_child(c_shape)
-		
-	# Tubo del túnel (paredes laterales y techo) a lo largo del trayecto subterráneo
-	var s_tubo: float = 2.0
-	while s_tubo <= clen - 2.0:
-		var p_local = curve.sample_baked(s_tubo)
-		var p_mundo = seg.to_global(p_local) if seg.is_inside_tree() else (seg.position + p_local)
-		var dir := Vector3.FORWARD
-		if s_tubo + 1.0 <= clen:
-			var p_sig_t = seg.to_global(curve.sample_baked(s_tubo + 1.0)) if seg.is_inside_tree() else (seg.position + curve.sample_baked(s_tubo + 1.0))
-			dir = (p_sig_t - p_mundo)
-		dir.y = 0.0
-		dir = dir.normalized() if dir.length_squared() > 0.001 else Vector3.FORWARD
-		var lat := dir.cross(Vector3.UP).normalized()
-		if lat.length_squared() < 0.001:
-			lat = Vector3.RIGHT
-		
-		var seccion := StaticBody3D.new()
-		seccion.name = "TuboSec_%.0f" % s_tubo
-		nodo_tunel.add_child(seccion)
-		var b := Basis()
-		b.x = lat
-		b.y = Vector3.UP
-		b.z = dir
-		var xf_sec := Transform3D(b.orthonormalized(), p_mundo)
-		if seccion.is_inside_tree():
-			seccion.global_transform = xf_sec
-		else:
-			seccion.transform = xf_sec
-		
-		# Techo
-		var techo := MeshInstance3D.new()
-		var box_t := BoxMesh.new()
-		box_t.size = Vector3(ancho_via + 2.0, 0.8, 4.2)
-		techo.mesh = box_t
-		techo.position = Vector3(0, 5.8, 0)
-		techo.material_override = mat_portal
-		seccion.add_child(techo)
-		
-		# Pared izquierda y derecha
-		for lado in [-1.0, 1.0]:
-			var pared := MeshInstance3D.new()
-			var box_p := BoxMesh.new()
-			box_p.size = Vector3(1.0, 5.6, 4.2)
-			pared.mesh = box_p
-			pared.position = Vector3(lado * ((ancho_via * 0.5) + 0.5), 2.8, 0)
-			pared.material_override = mat_portal
-			seccion.add_child(pared)
-			
-		s_tubo += 4.0
-	
-	# Luces de sodio en el interior del túnel cada 16m
-	var s_luz: float = 12.0
-	while s_luz <= clen - 12.0:
-		var p_luz_base = seg.to_global(curve.sample_baked(s_luz)) if seg.is_inside_tree() else (seg.position + curve.sample_baked(s_luz))
-		var p_luz = p_luz_base + Vector3(0, 5.2, 0)
-		var omni := OmniLight3D.new()
-		omni.light_color = Color(1.0, 0.82, 0.45) # Ámbar sodio
-		omni.light_energy = 1.2
-		omni.omni_range = 14.0
-		omni.omni_attenuation = 1.2
-		nodo_tunel.add_child(omni)
-		if omni.is_inside_tree():
-			omni.global_position = p_luz
-		else:
-			omni.position = p_luz
-		s_luz += 16.0
+
+	for tramo in tramos:
+		var s_inicio: float = float(tramo["s_inicio"])
+		var s_fin: float = float(tramo["s_fin"])
+		var tiene_p_ent: bool = bool(tramo["portal_entrada"])
+		var tiene_p_sal: bool = bool(tramo["portal_salida"])
+
+		if tiene_p_ent:
+			_crear_portal_tunel(nodo_tunel, seg, curve, clen, s_inicio, ancho_via, mat_portal, mat_franjas)
+		if tiene_p_sal:
+			_crear_portal_tunel(nodo_tunel, seg, curve, clen, s_fin, ancho_via, mat_portal, mat_franjas)
+
+		# Tubo del túnel (paredes laterales y techo) continuo a lo largo del tramo subterráneo
+		var s_tubo_ini: float = s_inicio + (1.2 if tiene_p_ent else 0.0)
+		var s_tubo_fin: float = s_fin - (1.2 if tiene_p_sal else 0.0)
+		if s_tubo_fin < s_tubo_ini:
+			s_tubo_ini = (s_inicio + s_fin) * 0.5
+			s_tubo_fin = s_tubo_ini
+
+		var s_tubo: float = s_tubo_ini
+		while s_tubo <= s_tubo_fin + 0.05:
+			var seccion := StaticBody3D.new()
+			seccion.name = "TuboSec_%.0f" % s_tubo
+			nodo_tunel.add_child(seccion)
+			var xf_sec := _pose_en_curva_segmento(seg, curve, clen, s_tubo)
+			if seccion.is_inside_tree():
+				seccion.global_transform = xf_sec
+			else:
+				seccion.transform = xf_sec
+
+			var techo := MeshInstance3D.new()
+			var box_t := BoxMesh.new()
+			box_t.size = Vector3(ancho_via + 2.2, 0.85, 4.2)
+			techo.mesh = box_t
+			techo.position = Vector3(0, 5.8, 0)
+			techo.material_override = mat_portal
+			seccion.add_child(techo)
+
+			for lado in [-1.0, 1.0]:
+				var pared := MeshInstance3D.new()
+				var box_p := BoxMesh.new()
+				box_p.size = Vector3(1.1, 5.6, 4.2)
+				pared.mesh = box_p
+				pared.position = Vector3(lado * ((ancho_via * 0.5) + 0.55), 2.8, 0)
+				pared.material_override = mat_portal
+				seccion.add_child(pared)
+
+			if s_tubo >= s_tubo_fin - 0.05:
+				break
+			s_tubo = minf(s_tubo + 3.8, s_tubo_fin)
+
+		# Luces de sodio en el interior del túnel cada 16m
+		var long_tunel: float = s_fin - s_inicio
+		if long_tunel > 4.0:
+			var s_luz: float = s_inicio + minf(10.0, long_tunel * 0.5)
+			var s_luz_max: float = maxf(s_luz, s_fin - 8.0)
+			while s_luz <= s_luz_max + 0.1:
+				var p_luz_base = seg.to_global(curve.sample_baked(s_luz)) if seg.is_inside_tree() else (seg.position + curve.sample_baked(s_luz))
+				var p_luz = p_luz_base + Vector3(0, 5.2, 0)
+				var omni := OmniLight3D.new()
+				omni.light_color = Color(1.0, 0.82, 0.45) # Ámbar sodio
+				omni.light_energy = 1.2
+				omni.omni_range = 14.0
+				omni.omni_attenuation = 1.2
+				nodo_tunel.add_child(omni)
+				if omni.is_inside_tree():
+					omni.global_position = p_luz
+				else:
+					omni.position = p_luz
+				s_luz += 16.0
 
 
 # ── SISTEMA AUTOMÁTICO DE PUENTES, VIADUCTOS Y TÚNELES ───────────────
@@ -2430,21 +2662,18 @@ func actualizar_puentes_y_tuneles_automaticos() -> void:
 			continue
 			
 		var max_elevacion: float = -999.0
-		var min_elevacion: float = 999.0
 		
 		# Evaluar también los puntos extremos del segmento directamente (offset_y y altura real)
 		for rp_ext in [seg.start_point, seg.end_point]:
 			if is_instance_valid(rp_ext):
 				var off_meta := float(rp_ext.get_meta("offset_y", 0.0))
 				max_elevacion = maxf(max_elevacion, off_meta)
-				min_elevacion = minf(min_elevacion, off_meta)
 				var pos_rp: Vector3 = rp_ext.global_position if rp_ext.is_inside_tree() else rp_ext.position
 				var alt_t_rp: float = 0.0
 				if controlador_carreteras and controlador_carreteras.controlador_terreno:
 					alt_t_rp = controlador_carreteras.controlador_terreno.obtener_altura(pos_rp)
 				var delta_rp: float = pos_rp.y - alt_t_rp
 				max_elevacion = maxf(max_elevacion, delta_rp)
-				min_elevacion = minf(min_elevacion, delta_rp)
 		
 		# Muestrear de extremo a extremo (0.0 a clen) sin omitir las puntas
 		var num_muestras: int = maxi(8, int(ceil(clen / 2.5)))
@@ -2456,7 +2685,6 @@ func actualizar_puentes_y_tuneles_automaticos() -> void:
 				alt_terr = controlador_carreteras.controlador_terreno.obtener_altura(p_mundo)
 			var delta = p_mundo.y - alt_terr
 			max_elevacion = maxf(max_elevacion, delta)
-			min_elevacion = minf(min_elevacion, delta)
 			
 		# Limpiar nodos automáticos previos
 		_limpiar_subtipo_en_segmento(seg, "PuenteViaducto")
@@ -2464,16 +2692,18 @@ func actualizar_puentes_y_tuneles_automaticos() -> void:
 		
 		var clave = _obtener_clave_segmento(seg)
 		var puente_forzado: bool = _equipamiento_por_clave.get(clave, {}).get("puente_activo", false)
-		var tunel_forzado: bool = _equipamiento_por_clave.get(clave, {}).get("tunel_activo", false)
 		
 		# Si la vía se eleva umbral_altura_puente (por defecto 3.0m) o más -> Generar pilares de viaducto
 		var umbral_p: float = controlador_carreteras.umbral_altura_puente if controlador_carreteras else 3.0
 		if max_elevacion >= umbral_p or puente_forzado:
 			_generar_puente_en_segmento(seg)
 			
-		# Si la montaña pasa 12.0m o más por encima de la vía -> Generar portales y tubo de túnel
-		if min_elevacion <= -12.0 or tunel_forzado:
-			_generar_tunel_en_segmento(seg)
+		# Túnel automático por montaña (>= 12.0m sobre la vía) o manual (tunel_activo)
+		var tramos_tunel := obtener_tramos_tunel_segmento(seg)
+		if not tramos_tunel.is_empty():
+			_generar_tunel_en_segmento(seg, tramos_tunel)
+
+	sincronizar_tuneles_shader()
 
 func colocar_reductor_en_posicion_mundo(pos_mundo: Vector3) -> bool:
 	if not road_container:
