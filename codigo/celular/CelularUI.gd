@@ -4350,7 +4350,10 @@ func _make_garage_item(icon: String, name_: String, desc: String, color: Color, 
 # ═════════════════════════════════════════════════════════════════════════════
 func _on_tablet_back_pressed() -> void:
 	if current_app == "settings":
-		if _settings_categoria_actual in ["controles_camara", "controles_manejo"]:
+		if _settings_categoria_actual in ["controles_camara_camion", "controles_camara_pj"]:
+			_setup_app_settings(null, "controles_camara")
+			return
+		elif _settings_categoria_actual in ["controles_camara", "controles_manejo"]:
 			_setup_app_settings(null, "controles")
 			return
 		elif _settings_categoria_actual != "":
@@ -4379,6 +4382,8 @@ func _setup_app_settings(_parent: Control, categoria_activa: String = "") -> voi
 		"audio": "AUDIO Y SONIDO",
 		"controles": "CAMARA Y CONTROLES",
 		"controles_camara": "CAMARA",
+		"controles_camara_camion": "CAMARA - CAMION",
+		"controles_camara_pj": "CAMARA - PERSONAJE",
 		"controles_manejo": "CONTROLES",
 		"partida": "PARTIDA Y SALIDA"
 	}
@@ -4515,8 +4520,20 @@ func _setup_app_settings(_parent: Control, categoria_activa: String = "") -> voi
 				))
 
 		"controles_camara":
+			vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			var cam_subcats := [
+				{"id": "controles_camara_camion", "titulo": "CAMION"},
+				{"id": "controles_camara_pj",     "titulo": "PERSONAJE"}
+			]
+			for sc in cam_subcats:
+				inner.add_child(_make_settings_category_card(sc["titulo"], func():
+					_setup_app_settings(_parent, sc["id"])
+				))
+
+		"controles_camara_camion", "controles_camara_pj":
 			var sm := get_node_or_null("/root/SettingsManager")
 			var cfg_cam: Dictionary = sm.call("obtener_config_camara", cfg) if (sm and sm.has_method("obtener_config_camara")) else {}
+			var es_camion := (categoria_activa == "controles_camara_camion")
 
 			var guardar_camara := func(key: String, val) -> void:
 				var c := ConfigFile.new()
@@ -4528,25 +4545,26 @@ func _setup_app_settings(_parent: Control, categoria_activa: String = "") -> voi
 				if sm and sm.has_method("aplicar_configuracion_camara"):
 					sm.call("aplicar_configuracion_camara", c)
 
-			var ext_pct := float(cfg_cam.get("sens_vehiculo_ext_pct", int(cfg.get_value("controles", "sens_camara_vehiculo_ext_pct", 75))))
-			inner.add_child(_make_settings_slider("SENSIBILIDAD CAMARA CAMION (EXT.)", 10.0, 200.0, 5.0, ext_pct, "%", func(v: float):
-				guardar_camara.call("sens_camara_vehiculo_ext_pct", int(v))
-			))
+			if es_camion:
+				var ext_pct := float(cfg_cam.get("sens_vehiculo_ext_pct", int(cfg.get_value("controles", "sens_camara_vehiculo_ext_pct", 75))))
+				inner.add_child(_make_settings_slider("SENSIBILIDAD CAMARA CAMION (EXT.)", 10.0, 200.0, 5.0, ext_pct, "%", func(v: float):
+					guardar_camara.call("sens_camara_vehiculo_ext_pct", int(v))
+				))
 
-			var int_pct := float(cfg_cam.get("sens_vehiculo_int_pct", int(cfg.get_value("controles", "sens_camara_vehiculo_int_pct", 80))))
-			inner.add_child(_make_settings_slider("SENSIBILIDAD CAMARA CABINA (INT.)", 10.0, 200.0, 5.0, int_pct, "%", func(v: float):
-				guardar_camara.call("sens_camara_vehiculo_int_pct", int(v))
-			))
+				var int_pct := float(cfg_cam.get("sens_vehiculo_int_pct", int(cfg.get_value("controles", "sens_camara_vehiculo_int_pct", 80))))
+				inner.add_child(_make_settings_slider("SENSIBILIDAD CAMARA CABINA (INT.)", 10.0, 200.0, 5.0, int_pct, "%", func(v: float):
+					guardar_camara.call("sens_camara_vehiculo_int_pct", int(v))
+				))
 
-			var pie_pct := float(cfg_cam.get("sens_pie_pct", int(cfg.get_value("controles", "sens_camara_pie_pct", 100))))
-			inner.add_child(_make_settings_slider("SENSIBILIDAD CAMARA A PIE", 10.0, 200.0, 5.0, pie_pct, "%", func(v: float):
-				guardar_camara.call("sens_camara_pie_pct", int(v))
-			))
-
-			var zoom_pct := float(cfg_cam.get("sens_zoom_pct", int(cfg.get_value("controles", "sens_zoom_camara_pct", 100))))
-			inner.add_child(_make_settings_slider("SENSIBILIDAD DE ZOOM", 20.0, 200.0, 10.0, zoom_pct, "%", func(v: float):
-				guardar_camara.call("sens_zoom_camara_pct", int(v))
-			))
+				var zoom_pct := float(cfg_cam.get("sens_zoom_pct", int(cfg.get_value("controles", "sens_zoom_camara_pct", 100))))
+				inner.add_child(_make_settings_slider("SENSIBILIDAD DE ZOOM", 20.0, 200.0, 10.0, zoom_pct, "%", func(v: float):
+					guardar_camara.call("sens_zoom_camara_pct", int(v))
+				))
+			else:
+				var pie_pct := float(cfg_cam.get("sens_pie_pct", int(cfg.get_value("controles", "sens_camara_pie_pct", 100))))
+				inner.add_child(_make_settings_slider("SENSIBILIDAD CAMARA A PIE", 10.0, 200.0, 5.0, pie_pct, "%", func(v: float):
+					guardar_camara.call("sens_camara_pie_pct", int(v))
+				))
 
 			var fov_val := float(cfg_cam.get("fov", float(cfg.get_value("controles", "camara_fov", 72))))
 			inner.add_child(_make_settings_slider("CAMPO DE VISION (FOV)", 55.0, 90.0, 5.0, fov_val, "°", func(v: float):
@@ -4557,35 +4575,36 @@ func _setup_app_settings(_parent: Control, categoria_activa: String = "") -> voi
 				guardar_camara.call("camara_invertir_y", on)
 			))
 
-			inner.add_child(_make_settings_toggle("INERCIA SUAVE DE CAMARA", bool(cfg_cam.get("inercia", true)), func(on: bool):
-				guardar_camara.call("camara_inercia", on)
-			))
+			if es_camion:
+				inner.add_child(_make_settings_toggle("INERCIA SUAVE DE CAMARA", bool(cfg_cam.get("inercia", true)), func(on: bool):
+					guardar_camara.call("camara_inercia", on)
+				))
 
-			inner.add_child(_make_settings_toggle("AUTO-CENTRAR CAMARA CAMION", bool(cfg_cam.get("auto_centrado", false)), func(on: bool):
-				guardar_camara.call("camara_auto_centrado", on)
-			))
+				inner.add_child(_make_settings_toggle("AUTO-CENTRAR CAMARA CAMION", bool(cfg_cam.get("auto_centrado", false)), func(on: bool):
+					guardar_camara.call("camara_auto_centrado", on)
+				))
 
-			inner.add_child(_make_settings_button("CENTRAR CAMARA AHORA", func():
-				var veh := _obtener_vehiculo_local_tableta()
-				if veh:
-					var cm := veh.find_child("CameraManager", true, false)
-					if cm and cm.has_method("centrar_camara_detras"):
-						cm.call("centrar_camara_detras")
-						notificar("Cámara centrada detrás del vehículo", "exito")
-						return
-				notificar("Sube a un vehículo para centrar su cámara", "info")
-			))
-
-			inner.add_child(_make_settings_button("ALTERNAR 1A / 3A PERSONA", func():
-				if player and player.has_method("_set_primera_persona"):
-					player.call("_set_primera_persona", not player.get("_primera_persona"))
-			))
+				inner.add_child(_make_settings_button("CENTRAR CAMARA AHORA", func():
+					var veh := _obtener_vehiculo_local_tableta()
+					if veh:
+						var cm := veh.find_child("CameraManager", true, false)
+						if cm and cm.has_method("centrar_camara_detras"):
+							cm.call("centrar_camara_detras")
+							notificar("Cámara centrada detrás del vehículo", "exito")
+							return
+					notificar("Sube a un vehículo para centrar su cámara", "info")
+				))
+			else:
+				inner.add_child(_make_settings_button("ALTERNAR 1A / 3A PERSONA", func():
+					if player and player.has_method("_set_primera_persona"):
+						player.call("_set_primera_persona", not player.get("_primera_persona"))
+				))
 
 			inner.add_child(_make_settings_button("RESTABLECER CAMARA POR DEFECTO", func():
 				if sm and sm.has_method("restablecer_config_camara"):
 					sm.call("restablecer_config_camara")
 				notificar("Configuración de cámara restablecida", "exito")
-				call_deferred("_setup_app_settings", _parent, "controles_camara")
+				call_deferred("_setup_app_settings", _parent, categoria_activa)
 			))
 
 		"controles_manejo":
