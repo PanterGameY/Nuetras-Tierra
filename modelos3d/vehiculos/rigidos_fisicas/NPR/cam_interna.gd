@@ -14,7 +14,8 @@ extends Camera3D
 
 @export_group("Control y Límites de Mirada")
 ## Sensibilidad del movimiento táctil / mouse al rotar la cabeza
-@export var sensibilidad: float = 0.14
+@export var sensibilidad: float = 0.08
+@export var invertir_eje_y: bool = false
 ## Límites de ángulo vertical (pitch) en grados (mínimo, máximo)
 @export var limite_v: Vector2 = Vector2(-65.0,  65.0)
 ## Límites de ángulo horizontal (yaw) en grados (izquierda, derecha)
@@ -252,10 +253,21 @@ func _manejar_rotacion_libre(relative: Vector2) -> void:
 	if _tween_centrado and _tween_centrado.is_valid():
 		_tween_centrado.kill()
 	_tiempo_sin_mouse = 0.0
+	var signo_y := -1.0 if invertir_eje_y else 1.0
 	rot_y -= relative.x * sensibilidad
-	rot_x -= relative.y * sensibilidad
+	rot_x -= relative.y * sensibilidad * signo_y
 	rot_x = clampf(rot_x, limite_v.x,  limite_v.y)
 	rot_y = clampf(rot_y, limite_h.x, limite_h.y)
+
+func aplicar_configuracion_camara(cfg_cam: Dictionary) -> void:
+	if cfg_cam.has("sens_vehiculo_int"):
+		sensibilidad = clampf(float(cfg_cam["sens_vehiculo_int"]), 0.01, 0.35)
+	if cfg_cam.has("invertir_y"):
+		invertir_eje_y = bool(cfg_cam["invertir_y"])
+	if cfg_cam.has("fov"):
+		var f := clampf(float(cfg_cam["fov"]), 45.0, 100.0)
+		fov_base = f
+		fov = f
 
 # ─────────────────────────────────────────────────────────────
 #  CENTRADO SUAVE

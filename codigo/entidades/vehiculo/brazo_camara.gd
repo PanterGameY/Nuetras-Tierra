@@ -1,8 +1,9 @@
 extends Node3D
 
 @export var objetivo: Node3D
-@export var sensibilidad_rotacion: float = 0.15
+@export var sensibilidad_rotacion: float = 0.09
 @export var sensibilidad_zoom: float = 0.02
+@export var invertir_eje_y: bool = false
 @export var limite_pitch: Vector2 = Vector2(-45.0, 25.0)
 
 var yaw: float = 0.0
@@ -96,11 +97,24 @@ func _aplicar_exclusion_remolque() -> void:
 		_extra_length_trailer = 0.0
 
 func _on_camara_movida(relative: Vector2) -> void:
+	var signo_y := -1.0 if invertir_eje_y else 1.0
 	yaw -= relative.x * sensibilidad_rotacion
-	pitch -= relative.y * sensibilidad_rotacion
+	pitch -= relative.y * sensibilidad_rotacion * signo_y
 	pitch = clamp(pitch, limite_pitch.x, limite_pitch.y)
 	
 	rotation_degrees = Vector3(pitch, yaw, 0.0)
+
+func aplicar_configuracion_camara(cfg_cam: Dictionary) -> void:
+	if cfg_cam.has("sens_vehiculo_ext"):
+		sensibilidad_rotacion = clampf(float(cfg_cam["sens_vehiculo_ext"]), 0.01, 0.40)
+	if cfg_cam.has("sens_zoom"):
+		sensibilidad_zoom = clampf(float(cfg_cam["sens_zoom"]) * 0.02, 0.004, 0.08)
+	if cfg_cam.has("invertir_y"):
+		invertir_eje_y = bool(cfg_cam["invertir_y"])
+	if cfg_cam.has("fov"):
+		var cam := find_child("Camera3D", true, false) as Camera3D
+		if cam:
+			cam.fov = clampf(float(cfg_cam["fov"]), 45.0, 100.0)
 
 func _on_camara_pinch(delta_dist: float) -> void:
 	if spring_arm:

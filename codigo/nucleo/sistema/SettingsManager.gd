@@ -320,6 +320,99 @@ func _apply_controls(cfg: ConfigFile) -> void:
 	modo_pc = bool(cfg.get_value("controles", "modo_pc", false))
 	modo_pc_cambiado.emit(modo_pc)
 	_aplicar_modo_pc_en_arbol(get_tree().root, modo_pc)
+	aplicar_configuracion_camara(cfg)
+
+func obtener_config_camara(cfg_in: ConfigFile = null) -> Dictionary:
+	var cfg := cfg_in
+	if cfg == null:
+		cfg = ConfigFile.new()
+		cfg.load(SAVE_PATH)
+
+	var pie_pct: int = int(cfg.get_value("controles", "sens_camara_pie_pct", -1))
+	if pie_pct < 0:
+		var legacy := float(cfg.get_value("controles", "sensibilidad_camara", 0.0025))
+		pie_pct = clampi(int(round((legacy / 0.0025) * 100.0)), 10, 200)
+
+	var ext_pct: int = clampi(int(cfg.get_value("controles", "sens_camara_vehiculo_ext_pct", 75)), 10, 200)
+	var int_pct: int = clampi(int(cfg.get_value("controles", "sens_camara_vehiculo_int_pct", 80)), 10, 200)
+	var zoom_pct: int = clampi(int(cfg.get_value("controles", "sens_zoom_camara_pct", 100)), 20, 200)
+
+	return {
+		"sens_pie_pct": pie_pct,
+		"sens_vehiculo_ext_pct": ext_pct,
+		"sens_vehiculo_int_pct": int_pct,
+		"sens_zoom_pct": zoom_pct,
+		"sens_pie": (float(pie_pct) / 100.0) * 0.0025,
+		"sens_vehiculo_ext": (float(ext_pct) / 100.0) * 0.12,
+		"sens_vehiculo_int": (float(int_pct) / 100.0) * 0.10,
+		"sens_zoom": float(zoom_pct) / 100.0,
+		"invertir_y": bool(cfg.get_value("controles", "camara_invertir_y", false)),
+		"inercia": bool(cfg.get_value("controles", "camara_inercia", true)),
+		"auto_centrado": bool(cfg.get_value("controles", "camara_auto_centrado", false)),
+		"fov": clampf(float(cfg.get_value("controles", "camara_fov", 72)), 55.0, 90.0),
+	}
+
+func restablecer_config_camara() -> Dictionary:
+	var cfg := ConfigFile.new()
+	cfg.load(SAVE_PATH)
+	cfg.set_value("controles", "sens_camara_pie_pct", 100)
+	cfg.set_value("controles", "sens_camara_vehiculo_ext_pct", 75)
+	cfg.set_value("controles", "sens_camara_vehiculo_int_pct", 80)
+	cfg.set_value("controles", "sens_zoom_camara_pct", 100)
+	cfg.set_value("controles", "camara_invertir_y", false)
+	cfg.set_value("controles", "camara_inercia", true)
+	cfg.set_value("controles", "camara_auto_centrado", false)
+	cfg.set_value("controles", "camara_fov", 72)
+	cfg.set_value("controles", "sensibilidad_camara", 0.0025)
+	cfg.save(SAVE_PATH)
+	aplicar_configuracion_camara(cfg)
+	return obtener_config_camara(cfg)
+
+func restablecer_controles() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(SAVE_PATH)
+	cfg.set_value("controles", "sensibilidad_volante", 150)
+	cfg.set_value("controles", "suavizado_direccion", 10.0)
+	cfg.set_value("controles", "retorno_volante", 3.5)
+	cfg.set_value("controles", "suavizado_pedales", 3.5)
+	cfg.set_value("controles", "modo_pc", false)
+	cfg.save(SAVE_PATH)
+	_apply_controls(cfg)
+
+func aplicar_controles_en_vivo(cfg_in: ConfigFile = null) -> void:
+	var cfg := cfg_in
+	if cfg == null:
+		cfg = ConfigFile.new()
+		cfg.load(SAVE_PATH)
+	_apply_controls(cfg)
+
+func aplicar_configuracion_camara(cfg_in: ConfigFile = null) -> void:
+	var tree := get_tree()
+	if not tree or not is_instance_valid(tree.root):
+		return
+	var cfg_cam := obtener_config_camara(cfg_in)
+	_aplicar_camara_en_arbol(tree.root, cfg_cam)
+
+func _aplicar_camara_en_nodo(node: Node, cfg_cam: Dictionary) -> void:
+	if not is_instance_valid(node) or node == self or node.get_script() == get_script():
+		return
+	if node.has_method("aplicar_configuracion_camara"):
+		node.call("aplicar_configuracion_camara", cfg_cam)
+	if node.is_in_group("zona_camara") or ("inercia_habilitada" in node and "sensibilidad_pellizco" in node):
+		node.set("inercia_habilitada", bool(cfg_cam.get("inercia", true)))
+		node.set("sensibilidad_pellizco", clampf(float(cfg_cam.get("sens_zoom", 1.0)), 0.2, 2.5))
+
+func _aplicar_camara_en_arbol(node: Node, cfg_cam: Dictionary) -> void:
+	if not is_instance_valid(node):
+		return
+	_aplicar_camara_en_nodo(node, cfg_cam)
+	for child in node.get_children():
+		_aplicar_camara_en_arbol(child, cfg_cam)
+
+func _aplicar_camara_nodo_diferido(node: Node) -> void:
+	if not is_instance_valid(node):
+		return
+	_aplicar_camara_en_nodo(node, obtener_config_camara())
 
 func _aplicar_modo_pc_en_arbol(node: Node, activo: bool) -> void:
 	if not is_instance_valid(node):
@@ -352,6 +445,8 @@ func _on_node_added(node: Node) -> void:
 
 	if node.has_method("aplicar_modo_pc"):
 		node.call_deferred("aplicar_modo_pc", modo_pc)
+	if (node.has_method("aplicar_configuracion_camara") and node.get_script() != get_script()) or node.is_in_group("zona_camara") or ("inercia_habilitada" in node and "sensibilidad_pellizco" in node):
+		call_deferred("_aplicar_camara_nodo_diferido", node)
 
 	if _es_modo_editor_mapas():
 		return
