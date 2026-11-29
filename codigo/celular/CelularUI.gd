@@ -6181,15 +6181,53 @@ func _obtener_jugador_local_tableta() -> Node3D:
 func _volver_al_spawn_rapido() -> void:
 	var cs := get_tree().current_scene if get_tree() else null
 	var spawn_pos := Vector3(30.4923, 1.0, 786.3555)
-	if Engine.has_meta("nt_mp_spawn_pos"):
+	var veh_pos := spawn_pos + Vector3(3.6, 0.45, -2.5)
+	var encontro_en_escena := false
+
+	var slot_idx := 0
+	if is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer():
+		var pm := get_node_or_null("/root/PlayersManager")
+		if pm and pm.has_method("obtener_slot"):
+			slot_idx = clampi(int(pm.call("obtener_slot", multiplayer.get_unique_id())), 0, 4)
+
+	if cs:
+		var marker_p := cs.get_node_or_null("PuntosSpawn/PuntosJugadores/SpawnJugador" + str(slot_idx + 1)) as Node3D
+		if not marker_p:
+			marker_p = cs.get_node_or_null("PuntosSpawn/PuntosJugadores/SpawnJugador1") as Node3D
+		var marker_v := cs.get_node_or_null("PuntosSpawn/PuntosVehiculos/SpawnVehiculo" + str(slot_idx + 1)) as Node3D
+		if not marker_v:
+			marker_v = cs.get_node_or_null("PuntosSpawn/PuntosVehiculos/SpawnVehiculo1") as Node3D
+		if marker_p:
+			spawn_pos = marker_p.global_position
+			veh_pos = marker_v.global_position if marker_v else (spawn_pos + Vector3(3.6, 0.45, -2.5))
+			encontro_en_escena = true
+		else:
+			var ctrl_sp := cs.find_child("ControladorSpawn", true, false)
+			if ctrl_sp and ctrl_sp.has_method("obtener_transform_spawn"):
+				var xf: Transform3D = ctrl_sp.call("obtener_transform_spawn")
+				var offsets_x := [0.0, 8.0, -8.0, 16.0, -16.0]
+				var off_x: float = offsets_x[slot_idx] if (is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer()) else 0.0
+				spawn_pos = xf.origin + Vector3(off_x, 0.0, 0.0)
+				veh_pos = spawn_pos + Vector3(3.6, 0.45, -2.5)
+				encontro_en_escena = true
+
+	if not encontro_en_escena and Engine.has_meta("nt_mp_spawn_pos"):
 		var sp_meta: Variant = Engine.get_meta("nt_mp_spawn_pos")
 		if sp_meta is Vector3:
-			spawn_pos = sp_meta
-	elif cs:
-		var ctrl_sp := cs.find_child("ControladorSpawn", true, false)
-		if ctrl_sp and ctrl_sp.has_method("obtener_transform_spawn"):
-			var xf: Transform3D = ctrl_sp.call("obtener_transform_spawn")
-			spawn_pos = xf.origin
+			var offsets_x := [0.0, 8.0, -8.0, 16.0, -16.0]
+			var off_x: float = offsets_x[slot_idx] if (is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer()) else 0.0
+			spawn_pos = (sp_meta as Vector3) + Vector3(off_x, 0.0, 0.0)
+			veh_pos = spawn_pos + Vector3(3.6, 0.45, -2.5)
+
+	if cs:
+		var ctrl_terr := cs.find_child("ControladorTerreno", true, false)
+		if ctrl_terr and "terrain" in ctrl_terr and is_instance_valid(ctrl_terr.terrain) and ctrl_terr.terrain.data:
+			var h_p: float = ctrl_terr.terrain.data.get_height(spawn_pos)
+			if not is_nan(h_p) and not is_inf(h_p):
+				spawn_pos.y = maxf(spawn_pos.y, h_p + 0.35)
+			var h_v: float = ctrl_terr.terrain.data.get_height(veh_pos)
+			if not is_nan(h_v) and not is_inf(h_v):
+				veh_pos.y = maxf(veh_pos.y, h_v + 0.45)
 
 	var veh := _obtener_vehiculo_local_tableta()
 	var jug := _obtener_jugador_local_tableta()
@@ -6206,9 +6244,9 @@ func _volver_al_spawn_rapido() -> void:
 			rb.linear_velocity = Vector3.ZERO
 			rb.angular_velocity = Vector3.ZERO
 			rb.rotation = Vector3.ZERO
-			rb.global_position = spawn_pos + Vector3(3.6, 0.45, -2.5)
+			rb.global_position = veh_pos
 		else:
-			veh.global_position = spawn_pos + Vector3(3.6, 0.45, -2.5)
+			veh.global_position = veh_pos
 			veh.rotation = Vector3.ZERO
 
 	if is_instance_valid(remolque):
@@ -6216,7 +6254,7 @@ func _volver_al_spawn_rapido() -> void:
 		remolque.linear_velocity = Vector3.ZERO
 		remolque.angular_velocity = Vector3.ZERO
 		remolque.rotation = Vector3.ZERO
-		remolque.global_position = spawn_pos + Vector3(3.6, 0.45, 7.0)
+		remolque.global_position = veh_pos + Vector3(0.0, 0.0, 9.5)
 
 	if jug and not (jug.get("_conduciendo") == true):
 		if jug is CharacterBody3D:
@@ -6224,7 +6262,7 @@ func _volver_al_spawn_rapido() -> void:
 		jug.global_position = spawn_pos + Vector3(0.0, 0.45, 0.0)
 
 	if get_tree():
-		get_tree().create_timer(0.35, true).timeout.connect(func():
+		get_tree().create_timer(0.65, true).timeout.connect(func():
 			if is_instance_valid(veh) and veh is RigidBody3D:
 				(veh as RigidBody3D).freeze = false
 				(veh as RigidBody3D).linear_velocity = Vector3.ZERO
