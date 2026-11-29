@@ -2271,9 +2271,9 @@ func sincronizar_tuneles_shader() -> void:
 			var escala_x := maxf(half_w / 3.6, 0.5)
 			var ancho_acera := 1.25 * escala_x
 			for tramo in tramos:
-				# Iniciar el recorte justo detrás del cabezal del portal (0.6m) para que la montaña abrace la boca sin huecos
-				var s_ini: float = maxf(0.0, float(tramo["s_inicio"]) - (0.6 if bool(tramo["portal_entrada"]) else 0.0))
-				var s_fin: float = minf(clen, float(tramo["s_fin"]) + (0.6 if bool(tramo["portal_salida"]) else 0.0))
+				# Cubrir toda la boca del portal + margen de triángulos del terreno (3.5m) para eliminar picos verdes en la entrada
+				var s_ini: float = maxf(0.0, float(tramo["s_inicio"]) - (3.5 if bool(tramo["portal_entrada"]) else 0.0))
+				var s_fin: float = minf(clen, float(tramo["s_fin"]) + (3.5 if bool(tramo["portal_salida"]) else 0.0))
 				var long_t := s_fin - s_ini
 				if long_t <= 0.5:
 					continue
@@ -2342,7 +2342,7 @@ func sincronizar_tuneles_shader() -> void:
 		img.set_pixel(i, 0, Color(float(c["cx"]), float(c["cy"]), float(c["cz"]), float(c["dx"])))
 		img.set_pixel(i, 1, Color(float(c["hw"]), float(c["hh"]), float(c["hl"]), float(c["dz"])))
 		img.set_pixel(i, 2, Color(float(c["slope_y"]), float(c["y_road_mid"]), 0.0, 1.0))
-	if _tex_tuneles_shader == null:
+	if _tex_tuneles_shader == null or _tex_tuneles_shader.get_width() != img.get_width() or _tex_tuneles_shader.get_height() != img.get_height():
 		_tex_tuneles_shader = ImageTexture.create_from_image(img)
 	else:
 		_tex_tuneles_shader.update(img)
