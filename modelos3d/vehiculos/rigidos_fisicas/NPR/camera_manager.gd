@@ -48,7 +48,9 @@ var _brazo_cine_node: Node3D = null
 # Parámetros e historial de la órbita (Cámara Libre)
 var _brazo_yaw: float = 0.0
 var _brazo_pitch: float = -12.0
-var _brazo_sensibilidad: float = 0.18
+var _brazo_sensibilidad: float = 0.09
+var _zoom_sensibilidad: float = 0.15
+var _invertir_y: bool = false
 var _brazo_limite_pitch: Vector2 = Vector2(-45.0, 30.0)
 var _last_input_time: float = 0.0
 
@@ -302,7 +304,10 @@ func _conectar_ui() -> void:
 
 	var zona = ui_veh.find_child("ZonaCamara", true, false)
 	if zona:
-		if zona.has_signal("camara_movida"):
+		# Si el vehículo padre ya reenvía camara_movida en _on_camara_movida, no conectarla doble
+		var veh_padre := get_parent()
+		var veh_maneja_movida := veh_padre != null and veh_padre.has_method("_on_camara_movida")
+		if zona.has_signal("camara_movida") and not veh_maneja_movida:
 			if not zona.camara_movida.is_connected(_distribuir_entrada_camara):
 				zona.camara_movida.connect(_distribuir_entrada_camara)
 		if zona.has_signal("camara_pinch"):
@@ -379,6 +384,10 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventScreenDrag:
+		# Evitar doble giro cuando ZonaCamara activa ya procesa el toque en la pantalla
+		for z in get_tree().get_nodes_in_group("zona_camara"):
+			if z is Control and z.is_visible_in_tree():
+				return
 		_distribuir_entrada_camara(event.relative)
 
 func _desactivar_todas_las_camaras() -> void:
@@ -398,15 +407,34 @@ func _distribuir_pinch(delta_dist: float) -> void:
 	var cam_idx := 0 if indice_actual < 0 else indice_actual
 	if cam_idx == 0:
 		var base_length: float = clamp(_vehicle_radius * 2.2 + 1.0 + _extra_distancia_remolque, 3.0, 120.0)
-		_user_zoom_offset = clamp(_user_zoom_offset - (delta_dist * 0.15), -(base_length * 0.85), base_length * 3.0)
+		_user_zoom_offset = clamp(_user_zoom_offset - (delta_dist * _zoom_sensibilidad), -(base_length * 0.85), base_length * 3.0)
 		if cam_externa_spring:
 			var desired_length: float = clamp(base_length + _user_zoom_offset, 2.0, 140.0)
 			cam_externa_spring.spring_length = desired_length
 
 func _rotar_camara_externa(relative: Vector2) -> void:
+	var signo_y := -1.0 if _invertir_y else 1.0
 	_brazo_yaw -= relative.x * _brazo_sensibilidad
-	_brazo_pitch -= relative.y * _brazo_sensibilidad
+	_brazo_pitch -= relative.y * _brazo_sensibilidad * signo_y
 	_brazo_pitch = clamp(_brazo_pitch, _brazo_limite_pitch.x, _brazo_limite_pitch.y)
+
+func aplicar_configuracion_camara(cfg_cam: Dictionary) -> void:
+	if cfg_cam.has("sens_vehiculo_ext"):
+		_brazo_sensibilidad = clampf(float(cfg_cam["sens_vehiculo_ext"]), 0.01, 0.40)
+	if cfg_cam.has("sens_zoom"):
+		_zoom_sensibilidad = clampf(float(cfg_cam["sens_zoom"]) * 0.15, 0.02, 0.45)
+	if cfg_cam.has("invertir_y"):
+		_invertir_y = bool(cfg_cam["invertir_y"])
+	if cfg_cam.has("auto_centrado"):
+		auto_centrado_libre = bool(cfg_cam["auto_centrado"])
+	if cfg_cam.has("fov"):
+		var f := clampf(float(cfg_cam["fov"]), 45.0, 100.0)
+		fov_min = f
+		fov_max = maxf(f + 4.0, fov_max)
+		if is_instance_valid(cam_externa_camera):
+			cam_externa_camera.fov = f
+	if cam_interna and is_instance_valid(cam_interna) and cam_interna.has_method("aplicar_configuracion_camara"):
+		cam_interna.call("aplicar_configuracion_camara", cfg_cam)
 
 func centrar_camara_detras() -> void:
 	var vehicle = get_parent()

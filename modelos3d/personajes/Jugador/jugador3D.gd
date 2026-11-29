@@ -52,7 +52,8 @@ const ANIM_CONDUCIR = "Conducir"
 
 @export_group("Camara y Sensibilidad")
 @export var solo_touch_camara: bool = true
-@export_range(0.0001, 0.01, 0.0001) var sensibilidad_raton: float = 0.003
+@export_range(0.0001, 0.01, 0.0001) var sensibilidad_raton: float = 0.0025
+@export var invertir_eje_y: bool = false
 @export_range(1.0, 10.0, 0.1) var zoom_default: float = 3.0
 @export_range(50.0, 95.0, 1.0) var fov_base: float = 72.0
 ## Aumento dinámico suave del FOV al correr (sprint)
@@ -613,8 +614,9 @@ func _input(e):
 	if _conduciendo:
 		return
 	if e is InputEventMouseMotion and not (_zona_camara_activa or solo_touch_camara):
+		var signo_y := -1.0 if invertir_eje_y else 1.0
 		_camara_yaw -= e.relative.x * sensibilidad_raton
-		_camara_pitch = clamp(_camara_pitch - e.relative.y * sensibilidad_raton, PITCH_MIN, PITCH_MAX)
+		_camara_pitch = clamp(_camara_pitch - e.relative.y * sensibilidad_raton * signo_y, PITCH_MIN, PITCH_MAX)
 		_auto_center_timer = 0
 	elif e is InputEventMouseButton and e.pressed and not solo_touch_camara:
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -1397,10 +1399,24 @@ func _coll_c(n, a):
 func _manejar_camara_tactil(r):
 	if has_meta("cinematic_active") and get_meta("cinematic_active"):
 		return
-	var s = SENSIBILIDAD_1P if _primera_persona else sensibilidad_raton
+	var s: float = clampf(sensibilidad_raton * (0.75 if _primera_persona else 1.0), 0.0002, 0.015)
+	var signo_y := -1.0 if invertir_eje_y else 1.0
 	_camara_yaw -= r.x * s
-	_camara_pitch = clamp(_camara_pitch - r.y * s, PITCH_MIN, PITCH_MAX)
+	_camara_pitch = clamp(_camara_pitch - r.y * s * signo_y, PITCH_MIN, PITCH_MAX)
 	_auto_center_timer = 0
+
+func aplicar_configuracion_camara(cfg_cam: Dictionary) -> void:
+	if cfg_cam.has("sens_pie"):
+		sensibilidad_raton = clampf(float(cfg_cam["sens_pie"]), 0.0002, 0.012)
+	if cfg_cam.has("invertir_y"):
+		invertir_eje_y = bool(cfg_cam["invertir_y"])
+	if cfg_cam.has("fov"):
+		var f := clampf(float(cfg_cam["fov"]), 45.0, 100.0)
+		fov_base = f
+		if is_instance_valid(_camera):
+			_camera.fov = f
+		if is_instance_valid(_camara_1p):
+			_camara_1p.fov = f
 
 func _ajustar_zoom(d):
 	# Desactivado zoom hacia 3ra persona a pie
