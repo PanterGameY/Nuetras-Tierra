@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" fill="none">
+  <defs>
+    <linearGradient id="bodyAuto" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E4E9EF"/>
+      <stop offset="55%" stop-color="#A6B0BC"/>
+      <stop offset="100%" stop-color="#6B7582"/>
+    </linearGradient>
+    <linearGradient id="amberAuto" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#E0AD47"/>
+      <stop offset="100%" stop-color="#F7D58B"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="160" cy="146" rx="118" ry="9" fill="#000000" fill-opacity="0.5"/>
+  <!-- Car body -->
+  <path d="M36 116 C34 102 40 92 52 88 L88 60 C102 50 120 48 148 48 H186 C206 48 222 58 242 78 L272 88 C282 92 286 102 284 116 C282 122 276 126 268 126 H46 C40 126 36 122 36 116 Z" fill="url(#bodyAuto)" stroke="#DCE3EC" stroke-opacity="0.65" stroke-width="2"/>
+  <!-- Cabin glass -->
+  <path d="M94 64 L132 54 H184 C200 54 214 62 230 78 L226 84 H82 L94 64 Z" fill="#12171E" stroke="#788492" stroke-width="1.5"/>
+  <line x1="146" y1="54" x2="142" y2="84" stroke="#36404D" stroke-width="2.5"/>
+  <!-- Character crease & amber accent -->
+  <path d="M58 98 H258" stroke="#E0AD47" stroke-width="2.5" stroke-opacity="0.85"/>
+  <!-- Headlight & taillight -->
+  <path d="M254 90 L278 93 C280 96 280 100 276 102 L252 99 Z" fill="url(#amberAuto)"/>
+  <rect x="40" y="92" width="14" height="7" rx="2" fill="#C74742"/>
+  <!-- Wheels -->
+  <circle cx="88" cy="126" r="21" fill="#111418" stroke="#85909D" stroke-width="3"/>
+  <circle cx="88" cy="126" r="11" fill="#232A33" stroke="#C5CED8" stroke-width="1.5"/>
+  <circle cx="88" cy="126" r="4" fill="#E0AD47"/>
+  <circle cx="232" cy="126" r="21" fill="#111418" stroke="#85909D" stroke-width="3"/>
+  <circle cx="232" cy="126" r="11" fill="#232A33" stroke="#C5CED8" stroke-width="1.5"/>
+  <circle cx="232" cy="126" r="4" fill="#E0AD47"/>
+</svg>

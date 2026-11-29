@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" fill="none">
+  <defs>
+    <linearGradient id="bodySuv" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#D5DCE4"/>
+      <stop offset="55%" stop-color="#8B96A4"/>
+      <stop offset="100%" stop-color="#4E5763"/>
+    </linearGradient>
+    <linearGradient id="amberSuv" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#E0AD47"/>
+      <stop offset="100%" stop-color="#F7D58B"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="160" cy="150" rx="120" ry="9" fill="#000000" fill-opacity="0.5"/>
+  <!-- Roof rails -->
+  <path d="M84 44 H192" stroke="#E0AD47" stroke-width="3" stroke-linecap="round"/>
+  <!-- SUV body -->
+  <path d="M36 112 L42 64 C44 54 52 48 64 48 H194 C208 48 220 56 236 74 L274 82 C283 84 288 92 288 104 V118 C288 124 282 128 274 128 H44 C38 128 34 122 36 112 Z" fill="url(#bodySuv)" stroke="#DCE3EC" stroke-opacity="0.6" stroke-width="2"/>
+  <!-- Windows -->
+  <path d="M54 56 H190 C200 56 210 62 222 76 L218 82 H50 L54 56 Z" fill="#12171E" stroke="#788492" stroke-width="1.5"/>
+  <line x1="106" y1="56" x2="104" y2="82" stroke="#36404D" stroke-width="2.5"/>
+  <line x1="158" y1="56" x2="156" y2="82" stroke="#36404D" stroke-width="2.5"/>
+  <!-- Cladding & side step -->
+  <rect x="44" y="120" width="236" height="8" rx="3" fill="#1B2026"/>
+  <line x1="56" y1="96" x2="256" y2="96" stroke="#E0AD47" stroke-width="2.5" stroke-opacity="0.85"/>
+  <!-- Lights -->
+  <rect x="266" y="88" width="18" height="9" rx="2" fill="url(#amberSuv)"/>
+  <rect x="38" y="88" width="12" height="10" rx="2" fill="#C74742"/>
+  <!-- Off-road wheels -->
+  <circle cx="86" cy="128" r="23" fill="#101317" stroke="#85909D" stroke-width="3.5"/>
+  <circle cx="86" cy="128" r="12" fill="#252C36" stroke="#C5CED8" stroke-width="1.5"/>
+  <circle cx="86" cy="128" r="4" fill="#E0AD47"/>
+  <circle cx="234" cy="128" r="23" fill="#101317" stroke="#85909D" stroke-width="3.5"/>
+  <circle cx="234" cy="128" r="12" fill="#252C36" stroke="#C5CED8" stroke-width="1.5"/>
+  <circle cx="234" cy="128" r="4" fill="#E0AD47"/>
+</svg>

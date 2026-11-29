@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" fill="none">
+  <defs>
+    <linearGradient id="busSilver" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#EEF2F6"/>
+      <stop offset="55%" stop-color="#A5B0BC"/>
+      <stop offset="100%" stop-color="#5B6673"/>
+    </linearGradient>
+    <linearGradient id="busChrome" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="50%" stop-color="#B8C3CF"/>
+      <stop offset="100%" stop-color="#697482"/>
+    </linearGradient>
+    <linearGradient id="busAmber" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#E0AD47"/>
+      <stop offset="100%" stop-color="#F7D58B"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Ground shadow -->
+  <ellipse cx="160" cy="154" rx="130" ry="8" fill="#000000" fill-opacity="0.52"/>
+
+  <!-- Roof AC unit -->
+  <rect x="92" y="26" width="116" height="8" rx="4" fill="#9AA5B1" stroke="#DCE3EC" stroke-width="1"/>
+
+  <!-- Coach body (metallic silver matching the other categories) -->
+  <path d="M26 44 C26 36 34 32 46 32 H268 C280 32 288 40 290 54 L294 114 C294 124 288 130 278 130 H34 C28 130 24 124 24 114 L26 44 Z" fill="url(#busSilver)" stroke="#DCE3EC" stroke-opacity="0.65" stroke-width="2"/>
+
+  <!-- Panoramic dark tinted windows -->
+  <path d="M36 42 H266 C274 42 280 48 282 60 L284 82 H34 L36 42 Z" fill="#10151C" stroke="#788492" stroke-width="1.5"/>
+  <line x1="78" y1="42" x2="78" y2="82" stroke="#36404D" stroke-width="2"/>
+  <line x1="122" y1="42" x2="122" y2="82" stroke="#36404D" stroke-width="2"/>
+  <line x1="166" y1="42" x2="166" y2="82" stroke="#36404D" stroke-width="2"/>
+  <line x1="210" y1="42" x2="210" y2="82" stroke="#36404D" stroke-width="2"/>
+  <line x1="252" y1="42" x2="252" y2="82" stroke="#36404D" stroke-width="2"/>
+
+  <!-- Amber livery stripe -->
+  <path d="M26 90 H288 L289 96 H26 Z" fill="url(#busAmber)"/>
+
+  <!-- Luggage bays & side door -->
+  <rect x="110" y="102" width="38" height="22" rx="2" fill="#74808D" stroke="#4D5764" stroke-width="1"/>
+  <rect x="152" y="102" width="38" height="22" rx="2" fill="#74808D" stroke="#4D5764" stroke-width="1"/>
+  <rect x="194" y="102" width="38" height="22" rx="2" fill="#74808D" stroke="#4D5764" stroke-width="1"/>
+  <line x1="262" y1="82" x2="262" y2="126" stroke="#4D5764" stroke-width="1.5"/>
+
+  <!-- Headlight, grille & taillight -->
+  <rect x="275" y="110" width="15" height="7" rx="2" fill="url(#busAmber)"/>
+  <rect x="26" y="104" width="8" height="16" rx="2" fill="#C74742"/>
+
+  <!-- Wheels with chrome hubs & amber center -->
+  <circle cx="80" cy="134" r="19" fill="#0F1216" stroke="#85909D" stroke-width="3.5"/>
+  <circle cx="80" cy="134" r="9.5" fill="url(#busChrome)" stroke="#3D4652" stroke-width="1"/>
+  <circle cx="80" cy="134" r="3.5" fill="#E0AD47"/>
+
+  <circle cx="248" cy="134" r="19" fill="#0F1216" stroke="#85909D" stroke-width="3.5"/>
+  <circle cx="248" cy="134" r="9.5" fill="url(#busChrome)" stroke="#3D4652" stroke-width="1"/>
+  <circle cx="248" cy="134" r="3.5" fill="#E0AD47"/>
+</svg>

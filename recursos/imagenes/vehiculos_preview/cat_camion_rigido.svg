@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" fill="none">
+  <defs>
+    <linearGradient id="boxGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E2E8EE"/>
+      <stop offset="100%" stop-color="#7F8A96"/>
+    </linearGradient>
+    <linearGradient id="cabGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F2F5F8"/>
+      <stop offset="100%" stop-color="#909BA7"/>
+    </linearGradient>
+    <linearGradient id="amberGlow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#E0AD47"/>
+      <stop offset="100%" stop-color="#F7D58B"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="160" cy="154" rx="122" ry="9" fill="#000000" fill-opacity="0.5"/>
+  <!-- Cargo box -->
+  <rect x="30" y="34" width="170" height="90" rx="6" fill="url(#boxGrad)" stroke="#DCE3EC" stroke-opacity="0.6" stroke-width="2"/>
+  <rect x="30" y="48" width="170" height="5" fill="url(#amberGlow)"/>
+  <line x1="72" y1="53" x2="72" y2="124" stroke="#6E7884" stroke-width="1.5" stroke-opacity="0.45"/>
+  <line x1="114" y1="53" x2="114" y2="124" stroke="#6E7884" stroke-width="1.5" stroke-opacity="0.45"/>
+  <line x1="156" y1="53" x2="156" y2="124" stroke="#6E7884" stroke-width="1.5" stroke-opacity="0.45"/>
+  <!-- Chassis & fuel tank -->
+  <rect x="42" y="124" width="232" height="12" rx="3" fill="#20262E"/>
+  <rect x="136" y="126" width="38" height="12" rx="3" fill="#46505B" stroke="#7A8592" stroke-width="1"/>
+  <!-- Cab (NPR style) -->
+  <path d="M204 52 H254 C264 52 274 62 278 82 L284 112 C285 120 280 126 272 126 H204 V52 Z" fill="url(#cabGrad)" stroke="#DCE3EC" stroke-width="2"/>
+  <path d="M222 60 H252 C259 60 266 68 269 84 L270 92 H222 V60 Z" fill="#12171E" stroke="#788492" stroke-width="1.5"/>
+  <rect x="266" y="106" width="15" height="8" rx="2" fill="url(#amberGlow)"/>
+  <rect x="208" y="100" width="12" height="4" rx="1" fill="#46505C"/>
+  <!-- Wheels -->
+  <circle cx="86" cy="136" r="20" fill="#101317" stroke="#85909D" stroke-width="3.5"/>
+  <circle cx="86" cy="136" r="10" fill="#252C36" stroke="#C5CED8" stroke-width="1.5"/>
+  <circle cx="86" cy="136" r="3.5" fill="#E0AD47"/>
+  <circle cx="244" cy="136" r="20" fill="#101317" stroke="#85909D" stroke-width="3.5"/>
+  <circle cx="244" cy="136" r="10" fill="#252C36" stroke="#C5CED8" stroke-width="1.5"/>
+  <circle cx="244" cy="136" r="3.5" fill="#E0AD47"/>
+</svg>

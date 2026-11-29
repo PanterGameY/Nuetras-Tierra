@@ -15,14 +15,16 @@ const C_STEEL := Color(0.62, 0.72, 0.82, 1.0)
 const ARCHIVO_COMPRAS := "user://tienda_compras.cfg"
 const RUTA_FUENTE_CUERPO := "res://recursos/fonts/creato_display/CreatoDisplay-Medium.otf"
 const RUTA_ICONO_ESMERALDA := "res://recursos/botones/Esmeralda.png"
+const RUTA_ICONO_BILLETES := "res://recursos/iconos_tienda/icono_billetes.png"
+const RUTA_TEXTURA_BOTON := "res://recursos/iconos_tienda/btn_tienda.png"
 
 const CATEGORIAS := [
-	{"id": "packs", "nombre": "PASES Y PACKS"},
-	{"id": "licencias", "nombre": "LICENCIAS"},
-	{"id": "vehiculos", "nombre": "VEHICULOS"},
-	{"id": "mejoras", "nombre": "MEJORAS"},
-	{"id": "estilos", "nombre": "PERSONALIZACION"},
-	{"id": "esmeraldas", "nombre": "ESMERALDAS"}
+	{"id": "packs", "nombre": "PASES Y PACKS", "corto": "PASES"},
+	{"id": "licencias", "nombre": "LICENCIAS", "corto": "LICENCIAS"},
+	{"id": "vehiculos", "nombre": "VEHICULOS", "corto": "VEHICULOS"},
+	{"id": "mejoras", "nombre": "MEJORAS", "corto": "MEJORAS"},
+	{"id": "estilos", "nombre": "PERSONALIZACION", "corto": "ESTILOS"},
+	{"id": "economia", "nombre": "ECONOMIA", "corto": "ECONOMIA"}
 ]
 
 # Catalogo completo de la Tienda
@@ -86,9 +88,74 @@ const CATALOGO := {
 			"specs": [["Uso", "1 Publicación"], ["Recompensa", "+1 Esm. / descarga"], ["Acumulable", "Sí"]]
 		}
 	],
-	"esmeraldas": [
+	"economia": [
+		{
+			"id": "mon_pack_50k",
+			"subcat": "monedas",
+			"codigo": "MON-50K",
+			"nombre": "50.000 MONEDAS",
+			"tipo": "Pila de Monedas",
+			"desc": "Recarga inicial de 50.000 monedas. Elige pagar con esmeraldas o dinero real.",
+			"imagen": "res://recursos/iconos_tienda/monedas_pila.png",
+			"precio_usd": 0.99,
+			"precio_monedas": 0,
+			"precio_esmeraldas": 5,
+			"recompensa_monedas": 50000,
+			"consumible": true,
+			"rating": 0.35,
+			"specs": [["Cantidad", "$ 50.000"], ["Con Esmeraldas", "5 ESM"], ["Dinero Real", "$ 0,99 USD"]]
+		},
+		{
+			"id": "mon_pack_250k",
+			"subcat": "monedas",
+			"codigo": "MON-250K",
+			"nombre": "250.000 MONEDAS",
+			"tipo": "Bolsa de Monedas",
+			"desc": "Bolsa de 250.000 monedas para compras y mejoras. Paga con esmeraldas o dinero real.",
+			"imagen": "res://recursos/iconos_tienda/monedas_bolsa.png",
+			"precio_usd": 1.99,
+			"precio_monedas": 0,
+			"precio_esmeraldas": 20,
+			"recompensa_monedas": 250000,
+			"consumible": true,
+			"rating": 0.58,
+			"specs": [["Cantidad", "$ 250.000"], ["Con Esmeraldas", "20 ESM"], ["Dinero Real", "$ 1,99 USD"]]
+		},
+		{
+			"id": "mon_pack_1m",
+			"subcat": "monedas",
+			"codigo": "MON-1M",
+			"nombre": "1.000.000 MONEDAS",
+			"tipo": "Cofre de Monedas",
+			"desc": "Cofre de 1.000.000 monedas ideal para licencias y flota. Paga con esmeraldas o dinero real.",
+			"imagen": "res://recursos/iconos_tienda/monedas_cofre.png",
+			"precio_usd": 4.99,
+			"precio_monedas": 0,
+			"precio_esmeraldas": 65,
+			"recompensa_monedas": 1000000,
+			"consumible": true,
+			"rating": 0.82,
+			"specs": [["Cantidad", "$ 1.000.000"], ["Con Esmeraldas", "65 ESM"], ["Dinero Real", "$ 4,99 USD"]]
+		},
+		{
+			"id": "mon_pack_5m",
+			"subcat": "monedas",
+			"codigo": "MON-5M",
+			"nombre": "5.000.000 MONEDAS",
+			"tipo": "Boveda de Oro",
+			"desc": "Reserva maxima de 5.000.000 monedas. Paga con esmeraldas o dinero real.",
+			"imagen": "res://recursos/iconos_tienda/monedas_boveda.png",
+			"precio_usd": 14.99,
+			"precio_monedas": 0,
+			"precio_esmeraldas": 250,
+			"recompensa_monedas": 5000000,
+			"consumible": true,
+			"rating": 1.0,
+			"specs": [["Cantidad", "$ 5.000.000"], ["Con Esmeraldas", "250 ESM"], ["Dinero Real", "$ 14,99 USD"]]
+		},
 		{
 			"id": "esm_pack_50",
+			"subcat": "esmeraldas",
 			"codigo": "ESM-050",
 			"nombre": "50 ESMERALDAS",
 			"tipo": "Paquete Inicial",
@@ -104,6 +171,7 @@ const CATALOGO := {
 		},
 		{
 			"id": "esm_pack_150",
+			"subcat": "esmeraldas",
 			"codigo": "ESM-150",
 			"nombre": "150 ESMERALDAS",
 			"tipo": "Paquete Estandar",
@@ -119,6 +187,7 @@ const CATALOGO := {
 		},
 		{
 			"id": "esm_pack_500",
+			"subcat": "esmeraldas",
 			"codigo": "ESM-500",
 			"nombre": "500 ESMERALDAS",
 			"tipo": "Paquete Popular",
@@ -134,6 +203,7 @@ const CATALOGO := {
 		},
 		{
 			"id": "esm_pack_1200",
+			"subcat": "esmeraldas",
 			"codigo": "ESM-1200",
 			"nombre": "1.200 ESMERALDAS",
 			"tipo": "Paquete Avanzado",
@@ -149,6 +219,7 @@ const CATALOGO := {
 		},
 		{
 			"id": "esm_pack_3000",
+			"subcat": "esmeraldas",
 			"codigo": "ESM-3000",
 			"nombre": "3.000 ESMERALDAS",
 			"tipo": "Paquete Elite",
@@ -164,6 +235,7 @@ const CATALOGO := {
 		},
 		{
 			"id": "esm_pack_10000",
+			"subcat": "esmeraldas",
 			"codigo": "ESM-10K",
 			"nombre": "10.000 ESMERALDAS",
 			"tipo": "Boveda Suprema",
@@ -235,6 +307,19 @@ var _audio_compra: AudioStreamPlayer = null
 var _pago_en_curso: bool = false
 var _fuente_cuerpo: Font = null
 var _tex_esmeralda: Texture2D = null
+var _tex_billetes: Texture2D = null
+var _tex_btn_tienda: Texture2D = null
+var _subcat_economia: String = "monedas"
+var _metodo_pago_dual: String = "esmeraldas"
+var _subpills_box: HBoxContainer = null
+var _subpills_economia: Dictionary = {}
+var _hbox_pago_dual: HBoxContainer = null
+var _btn_pago_esm: Button = null
+var _btn_pago_usd: Button = null
+var _lbl_pago_grande_modal: Label = null
+var _modal_img_panel: PanelContainer = null
+var _modal_img_rect: TextureRect = null
+var _lbl_pregunta_pago: Label = null
 
 
 func _ready() -> void:
@@ -242,6 +327,14 @@ func _ready() -> void:
 		_fuente_cuerpo = load(RUTA_FUENTE_CUERPO) as Font
 	if ResourceLoader.exists(RUTA_ICONO_ESMERALDA):
 		_tex_esmeralda = load(RUTA_ICONO_ESMERALDA) as Texture2D
+	if ResourceLoader.exists(RUTA_ICONO_BILLETES):
+		_tex_billetes = load(RUTA_ICONO_BILLETES) as Texture2D
+	if ResourceLoader.exists(RUTA_TEXTURA_BOTON):
+		_tex_btn_tienda = load(RUTA_TEXTURA_BOTON) as Texture2D
+	var ins_panel := main_container.find_child("Inspector", true, false) as Control
+	if ins_panel:
+		ins_panel.visible = false
+	_aplicar_textura_botones_globales()
 	_aplicar_estilo_cuerpo_inspector()
 	_cargar_compras()
 	modal_compra.visible = false
@@ -276,18 +369,70 @@ func _construir_pills() -> void:
 	for hijo in pills_box.get_children():
 		hijo.free()
 	_pills.clear()
+	pills_box.visible = false
 
-	for categoria in CATEGORIAS:
+	var body := main_container.find_child("Body", true, false) as HBoxContainer
+	if not body:
+		return
+
+	var prev_sidebar := body.get_node_or_null("ScrollSidebarCategorias")
+	if prev_sidebar:
+		prev_sidebar.queue_free()
+
+	var scroll_side := ScrollContainer.new()
+	scroll_side.name = "ScrollSidebarCategorias"
+	scroll_side.custom_minimum_size = Vector2(240, 0)
+	scroll_side.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll_side.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll_side.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	body.add_child(scroll_side)
+	body.move_child(scroll_side, 0)
+
+	var vbox_side := VBoxContainer.new()
+	vbox_side.name = "SidebarCategorias"
+	vbox_side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox_side.add_theme_constant_override("separation", 18)
+	scroll_side.add_child(vbox_side)
+
+	for i in range(CATEGORIAS.size()):
+		var categoria: Dictionary = CATEGORIAS[i]
 		var id: String = str(categoria["id"])
-		var lista: Array = CATALOGO.get(id, [])
 		var btn := Button.new()
-		btn.text = "%s   %02d" % [str(categoria["nombre"]), lista.size()]
+		btn.text = ""
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		btn.custom_minimum_size = Vector2(0, 56)
-		btn.add_theme_font_size_override("font_size", 18)
+		btn.custom_minimum_size = Vector2(0, 78)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.pressed.connect(_cambiar_categoria.bind(id))
-		pills_box.add_child(btn)
+
+		var barra := ColorRect.new()
+		barra.name = "BarraActiva"
+		barra.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		barra.color = C_AMBER
+		barra.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+		barra.offset_right = 4.0
+		btn.add_child(barra)
+
+		var mc := MarginContainer.new()
+		mc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		mc.add_theme_constant_override("margin_left", 14)
+		mc.add_theme_constant_override("margin_right", 14)
+		btn.add_child(mc)
+
+		var lbl := Label.new()
+		lbl.name = "Texto"
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl.text = str(categoria.get("corto", categoria["nombre"]))
+		lbl.add_theme_font_size_override("font_size", 28)
+		if _fuente_cuerpo:
+			lbl.add_theme_font_override("font", _fuente_cuerpo)
+		mc.add_child(lbl)
+
+		vbox_side.add_child(btn)
 		_pills[id] = btn
 
 	_actualizar_pills()
@@ -300,23 +445,132 @@ func _actualizar_pills() -> void:
 			continue
 		var btn: Button = _pills[id]
 		var activo: bool = id == _categoria_actual
-		btn.add_theme_stylebox_override("normal", _estilo_pill(activo, false))
-		btn.add_theme_stylebox_override("hover", _estilo_pill(true, true))
-		btn.add_theme_stylebox_override("pressed", _estilo_pill(true, false))
+		btn.add_theme_stylebox_override("normal", _estilo_boton_cuadrado_cat(activo, false))
+		btn.add_theme_stylebox_override("hover", _estilo_boton_cuadrado_cat(activo, true))
+		btn.add_theme_stylebox_override("pressed", _estilo_boton_cuadrado_cat(true, false))
 		btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-		btn.add_theme_color_override("font_color", C_AMBER if activo else C_TEXT_MUTED)
-		btn.add_theme_color_override("font_hover_color", C_AMBER if activo else C_TEXT_PRIMARY)
-		btn.add_theme_color_override("font_pressed_color", C_AMBER)
+		var barra := btn.find_child("BarraActiva", true, false) as ColorRect
+		if barra:
+			barra.visible = activo
+		var lbl := btn.find_child("Texto", true, false) as Label
+		if lbl:
+			lbl.add_theme_color_override("font_color", C_AMBER if activo else C_TEXT_PRIMARY)
+		var lbl_cnt := btn.find_child("Conteo", true, false) as Label
+		if lbl_cnt:
+			lbl_cnt.add_theme_color_override("font_color", C_AMBER if activo else C_TEXT_MUTED)
+
+
+func _estilo_boton_textura(modulate_col: Color = Color.WHITE) -> StyleBox:
+	if _tex_btn_tienda:
+		var sb := StyleBoxTexture.new()
+		sb.texture = _tex_btn_tienda
+		sb.texture_margin_left = 72.0
+		sb.texture_margin_right = 72.0
+		sb.texture_margin_top = 26.0
+		sb.texture_margin_bottom = 26.0
+		sb.content_margin_left = 18.0
+		sb.content_margin_right = 18.0
+		sb.content_margin_top = 10.0
+		sb.content_margin_bottom = 10.0
+		sb.modulate_color = modulate_col
+		return sb
+	var fb := StyleBoxFlat.new()
+	fb.bg_color = Color(0.10, 0.12, 0.15, 0.90)
+	fb.border_color = C_AMBER
+	fb.set_border_width_all(1)
+	fb.set_corner_radius_all(12)
+	return fb
+
+
+func _estilo_boton_modal(es_primario: bool, es_peligro: bool = false, activo: bool = true) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.set_corner_radius_all(12)
+	sb.set_border_width_all(2 if (es_primario or activo) else 1)
+	sb.content_margin_left = 18.0
+	sb.content_margin_right = 18.0
+	sb.content_margin_top = 10.0
+	sb.content_margin_bottom = 10.0
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	sb.shadow_size = 5
+	if es_peligro:
+		sb.bg_color = Color(0.78, 0.28, 0.26, 0.20)
+		sb.border_color = C_CRIMSON
+	elif es_primario:
+		sb.bg_color = Color(0.88, 0.68, 0.28, 0.26)
+		sb.border_color = C_AMBER
+	elif activo:
+		sb.bg_color = Color(0.88, 0.68, 0.28, 0.18)
+		sb.border_color = C_AMBER
+	else:
+		sb.bg_color = Color(0.08, 0.09, 0.11, 0.82)
+		sb.border_color = C_FROST
+	return sb
+
+
+func _aplicar_textura_botones_globales() -> void:
+	if is_instance_valid(btn_salir):
+		btn_salir.add_theme_stylebox_override("normal", _estilo_boton_modal(false, true, false))
+		btn_salir.add_theme_stylebox_override("hover", _estilo_boton_modal(false, true, true))
+		btn_salir.add_theme_stylebox_override("pressed", _estilo_boton_modal(false, true, true))
+		btn_salir.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		btn_salir.add_theme_color_override("font_color", Color(0.96, 0.96, 0.98, 1.0))
+	if is_instance_valid(modal_cancelar):
+		modal_cancelar.add_theme_stylebox_override("normal", _estilo_boton_modal(false, true, false))
+		modal_cancelar.add_theme_stylebox_override("hover", _estilo_boton_modal(false, true, true))
+		modal_cancelar.add_theme_stylebox_override("pressed", _estilo_boton_modal(false, true, true))
+		modal_cancelar.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		modal_cancelar.add_theme_color_override("font_color", Color(0.96, 0.96, 0.98, 1.0))
+		modal_cancelar.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0, 1.0))
+	if is_instance_valid(modal_confirmar):
+		modal_confirmar.add_theme_stylebox_override("normal", _estilo_boton_modal(true, false, true))
+		modal_confirmar.add_theme_stylebox_override("hover", _estilo_boton_modal(true, false, true))
+		modal_confirmar.add_theme_stylebox_override("pressed", _estilo_boton_modal(true, false, true))
+		modal_confirmar.add_theme_stylebox_override("disabled", _estilo_boton_modal(false, false, false))
+		modal_confirmar.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		modal_confirmar.add_theme_color_override("font_color", Color(1.0, 0.86, 0.44, 1.0))
+		modal_confirmar.add_theme_color_override("font_hover_color", Color(1.0, 0.92, 0.62, 1.0))
+		modal_confirmar.add_theme_color_override("font_disabled_color", C_TEXT_MUTED)
+	if is_instance_valid(modal_incluye):
+		modal_incluye.add_theme_font_size_override("font_size", 22)
+		modal_incluye.add_theme_color_override("font_color", Color(0.45, 0.95, 0.62, 1.0))
+		modal_incluye.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var desglose_panel := panel_compra.find_child("ModalDesglose", true, false) as Control
+	if desglose_panel:
+		desglose_panel.visible = false
+	for lbl_m in [modal_eyebrow, modal_titulo, modal_tipo, modal_desc, modal_alerta]:
+		if is_instance_valid(lbl_m):
+			lbl_m.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var hbox_btns := panel_compra.find_child("HBoxBotones", true, false) as HBoxContainer
+	if hbox_btns:
+		hbox_btns.alignment = BoxContainer.ALIGNMENT_CENTER
+
+
+func _estilo_boton_cuadrado_cat(activo: bool, hover: bool) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.set_corner_radius_all(12)
+	sb.set_border_width_all(1)
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	sb.shadow_size = 5
+	if activo:
+		sb.bg_color = Color(0.88, 0.68, 0.28, 0.18)
+		sb.border_color = C_AMBER
+	elif hover:
+		sb.bg_color = Color(0.14, 0.16, 0.19, 0.90)
+		sb.border_color = Color(0.85, 0.88, 0.92, 0.42)
+	else:
+		sb.bg_color = Color(0.08, 0.09, 0.11, 0.78)
+		sb.border_color = C_FROST
+	return sb
 
 
 func _estilo_pill(activo: bool, hover: bool) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.set_corner_radius_all(28)
 	sb.set_border_width_all(1)
-	sb.content_margin_left = 22.0
-	sb.content_margin_right = 22.0
-	sb.content_margin_top = 10.0
-	sb.content_margin_bottom = 10.0
+	sb.content_margin_left = 16.0
+	sb.content_margin_right = 16.0
+	sb.content_margin_top = 8.0
+	sb.content_margin_bottom = 8.0
 	if activo:
 		sb.bg_color = Color(0.88, 0.68, 0.28, 0.16)
 		sb.border_color = Color(0.88, 0.68, 0.28, 0.70)
@@ -336,12 +590,67 @@ func _cambiar_categoria(cat: String) -> void:
 	scroll_items.scroll_vertical = 0
 
 
+func _asegurar_subpills_economia() -> void:
+	if _subpills_box != null:
+		return
+	var col_vbox := scroll_items.get_parent()
+	if not col_vbox:
+		return
+	_subpills_box = HBoxContainer.new()
+	_subpills_box.name = "SubPillsEconomia"
+	_subpills_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_subpills_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_subpills_box.add_theme_constant_override("separation", 24)
+	col_vbox.add_child(_subpills_box)
+	col_vbox.move_child(_subpills_box, scroll_items.get_index())
+
+	for sub in [{"id": "monedas", "nombre": "MONEDAS"}, {"id": "esmeraldas", "nombre": "ESMERALDAS"}]:
+		var sub_id: String = str(sub["id"])
+		var btn := Button.new()
+		btn.text = str(sub["nombre"])
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		btn.custom_minimum_size = Vector2(280, 74)
+		btn.add_theme_font_size_override("font_size", 30)
+		if _fuente_cuerpo:
+			btn.add_theme_font_override("font", _fuente_cuerpo)
+		btn.pressed.connect(func() -> void:
+			_subcat_economia = sub_id
+			_cargar_categoria("economia")
+			scroll_items.scroll_vertical = 0
+		)
+		_subpills_box.add_child(btn)
+		_subpills_economia[sub_id] = btn
+
+func _actualizar_subpills_economia() -> void:
+	if _subpills_box == null:
+		return
+	_subpills_box.visible = (_categoria_actual == "economia")
+	for sub_id in _subpills_economia:
+		var btn: Button = _subpills_economia[sub_id]
+		var activo: bool = (str(sub_id) == _subcat_economia)
+		btn.add_theme_stylebox_override("normal", _estilo_pill(activo, false))
+		btn.add_theme_stylebox_override("hover", _estilo_pill(activo, true))
+		btn.add_theme_stylebox_override("pressed", _estilo_pill(true, false))
+		btn.add_theme_color_override("font_color", C_AMBER if activo else C_TEXT_MUTED)
+		btn.add_theme_color_override("font_hover_color", C_AMBER if activo else C_TEXT_PRIMARY)
+
 func _cargar_categoria(cat: String) -> void:
 	for hijo in grid_items.get_children():
 		hijo.free()
 	_cards.clear()
 
-	var items: Array = CATALOGO.get(cat, [])
+	_asegurar_subpills_economia()
+	_actualizar_subpills_economia()
+
+	var items_base: Array = CATALOGO.get(cat, [])
+	var items: Array = []
+	if cat == "economia":
+		for it in items_base:
+			if str(it.get("subcat", "esmeraldas")) == _subcat_economia:
+				items.append(it)
+	else:
+		items = items_base
 	label_conteo.text = "%d ARTICULOS" % items.size()
 
 	var tiene_imagenes := false
@@ -351,11 +660,11 @@ func _cargar_categoria(cat: String) -> void:
 			break
 
 	if tiene_imagenes:
-		grid_items.columns = 3
+		grid_items.columns = 4 if items.size() >= 4 else 3
 		grid_items.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid_items.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		grid_items.add_theme_constant_override("h_separation", 22)
-		grid_items.add_theme_constant_override("v_separation", 22)
+		grid_items.add_theme_constant_override("h_separation", 20)
+		grid_items.add_theme_constant_override("v_separation", 20)
 	else:
 		grid_items.columns = 2
 		grid_items.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -528,34 +837,30 @@ func _crear_tarjeta(item: Dictionary, cat: String, indice: int, compacto: bool =
 		preview_panel.add_child(tex_rect)
 		cont_v.add_child(preview_panel)
 
-		# Precio abajo, destacado como elemento principal
-		var pill_precio := PanelContainer.new()
-		pill_precio.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		pill_precio.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var sb_pill := StyleBoxFlat.new()
-		sb_pill.bg_color = Color(0.18, 0.13, 0.04, 0.96)
-		sb_pill.border_color = Color(0.95, 0.74, 0.28, 0.88)
-		sb_pill.set_border_width_all(2)
-		sb_pill.set_corner_radius_all(12)
-		sb_pill.content_margin_left = 16.0
-		sb_pill.content_margin_right = 16.0
-		sb_pill.content_margin_top = 10.0
-		sb_pill.content_margin_bottom = 10.0
-		sb_pill.shadow_color = Color(0.88, 0.68, 0.28, 0.22)
-		sb_pill.shadow_size = 6
-		pill_precio.add_theme_stylebox_override("panel", sb_pill)
-		cont_v.add_child(pill_precio)
+		# Botón abajo de la tarjeta con textura de botón
+		var btn_card := Button.new()
+		btn_card.text = ""
+		btn_card.focus_mode = Control.FOCUS_NONE
+		btn_card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		btn_card.custom_minimum_size = Vector2(0, 74)
+		btn_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn_card.add_theme_stylebox_override("normal", _estilo_boton_textura(Color.WHITE))
+		btn_card.add_theme_stylebox_override("hover", _estilo_boton_textura(Color(1.12, 1.12, 1.12, 1.0)))
+		btn_card.add_theme_stylebox_override("pressed", _estilo_boton_textura(Color(0.88, 0.88, 0.88, 1.0)))
+		btn_card.pressed.connect(_on_card_pressed.bind(item))
+		cont_v.add_child(btn_card)
 
 		var hb_precio_img := HBoxContainer.new()
 		hb_precio_img.alignment = BoxContainer.ALIGNMENT_CENTER
 		hb_precio_img.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb_precio_img.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		hb_precio_img.add_theme_constant_override("separation", 10)
-		pill_precio.add_child(hb_precio_img)
+		btn_card.add_child(hb_precio_img)
 
-		if _tex_esmeralda and int(item.get("precio_esmeraldas", 0)) > 0:
+		if _tex_esmeralda and int(item.get("precio_esmeraldas", 0)) > 0 and not _tiene_pago_dual(item):
 			var tr_esm := TextureRect.new()
 			tr_esm.texture = _tex_esmeralda
-			tr_esm.custom_minimum_size = Vector2(30, 30)
+			tr_esm.custom_minimum_size = Vector2(28, 28)
 			tr_esm.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			tr_esm.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			tr_esm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -565,7 +870,8 @@ func _crear_tarjeta(item: Dictionary, cat: String, indice: int, compacto: bool =
 		var lbl_precio_img := Label.new()
 		lbl_precio_img.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		lbl_precio_img.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		lbl_precio_img.add_theme_font_size_override("font_size", 32)
+		lbl_precio_img.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl_precio_img.add_theme_font_size_override("font_size", 28)
 		lbl_precio_img.add_theme_color_override("font_color", Color(1.0, 0.84, 0.38, 1.0))
 		if _fuente_cuerpo:
 			lbl_precio_img.add_theme_font_override("font", _fuente_cuerpo)
@@ -705,6 +1011,8 @@ func _estilo_tarjeta(bg: Color, borde: Color, radio: int) -> StyleBoxFlat:
 
 func _on_card_pressed(item: Dictionary) -> void:
 	_seleccionar_item(item, true)
+	if not _esta_comprado(str(item.get("id", ""))) or _es_paquete_usd(item) or _es_licencia_reintento(item) or bool(item.get("consumible", false)):
+		_mostrar_modal_compra()
 
 
 func _seleccionar_item(item: Dictionary, animar: bool) -> void:
@@ -746,7 +1054,8 @@ func _actualizar_inspector() -> void:
 	ins_categoria.text = _nombre_categoria(_categoria_actual).to_upper()
 	ins_nombre.text = str(item.get("nombre", ""))
 	ins_precio.text = _texto_precio(item, false)
-	_asegurar_icono_esmeralda_junto_a(ins_precio, int(item.get("precio_esmeraldas", 0)) > 0, 26)
+	_asegurar_icono_esmeralda_junto_a(ins_precio, int(item.get("precio_esmeraldas", 0)) > 0 and not _es_paquete_usd(item), 26)
+	_asegurar_selector_pago_dual(item)
 	ins_desc.text = str(item.get("desc", ""))
 
 	var tile_sb := StyleBoxFlat.new()
@@ -918,6 +1227,162 @@ func _crear_fila_spec(clave: String, valor: String) -> HBoxContainer:
 	return fila
 
 
+func _asegurar_imagen_modal(item: Dictionary) -> void:
+	var vbox_modal := panel_compra.find_child("VBoxModal", true, false) as VBoxContainer
+	var divisor := panel_compra.find_child("ModalDivisor", true, false) as Control
+	if _modal_img_panel == null and vbox_modal and divisor:
+		_modal_img_panel = PanelContainer.new()
+		_modal_img_panel.name = "ModalImgPanel"
+		_modal_img_panel.custom_minimum_size = Vector2(240, 240)
+		_modal_img_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		_modal_img_panel.clip_contents = true
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.05, 0.06, 0.08, 0.95)
+		sb.border_color = C_FROST
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(14)
+		_modal_img_panel.add_theme_stylebox_override("panel", sb)
+		vbox_modal.add_child(_modal_img_panel)
+		vbox_modal.move_child(_modal_img_panel, divisor.get_index() + 1)
+
+		_modal_img_rect = TextureRect.new()
+		_modal_img_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_modal_img_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		_modal_img_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_modal_img_panel.add_child(_modal_img_rect)
+
+	if _modal_img_panel:
+		var ruta := str(item.get("imagen", ""))
+		var tiene := ruta != "" and ResourceLoader.exists(ruta)
+		_modal_img_panel.visible = tiene
+		if tiene and _modal_img_rect:
+			_modal_img_rect.texture = load(ruta) as Texture2D
+
+
+func _crear_contenido_boton_pago(btn: Button, tex: Texture2D, tam_ico: int) -> Label:
+	var hb := HBoxContainer.new()
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.add_theme_constant_override("separation", 14)
+	hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	btn.add_child(hb)
+
+	var lbl := Label.new()
+	lbl.name = "TextoPago"
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.add_theme_font_size_override("font_size", 36)
+	if _fuente_cuerpo:
+		lbl.add_theme_font_override("font", _fuente_cuerpo)
+	hb.add_child(lbl)
+
+	if tex:
+		var tr := TextureRect.new()
+		tr.name = "IconoPago"
+		tr.texture = tex
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tr.custom_minimum_size = Vector2(tam_ico, tam_ico)
+		tr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		hb.add_child(tr)
+	return lbl
+
+
+func _asegurar_selector_pago_dual(item: Dictionary) -> void:
+	var vbox_modal := panel_compra.find_child("VBoxModal", true, false) as VBoxContainer
+	var desglose := panel_compra.find_child("ModalDesglose", true, false) as Control
+	if _hbox_pago_dual == null and vbox_modal and desglose:
+		_lbl_pregunta_pago = Label.new()
+		_lbl_pregunta_pago.name = "LblPreguntaPago"
+		_lbl_pregunta_pago.text = "¿CON QUÉ DESEAS PAGAR?"
+		_lbl_pregunta_pago.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_lbl_pregunta_pago.add_theme_font_size_override("font_size", 28)
+		_lbl_pregunta_pago.add_theme_color_override("font_color", C_AMBER)
+		if _fuente_cuerpo:
+			_lbl_pregunta_pago.add_theme_font_override("font", _fuente_cuerpo)
+		vbox_modal.add_child(_lbl_pregunta_pago)
+		vbox_modal.move_child(_lbl_pregunta_pago, desglose.get_index())
+
+		_hbox_pago_dual = HBoxContainer.new()
+		_hbox_pago_dual.name = "HBoxPagoDual"
+		_hbox_pago_dual.alignment = BoxContainer.ALIGNMENT_CENTER
+		_hbox_pago_dual.add_theme_constant_override("separation", 24)
+		vbox_modal.add_child(_hbox_pago_dual)
+		vbox_modal.move_child(_hbox_pago_dual, desglose.get_index())
+
+		_btn_pago_esm = Button.new()
+		_btn_pago_esm.text = ""
+		_btn_pago_esm.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		_btn_pago_esm.custom_minimum_size = Vector2(280, 96)
+		_btn_pago_esm.focus_mode = Control.FOCUS_NONE
+		_btn_pago_esm.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		_crear_contenido_boton_pago(_btn_pago_esm, _tex_esmeralda, 60)
+		_btn_pago_esm.pressed.connect(func() -> void:
+			_metodo_pago_dual = "esmeraldas"
+			_refrescar_selector_pago_dual()
+		)
+		_hbox_pago_dual.add_child(_btn_pago_esm)
+
+		_btn_pago_usd = Button.new()
+		_btn_pago_usd.text = ""
+		_btn_pago_usd.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		_btn_pago_usd.custom_minimum_size = Vector2(310, 96)
+		_btn_pago_usd.focus_mode = Control.FOCUS_NONE
+		_btn_pago_usd.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		_crear_contenido_boton_pago(_btn_pago_usd, _tex_billetes, 66)
+		_btn_pago_usd.pressed.connect(func() -> void:
+			_metodo_pago_dual = "usd"
+			_refrescar_selector_pago_dual()
+		)
+		_hbox_pago_dual.add_child(_btn_pago_usd)
+
+	if _hbox_pago_dual == null:
+		return
+	var es_dual := _tiene_pago_dual(item)
+	_hbox_pago_dual.visible = es_dual
+	if is_instance_valid(_lbl_pregunta_pago):
+		_lbl_pregunta_pago.visible = es_dual
+	if es_dual:
+		var lbl_e := _btn_pago_esm.find_child("TextoPago", true, false) as Label
+		if lbl_e:
+			lbl_e.text = _formato_entero(int(item.get("precio_esmeraldas", 0)))
+		var lbl_u := _btn_pago_usd.find_child("TextoPago", true, false) as Label
+		if lbl_u:
+			lbl_u.text = _formato_usd(float(item.get("precio_usd", 0.0)))
+		_estilo_botones_pago_dual()
+
+
+func _estilo_botones_pago_dual() -> void:
+	for par in [[_btn_pago_esm, _metodo_pago_dual == "esmeraldas"], [_btn_pago_usd, _metodo_pago_dual == "usd"]]:
+		var b: Button = par[0]
+		var activo: bool = par[1]
+		if not is_instance_valid(b):
+			continue
+		b.add_theme_stylebox_override("normal", _estilo_boton_modal(false, false, activo))
+		b.add_theme_stylebox_override("hover", _estilo_boton_modal(false, false, true))
+		b.add_theme_stylebox_override("pressed", _estilo_boton_modal(true, false, true))
+		b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		var lbl := b.find_child("TextoPago", true, false) as Label
+		if lbl:
+			lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.42, 1.0) if activo else Color(0.84, 0.87, 0.92, 0.92))
+		var ico := b.find_child("IconoPago", true, false) as TextureRect
+		if ico:
+			ico.modulate = Color(1.0, 1.0, 1.0, 1.0) if activo else Color(0.85, 0.85, 0.85, 0.78)
+
+
+func _refrescar_selector_pago_dual() -> void:
+	_estilo_botones_pago_dual()
+	if not _item_seleccionado.is_empty():
+		if modal_compra.visible:
+			_actualizar_contenido_modal_compra(_item_seleccionado)
+		ins_precio.text = _texto_precio(_item_seleccionado, false)
+		_asegurar_icono_esmeralda_junto_a(ins_precio, int(_item_seleccionado.get("precio_esmeraldas", 0)) > 0 and not _es_paquete_usd(_item_seleccionado), 26)
+		_actualizar_balance_inspector()
+		_actualizar_estado_compra()
+
+
 func _actualizar_balance_inspector() -> void:
 	ins_disp_valor.text = "$ %s  /  %d ESM" % [_formato_entero(_dinero_actual()), _esmeraldas_actuales()]
 	ins_costo_valor.text = _texto_precio(_item_seleccionado, true)
@@ -955,10 +1420,14 @@ func _actualizar_estado_compra() -> void:
 			btn_comprar.text = "REINTENTAR PRUEBA"
 			ins_estado.text = "Ya tienes esta licencia. Repite la prueba con tarifa reducida."
 		elif es_consumible:
-			btn_comprar.text = "COMPRAR PASE"
-			var du_c := get_node_or_null("/root/DatosUsuario")
-			var cant := int(du_c.pases_mapa) if (du_c and "pases_mapa" in du_c) else 0
-			ins_estado.text = "En posesión: %d pases. Se consume 1 al publicar un mapa." % cant
+			if int(item.get("recompensa_monedas", 0)) > 0:
+				btn_comprar.text = "COMPRAR CON %d ESM" % int(item.get("precio_esmeraldas", 0))
+				ins_estado.text = "Se descontarán %d esmeraldas al confirmar." % int(item.get("precio_esmeraldas", 0))
+			else:
+				btn_comprar.text = "COMPRAR PASE"
+				var du_c := get_node_or_null("/root/DatosUsuario")
+				var cant := int(du_c.pases_mapa) if (du_c and "pases_mapa" in du_c) else 0
+				ins_estado.text = "En posesión: %d pases. Se consume 1 al publicar un mapa." % cant
 		elif item.has("licencia_cat"):
 			btn_comprar.text = "ADQUIRIR Y PROBAR"
 			ins_estado.text = "Ir a la pista para realizar la prueba de manejo."
@@ -982,6 +1451,8 @@ func _mostrar_inspector_sin_seleccion() -> void:
 
 
 func _mostrar_inspector_vacio() -> void:
+	if _hbox_pago_dual:
+		_hbox_pago_dual.visible = false
 	ins_codigo.text = "--"
 	ins_tipo.text = "TIENDA VACÍA"
 	ins_categoria.text = ""
@@ -1045,7 +1516,13 @@ func _puede_pagar(item: Dictionary) -> bool:
 		and _esmeraldas_actuales() >= int(item.get("precio_esmeraldas", 0))
 
 
+func _tiene_pago_dual(item: Dictionary) -> bool:
+	return int(item.get("precio_esmeraldas", 0)) > 0 and float(item.get("precio_usd", 0.0)) > 0.0
+
+
 func _es_paquete_usd(item: Dictionary) -> bool:
+	if _tiene_pago_dual(item):
+		return _metodo_pago_dual == "usd"
 	return float(item.get("precio_usd", 0.0)) > 0.0
 
 
@@ -1169,7 +1646,7 @@ func _color_categoria(cat: String) -> Color:
 		return Color(0.78, 0.28, 0.26, 1.0)
 	elif cat == "packs":
 		return Color(0.94, 0.80, 0.46, 1.0)
-	elif cat == "esmeraldas":
+	elif cat == "economia" or cat == "esmeraldas":
 		return C_STEEL
 	return C_AMBER
 
@@ -1200,11 +1677,15 @@ func _actualizar_tarjetas() -> void:
 			precio.text = "ADQUIRIDO"
 			precio.add_theme_color_override("font_color", C_AMBER)
 		else:
-			precio.text = _texto_precio(item, true)
-			if _puede_pagar(item):
+			if _tiene_pago_dual(item):
+				precio.text = "COMPRAR"
 				precio.add_theme_color_override("font_color", C_AMBER)
 			else:
-				precio.add_theme_color_override("font_color", Color(0.72, 0.42, 0.40, 0.95))
+				precio.text = _texto_precio(item, true)
+				if _puede_pagar(item):
+					precio.add_theme_color_override("font_color", C_AMBER)
+				else:
+					precio.add_theme_color_override("font_color", Color(0.72, 0.42, 0.40, 0.95))
 
 
 # ---------------------------------------------------------------------------
@@ -1224,21 +1705,88 @@ func _mostrar_modal_compra() -> void:
 	if item.is_empty():
 		return
 
+	_asegurar_selector_pago_dual(item)
+	_actualizar_contenido_modal_compra(item)
+
+	modal_compra.visible = true
+	modal_compra.modulate.a = 0.0
+	create_tween().tween_property(modal_compra, "modulate:a", 1.0, 0.16)
+
+	await get_tree().process_frame
+	panel_compra.pivot_offset = panel_compra.size * 0.5
+	panel_compra.scale = Vector2(0.94, 0.94)
+	panel_compra.modulate.a = 0.0
+
+	if _modal_tween and _modal_tween.is_valid():
+		_modal_tween.kill()
+	_modal_tween = create_tween().set_parallel(true)
+	_modal_tween.tween_property(panel_compra, "scale", Vector2.ONE, 0.30)\
+		.set_trans(Tween.TRANS_BACK)\
+		.set_ease(Tween.EASE_OUT)
+	_modal_tween.tween_property(panel_compra, "modulate:a", 1.0, 0.20)
+
+
+func _asegurar_pago_grande_modal(item: Dictionary) -> void:
+	var vbox_modal := panel_compra.find_child("VBoxModal", true, false) as VBoxContainer
+	var hbox_btns := panel_compra.find_child("HBoxBotones", true, false) as Control
+	if _lbl_pago_grande_modal == null and vbox_modal and hbox_btns:
+		var hb := HBoxContainer.new()
+		hb.name = "HBoxPagoGrandeModal"
+		hb.alignment = BoxContainer.ALIGNMENT_CENTER
+		hb.add_theme_constant_override("separation", 12)
+		vbox_modal.add_child(hb)
+		vbox_modal.move_child(hb, hbox_btns.get_index())
+
+		_lbl_pago_grande_modal = Label.new()
+		_lbl_pago_grande_modal.name = "LblPagoGrandeModal"
+		_lbl_pago_grande_modal.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_lbl_pago_grande_modal.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_lbl_pago_grande_modal.add_theme_font_size_override("font_size", 40)
+		_lbl_pago_grande_modal.add_theme_color_override("font_color", Color(1.0, 0.84, 0.36, 1.0))
+		if _fuente_cuerpo:
+			_lbl_pago_grande_modal.add_theme_font_override("font", _fuente_cuerpo)
+		hb.add_child(_lbl_pago_grande_modal)
+
+	if is_instance_valid(_lbl_pago_grande_modal):
+		var es_usd := _es_paquete_usd(item)
+		var usa_esm := int(item.get("precio_esmeraldas", 0)) > 0 and not es_usd
+		_lbl_pago_grande_modal.text = "TOTAL A PAGAR: " + _texto_precio(item, false)
+		_asegurar_icono_esmeralda_junto_a(_lbl_pago_grande_modal, usa_esm, 34, true)
+
+
+func _actualizar_contenido_modal_compra(item: Dictionary) -> void:
+	_asegurar_imagen_modal(item)
+	_asegurar_pago_grande_modal(item)
 	var paquete_usd := _es_paquete_usd(item)
 	var es_reintento := _es_licencia_reintento(item)
 	modal_titulo.text = str(item.get("nombre", ""))
 	modal_tipo.text = str(item.get("tipo", "")).to_upper()
 	modal_desc.text = str(item.get("desc", "")).replace("Ó", "O").replace("ó", "o")
 	modal_precio.text = _texto_precio(item, false)
-	_asegurar_icono_esmeralda_junto_a(modal_precio, int(item.get("precio_esmeraldas", 0)) > 0, 22)
+	_asegurar_icono_esmeralda_junto_a(modal_precio, int(item.get("precio_esmeraldas", 0)) > 0 and not paquete_usd, 22)
 	modal_eyebrow.text = "PAGO SIMULADO" if paquete_usd else ("REINTENTAR PRUEBA" if es_reintento else "CONFIRMAR COMPRA")
+	if int(item.get("recompensa_monedas", 0)) > 0 and paquete_usd:
+		modal_saldo_actual.text = "$ %s" % _formato_entero(_dinero_actual())
+	elif int(item.get("precio_esmeraldas", 0)) > 0 and not paquete_usd:
+		modal_saldo_actual.text = "%s ESM" % _formato_entero(_esmeraldas_actuales())
+	elif int(item.get("recompensa_esmeraldas", 0)) > 0:
+		modal_saldo_actual.text = "%s ESM" % _formato_entero(_esmeraldas_actuales())
+	else:
+		modal_saldo_actual.text = "$ %s" % _formato_entero(_dinero_actual())
 
 	if paquete_usd:
-		modal_saldo_despues.text = _formato_entero(_esmeraldas_actuales() + int(item.get("recompensa_esmeraldas", 0)))
-		_asegurar_icono_esmeralda_junto_a(modal_saldo_despues, true, 22, true)
+		var rec_mon_usd := int(item.get("recompensa_monedas", 0))
+		var rec_esm_usd := int(item.get("recompensa_esmeraldas", 0))
+		if rec_mon_usd > 0:
+			modal_saldo_despues.text = "$ %s" % _formato_entero(_dinero_actual() + rec_mon_usd)
+			_asegurar_icono_esmeralda_junto_a(modal_saldo_despues, false, 22, true)
+			modal_incluye.text = "INCLUYE: +$ %s MONEDAS" % _formato_entero(rec_mon_usd)
+		else:
+			modal_saldo_despues.text = _formato_entero(_esmeraldas_actuales() + rec_esm_usd)
+			_asegurar_icono_esmeralda_junto_a(modal_saldo_despues, true, 22, true)
+			modal_incluye.text = "INCLUYE: +%d ESMERALDAS" % rec_esm_usd
 		modal_saldo_despues.add_theme_color_override("font_color", C_AMBER)
-		modal_incluye.visible = true
-		modal_incluye.text = "INCLUYE: +%d ESMERALDAS" % int(item.get("recompensa_esmeraldas", 0))
+		modal_incluye.visible = false
 		modal_alerta.visible = true
 		modal_alerta.text = "MODO PRUEBA: NO SE REALIZA NINGUN COBRO REAL."
 		modal_confirmar.disabled = false
@@ -1265,8 +1813,9 @@ func _mostrar_modal_compra() -> void:
 			_asegurar_icono_esmeralda_junto_a(modal_saldo_despues, false, 22, true)
 			modal_saldo_despues.add_theme_color_override("font_color", C_CRIMSON)
 
+		var es_paquete_divisa := int(item.get("recompensa_monedas", 0)) > 0 or int(item.get("recompensa_esmeraldas", 0)) > 0
 		var recompensa := _texto_recompensa(item)
-		modal_incluye.visible = recompensa != ""
+		modal_incluye.visible = (recompensa != "") and not es_paquete_divisa
 		modal_incluye.text = "INCLUYE: " + recompensa
 
 		modal_alerta.visible = not puede
@@ -1274,23 +1823,6 @@ func _mostrar_modal_compra() -> void:
 		modal_confirmar.text = "CONFIRMAR COMPRA" if puede else "SALDO INSUFICIENTE"
 		if not puede:
 			modal_alerta.text = _texto_faltante(item)
-
-	modal_compra.visible = true
-	modal_compra.modulate.a = 0.0
-	create_tween().tween_property(modal_compra, "modulate:a", 1.0, 0.16)
-
-	await get_tree().process_frame
-	panel_compra.pivot_offset = panel_compra.size * 0.5
-	panel_compra.scale = Vector2(0.94, 0.94)
-	panel_compra.modulate.a = 0.0
-
-	if _modal_tween and _modal_tween.is_valid():
-		_modal_tween.kill()
-	_modal_tween = create_tween().set_parallel(true)
-	_modal_tween.tween_property(panel_compra, "scale", Vector2.ONE, 0.30)\
-		.set_trans(Tween.TRANS_BACK)\
-		.set_ease(Tween.EASE_OUT)
-	_modal_tween.tween_property(panel_compra, "modulate:a", 1.0, 0.20)
 
 
 func _ocultar_modal_compra() -> void:
@@ -1376,10 +1908,15 @@ func _procesar_compra_esmeraldas(item: Dictionary) -> void:
 	if _pago_en_curso:
 		return
 	_pago_en_curso = true
-	var recompensa := int(item.get("recompensa_esmeraldas", 0))
+	var recompensa_esm := int(item.get("recompensa_esmeraldas", 0))
+	var recompensa_mon := int(item.get("recompensa_monedas", 0))
 	if DatosUsuario:
-		DatosUsuario.esmeraldas += recompensa
+		DatosUsuario.esmeraldas += recompensa_esm
+		DatosUsuario.dinero += float(recompensa_mon)
 		DatosUsuario.save_local()
+		var sm := get_node_or_null("/root/SupabaseManager")
+		if sm and sm.has_method("guardar_perfil") and "access_token" in sm and not str(sm.access_token).is_empty():
+			sm.guardar_perfil({"dinero": float(DatosUsuario.dinero), "esmeraldas": int(DatosUsuario.esmeraldas)})
 	_registrar_compra_usd(item)
 	compra_realizada.emit(item.duplicate(true))
 	_actualizar_divisas()
@@ -1389,7 +1926,10 @@ func _procesar_compra_esmeraldas(item: Dictionary) -> void:
 	_ocultar_modal_compra()
 	_mostrar_celebracion_compra(item)
 	if barra_divisas:
-		barra_divisas.pulsar_esmeraldas()
+		if recompensa_esm > 0 and barra_divisas.has_method("pulsar_esmeraldas"):
+			barra_divisas.pulsar_esmeraldas()
+		if recompensa_mon > 0 and barra_divisas.has_method("pulsar_efectivo"):
+			barra_divisas.pulsar_efectivo()
 	_reproducir_sonido_compra()
 	_pago_en_curso = false
 
@@ -1417,19 +1957,56 @@ func _mostrar_celebracion_compra(item: Dictionary) -> void:
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(center)
 
+	# Partículas doradas y esmeralda explotando detrás de la tarjeta
+	var part_holder := Control.new()
+	part_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	part_holder.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	overlay.add_child(part_holder)
+	var particulas := CPUParticles2D.new()
+	particulas.emitting = true
+	particulas.one_shot = true
+	particulas.amount = 64
+	particulas.lifetime = 1.65
+	particulas.explosiveness = 0.92
+	particulas.spread = 180.0
+	particulas.direction = Vector2(0, -1)
+	particulas.gravity = Vector2(0, 260)
+	particulas.initial_velocity_min = 240.0
+	particulas.initial_velocity_max = 580.0
+	particulas.scale_amount_min = 6.0
+	particulas.scale_amount_max = 13.0
+	particulas.angular_velocity_min = -180.0
+	particulas.angular_velocity_max = 180.0
+	var grad_p := Gradient.new()
+	grad_p.set_color(0, Color(1.0, 0.86, 0.36, 1.0))
+	grad_p.add_point(0.5, Color(0.35, 0.95, 0.60, 0.95))
+	grad_p.set_color(grad_p.get_point_count() - 1, Color(1.0, 0.84, 0.38, 0.0))
+	particulas.color_ramp = grad_p
+	part_holder.add_child(particulas)
+
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(720, 620)
+	card.custom_minimum_size = Vector2(740, 660)
+	card.clip_contents = true
 	card.mouse_filter = Control.MOUSE_FILTER_STOP
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.07, 0.08, 0.11, 0.98)
+	sb.bg_color = Color(0.06, 0.07, 0.09, 0.96)
 	sb.border_color = Color(0.95, 0.74, 0.28, 0.92)
 	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(24)
-	sb.shadow_color = Color(0.88, 0.68, 0.28, 0.28)
-	sb.shadow_size = 28
-	sb.shadow_offset = Vector2(0, 10)
+	sb.set_corner_radius_all(22)
+	sb.shadow_color = Color(0.88, 0.68, 0.28, 0.36)
+	sb.shadow_size = 34
+	sb.shadow_offset = Vector2(0, 12)
 	card.add_theme_stylebox_override("panel", sb)
 	center.add_child(card)
+
+	# Destello de luz (shimmer) que barre la tarjeta al aparecer
+	var shimmer := ColorRect.new()
+	shimmer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shimmer.color = Color(1.0, 0.90, 0.55, 0.14)
+	shimmer.custom_minimum_size = Vector2(180, 900)
+	shimmer.position = Vector2(-260, -80)
+	shimmer.rotation_degrees = 18.0
+	card.add_child(shimmer)
 
 	var mc := MarginContainer.new()
 	mc.add_theme_constant_override("margin_left", 40)
@@ -1464,18 +2041,41 @@ func _mostrar_celebracion_compra(item: Dictionary) -> void:
 	lbl_top.add_theme_color_override("font_color", Color(1.0, 0.84, 0.38, 1.0))
 	pill_top.add_child(lbl_top)
 
-	# Imagen del producto libre, sin panel ni borde
+	# Contenedor con marco redondeado para la imagen
+	var hero_wrap := Control.new()
+	hero_wrap.custom_minimum_size = Vector2(250, 250)
+	hero_wrap.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	vb.add_child(hero_wrap)
+
+	var marco_hero := PanelContainer.new()
+	marco_hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	marco_hero.custom_minimum_size = Vector2(240, 240)
+	marco_hero.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	marco_hero.offset_left = -120
+	marco_hero.offset_top = -120
+	marco_hero.offset_right = 120
+	marco_hero.offset_bottom = 120
+	marco_hero.clip_contents = true
+	var sb_marco := StyleBoxFlat.new()
+	sb_marco.bg_color = Color(0.05, 0.06, 0.08, 0.95)
+	sb_marco.border_color = Color(0.88, 0.68, 0.28, 0.70)
+	sb_marco.set_border_width_all(1)
+	sb_marco.set_corner_radius_all(18)
+	sb_marco.shadow_color = Color(0.88, 0.68, 0.28, 0.22)
+	sb_marco.shadow_size = 14
+	marco_hero.add_theme_stylebox_override("panel", sb_marco)
+	hero_wrap.add_child(marco_hero)
+
 	var ruta_img := str(item.get("imagen", ""))
 	var tr_hero := TextureRect.new()
 	if ruta_img != "" and ResourceLoader.exists(ruta_img):
 		tr_hero.texture = load(ruta_img) as Texture2D
 	elif _tex_esmeralda:
 		tr_hero.texture = _tex_esmeralda
-	tr_hero.custom_minimum_size = Vector2(260, 260)
-	tr_hero.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	tr_hero.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr_hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	vb.add_child(tr_hero)
+	tr_hero.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	marco_hero.add_child(tr_hero)
 
 	# Nombre del artículo adquirido (usa Moderniz por defecto)
 	var lbl_nom := Label.new()
@@ -1500,30 +2100,28 @@ func _mostrar_celebracion_compra(item: Dictionary) -> void:
 		lbl_det.text = "¡+1 Pase de Mapa añadido a tu cuenta!  (Total: %d)" % total_p
 	elif int(item.get("recompensa_esmeraldas", 0)) > 0:
 		lbl_det.text = "¡+%d Esmeraldas añadidas a tu saldo!" % int(item.get("recompensa_esmeraldas", 0))
+	elif int(item.get("recompensa_monedas", 0)) > 0:
+		lbl_det.text = "¡+$ %s Monedas añadidas a tu saldo!" % _formato_entero(int(item.get("recompensa_monedas", 0)))
 	else:
 		lbl_det.text = "Artículo desbloqueado y listo para usar."
 	vb.add_child(lbl_det)
 
-	# Botón grande móvil para cerrar
+	# Botón grande móvil para cerrar (misma textura de botón de la tienda)
 	var btn_ok := Button.new()
 	btn_ok.text = "CONTINUAR"
-	btn_ok.custom_minimum_size = Vector2(380, 72)
+	btn_ok.custom_minimum_size = Vector2(360, 74)
 	btn_ok.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	btn_ok.focus_mode = Control.FOCUS_NONE
 	btn_ok.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	btn_ok.add_theme_font_size_override("font_size", 26)
-	btn_ok.add_theme_color_override("font_color", Color(0.07, 0.08, 0.10, 1.0))
+	btn_ok.add_theme_font_size_override("font_size", 28)
+	btn_ok.add_theme_color_override("font_color", Color(1.0, 0.84, 0.38, 1.0))
+	btn_ok.add_theme_color_override("font_hover_color", Color(1.0, 0.92, 0.60, 1.0))
 	if _fuente_cuerpo:
 		btn_ok.add_theme_font_override("font", _fuente_cuerpo)
-	var sb_btn := StyleBoxFlat.new()
-	sb_btn.bg_color = Color(0.95, 0.74, 0.28, 1.0)
-	sb_btn.set_corner_radius_all(12)
-	sb_btn.shadow_color = Color(0.88, 0.68, 0.28, 0.38)
-	sb_btn.shadow_size = 10
-	btn_ok.add_theme_stylebox_override("normal", sb_btn)
-	var sb_btn_h := sb_btn.duplicate() as StyleBoxFlat
-	sb_btn_h.bg_color = Color(1.0, 0.82, 0.40, 1.0)
-	btn_ok.add_theme_stylebox_override("hover", sb_btn_h)
-	btn_ok.add_theme_stylebox_override("pressed", sb_btn_h)
+	btn_ok.add_theme_stylebox_override("normal", _estilo_boton_textura(Color.WHITE))
+	btn_ok.add_theme_stylebox_override("hover", _estilo_boton_textura(Color(1.12, 1.12, 1.12, 1.0)))
+	btn_ok.add_theme_stylebox_override("pressed", _estilo_boton_textura(Color(0.88, 0.88, 0.88, 1.0)))
+	btn_ok.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	vb.add_child(btn_ok)
 
 	var cerrar := func() -> void:
@@ -1541,18 +2139,23 @@ func _mostrar_celebracion_compra(item: Dictionary) -> void:
 			cerrar.call()
 	)
 
-	# Animación de entrada con rebote
+	# Animación de entrada con rebote, destello y levitación continua
 	card.pivot_offset = card.custom_minimum_size * 0.5
 	card.scale = Vector2(0.84, 0.84)
 	card.modulate.a = 0.0
-	tr_hero.pivot_offset = tr_hero.custom_minimum_size * 0.5
-	tr_hero.scale = Vector2(0.75, 0.75)
+	marco_hero.pivot_offset = marco_hero.custom_minimum_size * 0.5
+	marco_hero.scale = Vector2(0.70, 0.70)
 
 	var tw_in := overlay.create_tween().set_parallel(true)
-	tw_in.tween_property(overlay, "color:a", 0.78, 0.22)
+	tw_in.tween_property(overlay, "color:a", 0.82, 0.22)
 	tw_in.tween_property(card, "modulate:a", 1.0, 0.22)
-	tw_in.tween_property(card, "scale", Vector2.ONE, 0.34).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw_in.tween_property(tr_hero, "scale", Vector2.ONE, 0.42).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+	tw_in.tween_property(card, "scale", Vector2.ONE, 0.36).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw_in.tween_property(marco_hero, "scale", Vector2.ONE, 0.48).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+	tw_in.tween_property(shimmer, "position:x", 920.0, 0.65).set_delay(0.15).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+	var tw_float := overlay.create_tween().set_loops()
+	tw_float.tween_property(marco_hero, "position:y", marco_hero.position.y - 6.0, 1.3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tw_float.tween_property(marco_hero, "position:y", marco_hero.position.y + 4.0, 1.3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 
 # ---------------------------------------------------------------------------
