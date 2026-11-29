@@ -165,7 +165,8 @@ func _ajustar_salida_sobre_suelo(jugador: Node3D, vehiculo: Node3D, pos: Vector3
 	var ref_y: float = pos.y
 	if is_instance_valid(vehiculo):
 		ref_y = maxf(ref_y, vehiculo.global_position.y)
-	var res := _raycast_estatico_vertical(jugador, pos, ref_y + 10.0, ref_y - 25.0, excl)
+	# Raycast desde la altura de la cabina (+2.2m), nunca +10m para evitar golpear el techo de túneles o viaductos
+	var res := _raycast_estatico_vertical(jugador, pos, ref_y + 2.2, ref_y - 8.0, excl)
 	if not res.is_empty():
 		var out := pos
 		out.y = (res["position"] as Vector3).y + 0.15

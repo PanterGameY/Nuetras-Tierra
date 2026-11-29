@@ -1666,6 +1666,11 @@ func _raycast_via_arriba_en_xz(pos: Vector3, incluir_terreno: bool) -> float:
 		var norm: Vector3 = res["normal"]
 		if norm.y >= 0.45 and _es_colision_via_o_base(hit_col, incluir_terreno):
 			return (res["position"] as Vector3).y
+		# Si hay un techo sólido de túnel encima del jugador, no rescatar hacia la montaña superior
+		if hit_col is StaticBody3D:
+			var nom_c: String = (hit_col as Node).name
+			if nom_c.begins_with("TuboSec_") or nom_c.begins_with("Portal_"):
+				return -9999.0
 		excl.append(res["rid"])
 		cur_y = (res["position"] as Vector3).y - 0.05
 	return -9999.0

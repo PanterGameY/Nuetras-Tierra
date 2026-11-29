@@ -2224,7 +2224,7 @@ func _instanciar_pilar_en_curva(nodo_puente: Node3D, seg: RoadSegment, curve: Cu
 
 # 7. TÚNELES DE MONTAÑA PROCEDURALES (PORTALES MODULARES E ILUMINACIÓN) ───────
 
-const MAX_TUNELES_SHADER: int = 64
+const MAX_TUNELES_SHADER: int = 256
 var _tex_tuneles_shader: ImageTexture = null
 
 func aplicar_tuneles(segmentos: Array[RoadSegment]) -> void:
@@ -2268,9 +2268,12 @@ func sincronizar_tuneles_shader() -> void:
 			if clen < 2.0:
 				continue
 			var half_w := _obtener_ancho_via(seg.start_point if seg.start_point else null) * 0.5
+			var escala_x := maxf(half_w / 3.6, 0.5)
+			var ancho_acera := 1.25 * escala_x
 			for tramo in tramos:
-				var s_ini: float = maxf(0.0, float(tramo["s_inicio"]) - (1.4 if bool(tramo["portal_entrada"]) else 0.0))
-				var s_fin: float = minf(clen, float(tramo["s_fin"]) + (1.4 if bool(tramo["portal_salida"]) else 0.0))
+				# Iniciar el recorte justo detrás del cabezal del portal (0.6m) para que la montaña abrace la boca sin huecos
+				var s_ini: float = maxf(0.0, float(tramo["s_inicio"]) - (0.6 if bool(tramo["portal_entrada"]) else 0.0))
+				var s_fin: float = minf(clen, float(tramo["s_fin"]) + (0.6 if bool(tramo["portal_salida"]) else 0.0))
 				var long_t := s_fin - s_ini
 				if long_t <= 0.5:
 					continue
@@ -2287,50 +2290,58 @@ func sincronizar_tuneles_shader() -> void:
 					if len_xz < 0.05:
 						continue
 					dir_xz /= len_xz
+					var slope_y := diff.y / len_xz
+					var y_road_mid := (pa.y + pb.y) * 0.5
 					var min_y := minf(pa.y, pb.y)
 					var max_y := maxf(pa.y, pb.y)
-					# Recortar desde 3cm debajo del asfalto hasta +5.75m (dentro de la losa superior de 5.4..6.2m)
-					var y_bot := min_y - 0.03
-					var y_top := max_y + 5.75
+					var y_bot := min_y - 0.06
+					var y_top := max_y + 6.48
 					var caja := {
 						"cx": (pa.x + pb.x) * 0.5,
 						"cy": (y_bot + y_top) * 0.5,
 						"cz": (pa.z + pb.z) * 0.5,
 						"dx": dir_xz.x,
 						"dz": dir_xz.y,
-						"hw": half_w + 0.45,
+						"hw": 4.35 * escala_x + ancho_acera,
 						"hh": (y_top - y_bot) * 0.5,
-						"hl": len_xz * 0.5 + 0.35
+						"hl": len_xz * 0.5 + 0.35,
+						"slope_y": slope_y,
+						"y_road_mid": y_road_mid
 					}
-					# Fusionar tramos rectos consecutivos al mismo nivel para ahorrar cajas
+					# Fusionar tramos rectos consecutivos con la misma pendiente para ahorrar cajas
 					var fusionada := false
 					if not cajas.is_empty():
 						var prev: Dictionary = cajas.back()
 						var dot_d: float = float(prev["dx"]) * float(caja["dx"]) + float(prev["dz"]) * float(caja["dz"])
 						var prev_end_x: float = float(prev["cx"]) + float(prev["dx"]) * (float(prev["hl"]) - 0.35)
 						var prev_end_z: float = float(prev["cz"]) + float(prev["dz"]) * (float(prev["hl"]) - 0.35)
-						if dot_d > 0.9992 and absf(float(prev["cy"]) - float(caja["cy"])) < 0.12 and absf(float(prev["hh"]) - float(caja["hh"])) < 0.12 and absf(float(prev["hw"]) - float(caja["hw"])) < 0.05:
+						if dot_d > 0.9992 and absf(float(prev["slope_y"]) - float(caja["slope_y"])) < 0.015 and absf(float(prev["hw"]) - float(caja["hw"])) < 0.05:
 							var dist_join := Vector2(pa.x - prev_end_x, pa.z - prev_end_z).length()
 							if dist_join < 0.5:
 								var start_x: float = float(prev["cx"]) - float(prev["dx"]) * (float(prev["hl"]) - 0.35)
 								var start_z: float = float(prev["cz"]) - float(prev["dz"]) * (float(prev["hl"]) - 0.35)
+								var prev_half_len := float(prev["hl"]) - 0.35
+								var start_y_road: float = float(prev["y_road_mid"]) - float(prev["slope_y"]) * prev_half_len
 								var span_x := pb.x - start_x
 								var span_z := pb.z - start_z
 								var total_len := Vector2(span_x, span_z).length()
 								prev["cx"] = (start_x + pb.x) * 0.5
 								prev["cz"] = (start_z + pb.z) * 0.5
 								prev["hl"] = total_len * 0.5 + 0.35
+								prev["slope_y"] = (pb.y - start_y_road) / maxf(total_len, 0.05)
+								prev["y_road_mid"] = (start_y_road + pb.y) * 0.5
 								fusionada = true
 					if not fusionada:
 						if cajas.size() < MAX_TUNELES_SHADER:
 							cajas.append(caja)
 
 	var count := mini(cajas.size(), MAX_TUNELES_SHADER)
-	var img := Image.create(MAX_TUNELES_SHADER, 2, false, Image.FORMAT_RGBAF)
+	var img := Image.create(MAX_TUNELES_SHADER, 3, false, Image.FORMAT_RGBAF)
 	for i in range(count):
 		var c: Dictionary = cajas[i]
 		img.set_pixel(i, 0, Color(float(c["cx"]), float(c["cy"]), float(c["cz"]), float(c["dx"])))
 		img.set_pixel(i, 1, Color(float(c["hw"]), float(c["hh"]), float(c["hl"]), float(c["dz"])))
+		img.set_pixel(i, 2, Color(float(c["slope_y"]), float(c["y_road_mid"]), 0.0, 1.0))
 	if _tex_tuneles_shader == null:
 		_tex_tuneles_shader = ImageTexture.create_from_image(img)
 	else:
@@ -2339,7 +2350,7 @@ func sincronizar_tuneles_shader() -> void:
 	terrain.material.set_shader_param("_tunel_count", count)
 	terrain.material.set_shader_param("_tunel_data", _tex_tuneles_shader.get_rid())
 
-func _pose_en_curva_segmento(seg: RoadSegment, curve: Curve3D, clen: float, s: float) -> Transform3D:
+func _pose_en_curva_segmento(seg: RoadSegment, curve: Curve3D, clen: float, s: float, seguir_pendiente: bool = false) -> Transform3D:
 	var s_clamped := clampf(s, 0.0, clen)
 	var p_local := curve.sample_baked(s_clamped)
 	var p_mundo: Vector3 = seg.to_global(p_local) if seg.is_inside_tree() else (seg.position + p_local)
@@ -2348,12 +2359,14 @@ func _pose_en_curva_segmento(seg: RoadSegment, curve: Curve3D, clen: float, s: f
 	var p0: Vector3 = seg.to_global(curve.sample_baked(s0)) if seg.is_inside_tree() else (seg.position + curve.sample_baked(s0))
 	var p1: Vector3 = seg.to_global(curve.sample_baked(s1)) if seg.is_inside_tree() else (seg.position + curve.sample_baked(s1))
 	var dir := p1 - p0
-	dir.y = 0.0
+	if not seguir_pendiente:
+		dir.y = 0.0
 	dir = dir.normalized() if dir.length_squared() > 0.001 else Vector3.FORWARD
 	var lat := dir.cross(Vector3.UP).normalized()
 	if lat.length_squared() < 0.001:
 		lat = Vector3.RIGHT
-	var b := Basis(lat, Vector3.UP, dir).orthonormalized()
+	var up := lat.cross(dir).normalized() if seguir_pendiente else Vector3.UP
+	var b := Basis(lat, up, dir).orthonormalized()
 	return Transform3D(b, p_mundo)
 
 ## Calcula los intervalos de túnel (entrada/salida sobre la curva del segmento) de forma determinística
@@ -2477,18 +2490,75 @@ func obtener_tramos_tunel_segmento(seg: RoadSegment) -> Array[Dictionary]:
 
 	return resultado
 
-func _crear_portal_tunel(nodo_tunel: Node3D, seg: RoadSegment, curve: Curve3D, clen: float, s_portal: float, ancho_via: float, mat_portal: StandardMaterial3D, mat_franjas: StandardMaterial3D) -> void:
+const RUTA_TUNEL_PORTAL_GLB := "res://modelos3d/mapa/tunel/tunel_portal.glb"
+const RUTA_TUNEL_SECCION_GLB := "res://modelos3d/mapa/tunel/tunel_seccion.glb"
+
+var _escena_tunel_portal: PackedScene = null
+var _escena_tunel_seccion: PackedScene = null
+
+func _obtener_escena_tunel(ruta: String, es_portal: bool) -> PackedScene:
+	if es_portal:
+		if _escena_tunel_portal == null and ResourceLoader.exists(ruta):
+			_escena_tunel_portal = load(ruta) as PackedScene
+		return _escena_tunel_portal
+	if _escena_tunel_seccion == null and ResourceLoader.exists(ruta):
+		_escena_tunel_seccion = load(ruta) as PackedScene
+	return _escena_tunel_seccion
+
+func _agregar_colisiones_tunel_con_aceras(body: StaticBody3D, ancho_via: float, longitud_z: float, incluir_techo: bool = false) -> void:
+	var escala_x := maxf(ancho_via / 7.2, 0.5)
+	var ancho_acera := 1.25 * escala_x
+	var mitad_via := 4.35 * escala_x
+
+	for lado in [-1.0, 1.0]:
+		# Colisión de acera peatonal elevada (0.28 m)
+		var col_acera := CollisionShape3D.new()
+		var box_acera := BoxShape3D.new()
+		box_acera.size = Vector3(ancho_acera, 0.28, longitud_z)
+		col_acera.shape = box_acera
+		col_acera.position = Vector3(lado * (mitad_via + ancho_acera * 0.5), 0.14, 0.0)
+		body.add_child(col_acera)
+
+		# Colisión de pared lateral del túnel (más allá de la acera)
+		var col_pared := CollisionShape3D.new()
+		var box_pared := BoxShape3D.new()
+		box_pared.size = Vector3(0.75, 5.8, longitud_z)
+		col_pared.shape = box_pared
+		col_pared.position = Vector3(lado * (mitad_via + ancho_acera + 0.375), 2.9, 0.0)
+		body.add_child(col_pared)
+
+	if incluir_techo:
+		var col_techo := CollisionShape3D.new()
+		var box_techo := BoxShape3D.new()
+		box_techo.size = Vector3(ancho_via + ancho_acera * 2.0 + 1.2, 0.7, longitud_z)
+		col_techo.shape = box_techo
+		col_techo.position = Vector3(0.0, 6.45, 0.0)
+		body.add_child(col_techo)
+
+func _crear_portal_tunel(nodo_tunel: Node3D, seg: RoadSegment, curve: Curve3D, clen: float, s_portal: float, ancho_via: float, mat_portal: StandardMaterial3D, mat_franjas: StandardMaterial3D, es_salida: bool = false) -> void:
 	var portal_body := StaticBody3D.new()
 	portal_body.name = "Portal_%.0f" % s_portal
 	nodo_tunel.add_child(portal_body)
 
-	var xf_portal := _pose_en_curva_segmento(seg, curve, clen, s_portal)
+	var xf_portal := _pose_en_curva_segmento(seg, curve, clen, s_portal, true)
 	if portal_body.is_inside_tree():
 		portal_body.global_transform = xf_portal
 	else:
 		portal_body.transform = xf_portal
 
-	# Profundidad ampliada (3.6m) para cubrir la transición de entrada sin mostrar huecos del terreno
+	var escena_portal := _obtener_escena_tunel(RUTA_TUNEL_PORTAL_GLB, true)
+	if escena_portal:
+		var inst := escena_portal.instantiate() as Node3D
+		if inst:
+			var escala_x := maxf(ancho_via / 7.2, 0.5)
+			inst.scale = Vector3(escala_x, 1.0, 1.0)
+			# En glTF (+Z = frente del portal): entrada mira hacia -dir (rot Y = PI), salida hacia +dir (rot Y = 0)
+			inst.rotation.y = 0.0 if es_salida else PI
+			portal_body.add_child(inst)
+			_agregar_colisiones_tunel_con_aceras(portal_body, ancho_via, 3.8, true)
+			return
+
+	# Fallback BoxMesh si no existe el .glb
 	var arco_mesh := MeshInstance3D.new()
 	var box_arco := BoxMesh.new()
 	box_arco.size = Vector3(ancho_via + 2.8, 1.5, 3.6)
@@ -2559,44 +2629,53 @@ func _generar_tunel_en_segmento(seg: RoadSegment, tramos_override: Array[Diction
 		var tiene_p_sal: bool = bool(tramo["portal_salida"])
 
 		if tiene_p_ent:
-			_crear_portal_tunel(nodo_tunel, seg, curve, clen, s_inicio, ancho_via, mat_portal, mat_franjas)
+			_crear_portal_tunel(nodo_tunel, seg, curve, clen, s_inicio, ancho_via, mat_portal, mat_franjas, false)
 		if tiene_p_sal:
-			_crear_portal_tunel(nodo_tunel, seg, curve, clen, s_fin, ancho_via, mat_portal, mat_franjas)
+			_crear_portal_tunel(nodo_tunel, seg, curve, clen, s_fin, ancho_via, mat_portal, mat_franjas, true)
 
-		# Tubo del túnel (paredes laterales y techo) continuo a lo largo del tramo subterráneo
+		# Tubo del túnel (bóveda, aceras y luminarias) continuo a lo largo del tramo subterráneo
 		var s_tubo_ini: float = s_inicio + (1.2 if tiene_p_ent else 0.0)
 		var s_tubo_fin: float = s_fin - (1.2 if tiene_p_sal else 0.0)
 		if s_tubo_fin < s_tubo_ini:
 			s_tubo_ini = (s_inicio + s_fin) * 0.5
 			s_tubo_fin = s_tubo_ini
 
+		var escena_sec := _obtener_escena_tunel(RUTA_TUNEL_SECCION_GLB, false)
+		var escala_x := maxf(ancho_via / 7.2, 0.5)
 		var s_tubo: float = s_tubo_ini
 		while s_tubo <= s_tubo_fin + 0.05:
 			var seccion := StaticBody3D.new()
 			seccion.name = "TuboSec_%.0f" % s_tubo
 			nodo_tunel.add_child(seccion)
-			var xf_sec := _pose_en_curva_segmento(seg, curve, clen, s_tubo)
+			var xf_sec := _pose_en_curva_segmento(seg, curve, clen, s_tubo, true)
 			if seccion.is_inside_tree():
 				seccion.global_transform = xf_sec
 			else:
 				seccion.transform = xf_sec
 
-			var techo := MeshInstance3D.new()
-			var box_t := BoxMesh.new()
-			box_t.size = Vector3(ancho_via + 2.2, 0.85, 4.2)
-			techo.mesh = box_t
-			techo.position = Vector3(0, 5.8, 0)
-			techo.material_override = mat_portal
-			seccion.add_child(techo)
+			if escena_sec:
+				var inst_sec := escena_sec.instantiate() as Node3D
+				if inst_sec:
+					inst_sec.scale = Vector3(escala_x, 1.0, 1.0)
+					seccion.add_child(inst_sec)
+					_agregar_colisiones_tunel_con_aceras(seccion, ancho_via, 4.2, true)
+			else:
+				var techo := MeshInstance3D.new()
+				var box_t := BoxMesh.new()
+				box_t.size = Vector3(ancho_via + 2.2, 0.85, 4.2)
+				techo.mesh = box_t
+				techo.position = Vector3(0, 5.8, 0)
+				techo.material_override = mat_portal
+				seccion.add_child(techo)
 
-			for lado in [-1.0, 1.0]:
-				var pared := MeshInstance3D.new()
-				var box_p := BoxMesh.new()
-				box_p.size = Vector3(1.1, 5.6, 4.2)
-				pared.mesh = box_p
-				pared.position = Vector3(lado * ((ancho_via * 0.5) + 0.55), 2.8, 0)
-				pared.material_override = mat_portal
-				seccion.add_child(pared)
+				for lado in [-1.0, 1.0]:
+					var pared := MeshInstance3D.new()
+					var box_p := BoxMesh.new()
+					box_p.size = Vector3(1.1, 5.6, 4.2)
+					pared.mesh = box_p
+					pared.position = Vector3(lado * ((ancho_via * 0.5) + 0.55), 2.8, 0)
+					pared.material_override = mat_portal
+					seccion.add_child(pared)
 
 			if s_tubo >= s_tubo_fin - 0.05:
 				break

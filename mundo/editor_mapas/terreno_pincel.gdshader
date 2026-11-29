@@ -235,7 +235,7 @@ void vertex() {
 	bool en_tunel_xz = false;
 	if (_tunel_count > 0 && hole) {
 		vec2 vxz = v_vertex.xz;
-		for (int ti = 0; ti < 64; ti++) {
+		for (int ti = 0; ti < 256; ti++) {
 			if (ti >= _tunel_count) {
 				break;
 			}
@@ -246,7 +246,7 @@ void vertex() {
 			float flen = length(f2);
 			f2 = (flen > 0.0001) ? (f2 / flen) : vec2(0.0, 1.0);
 			vec2 l2 = vec2(-f2.y, f2.x);
-			if (abs(dot(d2, f2)) <= tb.z + 2.0 && abs(dot(d2, l2)) <= tb.x + 2.0) {
+			if (abs(dot(d2, f2)) <= tb.z + 3.5 && abs(dot(d2, l2)) <= tb.x + 3.5) {
 				en_tunel_xz = true;
 				break;
 			}
@@ -329,21 +329,27 @@ float noise_macro(vec2 p) {
 }
 
 void fragment() {
-	// Recorte volumétrico exacto del interior del túnel sin deformar ni perforar la cima de la montaña
+	// Recorte volumétrico exacto (abovedado y con pendiente) del interior del túnel sin deformar ni perforar la cima de la montaña
 	if (_tunel_count > 0 && v_es_camara_raton < 0.5) {
-		for (int ti = 0; ti < 64; ti++) {
+		for (int ti = 0; ti < 256; ti++) {
 			if (ti >= _tunel_count) {
 				break;
 			}
 			vec4 ta = texelFetch(_tunel_data, ivec2(ti, 0), 0);
 			vec4 tb = texelFetch(_tunel_data, ivec2(ti, 1), 0);
+			vec4 tc = texelFetch(_tunel_data, ivec2(ti, 2), 0);
 			vec3 dv = v_vertex - ta.xyz;
-			if (abs(dv.y) <= tb.y) {
-				vec2 f2 = vec2(ta.w, tb.w);
-				float flen = length(f2);
-				f2 = (flen > 0.0001) ? (f2 / flen) : vec2(0.0, 1.0);
-				vec2 l2 = vec2(-f2.y, f2.x);
-				if (abs(dot(dv.xz, f2)) <= tb.z && abs(dot(dv.xz, l2)) <= tb.x) {
+			vec2 f2 = vec2(ta.w, tb.w);
+			float flen = length(f2);
+			f2 = (flen > 0.0001) ? (f2 / flen) : vec2(0.0, 1.0);
+			vec2 l2 = vec2(-f2.y, f2.x);
+			float along = dot(dv.xz, f2);
+			float lat = abs(dot(dv.xz, l2));
+			if (abs(along) <= tb.z && lat <= tb.x) {
+				float y_road = tc.g + tc.r * along;
+				float nx = clamp(lat / max(tb.x, 0.01), 0.0, 1.0);
+				float arch_h = 3.10 + 3.38 * sqrt(max(0.0, 1.0 - nx * nx));
+				if (v_vertex.y >= (y_road - 0.06) && v_vertex.y <= (y_road + arch_h)) {
 					discard;
 				}
 			}
