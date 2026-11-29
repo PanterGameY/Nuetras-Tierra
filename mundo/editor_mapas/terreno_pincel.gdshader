@@ -349,7 +349,7 @@ void fragment() {
 				float y_road = tc.g + tc.r * along;
 				float nx = clamp(lat / max(tb.x, 0.01), 0.0, 1.0);
 				float arch_h = 3.10 + 3.38 * sqrt(max(0.0, 1.0 - nx * nx));
-				if (v_vertex.y >= (y_road - 0.06) && v_vertex.y <= (y_road + arch_h)) {
+				if (v_vertex.y >= (y_road - 0.15) && v_vertex.y <= (y_road + arch_h)) {
 					discard;
 				}
 			}

@@ -3060,7 +3060,7 @@ var _ultimo_cambio_tunel: bool = false
 ##   (terreno_pincel.gdshader mantiene la cima sólida y recorta únicamente el volumen interior del túnel).
 func _aplicar_regla_vertice_tunel(terrain: Terrain3D, world_pos: Vector3, closest_offset: float, lat_dist: float, half_w: float, vertex_spacing: float, _portal_hole_half: float, target_road_bed: float, curr_h: float, tramos_tunel: Array) -> bool:
 	_ultimo_cambio_tunel = false
-	var margen_boca := 0.6
+	var margen_boca := 1.4
 	var escala_x := maxf(half_w / 3.6, 0.5)
 	var hole_open_half := (4.35 + 1.25) * escala_x
 
