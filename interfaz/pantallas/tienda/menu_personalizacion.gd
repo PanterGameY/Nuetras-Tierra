@@ -2076,12 +2076,14 @@ func _registrar_hotspot_3d(sprite_name: String, btn_name: String, punto_cb: Call
 
 func _ocultar_hotspots_3d() -> void:
 	for h in _hotspots_3d:
-		var spr := h.get("sprite") as Sprite3D
-		var btn := h.get("btn") as Button
-		if is_instance_valid(spr):
-			spr.visible = false
-		if is_instance_valid(btn):
-			btn.visible = false
+		var spr_raw: Variant = h.get("sprite")
+		var btn_raw: Variant = h.get("btn")
+		if is_instance_valid(spr_raw):
+			(spr_raw as Sprite3D).visible = false
+		else:
+			h["sprite"] = null
+		if is_instance_valid(btn_raw):
+			(btn_raw as Button).visible = false
 
 func _inicializar_hotspot_bomper() -> void:
 	if not customizer_ref:
@@ -2203,26 +2205,32 @@ func _inicializar_hotspot_bomper() -> void:
 	_construir_selector_pieza_universal()
 
 func _obtener_normal_mundo_hotspot(punto: Node3D, dir_local: Vector3) -> Vector3:
-	var veh := customizer_ref.get_parent() as Node3D if customizer_ref else null
-	if veh and is_instance_valid(veh):
-		return (veh.global_transform.basis * dir_local).normalized()
+	if is_instance_valid(customizer_ref):
+		var p_raw: Variant = customizer_ref.get_parent()
+		if is_instance_valid(p_raw) and p_raw is Node3D:
+			return ((p_raw as Node3D).global_transform.basis * dir_local).normalized()
 	return (punto.global_transform.basis * dir_local).normalized()
 
 func _actualizar_posiciones_hotspots_3d() -> void:
 	var cam := get_viewport().get_camera_3d()
 	for h in _hotspots_3d:
-		var btn := h.get("btn") as Button
-		var spr := h.get("sprite") as Sprite3D
+		var btn_raw: Variant = h.get("btn")
+		var spr_raw: Variant = h.get("sprite")
+		var btn: Button = btn_raw as Button if is_instance_valid(btn_raw) else null
+		var spr: Sprite3D = spr_raw as Sprite3D if is_instance_valid(spr_raw) else null
+		if not is_instance_valid(spr):
+			h["sprite"] = null
 		var punto_cb: Callable = h.get("punto_cb", Callable())
 		var dir_local: Vector3 = h.get("dir_local", Vector3(0.0, 0.0, -1.0))
 		if not is_instance_valid(btn):
 			continue
-		if not visible or not customizer_ref or not punto_cb.is_valid():
+		if not visible or not is_instance_valid(customizer_ref) or not punto_cb.is_valid():
 			btn.visible = false
 			if is_instance_valid(spr):
 				spr.visible = false
 			continue
-		var punto: Node3D = punto_cb.call()
+		var punto_raw: Variant = punto_cb.call()
+		var punto: Node3D = punto_raw as Node3D if is_instance_valid(punto_raw) else null
 		if not is_instance_valid(punto):
 			btn.visible = false
 			if is_instance_valid(spr):
