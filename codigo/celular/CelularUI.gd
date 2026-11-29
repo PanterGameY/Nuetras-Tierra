@@ -4382,7 +4382,7 @@ func _setup_app_settings(_parent: Control, categoria_activa: String = "") -> voi
 		"audio": "AUDIO Y SONIDO",
 		"controles": "CAMARA Y CONTROLES",
 		"controles_camara": "CAMARA",
-		"controles_camara_camion": "CAMARA - CAMION",
+		"controles_camara_camion": "CAMARA - VEHICULO",
 		"controles_camara_pj": "CAMARA - PERSONAJE",
 		"controles_manejo": "CONTROLES",
 		"partida": "PARTIDA Y SALIDA"
@@ -4522,7 +4522,7 @@ func _setup_app_settings(_parent: Control, categoria_activa: String = "") -> voi
 		"controles_camara":
 			vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			var cam_subcats := [
-				{"id": "controles_camara_camion", "titulo": "CAMION"},
+				{"id": "controles_camara_camion", "titulo": "VEHICULO"},
 				{"id": "controles_camara_pj",     "titulo": "PERSONAJE"}
 			]
 			for sc in cam_subcats:
