@@ -23,16 +23,16 @@ const COLOR_VERDE_ACTIVO    := Color(0.180, 0.800, 0.440, 1.00) # #2ECC71
 const COLOR_CRIMSON_SALIR   := Color(0.780, 0.280, 0.260, 0.95) # Technical Crimson
 
 # ── JERARQUÍA TIPOGRÁFICA EQUILIBRADA (PUNTO MEDIO ÓPTIMO TÁCTIL / DESKTOP) ─────
-const FONT_TITULO_PRINCIPAL := 34 # Título principal de tarjeta contextual (ej. "Elevar Terreno")
-const FONT_TITULO_SUB       := 29 # Títulos de subsección y opciones de menú
-const FONT_BOTON_ACCION     := 26 # Botón maestro "Aplicar", "Colocar", "Finalizar"
-const FONT_BOTON_MEDIO      := 23 # Botones de categorías ("Terreno", "Vías", "Salir")
-const FONT_READOUT_VALOR    := 23 # Lectura numérica de sliders ("25 m", "0.40")
-const FONT_LABEL_SLIDER     := 23 # Etiquetas de parámetros ("Radio del pincel", "Fuerza")
-const FONT_BOTON_GRID       := 19 # Etiquetas de botones 3x3 ("Elevar", "Bajar", "Aplanar")
-const FONT_ESTADO_HUD       := 20 # Barra de estado inferior y FPS
-const FONT_TEXTO_INFO       := 20 # Descripciones contextuales
-const FONT_BADGE            := 16 # Píldoras de estado ("● Activo")
+const FONT_TITULO_PRINCIPAL := 36 # Título principal de tarjeta contextual (ej. "Elevar Terreno")
+const FONT_TITULO_SUB       := 31 # Títulos de subsección y opciones de menú
+const FONT_BOTON_ACCION     := 28 # Botón maestro "Aplicar", "Colocar", "Finalizar"
+const FONT_BOTON_MEDIO      := 25 # Botones de categorías ("Terreno", "Vías", "Salir")
+const FONT_READOUT_VALOR    := 25 # Lectura numérica de sliders ("25 m", "0.40")
+const FONT_LABEL_SLIDER     := 25 # Etiquetas de parámetros ("Radio del pincel", "Fuerza")
+const FONT_BOTON_GRID       := 21 # Etiquetas de botones 3x3 ("Elevar", "Bajar", "Aplanar")
+const FONT_ESTADO_HUD       := 21 # Barra de estado inferior y FPS
+const FONT_TEXTO_INFO       := 22 # Descripciones contextuales
+const FONT_BADGE            := 18 # Píldoras de estado ("● Activo")
 
 # ── SEÑALES PÚBLICAS REQUERIDAS POR EL EDITOR ───────────────────────
 signal categoria_cambiada(categoria: String)
@@ -49,6 +49,7 @@ signal snap_cuadricula_alternado(activo: bool)
 signal terminar_tramo_via_solicitado()
 signal rotonda_salidas_cambiada(salidas: int)
 signal seguir_carretera_desde_punto_solicitado()
+signal confirmar_union_via_solicitado()
 signal seleccionar_tramo_desde_punto_solicitado()
 signal umbral_altura_puente_cambiado(nuevo_umbral: float)
 signal conectar_vias_solicitado()
@@ -192,6 +193,9 @@ signal via_elevacion_paso_solicitada(delta_m: float)
 signal via_elevacion_reset_solicitada()
 signal via_mejorar_alternado(activo: bool)
 signal cruce_control_trafico_cambiado(modo: String)
+signal cruce_mas_opcion_solicitada(id_opcion: String)
+signal abrir_mapa_lotes_solicitado()
+signal agregar_lote_coord_solicitado(coord: Vector2i)
 signal snap_via_ciudad_alternado(activo: bool)
 signal pipeta_solicitada()
 signal zona_tipo_cambiado(tipo: int)
@@ -244,6 +248,10 @@ var _subherramienta_activa: String = "elevar"
 var _rotonda_salidas_activa: int = 4
 var _seccion_vias_library: String = "vias"
 var _btn_flotante_rotonda: Button = null
+var _btn_flotante_conectar: Button = null
+var _panel_mapa_lotes: Control = null
+var _canvas_mapa_lotes: MapaLotesCanvas = null
+var _lbl_conteo_lotes: Label = null
 var _panel_zonas_inferior: PanelContainer = null
 var _hbox_zonas_inferior: HBoxContainer = null
 var _id_item_activo: String = "elevar"
@@ -352,7 +360,7 @@ var _dict_botones_muro: Dictionary = {}
 var _hud_inferior_izquierdo: HBoxContainer
 var _panel_camara_movil: PanelContainer
 var _botones_camara_movil: Dictionary = {}
-var _modo_camara_movil: String = ""
+var _modo_camara_movil: String = "mover"
 var _widget_brujula: Control
 var _panel_telemetria: PanelContainer
 var _lbl_fps: Label
@@ -385,15 +393,19 @@ func _ready() -> void:
 	if get_viewport():
 		get_viewport().size_changed.connect(_on_viewport_size_changed)
 
+var _ultimo_yaw_brujula: float = -999.0
+
 func _process(_delta: float) -> void:
-	# Rotar aguja de la brújula con la orientación yaw de la cámara activa
+	# Rotar aguja de la brújula solo cuando cambia la orientación de la cámara (0 redraws en reposo)
 	var cam := get_viewport().get_camera_3d()
 	if cam and is_instance_valid(cam) and _widget_brujula:
 		var yaw := cam.global_rotation.y
-		if _widget_brujula.has_method("set_rotacion_camara"):
-			_widget_brujula.call("set_rotacion_camara", yaw)
-		else:
-			_widget_brujula.queue_redraw()
+		if absf(wrapf(yaw - _ultimo_yaw_brujula, -PI, PI)) > 0.005:
+			_ultimo_yaw_brujula = yaw
+			if _widget_brujula.has_method("set_rotacion_camara"):
+				_widget_brujula.call("set_rotacion_camara", yaw)
+			else:
+				_widget_brujula.queue_redraw()
 
 # ── HELPER DE CARGA DE ICONOS SVG ────────────────────────────────────
 func _cargar_icono_svg(nombre: String) -> Texture2D:
@@ -427,6 +439,7 @@ func _construir_interfaz_completa() -> void:
 	_construir_hud_barra_estado(_contenedor_raiz)
 	_construir_panel_zonas_inferior(_contenedor_raiz)
 	_construir_boton_flotante_rotonda(_contenedor_raiz)
+	_construir_boton_flotante_conectar(_contenedor_raiz)
 	_construir_boton_centrar_seleccion(_contenedor_raiz)
 	_construir_popup_sistema(_contenedor_raiz)
 	_construir_panel_config_editor(_contenedor_raiz)
@@ -746,6 +759,39 @@ func _construir_boton_flotante_rotonda(padre: Control) -> void:
 	_hbox_flotante_inferior.add_child(_btn_flotante_rotonda)
 	_hbox_flotante_inferior.move_child(_btn_flotante_rotonda, 0)
 
+func _construir_boton_flotante_conectar(_padre: Control) -> void:
+	_btn_flotante_conectar = Button.new()
+	_btn_flotante_conectar.name = "BtnFlotanteConectarVia"
+	_btn_flotante_conectar.text = "☍ Conectar"
+	_btn_flotante_conectar.custom_minimum_size = Vector2(210, 64)
+	_btn_flotante_conectar.add_theme_font_size_override("font_size", 22)
+	if _fuente_moderniz:
+		_btn_flotante_conectar.add_theme_font_override("font", _fuente_moderniz)
+	elif _fuente_ui:
+		_btn_flotante_conectar.add_theme_font_override("font", _fuente_ui)
+	_estilar_boton(_btn_flotante_conectar, COLOR_AMARILLO_SEL, COLOR_AMARILLO_PRI, 12.0)
+	_btn_flotante_conectar.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL)
+	_btn_flotante_conectar.pressed.connect(func():
+		confirmar_union_via_solicitado.emit()
+	)
+	_btn_flotante_conectar.visible = false
+	_hbox_flotante_inferior.add_child(_btn_flotante_conectar)
+	_hbox_flotante_inferior.move_child(_btn_flotante_conectar, 0)
+
+func mostrar_boton_conectar_via(visible_flag: bool) -> void:
+	if not is_instance_valid(_btn_flotante_conectar):
+		return
+	if _btn_flotante_conectar.visible == visible_flag:
+		return
+	_btn_flotante_conectar.visible = visible_flag
+	if visible_flag and _btn_flotante_conectar.is_inside_tree():
+		_btn_flotante_conectar.pivot_offset = _btn_flotante_conectar.size * 0.5
+		_btn_flotante_conectar.scale = Vector2(0.92, 0.92)
+		_btn_flotante_conectar.modulate.a = 0.0
+		var tw := _btn_flotante_conectar.create_tween().set_parallel(true)
+		tw.tween_property(_btn_flotante_conectar, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(_btn_flotante_conectar, "modulate:a", 1.0, 0.25).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
 # ── 1. BARRA SUPERIOR DE NAVEGACIÓN (ZONA A) ─────────────────────────
 func _construir_barra_superior_hud(padre: Control) -> void:
 	_hud_superior = PanelContainer.new()
@@ -927,6 +973,22 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 	box_derecha.alignment = BoxContainer.ALIGNMENT_CENTER
 	box_derecha.add_theme_constant_override("separation", 10)
 	hbox.add_child(box_derecha)
+
+	# Botón Mapa (Carreteras y Lotes)
+	var btn_mapa_hud := Button.new()
+	btn_mapa_hud.name = "BtnMapaHUD"
+	btn_mapa_hud.text = "🗺 Mapa"
+	btn_mapa_hud.tooltip_text = "Ver mapa de carreteras y añadir lotes"
+	btn_mapa_hud.custom_minimum_size = Vector2(126, 52)
+	btn_mapa_hud.add_theme_font_size_override("font_size", 20)
+	if _fuente_moderniz:
+		btn_mapa_hud.add_theme_font_override("font", _fuente_moderniz)
+	elif _fuente_ui:
+		btn_mapa_hud.add_theme_font_override("font", _fuente_ui)
+	_estilar_boton(btn_mapa_hud, COLOR_PANEL_SEC, COLOR_AMARILLO_SEL, 12.0)
+	btn_mapa_hud.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
+	btn_mapa_hud.pressed.connect(func(): abrir_mapa_lotes_solicitado.emit())
+	box_derecha.add_child(btn_mapa_hud)
 
 	# Deshacer (↶)
 	_btn_deshacer_hud = Button.new()
@@ -1140,7 +1202,7 @@ func _construir_panel_propiedades(padre: Control) -> void:
 	_panel_propiedades.anchor_right = 1.0
 	_panel_propiedades.anchor_top = 0.0
 	_panel_propiedades.anchor_bottom = 1.0
-	_panel_propiedades.offset_left = -480.0
+	_panel_propiedades.offset_left = -540.0
 	_panel_propiedades.offset_right = -20.0
 	_panel_propiedades.offset_top = 96.0
 	_panel_propiedades.offset_bottom = -78.0
@@ -5467,28 +5529,26 @@ func _construir_dock_camara_movil(padre: Control) -> void:
 	_panel_camara_movil.add_child(hbox)
 
 	var modos := [
-		{"id": "", "nom": "Pincel", "ico": "terreno_pintar", "tip": "Usar herramienta / pincel del editor"},
+		{"id": "mover", "nom": "Mover", "ico": "cam_mover", "tip": "1 dedo: mover • 2 dedos: rotar y zoom con pellizco"},
 		{"id": "seleccionar", "nom": "Selec.", "ico": "cam_seleccionar", "tip": "Toca cualquier objeto, vía o elemento de la escena para seleccionarlo"},
-		{"id": "mover", "nom": "Mover", "ico": "cam_mover", "tip": "Arrastra con 1 dedo para mover/panear la cámara"},
-		{"id": "orbitar", "nom": "Rotar", "ico": "cam_rotar", "tip": "Arrastra con 1 dedo para rotar/orbitar la cámara"},
-		{"id": "zoom", "nom": "Zoom", "ico": "cam_zoom", "tip": "Arrastra arriba o abajo para acercar o alejar"}
+		{"id": "", "nom": "Pincel", "ico": "terreno_pintar", "tip": "Usar herramienta / pincel del editor"}
 	]
 	_botones_camara_movil.clear()
 	for m in modos:
 		var btn := Button.new()
 		btn.tooltip_text = m["tip"]
-		btn.custom_minimum_size = Vector2(66, 66)
+		btn.custom_minimum_size = Vector2(128, 128)
 		btn.focus_mode = Control.FOCUS_NONE
 		var vb := VBoxContainer.new()
 		vb.set_anchors_preset(Control.PRESET_FULL_RECT)
 		vb.alignment = BoxContainer.ALIGNMENT_CENTER
-		vb.add_theme_constant_override("separation", 4)
+		vb.add_theme_constant_override("separation", 6)
 		vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(vb)
 
 		var tex_rect := TextureRect.new()
 		tex_rect.name = "Icono"
-		tex_rect.custom_minimum_size = Vector2(28, 28)
+		tex_rect.custom_minimum_size = Vector2(52, 52)
 		tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		tex_rect.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -5500,7 +5560,7 @@ func _construir_dock_camara_movil(padre: Control) -> void:
 		lbl.name = "Texto"
 		lbl.text = m["nom"]
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		lbl.add_theme_font_size_override("font_size", 14)
+		lbl.add_theme_font_size_override("font_size", 24)
 		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		if _fuente_ui:
 			lbl.add_theme_font_override("font", _fuente_ui)
@@ -5517,8 +5577,8 @@ func _posicionar_dock_camara_movil() -> void:
 	if not is_instance_valid(_panel_camara_movil):
 		return
 	var min_sz := _panel_camara_movil.get_combined_minimum_size()
-	var ancho := maxf(min_sz.x, 336.0)
-	var alto := maxf(min_sz.y, 84.0)
+	var ancho := maxf(min_sz.x, 420.0)
+	var alto := maxf(min_sz.y, 148.0)
 	var base_bottom := -132.0
 	if is_instance_valid(_panel_herramientas) and not _esta_colapsado_herramientas:
 		base_bottom = _panel_herramientas.offset_top - 10.0
@@ -5552,6 +5612,8 @@ func _actualizar_estilos_camara_movil() -> void:
 				lbl.add_theme_color_override("font_color", col_fg)
 
 func esta_sobre_interfaz(pos_pantalla: Vector2) -> bool:
+	if is_instance_valid(_panel_mapa_lotes) and _panel_mapa_lotes.visible:
+		return true
 	if _hud_superior and _hud_superior.visible and _hud_superior.get_global_rect().has_point(pos_pantalla):
 		return true
 	if _panel_herramientas and _panel_herramientas.visible and _panel_herramientas.get_global_rect().has_point(pos_pantalla):
@@ -5580,17 +5642,22 @@ func esta_sobre_interfaz(pos_pantalla: Vector2) -> bool:
 		return true
 	return false
 
-func actualizar_telemetria_trazo_via(activa: bool, distancia_m: float, pendiente_pct: float) -> void:
+func actualizar_telemetria_trazo_via(activa: bool, distancia_m: float, pendiente_pct: float, radio_m: float = 0.0, alerta: String = "") -> void:
 	if not _lbl_modo_estado:
 		return
 	if not activa:
 		_actualizar_etiqueta_estado()
 		_lbl_modo_estado.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
 		return
-	_lbl_modo_estado.text = "Tramo: %.0fm  •  Pendiente: %.1f%%" % [distancia_m, pendiente_pct]
-	if pendiente_pct > 18.0:
+	var texto := "Tramo: %.0fm  •  Pend: %.1f%%" % [distancia_m, pendiente_pct]
+	if radio_m > 1.0 and radio_m < 500.0:
+		texto += "  •  R: %.0fm" % radio_m
+	if alerta != "":
+		texto += "  •  %s" % alerta
+	_lbl_modo_estado.text = texto
+	if alerta.begins_with("Pendiente") or alerta.begins_with("Curva") or pendiente_pct > 18.0:
 		_lbl_modo_estado.add_theme_color_override("font_color", COLOR_CRIMSON_SALIR)
-	elif pendiente_pct > 12.0:
+	elif alerta != "" or pendiente_pct > 12.0:
 		_lbl_modo_estado.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
 	else:
 		_lbl_modo_estado.add_theme_color_override("font_color", COLOR_VERDE_ACTIVO)
@@ -5731,6 +5798,8 @@ func mostrar_panel_edicion_cruce(datos: Dictionary, _datos_ramales: Array = []) 
 		btn_ct.pressed.connect(func(): cruce_control_trafico_cambiado.emit(cid))
 		hbox_ctrl.add_child(btn_ct)
 
+	_agregar_menu_mas_opciones_cruce()
+
 	_crear_botones_accion_inferiores(
 		func(): cruce_eliminar_solicitado.emit(),
 		func(): cruce_edicion_cerrada.emit(),
@@ -5812,6 +5881,8 @@ func mostrar_panel_edicion_punto_via(datos: Dictionary) -> void:
 	btn_adaptar.pressed.connect(func(): adaptar_terreno_tramo_solicitado.emit())
 	_box_prop_contenido.add_child(btn_adaptar)
 
+	_agregar_menu_mas_opciones_cruce()
+
 	_crear_botones_accion_inferiores(
 		func(): punto_via_eliminado_solicitado.emit(),
 		func(): punto_via_edicion_cerrada.emit(),
@@ -5819,6 +5890,46 @@ func mostrar_panel_edicion_punto_via(datos: Dictionary) -> void:
 		"Finalizar Edición"
 	)
 	call_deferred("_ajustar_tamano_panel_propiedades")
+
+func _agregar_menu_mas_opciones_cruce() -> void:
+	var btn_mas_op := Button.new()
+	btn_mas_op.text = "⚙ Más Opciones ▾"
+	btn_mas_op.custom_minimum_size = Vector2(0, 48)
+	btn_mas_op.add_theme_font_size_override("font_size", FONT_BOTON_MEDIO)
+	_estilar_boton(btn_mas_op, COLOR_PANEL_SEC, COLOR_BORDE, 10.0)
+	if _fuente_ui:
+		btn_mas_op.add_theme_font_override("font", _fuente_ui)
+	_box_prop_contenido.add_child(btn_mas_op)
+
+	var vbox_mas_op := VBoxContainer.new()
+	vbox_mas_op.add_theme_constant_override("separation", 6)
+	vbox_mas_op.visible = false
+	_box_prop_contenido.add_child(vbox_mas_op)
+
+	btn_mas_op.pressed.connect(func():
+		vbox_mas_op.visible = not vbox_mas_op.visible
+		btn_mas_op.text = "⚙ Más Opciones ▴" if vbox_mas_op.visible else "⚙ Más Opciones ▾"
+		call_deferred("_ajustar_tamano_panel_propiedades")
+	)
+
+	var opciones_cruce := [
+		{"id": "cebra", "nom": "🚶 Cebra Peatonal", "color": COLOR_PANEL_SEC, "borde": COLOR_AMARILLO_SEL},
+		{"id": "semaforos_3d", "nom": "🚦 Semáforos 3D", "color": COLOR_PANEL_SEC, "borde": COLOR_BORDE},
+		{"id": "luminarias", "nom": "💡 Luminarias en Cruce", "color": COLOR_PANEL_SEC, "borde": COLOR_BORDE},
+		{"id": "aceras", "nom": "🛣 Aceras en Cruce", "color": COLOR_PANEL_SEC, "borde": COLOR_BORDE},
+		{"id": "limpiar", "nom": "🧹 Limpiar Equipamiento", "color": COLOR_PANEL_SEC, "borde": COLOR_CRIMSON_SALIR},
+	]
+	for op in opciones_cruce:
+		var btn_op := Button.new()
+		btn_op.text = op["nom"]
+		btn_op.custom_minimum_size = Vector2(0, 46)
+		btn_op.add_theme_font_size_override("font_size", FONT_BOTON_GRID)
+		_estilar_boton(btn_op, op["color"], op["borde"], 10.0)
+		if _fuente_ui:
+			btn_op.add_theme_font_override("font", _fuente_ui)
+		var op_id := str(op["id"])
+		btn_op.pressed.connect(func(): cruce_mas_opcion_solicitada.emit(op_id))
+		vbox_mas_op.add_child(btn_op)
 
 func actualizar_datos_panel_punto_via(datos: Dictionary) -> void:
 	if datos.has("altura"):
@@ -6536,7 +6647,7 @@ func _on_viewport_size_changed() -> void:
 		return
 	var vp_size: Vector2i = get_viewport().size
 	if _panel_propiedades:
-		_panel_propiedades.offset_left = -420.0 if vp_size.x < 1200 else -480.0
+		_panel_propiedades.offset_left = -460.0 if vp_size.x < 1200 else -540.0
 		_panel_propiedades.offset_right = -20.0
 		if _esta_colapsado_propiedades:
 			_panel_propiedades.anchor_bottom = 0.0
@@ -6622,3 +6733,338 @@ func actualizar_estado_guardado(sin_guardar: bool) -> void:
 		return
 	btn.text = " Guardar •" if sin_guardar else " Guardar"
 	btn.tooltip_text = "Hay cambios sin guardar" if sin_guardar else "Mapa guardado"
+
+func _construir_modal_mapa_lotes() -> void:
+	if is_instance_valid(_panel_mapa_lotes):
+		return
+	var fondo := ColorRect.new()
+	fondo.name = "ModalMapaLotes"
+	fondo.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	fondo.color = Color(0.02, 0.03, 0.04, 0.82)
+	fondo.mouse_filter = Control.MOUSE_FILTER_STOP
+	fondo.visible = false
+	_contenedor_raiz.add_child(fondo)
+	_panel_mapa_lotes = fondo
+
+	var card := PanelContainer.new()
+	card.name = "TarjetaMapaLotes"
+	card.anchor_left = 0.02
+	card.anchor_right = 0.98
+	card.anchor_top = 0.03
+	card.anchor_bottom = 0.97
+	card.offset_left = 0.0
+	card.offset_right = 0.0
+	card.offset_top = 0.0
+	card.offset_bottom = 0.0
+	var vp := get_viewport().get_visible_rect().size
+	card.custom_minimum_size = Vector2(minf(1100.0, vp.x * 0.94), minf(680.0, vp.y * 0.90))
+	_estilar_panel_glass(card, Color(0.06, 0.07, 0.08, 0.95), Color(0.78, 0.81, 0.85, 0.28), 20.0, 18.0)
+	fondo.add_child(card)
+	fondo.set_meta("card", card)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 14)
+	card.add_child(vbox)
+
+	# Encabezado Cockpit
+	var hbox_top := HBoxContainer.new()
+	hbox_top.add_theme_constant_override("separation", 14)
+	vbox.add_child(hbox_top)
+
+	var badge_gps := PanelContainer.new()
+	_estilar_panel_glass(badge_gps, Color(0.18, 0.14, 0.06, 0.95), COLOR_AMARILLO_SEL, 10.0, 6.0)
+	var lbl_badge_gps := Label.new()
+	lbl_badge_gps.text = " ● MAPA "
+	lbl_badge_gps.add_theme_font_size_override("font_size", 22)
+	lbl_badge_gps.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
+	if _fuente_moderniz:
+		lbl_badge_gps.add_theme_font_override("font", _fuente_moderniz)
+	badge_gps.add_child(lbl_badge_gps)
+	hbox_top.add_child(badge_gps)
+
+	var lbl_tit := Label.new()
+	lbl_tit.text = "RED VIAL Y LOTES"
+	lbl_tit.add_theme_font_size_override("font_size", 42)
+	lbl_tit.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+	if _fuente_moderniz:
+		lbl_tit.add_theme_font_override("font", _fuente_moderniz)
+	hbox_top.add_child(lbl_tit)
+
+	_lbl_conteo_lotes = Label.new()
+	_lbl_conteo_lotes.text = "Lotes: 1  •  Vías: 0"
+	_lbl_conteo_lotes.add_theme_font_size_override("font_size", 28)
+	_lbl_conteo_lotes.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+	_lbl_conteo_lotes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_conteo_lotes.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if _fuente_ui:
+		_lbl_conteo_lotes.add_theme_font_override("font", _fuente_ui)
+	hbox_top.add_child(_lbl_conteo_lotes)
+
+	var btn_centrar := Button.new()
+	btn_centrar.text = "Centrar"
+	btn_centrar.custom_minimum_size = Vector2(148, 60)
+	btn_centrar.add_theme_font_size_override("font_size", 26)
+	_estilar_boton(btn_centrar, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
+	if _fuente_ui:
+		btn_centrar.add_theme_font_override("font", _fuente_ui)
+	hbox_top.add_child(btn_centrar)
+
+	var btn_zoom_in := Button.new()
+	btn_zoom_in.text = "+"
+	btn_zoom_in.custom_minimum_size = Vector2(60, 60)
+	btn_zoom_in.add_theme_font_size_override("font_size", 32)
+	_estilar_boton(btn_zoom_in, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
+	hbox_top.add_child(btn_zoom_in)
+
+	var btn_zoom_out := Button.new()
+	btn_zoom_out.text = "-"
+	btn_zoom_out.custom_minimum_size = Vector2(60, 60)
+	btn_zoom_out.add_theme_font_size_override("font_size", 32)
+	_estilar_boton(btn_zoom_out, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
+	hbox_top.add_child(btn_zoom_out)
+
+	var btn_cerrar := Button.new()
+	btn_cerrar.text = "✕ Cerrar"
+	btn_cerrar.custom_minimum_size = Vector2(168, 60)
+	btn_cerrar.add_theme_font_size_override("font_size", 28)
+	_estilar_boton(btn_cerrar, COLOR_CRIMSON_SALIR, Color(1, 1, 1, 0.35), 12.0)
+	btn_cerrar.add_theme_color_override("font_color", Color.WHITE)
+	if _fuente_ui:
+		btn_cerrar.add_theme_font_override("font", _fuente_ui)
+	btn_cerrar.pressed.connect(ocultar_modal_mapa_lotes)
+	hbox_top.add_child(btn_cerrar)
+
+	# Lienzo 2D interactivo
+	var marco := PanelContainer.new()
+	marco.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	marco.clip_contents = true
+	_estilar_panel_glass(marco, Color(0.035, 0.045, 0.055, 0.98), Color(0.78, 0.81, 0.85, 0.22), 14.0, 2.0)
+	vbox.add_child(marco)
+
+	_canvas_mapa_lotes = MapaLotesCanvas.new()
+	_canvas_mapa_lotes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_canvas_mapa_lotes.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_canvas_mapa_lotes.fuente_ui = _fuente_ui if _fuente_ui else _fuente_moderniz
+	_canvas_mapa_lotes.lote_pulsado.connect(func(coord: Vector2i):
+		agregar_lote_coord_solicitado.emit(coord)
+	)
+	marco.add_child(_canvas_mapa_lotes)
+
+	btn_centrar.pressed.connect(func():
+		if is_instance_valid(_canvas_mapa_lotes):
+			_canvas_mapa_lotes.centrar_vista()
+	)
+	btn_zoom_in.pressed.connect(func():
+		if is_instance_valid(_canvas_mapa_lotes):
+			_canvas_mapa_lotes.cambiar_zoom(1.25)
+	)
+	btn_zoom_out.pressed.connect(func():
+		if is_instance_valid(_canvas_mapa_lotes):
+			_canvas_mapa_lotes.cambiar_zoom(0.8)
+	)
+
+	# Barra inferior de leyenda táctica
+	var hbox_ley := HBoxContainer.new()
+	hbox_ley.alignment = BoxContainer.ALIGNMENT_CENTER
+	hbox_ley.add_theme_constant_override("separation", 24)
+	vbox.add_child(hbox_ley)
+
+	for item_ley in [
+		{"txt": "■ Lote Activo", "col": Color(0.38, 0.84, 0.62)},
+		{"txt": "＋ Tocar casilla para expandir", "col": COLOR_AMARILLO_SEL},
+		{"txt": "━ Red Vial", "col": Color(0.96, 0.78, 0.36)},
+	]:
+		var lbl_l := Label.new()
+		lbl_l.text = item_ley["txt"]
+		lbl_l.add_theme_font_size_override("font_size", 25)
+		lbl_l.add_theme_color_override("font_color", item_ley["col"])
+		if _fuente_ui:
+			lbl_l.add_theme_font_override("font", _fuente_ui)
+		hbox_ley.add_child(lbl_l)
+
+func mostrar_modal_mapa_lotes(datos_lotes: Dictionary, tramos_vias: Array[Dictionary], reiniciar_vista: bool = true) -> void:
+	_construir_modal_mapa_lotes()
+	if not is_instance_valid(_panel_mapa_lotes):
+		return
+	var ocupados: Array = datos_lotes.get("ocupados", [])
+	if is_instance_valid(_lbl_conteo_lotes):
+		_lbl_conteo_lotes.text = "Lotes activos: %d  •  Carreteras: %d" % [ocupados.size(), tramos_vias.size()]
+	if is_instance_valid(_canvas_mapa_lotes):
+		_canvas_mapa_lotes.actualizar_datos(datos_lotes, tramos_vias, reiniciar_vista)
+	if not _panel_mapa_lotes.visible:
+		_panel_mapa_lotes.visible = true
+		var card := _panel_mapa_lotes.get_meta("card") as Control
+		if is_instance_valid(card):
+			card.pivot_offset = card.size * 0.5
+			card.scale = Vector2(0.92, 0.92)
+			card.modulate.a = 0.0
+			var tw := card.create_tween().set_parallel(true)
+			tw.tween_property(card, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			tw.tween_property(card, "modulate:a", 1.0, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+func ocultar_modal_mapa_lotes() -> void:
+	if is_instance_valid(_panel_mapa_lotes):
+		_panel_mapa_lotes.visible = false
+
+class MapaLotesCanvas extends Control:
+	signal lote_pulsado(coord: Vector2i)
+	var fuente_ui: Font = null
+	var _region_size: float = 1024.0
+	var _ocupados: Array = []
+	var _candidatos: Array = []
+	var _tramos: Array = []
+	var _zoom: float = 1.0
+	var _pan: Vector2 = Vector2.ZERO
+	var _arrastrando: bool = false
+	var _fue_arrastrado: bool = false
+	var _inicio_drag: Vector2 = Vector2.ZERO
+	var _pan_prev: Vector2 = Vector2.ZERO
+	var _rects_candidatos: Array[Dictionary] = []
+	var _hover_coord: Vector2i = Vector2i(999999, 999999)
+
+	func centrar_vista() -> void:
+		_zoom = 1.0
+		_pan = Vector2.ZERO
+		queue_redraw()
+
+	func actualizar_datos(datos: Dictionary, tramos: Array[Dictionary], reiniciar_vista: bool) -> void:
+		_region_size = float(datos.get("region_size", 1024.0))
+		_ocupados = datos.get("ocupados", [])
+		_candidatos = datos.get("candidatos", [])
+		_tramos = tramos
+		if reiniciar_vista:
+			_zoom = 1.0
+			_pan = Vector2.ZERO
+		queue_redraw()
+
+	func cambiar_zoom(factor: float) -> void:
+		_zoom = clampf(_zoom * factor, 0.25, 4.0)
+		queue_redraw()
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
+				cambiar_zoom(1.15)
+				accept_event()
+			elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
+				cambiar_zoom(0.87)
+				accept_event()
+			elif event.button_index == MOUSE_BUTTON_LEFT:
+				if event.pressed:
+					_arrastrando = true
+					_fue_arrastrado = false
+					_inicio_drag = event.position
+					_pan_prev = event.position
+				else:
+					if _arrastrando and not _fue_arrastrado:
+						_verificar_tap_lote(event.position)
+					_arrastrando = false
+		elif event is InputEventMouseMotion:
+			if _arrastrando:
+				if event.position.distance_squared_to(_inicio_drag) > 100.0:
+					_fue_arrastrado = true
+				if _fue_arrastrado:
+					_pan += event.position - _pan_prev
+					_pan_prev = event.position
+					queue_redraw()
+			else:
+				var nuevo_hover := Vector2i(999999, 999999)
+				for item in _rects_candidatos:
+					if (item["rect"] as Rect2).has_point(event.position):
+						nuevo_hover = item["coord"]
+						break
+				if nuevo_hover != _hover_coord:
+					_hover_coord = nuevo_hover
+					queue_redraw()
+		elif event is InputEventScreenTouch:
+			if event.pressed:
+				_arrastrando = true
+				_fue_arrastrado = false
+				_inicio_drag = event.position
+				_pan_prev = event.position
+			else:
+				if _arrastrando and not _fue_arrastrado:
+					_verificar_tap_lote(event.position)
+				_arrastrando = false
+		elif event is InputEventScreenDrag and _arrastrando:
+			if event.position.distance_squared_to(_inicio_drag) > 144.0:
+				_fue_arrastrado = true
+			if _fue_arrastrado:
+				_pan += event.position - _pan_prev
+				_pan_prev = event.position
+				queue_redraw()
+
+	func _verificar_tap_lote(pos: Vector2) -> void:
+		for item in _rects_candidatos:
+			var r: Rect2 = item["rect"]
+			if r.has_point(pos):
+				lote_pulsado.emit(item["coord"])
+				return
+
+	func _draw() -> void:
+		_rects_candidatos.clear()
+		var base_px: float = 165.0 * _zoom
+		var centro := size * 0.5 + _pan
+		var escala_mundo := base_px / maxf(_region_size, 1.0)
+		var f := fuente_ui if fuente_ui else ThemeDB.fallback_font
+
+		# Rejilla táctica de fondo
+		var grid_col := Color(0.78, 0.81, 0.85, 0.045)
+		var start_x := fmod(centro.x, base_px)
+		var start_y := fmod(centro.y, base_px)
+		var gx := start_x
+		while gx < size.x:
+			draw_line(Vector2(gx, 0), Vector2(gx, size.y), grid_col, 1.0)
+			gx += base_px
+		var gy := start_y
+		while gy < size.y:
+			draw_line(Vector2(0, gy), Vector2(size.x, gy), grid_col, 1.0)
+			gy += base_px
+
+		# Lotes ocupados
+		for c_v in _ocupados:
+			var c: Vector2i = c_v
+			var rect := Rect2(centro + Vector2(c.x, c.y) * base_px + Vector2(5, 5), Vector2(base_px - 10, base_px - 10))
+			draw_rect(rect, Color(0.08, 0.14, 0.12, 0.94), true)
+			draw_rect(rect, Color(0.32, 0.78, 0.56, 0.55), false, 2.0)
+			if f and base_px >= 64.0:
+				draw_string(f, rect.position + Vector2(12, 30), "Lote (%d,%d)" % [c.x, c.y], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.92, 0.96, 0.94, 0.95))
+				if base_px >= 115.0:
+					draw_string(f, rect.position + Vector2(12, rect.size.y - 12), "%.0fm" % _region_size, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.68, 0.78, 0.74, 0.80))
+
+		# Lotes disponibles (cruz vectorial limpia y estética)
+		for c_v in _candidatos:
+			var c: Vector2i = c_v
+			var rect := Rect2(centro + Vector2(c.x, c.y) * base_px + Vector2(5, 5), Vector2(base_px - 10, base_px - 10))
+			var es_hover := (c == _hover_coord)
+			var bg_c := Color(0.18, 0.14, 0.06, 0.88) if es_hover else Color(0.07, 0.08, 0.10, 0.78)
+			var bd_c := Color(0.98, 0.78, 0.36, 0.98) if es_hover else Color(0.88, 0.68, 0.28, 0.65)
+			draw_rect(rect, bg_c, true)
+			draw_rect(rect, bd_c, false, 2.5 if es_hover else 1.5)
+			var ctr := rect.get_center()
+			if base_px >= 50.0:
+				var r_cruz := clampf(base_px * 0.12, 10.0, 20.0)
+				var y_cruz := ctr.y - (10.0 if base_px >= 120.0 else 0.0)
+				draw_line(Vector2(ctr.x - r_cruz, y_cruz), Vector2(ctr.x + r_cruz, y_cruz), bd_c, 3.5, true)
+				draw_line(Vector2(ctr.x, y_cruz - r_cruz), Vector2(ctr.x, y_cruz + r_cruz), bd_c, 3.5, true)
+				if f and base_px >= 120.0:
+					draw_string(f, Vector2(rect.position.x, y_cruz + r_cruz + 26.0), "EXPANDIR", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 20, bd_c)
+			_rects_candidatos.append({"rect": rect, "coord": c})
+
+		# Carreteras y cruces en el mapa (glow + núcleo ámbar brillante)
+		for t in _tramos:
+			if str(t.get("tipo", "tramo")) == "cruce":
+				var pos_c: Vector2 = centro + (t["pos"] as Vector2) * escala_mundo
+				var r_c := clampf(float(t.get("ancho", 8.0)) * escala_mundo * 0.75, 4.0, 12.0)
+				draw_circle(pos_c, r_c + 2.5, Color(0.88, 0.68, 0.28, 0.30))
+				draw_circle(pos_c, r_c, Color(0.96, 0.78, 0.36, 0.98))
+				continue
+			var pts_w: PackedVector2Array = t["pts"]
+			if pts_w.size() < 2:
+				continue
+			var pts_ui := PackedVector2Array()
+			for p in pts_w:
+				pts_ui.append(centro + p * escala_mundo)
+			var w_px := clampf(float(t.get("ancho", 8.0)) * escala_mundo, 2.5, 9.0)
+			draw_polyline(pts_ui, Color(0.88, 0.68, 0.28, 0.28), w_px + 4.0, true)
+			draw_polyline(pts_ui, Color(0.96, 0.78, 0.36, 0.98), w_px, true)

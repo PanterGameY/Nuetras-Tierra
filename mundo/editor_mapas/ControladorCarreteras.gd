@@ -13,6 +13,7 @@ signal cruce_seleccionado_cambiado(cruce: RoadIntersection)
 signal ramal_cruce_seleccionado_cambiado(ramal: RoadPoint)
 signal punto_carretera_seleccionado_cambiado(rp: RoadPoint)
 signal telemetria_trazo_actualizada(activa: bool, distancia_m: float, pendiente_pct: float)
+signal telemetria_trazo_extendida(activa: bool, distancia_m: float, pendiente_pct: float, radio_curva_m: float, alerta: String)
 
 enum TipoVia {
 	CALLE_2_VIAS,
@@ -95,6 +96,23 @@ var _mat_gizmo_der: StandardMaterial3D = null
 var _offset_curvas_actual: float = 7.0
 var _mostrar_curvas_extremo: bool = true
 
+# Ghost preview optimizado (reutiliza ImmediateMesh + dirty check espacial)
+var _malla_ghost_calzada: MeshInstance3D = null
+var _immediate_ghost_calzada: ImmediateMesh = null
+var _mat_ghost_calzada: StandardMaterial3D = null
+var _ultima_pos_ghost: Vector3 = Vector3(1e9, 1e9, 1e9)
+var _ultimo_ref_ghost: Vector3 = Vector3(1e9, 1e9, 1e9)
+var _ultimo_tipo_ghost: int = -1
+var _ultima_alerta_ghost: String = ""
+var _alerta_trazo_actual: String = ""
+var vista_alturas_activa: bool = false
+var _rotonda_preview_radio: float = 18.0
+var _rotonda_preview_fija: bool = false
+var punto_destino_union: RoadPoint = null
+var preview_fija_activa: bool = false
+var pos_preview_fija: Vector3 = Vector3.ZERO
+var _ultimo_rebuild_rot_ms: int = 0
+
 func _ready() -> void:
 	_inicializar_road_generator()
 	_crear_marcador_preview()
@@ -142,8 +160,10 @@ func _crear_marcador_preview() -> void:
 	
 	var mat = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(0.88, 0.68, 0.28, 0.85) # Automotive Instrument Amber
+	mat.albedo_color = Color(0.88, 0.68, 0.28, 0.90) # Automotive Instrument Amber
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.no_depth_test = true
+	mat.render_priority = 11
 	_marcador_preview.material_override = mat
 	_marcador_preview.visible = false
 	add_child(_marcador_preview)
@@ -159,6 +179,21 @@ func _crear_marcador_preview() -> void:
 	_linea_instance.material_override = mat_linea
 	_linea_instance.visible = false
 	add_child(_linea_instance)
+
+	# Cinta Ghost de calzada real (pre-asignada para 0 allocations por frame)
+	_malla_ghost_calzada = MeshInstance3D.new()
+	_malla_ghost_calzada.name = "GhostCalzadaPreview"
+	_immediate_ghost_calzada = ImmediateMesh.new()
+	_malla_ghost_calzada.mesh = _immediate_ghost_calzada
+	_mat_ghost_calzada = StandardMaterial3D.new()
+	_mat_ghost_calzada.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mat_ghost_calzada.albedo_color = Color(0.88, 0.68, 0.28, 0.40)
+	_mat_ghost_calzada.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_ghost_calzada.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_malla_ghost_calzada.material_override = _mat_ghost_calzada
+	_malla_ghost_calzada.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_malla_ghost_calzada.visible = false
+	add_child(_malla_ghost_calzada)
 
 func _crear_marcador_seleccion_conexion() -> void:
 	_marcador_seleccion_conexion = MeshInstance3D.new()
@@ -354,7 +389,10 @@ func _process(_delta: float) -> void:
 		var t2 = Time.get_ticks_msec() * 0.007
 		var pulse = sin(t2) * 0.10 + 1.0
 		_marcador_punto_seleccionado.scale = Vector3(pulse, 1.0, pulse)
-	_actualizar_marcador_curvas_extremo()
+	if is_instance_valid(punto_carretera_seleccionado) or is_instance_valid(ramal_cruce_seleccionado):
+		_actualizar_marcador_curvas_extremo()
+	elif is_instance_valid(_marcador_curvas_extremo) and _marcador_curvas_extremo.visible:
+		_marcador_curvas_extremo.visible = false
 
 func _crear_contenedor_seleccionadores() -> void:
 	_contenedor_seleccionadores_puntos = Node3D.new()
@@ -538,18 +576,38 @@ func rotar_punto_por_arrastre(lado: int, pos_mundo: Vector3, en_tiempo_real: boo
 		return
 	var dir := delta_xz.normalized()
 	var yaw: float = atan2(-dir.y, dir.x) if lado > 0 else atan2(dir.y, -dir.x)
+	var cambio_ang: bool = absf(wrapf(yaw - rp.rotation.y, -PI, PI)) >= 0.02 # ~1.15 grados
 	rp.rotation.y = yaw
 	rp.set_meta("rotacion_manual", true)
 	rp.set_meta("angulo_manual_y", yaw)
 	_actualizar_marcador_curvas_extremo()
+
+	if en_tiempo_real:
+		if not cambio_ang:
+			return
+		var ahora_ms := Time.get_ticks_msec()
+		if ahora_ms - _ultimo_rebuild_rot_ms < 45:
+			return
+		_ultimo_rebuild_rot_ms = ahora_ms
+		# Reconstruir SOLO los 1-2 segmentos conectados a este punto (sin destruir el resto del mapa)
+		var segs_locales := obtener_segmentos_de_punto(rp)
+		for seg in segs_locales:
+			if is_instance_valid(seg) and seg.has_method("do_roadmesh_creation"):
+				seg.do_roadmesh_creation()
+		return
+
+	# Al soltar: reconstrucción final limpia solo de segmentos modificados y adaptación local del terreno
+	_ultimo_rebuild_rot_ms = 0
+	var segs_fin := obtener_segmentos_de_punto(rp)
 	if road_container:
-		road_container.update_edges()
-		road_container.rebuild_segments(true)
-	if not en_tiempo_real:
+		road_container.rebuild_segments(false)
+	if not segs_fin.is_empty():
+		adaptar_terreno_en_tramo(segs_fin)
+	else:
 		nivelar_terreno_bajo_carreteras()
-		if equipamiento_controller and equipamiento_controller.has_method("actualizar_puentes_y_tuneles_automaticos"):
-			equipamiento_controller.actualizar_puentes_y_tuneles_automaticos()
-		carretera_actualizada.emit()
+	if equipamiento_controller and equipamiento_controller.has_method("actualizar_puentes_y_tuneles_automaticos"):
+		equipamiento_controller.actualizar_puentes_y_tuneles_automaticos()
+	carretera_actualizada.emit()
 
 func _crear_instancia_marcador_punto() -> Node3D:
 	var nodo := Node3D.new()
@@ -725,24 +783,33 @@ func desactivar_modo_conexion() -> void:
 		_marcador_seleccion_conexion.visible = false
 	if _linea_instance:
 		_linea_instance.visible = false
+	if _malla_ghost_calzada:
+		_malla_ghost_calzada.visible = false
 
 func buscar_punto_cercano_snap(pos_mundo: Vector3, radio_snap: float = 6.0, solo_extremos: bool = false) -> RoadPoint:
 	var punto_cercano: RoadPoint = null
-	var menor_dist: float = radio_snap
+	var menor_dist_sq: float = radio_snap * radio_snap
 	for rp in _puntos_creados:
 		if not is_instance_valid(rp):
 			continue
 		if solo_extremos:
 			if not (rp.is_bare_edge(RoadPoint.PointInit.NEXT) or rp.is_bare_edge(RoadPoint.PointInit.PRIOR)):
 				continue
-		var d = rp.global_position.distance_to(pos_mundo)
-		if d < menor_dist:
-			menor_dist = d
+		var d_sq := rp.global_position.distance_squared_to(pos_mundo)
+		if d_sq < menor_dist_sq:
+			menor_dist_sq = d_sq
 			punto_cercano = rp
 	return punto_cercano
 
 func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> void:
-	var target_pos := Vector3(pos_mundo.x, pos_mundo.y + elevacion_sobre_terreno + 0.05, pos_mundo.z)
+	if preview_fija_activa and not is_instance_valid(punto_destino_union):
+		pos_mundo = pos_preview_fija
+		visible_en_pantalla = true
+	var y_base: float = pos_mundo.y
+	if controlador_terreno and is_instance_valid(controlador_terreno):
+		y_base = (controlador_terreno as ControladorTerreno).obtener_altura(pos_mundo)
+	var offset_vis: float = (maxf(elevacion_sobre_terreno, 0.25) + 0.15) if elevacion_sobre_terreno >= 0.0 else elevacion_sobre_terreno
+	var target_pos := Vector3(pos_mundo.x, y_base + offset_vis, pos_mundo.z)
 	var es_cruce = subherramienta_via_actual in ["cruce_4", "cruce_t"]
 	var es_rotonda = (subherramienta_via_actual == "rotonda")
 	
@@ -751,16 +818,20 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 			_contenedor_seleccionadores_puntos.visible = false
 		if _linea_instance:
 			_linea_instance.visible = false
+		if _malla_ghost_calzada:
+			_malla_ghost_calzada.visible = false
 		if _marcador_preview:
 			_marcador_preview.visible = false
 		if _marcador_preview_cruce:
 			_marcador_preview_cruce.visible = false
-		if _marcador_preview_rotonda:
+		if _marcador_preview_rotonda and not _rotonda_preview_fija:
 			_marcador_preview_rotonda.visible = false
 		if _marcador_seleccion_conexion and _punto_origen_conexion == null:
 			_marcador_seleccion_conexion.visible = false
 		punto_snap_detectado = null
+		_alerta_trazo_actual = ""
 		telemetria_trazo_actualizada.emit(false, 0.0, 0.0)
+		telemetria_trazo_extendida.emit(false, 0.0, 0.0, 0.0, "")
 		return
 		
 	if _contenedor_seleccionadores_puntos:
@@ -771,14 +842,20 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 			_marcador_preview.visible = false
 		if _linea_instance:
 			_linea_instance.visible = false
+		if _malla_ghost_calzada:
+			_malla_ghost_calzada.visible = false
 		if _marcador_preview_cruce:
 			_marcador_preview_cruce.visible = false
 		if _salidas_preview_rotonda != clampi(rotonda_salidas, 3, 6) or not is_instance_valid(_marcador_preview_rotonda):
 			_crear_marcador_preview_rotonda()
 		if _marcador_preview_rotonda:
 			_marcador_preview_rotonda.visible = true
-			_marcador_preview_rotonda.global_position = target_pos + Vector3(0.0, 0.25, 0.0)
-		telemetria_trazo_actualizada.emit(false, 0.0, 0.0)
+			if not _rotonda_preview_fija:
+				_marcador_preview_rotonda.global_position = target_pos + Vector3(0.0, 0.25, 0.0)
+				_marcador_preview_rotonda.scale = Vector3.ONE * (_rotonda_preview_radio / 18.0)
+		if not _rotonda_preview_fija:
+			telemetria_trazo_actualizada.emit(false, 0.0, 0.0)
+			telemetria_trazo_extendida.emit(false, 0.0, 0.0, _rotonda_preview_radio, "")
 		return
 
 	if _marcador_preview_rotonda:
@@ -789,6 +866,8 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 			_marcador_preview.visible = false
 		if _linea_instance:
 			_linea_instance.visible = false
+		if _malla_ghost_calzada:
+			_malla_ghost_calzada.visible = false
 		if _marcador_preview_cruce:
 			_marcador_preview_cruce.visible = true
 			_marcador_preview_cruce.global_position = target_pos
@@ -811,6 +890,10 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 	
 	var es_snap_valido = (punto_snap != null and punto_snap != _ultimo_road_point and punto_snap != _punto_origen_conexion)
 	var ref_pt: RoadPoint = _punto_origen_conexion if modo_conectar_activo else _ultimo_road_point
+	if is_instance_valid(punto_destino_union) and is_instance_valid(ref_pt):
+		punto_snap = punto_destino_union
+		punto_snap_detectado = punto_destino_union
+		es_snap_valido = true
 	
 	if es_snap_valido:
 		target_pos = punto_snap.global_position + Vector3(0, 0.1, 0)
@@ -830,28 +913,106 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 	_pos_cursor_snapped = target_pos
 	_marcador_preview.global_position = target_pos
 	
-	# Si hay un punto de referencia activo (último punto trazado o primer punto de conexión), actualizar línea guía
+	# Si hay un punto de referencia activo (último punto trazado o primer punto de conexión), actualizar línea guía y ghost
 	if ref_pt and is_instance_valid(ref_pt) and _linea_preview:
-		_linea_instance.visible = true
-		_linea_preview.clear_surfaces()
-		_linea_preview.surface_begin(Mesh.PRIMITIVE_LINES)
-		_linea_preview.surface_add_vertex(ref_pt.global_position + Vector3(0, 0.1, 0))
-		_linea_preview.surface_add_vertex(target_pos)
-		_linea_preview.surface_end()
-		
-		# Feedback si se detecta un cruce inminente entre vías
-		var datos_cruce_prev = buscar_cruce_entre_tramos(ref_pt.global_position, target_pos, ref_pt, punto_snap if modo_conectar_activo else null)
-		if datos_cruce_prev.get("hay_cruce", false) and not es_snap_valido:
-			if _marcador_preview.material_override:
-				_marcador_preview.material_override.albedo_color = Color(1.0, 0.52, 0.12, 0.95) # Naranja cruce
-		var dist_h: float = Vector2(target_pos.x - ref_pt.global_position.x, target_pos.z - ref_pt.global_position.z).length()
-		var dy: float = absf(target_pos.y - ref_pt.global_position.y)
-		var pend_pct: float = (dy / maxf(dist_h, 0.5)) * 100.0
-		telemetria_trazo_actualizada.emit(true, dist_h, pend_pct)
+		var pos_ref := ref_pt.global_position + Vector3(0, 0.1, 0)
+		var cambio_pos: bool = (target_pos.distance_squared_to(_ultima_pos_ghost) > 0.0025) or (pos_ref.distance_squared_to(_ultimo_ref_ghost) > 0.0025) or (int(tipo_via_actual) != _ultimo_tipo_ghost)
+		if cambio_pos:
+			_ultima_pos_ghost = target_pos
+			_ultimo_ref_ghost = pos_ref
+			_ultimo_tipo_ghost = int(tipo_via_actual)
+
+			_linea_instance.visible = true
+			_linea_preview.clear_surfaces()
+			_linea_preview.surface_begin(Mesh.PRIMITIVE_LINES)
+			_linea_preview.surface_add_vertex(pos_ref)
+			_linea_preview.surface_add_vertex(target_pos)
+			# Cota vertical si el tramo va elevado (puente / viaducto)
+			if elevacion_sobre_terreno > 0.5:
+				var y_suelo: float = pos_mundo.y
+				_linea_preview.surface_add_vertex(target_pos)
+				_linea_preview.surface_add_vertex(Vector3(target_pos.x, y_suelo, target_pos.z))
+			_linea_preview.surface_end()
+
+			var datos_cruce_prev := buscar_cruce_entre_tramos(ref_pt.global_position, target_pos, ref_pt, punto_snap if modo_conectar_activo else null)
+			var hay_cruce_prev: bool = datos_cruce_prev.get("hay_cruce", false) and not es_snap_valido
+			var dir_ent := Vector3.ZERO
+			var t_salida_inicio := Vector3.ZERO
+			var mag_salida_inicio := 0.0
+			var has_prior: bool = not ref_pt.prior_pt_init.is_empty()
+			if has_prior:
+				var n_prior := ref_pt.get_node_or_null(ref_pt.prior_pt_init)
+				if is_instance_valid(n_prior) and n_prior is RoadPoint:
+					dir_ent = pos_ref - (n_prior as RoadPoint).global_position
+					dir_ent.y = 0.0
+					if dir_ent.length_squared() > 0.0001:
+						dir_ent = dir_ent.normalized()
+				elif is_instance_valid(n_prior) and n_prior.has_method("is_road_intersection"):
+					dir_ent = pos_ref - (n_prior as Node3D).global_position
+					dir_ent.y = 0.0
+					if dir_ent.length_squared() > 0.0001:
+						dir_ent = dir_ent.normalized()
+						t_salida_inicio = dir_ent
+			elif ref_pt.get_meta("rotacion_manual", false):
+				dir_ent = ref_pt.global_transform.basis.z
+				dir_ent.y = 0.0
+				if dir_ent.length_squared() > 0.0001:
+					dir_ent = dir_ent.normalized()
+					t_salida_inicio = dir_ent
+
+			var d_out := target_pos - pos_ref
+			d_out.y = 0.0
+			var dist_seg := d_out.length()
+			if dist_seg > 0.001:
+				d_out /= dist_seg
+			if t_salida_inicio == Vector3.ZERO:
+				if dir_ent != Vector3.ZERO and d_out != Vector3.ZERO:
+					var bis := (dir_ent + d_out)
+					if bis.length_squared() > 0.0001:
+						t_salida_inicio = bis.normalized()
+					else:
+						t_salida_inicio = d_out
+					var dot_io := clampf(dir_ent.dot(d_out), -1.0, 1.0)
+					var tf := lerpf(0.18, 0.36, (dot_io + 1.0) * 0.5)
+					mag_salida_inicio = clampf(dist_seg * tf, 1.0, 30.0)
+				else:
+					t_salida_inicio = d_out
+					mag_salida_inicio = clampf(dist_seg * 0.35, 1.0, 30.0)
+			else:
+				mag_salida_inicio = clampf(dist_seg * 0.32, 1.0, 16.0)
+
+			var val := _validar_trazo_preview(pos_ref, target_pos, dir_ent, hay_cruce_prev)
+			_alerta_trazo_actual = String(val["alerta"])
+
+			var color_ghost := Color(0.88, 0.68, 0.28, 0.38)
+			if bool(val["critico"]):
+				color_ghost = Color(0.78, 0.28, 0.26, 0.55) # Technical Crimson
+				if _marcador_preview.material_override:
+					_marcador_preview.material_override.albedo_color = Color(0.78, 0.28, 0.26, 0.95)
+			elif hay_cruce_prev:
+				color_ghost = Color(1.0, 0.52, 0.12, 0.45)
+				if _marcador_preview.material_override:
+					_marcador_preview.material_override.albedo_color = Color(1.0, 0.52, 0.12, 0.95)
+			elif es_snap_valido:
+				color_ghost = Color(0.2, 0.85, 1.0, 0.42)
+
+			var ancho_ghost: float = _obtener_ancho_total_via(tipo_via_actual)
+			_actualizar_malla_ghost_calzada(pos_ref, target_pos, ancho_ghost, color_ghost, t_salida_inicio, mag_salida_inicio, d_out)
+			var dist_h: float = float(val["dist_h"])
+			var pend_pct: float = float(val["pendiente_pct"])
+			var radio_m: float = float(val["radio_m"])
+			telemetria_trazo_actualizada.emit(true, dist_h, pend_pct)
+			telemetria_trazo_extendida.emit(true, dist_h, pend_pct, radio_m, _alerta_trazo_actual)
 	else:
 		if _linea_instance:
 			_linea_instance.visible = false
+		if _malla_ghost_calzada:
+			_malla_ghost_calzada.visible = false
+		_ultima_pos_ghost = Vector3(1e9, 1e9, 1e9)
+		if _alerta_trazo_actual != "":
+			_alerta_trazo_actual = ""
 		telemetria_trazo_actualizada.emit(false, 0.0, 0.0)
+		telemetria_trazo_extendida.emit(false, 0.0, 0.0, 0.0, "")
 			
 	# Feedback hover sobre seleccionadores de puntos
 	var rp_hover = buscar_punto_carretera_cercano(pos_mundo, 5.0)
@@ -871,6 +1032,114 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 				var an = m_new.get_node_or_null("Anillo")
 				if an and an.material_override:
 					an.material_override.albedo_color = Color(0.2, 0.85, 1.0, 0.95)
+
+func _obtener_pendiente_maxima_via(tipo: TipoVia) -> float:
+	match tipo:
+		TipoVia.AUTOPISTA_6_VIAS, TipoVia.DOBLE_CALZADA_8C:
+			return 10.0
+		TipoVia.AVENIDA_4_VIAS, TipoVia.CARRETERA_NACIONAL, TipoVia.CICLOVIA_PEATONAL:
+			return 12.0
+		TipoVia.TROCHA, TipoVia.VIA_RECEBO:
+			return 20.0
+		_:
+			return 15.0
+
+func _validar_trazo_preview(p_inicio: Vector3, p_fin: Vector3, dir_entrada: Vector3, hay_cruce: bool) -> Dictionary:
+	var dx := p_fin.x - p_inicio.x
+	var dz := p_fin.z - p_inicio.z
+	var dist_h := sqrt(dx * dx + dz * dz)
+	var dy := absf(p_fin.y - p_inicio.y)
+	var pend_pct := (dy / maxf(dist_h, 0.5)) * 100.0
+	var radio_m := 0.0
+	if dist_h > 2.0 and dir_entrada.length_squared() > 0.1:
+		var u_c := Vector3(dx / dist_h, 0.0, dz / dist_h)
+		var sin_a := dir_entrada.x * u_c.z - dir_entrada.z * u_c.x
+		var abs_sin := absf(sin_a)
+		if abs_sin > 0.03:
+			radio_m = dist_h / (2.0 * abs_sin)
+
+	var pend_max := _obtener_pendiente_maxima_via(tipo_via_actual)
+	var alerta := ""
+	var critico := false
+	if pend_pct > pend_max:
+		alerta = "Pendiente alta (%.0f%% > %.0f%%)" % [pend_pct, pend_max]
+		critico = true
+	elif radio_m > 0.0 and radio_m < 8.5 and dist_h > 3.0:
+		alerta = "Curva cerrada (R=%.0fm)" % radio_m
+		critico = true
+	elif hay_cruce:
+		alerta = "Cruce automático"
+	return {"dist_h": dist_h, "pendiente_pct": pend_pct, "radio_m": radio_m, "alerta": alerta, "critico": critico}
+
+func _actualizar_malla_ghost_calzada(p_inicio: Vector3, p_fin: Vector3, ancho: float, color: Color, t_inicio: Vector3, mag_inicio: float, t_fin: Vector3) -> void:
+	if not _malla_ghost_calzada or not _immediate_ghost_calzada:
+		return
+	var delta := p_fin - p_inicio
+	var dist_xz := Vector2(delta.x, delta.z).length()
+	if dist_xz < 1.0:
+		_malla_ghost_calzada.visible = false
+		return
+
+	_mat_ghost_calzada.albedo_color = color
+	_immediate_ghost_calzada.clear_surfaces()
+	_immediate_ghost_calzada.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+
+	var semi := ancho * 0.5
+	var pasos := 12
+	var mag_fin := clampf(dist_xz * 0.35, 1.0, 30.0)
+	var p1 := p_inicio + t_inicio * mag_inicio
+	p1.y = lerpf(p_inicio.y, p_fin.y, 0.35)
+	var p2 := p_fin - t_fin * mag_fin
+	p2.y = lerpf(p_inicio.y, p_fin.y, 0.65)
+
+	for i in range(pasos + 1):
+		var t := float(i) / float(pasos)
+		var omt := 1.0 - t
+		var omt2 := omt * omt
+		var t2 := t * t
+		var pt := (omt2 * omt) * p_inicio + (3.0 * omt2 * t) * p1 + (3.0 * omt * t2) * p2 + (t2 * t) * p_fin
+		if elevacion_sobre_terreno >= 0.0 and controlador_terreno and is_instance_valid(controlador_terreno):
+			var h_pt: float = (controlador_terreno as ControladorTerreno).obtener_altura(pt)
+			pt.y = maxf(pt.y, h_pt + 0.22)
+		var tang := 3.0 * omt2 * (p1 - p_inicio) + 6.0 * omt * t * (p2 - p1) + 3.0 * t2 * (p_fin - p2)
+		tang.y = 0.0
+		if tang.length_squared() < 0.0001:
+			tang = Vector3(delta.x, 0.0, delta.z)
+		tang = tang.normalized()
+		var lat := Vector3(-tang.z, 0.0, tang.x) * semi
+		_immediate_ghost_calzada.surface_add_vertex(pt - lat + Vector3(0, 0.08, 0))
+		_immediate_ghost_calzada.surface_add_vertex(pt + lat + Vector3(0, 0.08, 0))
+
+	_immediate_ghost_calzada.surface_end()
+	_malla_ghost_calzada.visible = true
+
+func actualizar_preview_rotonda_radio(centro: Vector3, radio: float, activo: bool) -> void:
+	_rotonda_preview_fija = activo
+	_rotonda_preview_radio = clampf(radio, 14.0, 40.0)
+	if not is_instance_valid(_marcador_preview_rotonda):
+		_crear_marcador_preview_rotonda()
+	if is_instance_valid(_marcador_preview_rotonda):
+		_marcador_preview_rotonda.visible = true
+		_marcador_preview_rotonda.global_position = centro + Vector3(0.0, 0.25, 0.0)
+		var esc: float = _rotonda_preview_radio / 18.0
+		_marcador_preview_rotonda.scale = Vector3(esc, 1.0, esc)
+	telemetria_trazo_extendida.emit(activo, _rotonda_preview_radio, 0.0, _rotonda_preview_radio, "Radio rotonda: %.0fm" % _rotonda_preview_radio if activo else "")
+
+func finalizar_preview_rotonda() -> void:
+	_rotonda_preview_fija = false
+	_rotonda_preview_radio = 18.0
+	if is_instance_valid(_marcador_preview_rotonda):
+		_marcador_preview_rotonda.scale = Vector3.ONE
+
+func alternar_vista_alturas(activa: bool) -> void:
+	vista_alturas_activa = activa
+	if _mat_ghost_calzada:
+		_mat_ghost_calzada.no_depth_test = activa
+		_mat_ghost_calzada.render_priority = 12 if activa else 0
+	if controlador_terreno and is_instance_valid(controlador_terreno):
+		# Atenuar ligeramente la visibilidad visual del terreno en vista de alturas sin tocar colisiones
+		if controlador_terreno.has_method("establecer_info_vista"):
+			controlador_terreno.establecer_info_vista("alturas" if activa else "normal")
 
 func _actualizar_orientaciones_vecindario(rp_centro: RoadPoint) -> void:
 	if not is_instance_valid(rp_centro):
@@ -1007,10 +1276,11 @@ func _actualizar_orientaciones_lista(rps: Array) -> void:
 				rp.rotation_degrees.z = float(rp.get_meta("peralte_grados", 0.0))
 
 func _ajustar_altura_a_terreno(pos: Vector3) -> Vector3:
+	var offset_y: float = maxf(elevacion_sobre_terreno, 0.25) if elevacion_sobre_terreno >= 0.0 else elevacion_sobre_terreno
 	if controlador_terreno and is_instance_valid(controlador_terreno):
 		var h = (controlador_terreno as ControladorTerreno).obtener_altura(pos)
-		return Vector3(pos.x, h + elevacion_sobre_terreno, pos.z)
-	return Vector3(pos.x, pos.y + elevacion_sobre_terreno, pos.z)
+		return Vector3(pos.x, h + offset_y, pos.z)
+	return Vector3(pos.x, pos.y + offset_y, pos.z)
 
 func _crear_nodo_road_point(pos_mundo: Vector3) -> RoadPoint:
 	var rp := RoadPoint.new()
@@ -1042,26 +1312,22 @@ func conectar_dos_puntos(rp_a: RoadPoint, rp_b: RoadPoint) -> bool:
 	elif rp_b.is_bare_edge(RoadPoint.PointInit.NEXT):
 		dir_b = RoadPoint.PointInit.NEXT
 		
-	# Si alguno no tiene extremos libres directos, buscar el extremo libre más cercano en su rama
-	if dir_a == -1:
-		var alt_a = _buscar_extremo_libre_cercano(rp_a, rp_b)
-		if alt_a:
-			rp_a = alt_a
-			dir_a = RoadPoint.PointInit.NEXT if rp_a.is_bare_edge(RoadPoint.PointInit.NEXT) else RoadPoint.PointInit.PRIOR
-	if dir_b == -1:
-		var alt_b = _buscar_extremo_libre_cercano(rp_b, rp_a)
-		if alt_b:
-			rp_b = alt_b
-			dir_b = RoadPoint.PointInit.PRIOR if rp_b.is_bare_edge(RoadPoint.PointInit.PRIOR) else RoadPoint.PointInit.NEXT
-			
+	# No saltar a puntos aleatorios del mapa si ya tiene ambas conexiones ocupadas
 	if dir_a != -1 and dir_b != -1 and rp_a != rp_b:
+		var ya_conectados := (rp_a.get_node_or_null(rp_a.next_pt_init) == rp_b) or (rp_a.get_node_or_null(rp_a.prior_pt_init) == rp_b)
+		if ya_conectados:
+			return false
 		var ok = rp_a.connect_roadpoint(dir_a, rp_b, dir_b)
 		if ok:
 			if road_container:
 				road_container.update_edges()
-			_actualizar_orientaciones_y_curvaturas()
+			_actualizar_orientaciones_vecindario(rp_a)
+			_actualizar_orientaciones_vecindario(rp_b)
 			road_container.rebuild_segments(true)
-			nivelar_terreno_bajo_carreteras()
+			if auto_nivelar_al_trazar:
+				adaptar_terreno_en_tramo(obtener_segmentos_de_punto(rp_a))
+			else:
+				nivelar_terreno_bajo_carreteras()
 			carretera_actualizada.emit()
 			actualizar_seleccionadores_puntos()
 			return true
@@ -1389,6 +1655,84 @@ func crear_cruce_automatico_en_interseccion(p_origen: RoadPoint, pos_destino_mun
 	actualizar_seleccionadores_puntos()
 	return inter
 
+func _es_punto_intermedio(rp: RoadPoint) -> bool:
+	if not is_instance_valid(rp):
+		return false
+	return (not rp.is_bare_edge(RoadPoint.PointInit.NEXT)) and (not rp.is_bare_edge(RoadPoint.PointInit.PRIOR))
+
+## Convierte un punto intermedio existente en un cruce en T al ramificar o conectar una nueva vía desde él
+func crear_cruce_t_en_punto_medio(rp_medio: RoadPoint, pos_destino_mundo: Vector3, punto_destino_existente: RoadPoint = null, crear_punto_final: bool = true) -> RoadIntersection:
+	if not road_container or not is_instance_valid(rp_medio):
+		return null
+	var sp := rp_medio.get_node_or_null(rp_medio.prior_pt_init) as RoadPoint
+	var ep := rp_medio.get_node_or_null(rp_medio.next_pt_init) as RoadPoint
+	if not is_instance_valid(sp) or not is_instance_valid(ep):
+		return null
+
+	var pos_cruce: Vector3 = rp_medio.global_position
+	var tipo_sp := _obtener_tipo_via_de_punto(sp)
+	var tipo_ep := _obtener_tipo_via_de_punto(ep)
+	var tipo_medio := _obtener_tipo_via_de_punto(rp_medio)
+
+	var d1 := (ep.global_position - sp.global_position)
+	d1.y = 0.0
+	d1 = d1.normalized() if d1.length_squared() > 0.001 else Vector3.FORWARD
+
+	var pos_ref_dest := punto_destino_existente.global_position if is_instance_valid(punto_destino_existente) else pos_destino_mundo
+	var d2 := (pos_ref_dest - pos_cruce)
+	d2.y = 0.0
+	d2 = d2.normalized() if d2.length_squared() > 0.001 else Vector3(-d1.z, 0.0, d1.x)
+
+	var ancho_1 := _obtener_ancho_total_via(tipo_medio)
+	var ancho_2 := _obtener_ancho_total_via(tipo_via_actual)
+	var r_seguro := _calcular_distancia_segura_ramales(d1, d2, ancho_1, ancho_2)
+
+	var r_sp := clampf(r_seguro, 8.0, maxf(pos_cruce.distance_to(sp.global_position) * 0.65, 8.0))
+	var r_ep := clampf(r_seguro, 8.0, maxf(pos_cruce.distance_to(ep.global_position) * 0.65, 8.0))
+
+	_desconectar_puntos(sp, rp_medio)
+	_desconectar_puntos(rp_medio, ep)
+	_puntos_creados.erase(rp_medio)
+	rp_medio.queue_free()
+
+	var inter := RoadIntersection.new()
+	inter.name = "Cruce_T_Auto_%d" % (_puntos_creados.size() + 1)
+	inter.container = road_container
+	road_container.add_child(inter)
+	inter.global_position = pos_cruce
+
+	var b_sp := _crear_brazo_hacia(inter, sp.global_position, r_sp, tipo_sp, -d1)
+	conectar_dos_puntos(b_sp, sp)
+
+	var b_ep := _crear_brazo_hacia(inter, ep.global_position, r_ep, tipo_ep, d1)
+	conectar_dos_puntos(b_ep, ep)
+
+	if is_instance_valid(punto_destino_existente):
+		var r_dest_pt := clampf(r_seguro, 8.0, maxf(pos_cruce.distance_to(punto_destino_existente.global_position) * 0.65, 8.0))
+		var tipo_dest := _obtener_tipo_via_de_punto(punto_destino_existente)
+		var b_dest := _crear_brazo_hacia(inter, punto_destino_existente.global_position, r_dest_pt, tipo_dest, d2)
+		conectar_dos_puntos(b_dest, punto_destino_existente)
+		_ultimo_road_point = punto_destino_existente
+	else:
+		var r_brazo := minf(r_seguro, maxf(pos_cruce.distance_to(pos_destino_mundo) * 0.35, 6.0)) if not crear_punto_final else r_seguro
+		var b_dest := _crear_brazo_hacia(inter, pos_cruce + d2 * r_brazo, r_brazo, tipo_via_actual, d2)
+		var dist_clic := pos_cruce.distance_to(pos_destino_mundo)
+		if crear_punto_final and dist_clic >= (r_seguro + 8.0):
+			var rp_dest := _crear_nodo_road_point(_ajustar_altura_a_terreno(pos_destino_mundo))
+			conectar_dos_puntos(b_dest, rp_dest)
+			_ultimo_road_point = rp_dest
+			_historial_acciones.append(rp_dest)
+		else:
+			_ultimo_road_point = b_dest
+			_historial_acciones.append(b_dest)
+
+	_actualizar_orientaciones_y_curvaturas()
+	road_container.rebuild_segments(true)
+	nivelar_terreno_bajo_carreteras()
+	carretera_actualizada.emit()
+	actualizar_seleccionadores_puntos()
+	return inter
+
 func ejecutar_paso_conexion(pos_mundo: Vector3) -> Dictionary:
 	var punto = buscar_punto_cercano_snap(pos_mundo, 6.5, false)
 	if not punto:
@@ -1439,18 +1783,81 @@ func ejecutar_paso_conexion(pos_mundo: Vector3) -> Dictionary:
 func continuar_trazo_desde_punto(rp: RoadPoint) -> bool:
 	if not is_instance_valid(rp):
 		return false
-	var tiene_puerto_libre: bool = rp.prior_pt_init.is_empty() or rp.next_pt_init.is_empty()
-	if not tiene_puerto_libre:
-		return false
 	tipo_via_actual = _obtener_tipo_via_de_punto(rp)
 	_ultimo_road_point = rp
+	punto_destino_union = null
+	preview_fija_activa = false
 	seleccionar_punto_carretera(null)
 	carretera_actualizada.emit()
 	return true
 
+func fijar_preview_en_posicion(pos_mundo: Vector3) -> void:
+	preview_fija_activa = true
+	pos_preview_fija = pos_mundo
+	punto_destino_union = null
+	_ultima_pos_ghost = Vector3(1e9, 1e9, 1e9)
+	actualizar_cursor_via(pos_mundo, true)
+
+func limpiar_preview_fija() -> void:
+	preview_fija_activa = false
+	_ultima_pos_ghost = Vector3(1e9, 1e9, 1e9)
+
+func fijar_destino_union(rp_destino: RoadPoint) -> bool:
+	if not is_instance_valid(_ultimo_road_point) or not is_instance_valid(rp_destino) or rp_destino == _ultimo_road_point:
+		return false
+	preview_fija_activa = false
+	punto_destino_union = rp_destino
+	_ultima_pos_ghost = Vector3(1e9, 1e9, 1e9)
+	actualizar_cursor_via(rp_destino.global_position, true)
+	return true
+
+func confirmar_union_pendiente() -> Dictionary:
+	if not is_instance_valid(_ultimo_road_point) or not is_instance_valid(punto_destino_union):
+		punto_destino_union = null
+		return {"exito": false, "mensaje": "Selecciona dos puntos válidos para conectar."}
+	var rp_origen := _ultimo_road_point
+	var rp_dest := punto_destino_union
+	punto_destino_union = null
+	preview_fija_activa = false
+
+	var exito := false
+	if _es_punto_intermedio(rp_origen) and _es_punto_intermedio(rp_dest):
+		var pos_dest_orig := rp_dest.global_position
+		var inter_a := crear_cruce_t_en_punto_medio(rp_origen, pos_dest_orig, null, false)
+		var brazo_origen := _ultimo_road_point
+		if inter_a != null and is_instance_valid(brazo_origen) and is_instance_valid(rp_dest):
+			var inter_b := crear_cruce_t_en_punto_medio(rp_dest, brazo_origen.global_position, brazo_origen, true)
+			exito = (inter_b != null)
+	elif _es_punto_intermedio(rp_origen):
+		var inter_m := crear_cruce_t_en_punto_medio(rp_origen, rp_dest.global_position, rp_dest)
+		exito = (inter_m != null)
+	elif _es_punto_intermedio(rp_dest):
+		var inter_d := crear_cruce_t_en_punto_medio(rp_dest, rp_origen.global_position, rp_origen)
+		exito = (inter_d != null)
+	else:
+		var datos_cruce := buscar_cruce_entre_tramos(rp_origen.global_position, rp_dest.global_position, rp_origen, rp_dest)
+		if datos_cruce.get("hay_cruce", false):
+			var inter := crear_cruce_automatico_en_interseccion(rp_origen, rp_dest.global_position, datos_cruce, rp_dest)
+			exito = (inter != null)
+		else:
+			exito = conectar_dos_puntos(rp_origen, rp_dest)
+			if exito:
+				_ultimo_road_point = rp_dest
+
+	if _malla_ghost_calzada:
+		_malla_ghost_calzada.visible = false
+	if _linea_instance:
+		_linea_instance.visible = false
+	return {
+		"exito": exito,
+		"mensaje": "¡Carreteras conectadas exitosamente!" if exito else "No se pudo conectar los puntos seleccionados."
+	}
+
 func agregar_punto_carretera(pos_mundo: Vector3) -> RoadPoint:
 	if not road_container:
 		return null
+	preview_fija_activa = false
+	punto_destino_union = null
 		
 	var punto_snap = buscar_punto_cercano_snap(pos_mundo, 6.0, true)
 	
@@ -1461,6 +1868,13 @@ func agregar_punto_carretera(pos_mundo: Vector3) -> RoadPoint:
 			carretera_actualizada.emit()
 			return punto_snap
 	else:
+		# Si el punto de origen es intermedio (ya tiene 2 conexiones), convertirlo en un cruce en T automáticamente
+		if _es_punto_intermedio(_ultimo_road_point):
+			var rp_snap_valido: RoadPoint = punto_snap if (punto_snap and punto_snap != _ultimo_road_point) else null
+			var inter_t := crear_cruce_t_en_punto_medio(_ultimo_road_point, pos_mundo, rp_snap_valido)
+			if inter_t:
+				return _ultimo_road_point
+
 		# Si hay tramo activo y hace clic cerca de un extremo existente que no sea el mismo punto actual
 		if punto_snap and punto_snap != _ultimo_road_point:
 			# Verificar si la conexión cruza algún tramo intermedio antes de acoplar
@@ -1521,6 +1935,8 @@ func agregar_punto_carretera(pos_mundo: Vector3) -> RoadPoint:
 func crear_cruce(pos_mundo: Vector3, tipo: String = "cruce_4", rotacion_grados: float = 0.0) -> RoadIntersection:
 	if not road_container:
 		return null
+	preview_fija_activa = false
+	punto_destino_union = null
 		
 	var target_pos := _ajustar_altura_a_terreno(pos_mundo)
 	
@@ -1955,6 +2371,136 @@ func seleccionar_ramal_cruce(rp: RoadPoint) -> void:
 			_marcador_ramal_seleccionado.visible = false
 	ramal_cruce_seleccionado_cambiado.emit(rp)
 
+func obtener_segmentos_cruce_activo() -> Array[RoadSegment]:
+	var segs: Array[RoadSegment] = []
+	if is_instance_valid(ramal_cruce_seleccionado):
+		for s in obtener_segmentos_de_punto(ramal_cruce_seleccionado):
+			if is_instance_valid(s) and s is RoadSegment and not segs.has(s):
+				segs.append(s as RoadSegment)
+		return segs
+	if is_instance_valid(punto_carretera_seleccionado):
+		for s in obtener_segmentos_de_punto(punto_carretera_seleccionado):
+			if is_instance_valid(s) and s is RoadSegment and not segs.has(s):
+				segs.append(s as RoadSegment)
+		return segs
+	if is_instance_valid(cruce_seleccionado):
+		for rp in cruce_seleccionado.edge_points:
+			if not is_instance_valid(rp):
+				continue
+			for s in obtener_segmentos_de_punto(rp):
+				if is_instance_valid(s) and s is RoadSegment and not segs.has(s):
+					segs.append(s as RoadSegment)
+	return segs
+
+func aplicar_cebra_en_cruce(activar: bool = true) -> int:
+	var puntos: Array[RoadPoint] = []
+	if is_instance_valid(ramal_cruce_seleccionado):
+		puntos.append(ramal_cruce_seleccionado)
+	elif is_instance_valid(punto_carretera_seleccionado):
+		puntos.append(punto_carretera_seleccionado)
+	elif is_instance_valid(cruce_seleccionado):
+		for rp in cruce_seleccionado.edge_points:
+			if is_instance_valid(rp) and not puntos.has(rp):
+				puntos.append(rp)
+
+	if puntos.is_empty():
+		return 0
+
+	var mat_blanca := StandardMaterial3D.new()
+	mat_blanca.albedo_color = Color(0.95, 0.96, 0.98)
+	mat_blanca.roughness = 0.80
+
+	var modificados := 0
+	for rp in puntos:
+		var old_c := rp.get_node_or_null("CebraPeatonal")
+		if is_instance_valid(old_c):
+			rp.remove_child(old_c)
+			old_c.queue_free()
+
+		if not activar:
+			if rp.has_meta("tiene_cebra"):
+				rp.remove_meta("tiene_cebra")
+				modificados += 1
+			continue
+
+		var n_prior: Node = rp.get_node_or_null(rp.prior_pt_init) if not rp.prior_pt_init.is_empty() else null
+		var n_next: Node = rp.get_node_or_null(rp.next_pt_init) if not rp.next_pt_init.is_empty() else null
+		var dir_z: float = 0.0
+		if is_instance_valid(n_prior) and n_prior.has_method("is_road_intersection"):
+			dir_z = -1.0
+		elif is_instance_valid(n_next) and n_next.has_method("is_road_intersection"):
+			dir_z = 1.0
+		if dir_z == 0.0:
+			continue
+
+		rp.set_meta("tiene_cebra", true)
+		var stopsize: float = 3.2 * rp.lane_width / RoadPoint.DEFAULT_LANE_WIDTH
+		var lanes_tot_width: float = rp.lane_width * float(rp.traffic_dir.size())
+		var align_off: float = 0.0
+		if rp.alignment == RoadPoint.Alignment.DIVIDER:
+			align_off = (rp.get_rev_lane_count() - rp.traffic_dir.size() / 2.0) * rp.lane_width
+
+		var cont := Node3D.new()
+		cont.name = "CebraPeatonal"
+		cont.position = Vector3(-align_off, 0.024, dir_z * (stopsize * 0.5))
+		rp.add_child(cont)
+
+		var bm_franja := BoxMesh.new()
+		bm_franja.size = Vector3(0.46, 0.012, 2.3)
+		var num_franjas := maxi(4, int(floor(lanes_tot_width / 1.1)))
+		for i in range(num_franjas):
+			var x_off := -lanes_tot_width * 0.40 + (float(i) / maxf(1.0, float(num_franjas - 1))) * (lanes_tot_width * 0.80)
+			var mi := MeshInstance3D.new()
+			mi.mesh = bm_franja
+			mi.position = Vector3(x_off, 0.0, 0.0)
+			mi.material_override = mat_blanca
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			cont.add_child(mi)
+		modificados += 1
+
+	if modificados > 0 and road_container:
+		road_container.rebuild_segments(false)
+		carretera_actualizada.emit()
+	return modificados
+
+func obtener_tramos_para_minimapa() -> Array[Dictionary]:
+	var tramos: Array[Dictionary] = []
+	if not road_container or not is_instance_valid(road_container):
+		return tramos
+	for seg in road_container.get_segments():
+		if not is_instance_valid(seg) or not seg.curve:
+			continue
+		var clen: float = seg.curve.get_baked_length()
+		if clen < 0.5:
+			continue
+		var pts := PackedVector2Array()
+		var pasos := clampi(int(ceilf(clen / 18.0)), 2, 16)
+		for i in range(pasos + 1):
+			var d: float = (float(i) / float(pasos)) * clen
+			var p_loc: Vector3 = seg.curve.sample_baked(d)
+			var p_w: Vector3 = seg.to_global(p_loc) if seg.is_inside_tree() else (seg.position + p_loc)
+			pts.append(Vector2(p_w.x, p_w.z))
+		var ancho: float = 8.0
+		if is_instance_valid(seg.start_point):
+			ancho = _obtener_ancho_via_punto(seg.start_point)
+		tramos.append({"tipo": "tramo", "pts": pts, "ancho": ancho})
+	for obj_i in road_container.get_intersections():
+		var inter := obj_i as RoadIntersection
+		if not is_instance_valid(inter):
+			continue
+		var p_inter := Vector2(inter.global_position.x, inter.global_position.z)
+		var ancho_max: float = 8.0
+		for rp in inter.edge_points:
+			if not is_instance_valid(rp):
+				continue
+			var p_rp := Vector2(rp.global_position.x, rp.global_position.z)
+			var w_rp := _obtener_ancho_via_punto(rp)
+			ancho_max = maxf(ancho_max, w_rp)
+			var pts_brazo := PackedVector2Array([p_inter, p_rp])
+			tramos.append({"tipo": "tramo", "pts": pts_brazo, "ancho": w_rp})
+		tramos.append({"tipo": "cruce", "pos": p_inter, "pts": PackedVector2Array(), "ancho": ancho_max})
+	return tramos
+
 func deseleccionar_ramal_cruce() -> void:
 	ramal_cruce_seleccionado = null
 	_actualizar_marcadores_ramales_en_cruce()
@@ -2099,7 +2645,7 @@ func _aplicar_snap_angulo(origen: Vector3, destino: Vector3) -> Vector3:
 	return destino
 
 func obtener_posicion_trazo_snapped(pos_mundo: Vector3) -> Vector3:
-	if _angulo_snap_activo_actual and _pos_cursor_snapped != Vector3.ZERO:
+	if (preview_fija_activa or _angulo_snap_activo_actual) and _pos_cursor_snapped != Vector3.ZERO:
 		return _pos_cursor_snapped
 	return pos_mundo
 
@@ -3084,6 +3630,10 @@ func _aplicar_regla_vertice_tunel(terrain: Terrain3D, world_pos: Vector3, closes
 func finalizar_tramo_actual() -> void:
 	_ultimo_road_point = null
 	_punto_origen_conexion = null
+	punto_destino_union = null
+	preview_fija_activa = false
+	if _malla_ghost_calzada:
+		_malla_ghost_calzada.visible = false
 	if _marcador_seleccion_conexion:
 		_marcador_seleccion_conexion.visible = false
 	if _linea_instance:

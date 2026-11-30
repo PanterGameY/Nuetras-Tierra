@@ -10,9 +10,12 @@ const GLB_DIR := "res://modelos3d/mapa/modulares/"
 
 static var _mat_fachada: ShaderMaterial = null
 static var _mat_ventanas_base: ShaderMaterial = null
+static var _mat_ventanas_apagadas: ShaderMaterial = null
+static var _mat_ventanas_noche_cache: Dictionary = {}
 static var _mat_puertas: ShaderMaterial = null
 static var _mat_techos: ShaderMaterial = null
 static var _glb_cache: Dictionary = {}
+static var _mesh_cache: Dictionary = {}
 
 static func _asegurar_materiales() -> void:
 	if _mat_fachada != null:
@@ -24,6 +27,8 @@ static func _asegurar_materiales() -> void:
 
 	_mat_fachada = _crear_mat(shader, "atlas_fachadas", false)
 	_mat_ventanas_base = _crear_mat(shader, "atlas_ventanas", true)
+	_mat_ventanas_apagadas = _mat_ventanas_base.duplicate()
+	_mat_ventanas_apagadas.set_shader_parameter("intensidad_emision", 0.0)
 	_mat_puertas = _crear_mat(shader, "atlas_puertas", false)
 	_mat_techos = _crear_mat(shader, "atlas_techos", false)
 
@@ -279,15 +284,18 @@ static func reconstruir_casa(root: Node3D, config_raw: Dictionary) -> void:
 		_add_box_solid(st_fachada, Vector3(tx, 2.6, tz), Vector3(1.4, 5.2, 0.45), col_mold)
 		_add_box_solid(st_fachada, Vector3(tx, 3.8, tz), Vector3(1.55, 2.2, 0.55), col_tot)
 
-	# 5. COMPILAR ARRAYMESH
+	# 5. COMPILAR ARRAYMESH (con caché de materiales y distancia de renderizado)
 	var mesh := ArrayMesh.new()
 	var mats: Array[Material] = []
 
-	var mat_vent: ShaderMaterial = _mat_ventanas_base.duplicate()
+	var mat_vent: ShaderMaterial = _mat_ventanas_apagadas
 	if bool(cfg.get("luz_nocturna", false)):
-		mat_vent.set_shader_parameter("intensidad_emision", float(cfg.get("intensidad_luz", 0.65)))
-	else:
-		mat_vent.set_shader_parameter("intensidad_emision", 0.0)
+		var inten := snappedf(float(cfg.get("intensidad_luz", 0.65)), 0.1)
+		if not _mat_ventanas_noche_cache.has(inten):
+			var mv := _mat_ventanas_base.duplicate()
+			mv.set_shader_parameter("intensidad_emision", inten)
+			_mat_ventanas_noche_cache[inten] = mv
+		mat_vent = _mat_ventanas_noche_cache[inten]
 
 	var pares := [
 		[st_fachada, _mat_fachada],
@@ -304,6 +312,9 @@ static func reconstruir_casa(root: Node3D, config_raw: Dictionary) -> void:
 			mats.append(par[1])
 
 	mesh_inst.mesh = mesh
+	mesh_inst.visibility_range_end = 420.0
+	mesh_inst.visibility_range_end_margin = 30.0
+	mesh_inst.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	for i in range(mats.size()):
 		mesh_inst.set_surface_override_material(i, mats[i])
 
@@ -732,6 +743,16 @@ static func _construir_techo_boveda(st_fach: SurfaceTool, st_techos: SurfaceTool
 		_emit_tri(st_fach, Vector3(fx1, base.y, base.z - d * 0.5), Vector3(fx1, fy1, base.z - d * 0.5), Vector3(fx0, base.y, base.z - d * 0.5), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1), Vector3(0, 0, -1), col_fach, uv2_f)
 	return h_arco
 
+static func _optimizar_detalle_recursivo(nodo: Node, dist_cull: float = 140.0) -> void:
+	if nodo is MeshInstance3D:
+		var mi := nodo as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = dist_cull
+		mi.visibility_range_end_margin = 20.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	for ch in nodo.get_children():
+		_optimizar_detalle_recursivo(ch, dist_cull)
+
 static func _instanciar_glb(archivo: String, pos: Vector3, rot_y_deg: float = 0.0, esc: Vector3 = Vector3.ONE) -> Node3D:
 	var ruta := GLB_DIR + archivo
 	var scene: PackedScene = _glb_cache.get(ruta)
@@ -745,6 +766,7 @@ static func _instanciar_glb(archivo: String, pos: Vector3, rot_y_deg: float = 0.
 		inst.position = pos
 		inst.rotation_degrees.y = rot_y_deg
 		inst.scale = esc
+		_optimizar_detalle_recursivo(inst, 140.0)
 	return inst
 
 static func _poblar_modulos_blender(root: Node3D, cfg: Dictionary, mesh: ArrayMesh, mats: Array[Material], y_techo: float, h_techo: float, top_w: float, top_d: float, top_z_off: float, n_modulos: int) -> void:
@@ -768,6 +790,9 @@ static func _poblar_modulos_blender(root: Node3D, cfg: Dictionary, mesh: ArrayMe
 		for i in range(1, n_modulos):
 			var mi := MeshInstance3D.new()
 			mi.mesh = mesh
+			mi.visibility_range_end = 420.0
+			mi.visibility_range_end_margin = 30.0
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			for si in range(mats.size()):
 				mi.set_surface_override_material(si, mats[si])
 			mi.position.x = x_ini + float(i) * ancho

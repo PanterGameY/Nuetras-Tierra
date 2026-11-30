@@ -262,6 +262,42 @@ func desarrollar_zonas() -> int:
 		todas.append(str(k))
 	return _desarrollar_keys(todas)
 
+func rellenar_manzana_en_posicion(pos_mundo: Vector3, radio_max: float = 42.0, max_cuadros: int = 40) -> int:
+	if zona_activa == TipoZona.NINGUNA:
+		return 0
+	_asegurar_inicializado()
+	var cuadros := _construir_cuadros_de_segmentos()
+	var r_sq := radio_max * radio_max
+	var nuevas_keys: Array[String] = []
+	for c in cuadros:
+		if nuevas_keys.size() >= max_cuadros:
+			break
+		var centro: Vector3 = c["centro"]
+		var dx := centro.x - pos_mundo.x
+		var dz := centro.z - pos_mundo.z
+		if (dx * dx + dz * dz) > r_sq:
+			continue
+		var key: String = c["key"]
+		if _celdas.has(key):
+			continue
+		var mi := _crear_mesh_quad(c["pts"], zona_activa)
+		_celdas[key] = {
+			"pts": c["pts"],
+			"centro": centro,
+			"rot_y": float(c["rot_y"]),
+			"fila": int(c.get("fila", 0)),
+			"tipo": zona_activa,
+			"ocupada": false,
+			"nodo": mi
+		}
+		nuevas_keys.append(key)
+	if nuevas_keys.is_empty():
+		return 0
+	zonas_actualizadas.emit(_celdas.size())
+	if auto_construir_al_pintar:
+		return _desarrollar_keys(nuevas_keys)
+	return nuevas_keys.size()
+
 func _desarrollar_keys(keys: Array[String]) -> int:
 	if not controlador_objetos:
 		return 0
@@ -387,6 +423,8 @@ func _crear_base_concreto_lote(cd: Dictionary) -> void:
 	mi.name = "LosaConcretoLote"
 	mi.mesh = st.commit()
 	mi.material_override = _mat_losa_lote
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 360.0
 	_contenedor.add_child(mi)
 	# Ocultar el plano verde/azul de zonificación al construir la losa de concreto
 	var old_z = cd.get("nodo")

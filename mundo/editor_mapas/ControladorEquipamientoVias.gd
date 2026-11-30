@@ -2888,7 +2888,10 @@ func aplicar_pasos_peatonales(segmentos: Array[RoadSegment]) -> void:
 		var ancho_via := _obtener_ancho_via(seg.start_point if seg.start_point else null)
 		var mat_blanca := StandardMaterial3D.new()
 		mat_blanca.albedo_color = Color(0.95, 0.96, 0.98)
-		mat_blanca.roughness = 0.7
+		mat_blanca.roughness = 0.80
+
+		var bm_franja := BoxMesh.new()
+		bm_franja.size = Vector3(0.46, 0.012, 2.4)
 
 		for s_pos: float in [3.2, clen - 3.2]:
 			var p_c := seg.to_global(curve.sample_baked(s_pos)) if seg.is_inside_tree() else (seg.position + curve.sample_baked(s_pos))
@@ -2901,16 +2904,16 @@ func aplicar_pasos_peatonales(segmentos: Array[RoadSegment]) -> void:
 
 			var cont_cebra := Node3D.new()
 			grupo.add_child(cont_cebra)
-			cont_cebra.global_transform = Transform3D(b, p_c + Vector3(0, 0.03, 0))
-			var num_franjas := maxi(4, int(floor(ancho_via / 1.1)))
+			cont_cebra.global_transform = Transform3D(b, p_c + Vector3(0, 0.052, 0))
+
+			var num_franjas := maxi(4, int(floor(ancho_via / 1.15)))
 			for i in range(num_franjas):
-				var x_off := -ancho_via * 0.42 + (float(i) / maxf(1.0, float(num_franjas - 1))) * (ancho_via * 0.84)
+				var x_off := -ancho_via * 0.40 + (float(i) / maxf(1.0, float(num_franjas - 1))) * (ancho_via * 0.80)
 				var mi := MeshInstance3D.new()
-				var bm := BoxMesh.new()
-				bm.size = Vector3(0.45, 0.02, 2.6)
-				mi.mesh = bm
+				mi.mesh = bm_franja
 				mi.position = Vector3(x_off, 0.0, 0.0)
 				mi.material_override = mat_blanca
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				cont_cebra.add_child(mi)
 	equipamiento_actualizado.emit()
 

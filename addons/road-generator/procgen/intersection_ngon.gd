@@ -624,7 +624,8 @@ func _generate_debug_mesh(intersection: Node3D, edges: Array[RoadPoint], contain
 		if facing == _IntersectNGonFacing.ORIGIN:
 			parallel_v = -parallel_v
 
-		var stopsize := STOP_ROW_SIZE * edge.lane_width / RoadPoint.DEFAULT_LANE_WIDTH
+		var base_stop: float = 3.2 if edge.get_meta("tiene_cebra", false) else STOP_ROW_SIZE
+		var stopsize := base_stop * edge.lane_width / RoadPoint.DEFAULT_LANE_WIDTH
 
 		var shoulder_l_stop: Vector3 = shoulder_l + parallel_v * stopsize
 		var shoulder_r_stop: Vector3 = shoulder_r + parallel_v * stopsize
@@ -797,52 +798,85 @@ func _generate_debug_mesh(intersection: Node3D, edges: Array[RoadPoint], contain
 			sibling_width = (next_side_r - side_l).length()
 			var v_span_dist: float = sibling_dist / 2.0 / sibling_width
 
-			surface_tool.set_uv(Vector2(uv_width*6.5, 0.0))
-			surface_tool.add_vertex(Vector3.ZERO)
-			surface_tool.set_uv(Vector2(uv_width*7, v_span_dist))
-			surface_tool.add_vertex(side_l - parent_transform.origin)
-			surface_tool.set_uv(Vector2(uv_width*6, v_span_dist))
-			surface_tool.add_vertex(next_side_r - parent_transform.origin)
-
-			# also add the gutter profile and the shoulder offset
-			# on the intersection exterior border
-			# (quad from one edge's gutter to the next edge's gutter, same for shoulders).
-
-			# shoulder quad
+			# Curva suave (fillet Bézier) en las esquinas entre ramales adyacentes
 			var shoulder_l: Vector3 = edge_shoulders[iteration_i][0]
 			var next_shoulder_r: Vector3 = edge_shoulders[next_iteration_i][1]
-
-			surface_tool.set_uv(Vector2(uv_gutter_width, 0.0))
-			surface_tool.add_vertex(shoulder_l - parent_transform.origin)
-			surface_tool.set_uv(Vector2(uv_gutter_width, v_dist))
-			surface_tool.add_vertex(next_shoulder_r - parent_transform.origin)
-			surface_tool.set_uv(Vector2(uv_width, v_dist))
-			surface_tool.add_vertex(next_side_r - parent_transform.origin)
-
-			surface_tool.set_uv(Vector2(uv_width, 0.0))
-			surface_tool.add_vertex(side_l - parent_transform.origin)
-			surface_tool.set_uv(Vector2(uv_gutter_width, 0.0))
-			surface_tool.add_vertex(shoulder_l - parent_transform.origin)
-			surface_tool.set_uv(Vector2(uv_width, v_dist))
-			surface_tool.add_vertex(next_side_r - parent_transform.origin)
-
-			# gutter quad
 			var current_gutter_l: Vector3 = edge_gutters[iteration_i][0]
 			var next_gutter_r: Vector3 = edge_gutters[next_iteration_i][1]
 
-			surface_tool.set_uv(Vector2(uv_gutter_width, 0.0))
-			surface_tool.add_vertex(shoulder_l - parent_transform.origin)
-			surface_tool.set_uv(Vector2(0.0, 0.0))
-			surface_tool.add_vertex(current_gutter_l - parent_transform.origin)
-			surface_tool.set_uv(Vector2(uv_gutter_width, v_dist))
-			surface_tool.add_vertex(next_shoulder_r - parent_transform.origin)
-			
-			surface_tool.set_uv(Vector2(uv_gutter_width, v_dist))
-			surface_tool.add_vertex(next_shoulder_r - parent_transform.origin)
-			surface_tool.set_uv(Vector2(0.0, 0.0))
-			surface_tool.add_vertex(current_gutter_l - parent_transform.origin)
-			surface_tool.set_uv(Vector2(0.0, v_dist))
-			surface_tool.add_vertex(next_gutter_r - parent_transform.origin)
+			var p_sl := side_l - parent_transform.origin
+			var p_nr := next_side_r - parent_transform.origin
+			var p_shl := shoulder_l - parent_transform.origin
+			var p_shr := next_shoulder_r - parent_transform.origin
+			var p_gl := current_gutter_l - parent_transform.origin
+			var p_gr := next_gutter_r - parent_transform.origin
+
+			var arm_i_dir := ((side_l + side_r) * 0.5 - parent_transform.origin)
+			arm_i_dir.y = 0.0
+			arm_i_dir = arm_i_dir.normalized() if arm_i_dir.length_squared() > 0.0001 else Vector3.FORWARD
+			var n_side_l: Vector3 = edge_road_sides[next_iteration_i][0]
+			var arm_n_dir := ((n_side_l + next_side_r) * 0.5 - parent_transform.origin)
+			arm_n_dir.y = 0.0
+			arm_n_dir = arm_n_dir.normalized() if arm_n_dir.length_squared() > 0.0001 else Vector3.RIGHT
+			var dot_arms := clampf(arm_i_dir.dot(arm_n_dir), -1.0, 1.0)
+			var inward := clampf((dot_arms + 0.85) * 0.35, 0.0, 0.45)
+
+			var ctrl_s := ((p_sl + p_nr) * 0.5) * (1.0 - inward)
+			var ctrl_sh := ((p_shl + p_shr) * 0.5) * (1.0 - inward)
+			var ctrl_g := ((p_gl + p_gr) * 0.5) * (1.0 - inward)
+			var corner_steps := 6 if inward > 0.02 else 1
+
+			for k in range(corner_steps):
+				var t0 := float(k) / float(corner_steps)
+				var t1 := float(k + 1) / float(corner_steps)
+				var omt0 := 1.0 - t0
+				var omt1 := 1.0 - t1
+				var s0 := omt0 * omt0 * p_sl + 2.0 * omt0 * t0 * ctrl_s + t0 * t0 * p_nr
+				var s1 := omt1 * omt1 * p_sl + 2.0 * omt1 * t1 * ctrl_s + t1 * t1 * p_nr
+				var sh0 := omt0 * omt0 * p_shl + 2.0 * omt0 * t0 * ctrl_sh + t0 * t0 * p_shr
+				var sh1 := omt1 * omt1 * p_shl + 2.0 * omt1 * t1 * ctrl_sh + t1 * t1 * p_shr
+				var g0 := omt0 * omt0 * p_gl + 2.0 * omt0 * t0 * ctrl_g + t0 * t0 * p_gr
+				var g1 := omt1 * omt1 * p_gl + 2.0 * omt1 * t1 * ctrl_g + t1 * t1 * p_gr
+				var v0 := v_dist * t0
+				var v1 := v_dist * t1
+
+				# Fan central siguiendo la curva del fillet (sin sobresalir recto por fuera)
+				surface_tool.set_uv(Vector2(uv_width * 6.5, 0.0))
+				surface_tool.add_vertex(Vector3.ZERO)
+				surface_tool.set_uv(Vector2(uv_width * 7, v_span_dist))
+				surface_tool.add_vertex(s0)
+				surface_tool.set_uv(Vector2(uv_width * 6, v_span_dist))
+				surface_tool.add_vertex(s1)
+
+				# Shoulder quad
+				surface_tool.set_uv(Vector2(uv_gutter_width, v0))
+				surface_tool.add_vertex(sh0)
+				surface_tool.set_uv(Vector2(uv_gutter_width, v1))
+				surface_tool.add_vertex(sh1)
+				surface_tool.set_uv(Vector2(uv_width, v1))
+				surface_tool.add_vertex(s1)
+
+				surface_tool.set_uv(Vector2(uv_width, v0))
+				surface_tool.add_vertex(s0)
+				surface_tool.set_uv(Vector2(uv_gutter_width, v0))
+				surface_tool.add_vertex(sh0)
+				surface_tool.set_uv(Vector2(uv_width, v1))
+				surface_tool.add_vertex(s1)
+
+				# Gutter quad
+				surface_tool.set_uv(Vector2(uv_gutter_width, v0))
+				surface_tool.add_vertex(sh0)
+				surface_tool.set_uv(Vector2(0.0, v0))
+				surface_tool.add_vertex(g0)
+				surface_tool.set_uv(Vector2(uv_gutter_width, v1))
+				surface_tool.add_vertex(sh1)
+
+				surface_tool.set_uv(Vector2(uv_gutter_width, v1))
+				surface_tool.add_vertex(sh1)
+				surface_tool.set_uv(Vector2(0.0, v0))
+				surface_tool.add_vertex(g0)
+				surface_tool.set_uv(Vector2(0.0, v1))
+				surface_tool.add_vertex(g1)
 
 		iteration_i += 1
 	

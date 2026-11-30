@@ -321,8 +321,8 @@ func _inicializar_terreno() -> void:
 	terrain = Terrain3D.new()
 	terrain.name = "Terrain3D"
 	terrain.free_editor_textures = false
-	terrain.mesh_lods = 7
-	terrain.mesh_size = 48
+	terrain.mesh_lods = 5
+	terrain.mesh_size = 32
 	
 	# Usar material con shader liviano para prevenir fallos de compilación SPIR-V en GPU móvil/Intel
 	var mat := Terrain3DMaterial.new()
@@ -369,13 +369,13 @@ func _inicializar_terreno() -> void:
 func aplicar_distancia_renderizado(dist: float, cam: Camera3D = null) -> void:
 	if not is_instance_valid(terrain):
 		return
-	var lods := 7
-	if dist <= 350.0:
-		lods = 6
+	var lods := 6
+	if dist <= 450.0:
+		lods = 5
 	elif dist <= 850.0:
-		lods = 7
+		lods = 6
 	else:
-		lods = 8
+		lods = 7
 	terrain.mesh_lods = lods
 	if is_instance_valid(cam) and terrain.has_method("set_camera"):
 		terrain.set_camera(cam)
@@ -815,28 +815,23 @@ func _aplicar_pincel_en_tiempo_real(pos_mundo: Vector3) -> void:
 				var pt := Vector3(wx, 0.0, wz)
 				if not _asegurar_region_en(data, pt):
 					continue
-				var wy: float = data.get_height(pt)
-				if is_nan(wy):
-					wy = pos_mundo.y
-				var dy: float = wy - pos_mundo.y
-				var d_sq_3d: float = d_sq + dy * dy
-				if d_sq_3d > radio_sq:
-					continue
-				var dist_norm: float = sqrt(d_sq_3d) / radio
-				var k_p := Vector2(wx, wz)
+				var dist_norm: float = sqrt(d_sq) / radio
 				var era_auto: bool = bool(data.get_control_auto(pt))
-				if not _trazo_ctrl_antes.has(k_p):
-					_trazo_ctrl_antes[k_p] = [
-						era_auto,
-						int(data.get_control_base_id(pt)),
-						int(data.get_control_overlay_id(pt)),
-						float(data.get_control_blend(pt))
-					]
-				data.set_control_auto(pt, false)
 				var base_actual: int = int(data.get_control_base_id(pt))
 				var overlay_actual: int = int(data.get_control_overlay_id(pt))
 				var blend_actual: float = float(data.get_control_blend(pt))
+
+				# Saltar celdas ya pintadas con la misma textura en el núcleo del pincel (~80% menos CPU al arrastrar)
+				if not era_auto and dist_norm <= nucleo_lim and base_actual == tex_id and overlay_actual == tex_id and blend_actual <= 0.01:
+					continue
+
+				var k_p := Vector2(wx, wz)
+				if not _trazo_ctrl_antes.has(k_p):
+					_trazo_ctrl_antes[k_p] = [era_auto, base_actual, overlay_actual, blend_actual]
 				if era_auto:
+					data.set_control_auto(pt, false)
+					var wy: float = data.get_height(pt)
+					if is_nan(wy): wy = pos_mundo.y
 					var hx0: float = data.get_height(Vector3(wx - paso, 0.0, wz))
 					var hx1: float = data.get_height(Vector3(wx + paso, 0.0, wz))
 					var hz0: float = data.get_height(Vector3(wx, 0.0, wz - paso))
@@ -854,7 +849,13 @@ func _aplicar_pincel_en_tiempo_real(pos_mundo: Vector3) -> void:
 					data.set_control_overlay_id(pt, overlay_actual)
 					data.set_control_blend(pt, 0.0)
 
+				var nuevo_base: int = base_actual
+				var nuevo_over: int = overlay_actual
+				var nuevo_blend_res: float = blend_actual
 				if dist_norm <= nucleo_lim:
+					nuevo_base = tex_id
+					nuevo_over = tex_id
+					nuevo_blend_res = 0.0
 					data.set_control_base_id(pt, tex_id)
 					data.set_control_overlay_id(pt, tex_id)
 					data.set_control_blend(pt, 0.0)
@@ -862,26 +863,28 @@ func _aplicar_pincel_en_tiempo_real(pos_mundo: Vector3) -> void:
 					var nuevo_blend: float = smoothstep(1.0, nucleo_lim, dist_norm)
 					if base_actual == tex_id:
 						if overlay_actual != tex_id:
-							data.set_control_blend(pt, clampf(minf(blend_actual, 1.0 - nuevo_blend), 0.0, 1.0))
+							nuevo_blend_res = clampf(minf(blend_actual, 1.0 - nuevo_blend), 0.0, 1.0)
+							data.set_control_blend(pt, nuevo_blend_res)
 					elif overlay_actual == tex_id:
-						data.set_control_blend(pt, clampf(maxf(blend_actual, nuevo_blend), 0.0, 1.0))
+						nuevo_blend_res = clampf(maxf(blend_actual, nuevo_blend), 0.0, 1.0)
+						data.set_control_blend(pt, nuevo_blend_res)
 					elif blend_actual > 0.5:
-						data.set_control_base_id(pt, overlay_actual)
+						nuevo_base = overlay_actual
+						nuevo_over = tex_id
+						nuevo_blend_res = clampf(nuevo_blend, 0.0, 1.0)
+						data.set_control_base_id(pt, nuevo_base)
 						data.set_control_overlay_id(pt, tex_id)
-						data.set_control_blend(pt, clampf(nuevo_blend, 0.0, 1.0))
+						data.set_control_blend(pt, nuevo_blend_res)
 					else:
+						nuevo_over = tex_id
+						nuevo_blend_res = clampf(nuevo_blend, 0.0, 1.0)
 						data.set_control_overlay_id(pt, tex_id)
-						data.set_control_blend(pt, clampf(nuevo_blend, 0.0, 1.0))
-				_trazo_ctrl_despues[k_p] = [
-					bool(data.get_control_auto(pt)),
-					int(data.get_control_base_id(pt)),
-					int(data.get_control_overlay_id(pt)),
-					float(data.get_control_blend(pt))
-				]
+						data.set_control_blend(pt, nuevo_blend_res)
+				_trazo_ctrl_despues[k_p] = [false, nuevo_base, nuevo_over, nuevo_blend_res]
 		var ahora_ms: int = Time.get_ticks_msec()
-		if ahora_ms - _ultimo_update_maps_ms >= 33:
+		if ahora_ms - _ultimo_update_maps_ms >= 85:
 			_ultimo_update_maps_ms = ahora_ms
-			data.update_maps(1, true, false) # 1 = Terrain3DRegion.MapType.Control (tiempo real)
+			data.update_maps(1, true, false) # 1 = Terrain3DRegion.MapType.Control (throttled a 85ms)
 	else:
 		# Esculpido en tiempo real (Elevar, Bajar, Aplanar, Suavizar)
 		var muestras_suavizado: Array = []
@@ -961,6 +964,8 @@ var _trazo_snap_antes: Dictionary = {}
 var _trazo_snap_despues: Dictionary = {}
 var _trazo_ctrl_antes: Dictionary = {}
 var _trazo_ctrl_despues: Dictionary = {}
+var _ultima_pos_trazo: Vector3 = Vector3(1e9, 1e9, 1e9)
+var _ultimo_trazo_ms: int = 0
 
 func comenzar_trazo(pos_mundo: Vector3) -> void:
 	if bloqueado_en_prueba or modo_actual == ModoTerreno.LOTES:
@@ -971,14 +976,21 @@ func comenzar_trazo(pos_mundo: Vector3) -> void:
 	_trazo_ctrl_antes.clear()
 	_trazo_ctrl_despues.clear()
 	_ultimo_update_maps_ms = 0
+	_ultima_pos_trazo = pos_mundo
+	_ultimo_trazo_ms = Time.get_ticks_msec()
 	_aplicar_pincel_en_tiempo_real(pos_mundo)
 	terreno_modificado.emit()
 
 func aplicar_trazo(pos_mundo: Vector3, _rot_camara: float = 0.0) -> void:
 	if bloqueado_en_prueba or not _trazo_activo or modo_actual == ModoTerreno.LOTES:
 		return
+	var ahora_ms := Time.get_ticks_msec()
+	var paso_min: float = maxf(1.0, radio_pincel * 0.12)
+	if pos_mundo.distance_squared_to(_ultima_pos_trazo) < (paso_min * paso_min) and (ahora_ms - _ultimo_trazo_ms) < 60:
+		return
+	_ultima_pos_trazo = pos_mundo
+	_ultimo_trazo_ms = ahora_ms
 	_aplicar_pincel_en_tiempo_real(pos_mundo)
-	terreno_modificado.emit()
 
 func finalizar_trazo() -> void:
 	if bloqueado_en_prueba or not _trazo_activo:
@@ -1068,16 +1080,31 @@ func mostrar_lotes_disponibles(activo: bool) -> void:
 		nodo.add_child(lbl)
 
 
-func intentar_agregar_lote_en(pos_mundo: Vector3) -> Dictionary:
+func obtener_datos_mapa_lotes() -> Dictionary:
+	var r_size: float = float(terrain.region_size) if (is_instance_valid(terrain) and "region_size" in terrain) else 1024.0
+	var ocupados: Array[Vector2i] = []
+	var occ_dict: Dictionary = {}
+	if is_instance_valid(terrain) and terrain.data:
+		for v in terrain.data.get_region_locations():
+			var c := Vector2i(int(v.x), int(v.y))
+			ocupados.append(c)
+			occ_dict[c] = true
+	var cand_dict: Dictionary = {}
+	var candidatos: Array[Vector2i] = []
+	for k: Vector2i in occ_dict.keys():
+		for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var nc: Vector2i = k + d
+			if not occ_dict.has(nc) and not cand_dict.has(nc):
+				cand_dict[nc] = true
+				candidatos.append(nc)
+	return {"region_size": r_size, "ocupados": ocupados, "candidatos": candidatos}
+
+func intentar_agregar_lote_en_coord(coord: Vector2i) -> Dictionary:
 	if not is_instance_valid(terrain) or not terrain.data:
 		return {"ok": false}
-	var r_size: float = float(terrain.region_size) if "region_size" in terrain else 1024.0
-	var coord := Vector2i(int(floorf(pos_mundo.x / r_size)), int(floorf(pos_mundo.z / r_size)))
 	var data := terrain.data
 	if data.has_region(coord):
 		return {"ok": false, "motivo": "ocupado"}
-	if data.get_region_count() >= 32:
-		return {"ok": false, "motivo": "limite"}
 
 	var adyacente := false
 	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
@@ -1089,9 +1116,17 @@ func intentar_agregar_lote_en(pos_mundo: Vector3) -> Dictionary:
 
 	data.add_region_blank(coord, false)
 	data.update_maps(3, true, true)
-	mostrar_lotes_disponibles(true)
+	if is_instance_valid(_contenedor_lotes) and _contenedor_lotes.visible:
+		mostrar_lotes_disponibles(true)
 	terreno_modificado.emit()
 	return {"ok": true, "coord": coord}
+
+func intentar_agregar_lote_en(pos_mundo: Vector3) -> Dictionary:
+	if not is_instance_valid(terrain) or not terrain.data:
+		return {"ok": false}
+	var r_size: float = float(terrain.region_size) if "region_size" in terrain else 1024.0
+	var coord := Vector2i(int(floorf(pos_mundo.x / r_size)), int(floorf(pos_mundo.z / r_size)))
+	return intentar_agregar_lote_en_coord(coord)
 
 var _punto_pendiente_a: Vector3 = Vector3.ZERO
 var _tiene_punto_pendiente_a: bool = false

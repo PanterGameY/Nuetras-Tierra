@@ -40,7 +40,7 @@ var _sky_mat_editor: ProceduralSkyMaterial = null
 var _categoria_activa: String = "terreno"
 var _subherramienta_activa: String = "elevar"
 var _puntero_presionado: bool = false
-var _modo_camara_movil: String = ""
+var _modo_camara_movil: String = "mover"
 var _puntos_rio_temp: Array[Vector3] = []
 var _pos_puntero_pantalla: Vector2 = Vector2.ZERO
 var _pos_impacto_terreno: Vector3 = Vector3.ZERO
@@ -48,6 +48,13 @@ var _impacto_valido: bool = false
 var _arrastrando_punto_carretera: bool = false
 var _punto_carretera_fue_arrastrado: bool = false
 var _rotando_punto_carretera_lado: int = 0
+var _arrastrando_rotonda: bool = false
+var _rotonda_centro_arrastre: Vector3 = Vector3.ZERO
+var _rotonda_radio_arrastre: float = 18.0
+var _ultima_pos_mejorar_via: Vector3 = Vector3(1e9, 1e9, 1e9)
+var _toque_via_pendiente: bool = false
+var _inicio_toque_via: Vector2 = Vector2.ZERO
+var _camara_arrastrada_via: bool = false
 var _arrastrando_esquina_parqueo: bool = false
 var _esquina_parqueo_idx_est: int = -1
 var _esquina_parqueo_idx_esq: int = -1
@@ -183,7 +190,7 @@ func _configurar_entorno_iluminacion() -> void:
 	var sky_editor := Sky.new()
 	sky_editor.sky_material = _sky_mat_editor
 	sky_editor.radiance_size = Sky.RADIANCE_SIZE_64
-	sky_editor.process_mode = Sky.PROCESS_MODE_AUTOMATIC
+	sky_editor.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 
 	_env_editor = Environment.new()
 	_env_editor.background_mode = Environment.BG_SKY
@@ -288,6 +295,7 @@ func _configurar_entorno_iluminacion() -> void:
 		var moon := DirectionalLight3D.new()
 		moon.name = "MoonLight"
 		moon.light_color = Color(0.65, 0.78, 1.0)
+		moon.shadow_enabled = false
 		moon.shadow_bias = 0.03
 		moon.directional_shadow_max_distance = 80.0
 		controlador_sol_luna.add_child(moon)
@@ -349,6 +357,7 @@ func _conectar_senales_ui() -> void:
 	ui_editor.variacion_garaje_cambiada.connect(_on_variacion_garaje_cambiada)
 	ui_editor.terminar_tramo_via_solicitado.connect(func():
 		controlador_carreteras.finalizar_tramo_actual()
+		ui_editor.mostrar_boton_conectar_via(false)
 		ui_editor.mostrar_notificacion("Tramo de carretera finalizado.")
 	)
 	if ui_editor.has_signal("rotonda_salidas_cambiada"):
@@ -358,6 +367,16 @@ func _conectar_senales_ui() -> void:
 		)
 	if ui_editor.has_signal("seguir_carretera_desde_punto_solicitado"):
 		ui_editor.seguir_carretera_desde_punto_solicitado.connect(_on_seguir_carretera_desde_punto)
+	if ui_editor.has_signal("confirmar_union_via_solicitado"):
+		ui_editor.confirmar_union_via_solicitado.connect(func():
+			if controlador_carreteras:
+				_guardar_snapshot_vias()
+				var res := controlador_carreteras.confirmar_union_pendiente()
+				ui_editor.mostrar_boton_conectar_via(false)
+				if res.get("exito", false):
+					_marcar_cambios_sin_guardar()
+				ui_editor.mostrar_notificacion(res.get("mensaje", ""))
+		)
 	if ui_editor.has_signal("seleccionar_tramo_desde_punto_solicitado"):
 		ui_editor.seleccionar_tramo_desde_punto_solicitado.connect(_on_seleccionar_tramo_desde_punto)
 	if ui_editor.has_signal("umbral_altura_puente_cambiado"):
@@ -429,7 +448,12 @@ func _conectar_senales_ui() -> void:
 				controlador_equipamiento.aplicar_ojos_de_gato(controlador_equipamiento.tramo_segmentos, lado)
 				ui_editor.mostrar_notificacion("Tachas reflectivas (ojos de gato) aplicadas.")
 		)
-	if controlador_carreteras.has_signal("telemetria_trazo_actualizada"):
+	if controlador_carreteras.has_signal("telemetria_trazo_extendida"):
+		controlador_carreteras.telemetria_trazo_extendida.connect(func(activa, dist, pend, radio_m, alerta):
+			if _categoria_activa == "vias":
+				ui_editor.actualizar_telemetria_trazo_via(activa, dist, pend, radio_m, alerta)
+		)
+	elif controlador_carreteras.has_signal("telemetria_trazo_actualizada"):
 		controlador_carreteras.telemetria_trazo_actualizada.connect(func(activa, dist, pend):
 			if _categoria_activa == "vias":
 				ui_editor.actualizar_telemetria_trazo_via(activa, dist, pend)
@@ -438,6 +462,27 @@ func _conectar_senales_ui() -> void:
 		var nuevo_m = controlador_spawn.alternar_modo()
 		ui_editor.mostrar_notificacion("Modo de spawn cambiado a: " + nuevo_m.to_upper())
 	)
+	if ui_editor.has_signal("abrir_mapa_lotes_solicitado"):
+		ui_editor.abrir_mapa_lotes_solicitado.connect(func():
+			if controlador_terreno and controlador_carreteras:
+				var datos_l := controlador_terreno.obtener_datos_mapa_lotes()
+				var tramos_v := controlador_carreteras.obtener_tramos_para_minimapa()
+				ui_editor.mostrar_modal_mapa_lotes(datos_l, tramos_v, true)
+		)
+	if ui_editor.has_signal("agregar_lote_coord_solicitado"):
+		ui_editor.agregar_lote_coord_solicitado.connect(func(coord: Vector2i):
+			if not controlador_terreno:
+				return
+			var res_l := controlador_terreno.intentar_agregar_lote_en_coord(coord)
+			if bool(res_l.get("ok", false)):
+				_marcar_cambios_sin_guardar()
+				var datos_l := controlador_terreno.obtener_datos_mapa_lotes()
+				var tramos_v: Array[Dictionary] = []
+				if controlador_carreteras:
+					tramos_v = controlador_carreteras.obtener_tramos_para_minimapa()
+				ui_editor.mostrar_modal_mapa_lotes(datos_l, tramos_v, false)
+				ui_editor.mostrar_notificacion("＋ Lote (%d, %d) añadido al mapa" % [coord.x, coord.y])
+		)
 	ui_editor.guardar_mapa_solicitado.connect(guardar_mapa)
 	if ui_editor.has_signal("colab_online_solicitado"):
 		ui_editor.colab_online_solicitado.connect(func():
@@ -952,11 +997,13 @@ func _conectar_senales_ui() -> void:
 	ui_editor.via_elevacion_paso_solicitada.connect(func(delta_m: float):
 		if controlador_carreteras:
 			var ny := controlador_carreteras.cambiar_elevacion_paso(delta_m)
+			controlador_carreteras.alternar_vista_alturas(absf(ny) > 0.5)
 			ui_editor.mostrar_notificacion("Elevación de vía: %+.1f m" % ny)
 	)
 	ui_editor.via_elevacion_reset_solicitada.connect(func():
 		if controlador_carreteras:
 			controlador_carreteras.resetear_elevacion()
+			controlador_carreteras.alternar_vista_alturas(false)
 			ui_editor.mostrar_notificacion("Elevación de vía restablecida a 0.0 m (a ras de suelo)")
 	)
 	ui_editor.via_mejorar_alternado.connect(func(act: bool):
@@ -970,6 +1017,37 @@ func _conectar_senales_ui() -> void:
 			ui_editor.mostrar_panel_edicion_cruce(controlador_carreteras.obtener_datos_cruce_seleccionado())
 			ui_editor.mostrar_notificacion("Control de cruce: " + modo.capitalize())
 	)
+	if ui_editor.has_signal("cruce_mas_opcion_solicitada"):
+		ui_editor.cruce_mas_opcion_solicitada.connect(func(id_op: String):
+			if not controlador_carreteras or not controlador_equipamiento:
+				return
+			var segs := controlador_carreteras.obtener_segmentos_cruce_activo()
+			if segs.is_empty():
+				ui_editor.mostrar_notificacion("No hay tramos conectados en este cruce.")
+				return
+			match id_op:
+				"cebra":
+					var n_ceb := controlador_carreteras.aplicar_cebra_en_cruce(true)
+					if n_ceb > 0:
+						ui_editor.mostrar_notificacion("🚶 Cebra peatonal integrada en el cruce (%d)." % n_ceb)
+					else:
+						ui_editor.mostrar_notificacion("Selecciona un punto conectado directamente a un cruce.")
+				"semaforos_3d":
+					controlador_equipamiento.aplicar_semaforos(segs)
+					ui_editor.mostrar_notificacion("🚦 Semáforos 3D colocados en el cruce.")
+				"luminarias":
+					controlador_equipamiento.aplicar_postes_luz(segs, ControladorEquipamientoVias.LadoEquipamiento.AMBOS, 25.0)
+					ui_editor.mostrar_notificacion("💡 Luminarias colocadas en el cruce.")
+				"aceras":
+					controlador_equipamiento.aplicar_aceras(segs, ControladorEquipamientoVias.LadoEquipamiento.AMBOS, 1.8)
+					controlador_carreteras.nivelar_terreno_bajo_carreteras()
+					ui_editor.mostrar_notificacion("🛣 Aceras aplicadas en el cruce.")
+				"limpiar":
+					controlador_carreteras.aplicar_cebra_en_cruce(false)
+					controlador_equipamiento.limpiar_equipamiento_segmentos(segs)
+					ui_editor.mostrar_notificacion("🧹 Equipamiento limpiado en el cruce.")
+			_marcar_cambios_sin_guardar()
+		)
 	ui_editor.snap_via_ciudad_alternado.connect(func(act: bool):
 		if controlador_objetos:
 			controlador_objetos.snap_carretera_activo = act
@@ -1067,7 +1145,8 @@ func _on_seguir_carretera_desde_punto() -> void:
 	_subherramienta_activa = sub_via
 	controlador_carreteras.subherramienta_via_actual = sub_via
 	ui_editor.actualizar_subherramienta_externa("vias", sub_via)
-	ui_editor.mostrar_notificacion("Continuando carretera desde este punto. Toca para agregar más puntos.")
+	ui_editor.mostrar_boton_conectar_via(false)
+	ui_editor.mostrar_notificacion("Toca otro punto de vía para previsualizar la unión, o terreno vacío para extender.")
 
 func _on_seleccionar_tramo_desde_punto() -> void:
 	var rp: RoadPoint = controlador_carreteras.punto_carretera_seleccionado
@@ -1339,10 +1418,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if modo_prueba.en_prueba or _en_modo_multijugador:
 		return
 		
-	# Manejar gestos táctiles multitouch de cámara (pinch zoom, dos dedos pan)
-	if camara_editor.manejar_evento_pantalla(event):
+	# Manejar gestos táctiles multitouch de cámara (solo en modo Mover)
+	if _modo_camara_movil == "mover" and camara_editor.manejar_evento_pantalla(event):
 		_puntero_presionado = false
 		_arrastrando_camara = false
+		_toque_via_pendiente = false
+		_camara_arrastrada_via = false
 		if controlador_terreno:
 			controlador_terreno.finalizar_trazo()
 		return
@@ -1366,11 +1447,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		elif event.keycode == KEY_PAGEUP and _categoria_activa == "vias" and controlador_carreteras:
 			var ny_u := controlador_carreteras.cambiar_elevacion_paso(3.0)
+			controlador_carreteras.alternar_vista_alturas(absf(ny_u) > 0.5)
 			ui_editor.mostrar_notificacion("Elevación de vía: %+.1f m" % ny_u)
 			get_viewport().set_input_as_handled()
 			return
 		elif event.keycode == KEY_PAGEDOWN and _categoria_activa == "vias" and controlador_carreteras:
 			var ny_d := controlador_carreteras.cambiar_elevacion_paso(-3.0)
+			controlador_carreteras.alternar_vista_alturas(absf(ny_d) > 0.5)
 			ui_editor.mostrar_notificacion("Elevación de vía: %+.1f m" % ny_d)
 			get_viewport().set_input_as_handled()
 			return
@@ -1402,9 +1485,22 @@ func _unhandled_input(event: InputEvent) -> void:
 			_actualizar_raycast_terreno()
 			var toco_elemento = _verificar_seleccion_en_click()
 			if not toco_elemento and not _arrastrando_punto_carretera and not _arrastrando_objeto and not _arrastrando_esquina_parqueo:
-				# Solo permitir arrastrar cámara con 1 dedo si estamos en vías en espacio libre
+				# Solo permitir arrastrar cámara con 1 dedo si estamos en vías en espacio libre (salvo mejorar/rotonda)
 				if _categoria_activa == "vias":
-					_arrastrando_camara = true
+					if controlador_carreteras.modo_mejorar_via and _impacto_valido:
+						if controlador_carreteras.mejorar_segmento_en_posicion(_pos_impacto_terreno, controlador_carreteras.tipo_via_actual):
+							ui_editor.mostrar_notificacion("✓ Vía actualizada al tipo seleccionado")
+						_ultima_pos_mejorar_via = _pos_impacto_terreno
+					elif _subherramienta_activa == "rotonda" and _impacto_valido:
+						_arrastrando_rotonda = true
+						_rotonda_centro_arrastre = _pos_impacto_terreno
+						_rotonda_radio_arrastre = 18.0
+						controlador_carreteras.actualizar_preview_rotonda_radio(_rotonda_centro_arrastre, _rotonda_radio_arrastre, true)
+					elif _impacto_valido:
+						_toque_via_pendiente = true
+						_inicio_toque_via = event.position
+						_camara_arrastrada_via = false
+						controlador_carreteras.fijar_preview_en_posicion(_pos_impacto_terreno)
 				elif _categoria_activa == "ciudad" and _subherramienta_activa == "auto_casas":
 					_ejecutar_accion_colocar()
 				elif _categoria_activa == "terreno" and _subherramienta_activa == "lotes":
@@ -1440,6 +1536,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			controlador_gasolineras.mover_punto(_punto_gasolinera_idx_zona, _punto_gasolinera_idx_pto, _pos_impacto_terreno)
 		elif _modo_camara_movil == "seleccionar":
 			return
+		elif _arrastrando_rotonda and _impacto_valido and controlador_carreteras:
+			var dist_rot := Vector2(_pos_impacto_terreno.x - _rotonda_centro_arrastre.x, _pos_impacto_terreno.z - _rotonda_centro_arrastre.z).length()
+			_rotonda_radio_arrastre = clampf(dist_rot, 14.0, 40.0) if dist_rot > 3.0 else 18.0
+			controlador_carreteras.actualizar_preview_rotonda_radio(_rotonda_centro_arrastre, _rotonda_radio_arrastre, true)
+		elif _categoria_activa == "vias" and controlador_carreteras and controlador_carreteras.modo_mejorar_via and _puntero_presionado and _impacto_valido:
+			if _pos_impacto_terreno.distance_squared_to(_ultima_pos_mejorar_via) > 4.0:
+				_ultima_pos_mejorar_via = _pos_impacto_terreno
+				controlador_carreteras.mejorar_segmento_en_posicion(_pos_impacto_terreno, controlador_carreteras.tipo_via_actual)
 		elif _categoria_activa == "terreno" and _puntero_presionado and _impacto_valido:
 			controlador_terreno.aplicar_trazo(_pos_impacto_terreno, camara_editor.angulo_yaw)
 		elif _categoria_activa == "ciudad" and _subherramienta_activa == "zonificar" and _puntero_presionado and _impacto_valido and controlador_zonificacion:
@@ -1447,6 +1551,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif _categoria_activa in ["ciudad", "vegetacion"] and controlador_objetos.modo_demolicion and _puntero_presionado and _impacto_valido:
 			controlador_objetos.demoler_en_radio(_pos_impacto_terreno, 6.0)
 		elif _arrastrando_camara:
+			if _toque_via_pendiente and event.position.distance_squared_to(_inicio_toque_via) > 196.0:
+				_camara_arrastrada_via = true
+				_toque_via_pendiente = false
 			var delta_drag = event.position - _pos_toque_pantalla_anterior
 			camara_editor.panear_por_arrastre(delta_drag)
 			_pos_toque_pantalla_anterior = event.position
@@ -1470,9 +1577,22 @@ func _unhandled_input(event: InputEvent) -> void:
 				_actualizar_raycast_terreno()
 				var toco_elemento = _verificar_seleccion_en_click()
 				if not toco_elemento and not _arrastrando_punto_carretera and not _arrastrando_objeto and not _arrastrando_esquina_parqueo:
-					# Solo permitir arrastrar cámara con clic izquierdo si estamos en vías en espacio libre
+					# Solo permitir arrastrar cámara con clic izquierdo si estamos en vías en espacio libre (salvo mejorar/rotonda)
 					if _categoria_activa == "vias":
-						_arrastrando_camara = true
+						if controlador_carreteras.modo_mejorar_via and _impacto_valido:
+							if controlador_carreteras.mejorar_segmento_en_posicion(_pos_impacto_terreno, controlador_carreteras.tipo_via_actual):
+								ui_editor.mostrar_notificacion("✓ Vía actualizada al tipo seleccionado")
+							_ultima_pos_mejorar_via = _pos_impacto_terreno
+						elif _subherramienta_activa == "rotonda" and _impacto_valido:
+							_arrastrando_rotonda = true
+							_rotonda_centro_arrastre = _pos_impacto_terreno
+							_rotonda_radio_arrastre = 18.0
+							controlador_carreteras.actualizar_preview_rotonda_radio(_rotonda_centro_arrastre, _rotonda_radio_arrastre, true)
+						elif _impacto_valido:
+							_toque_via_pendiente = true
+							_inicio_toque_via = event.position
+							_camara_arrastrada_via = false
+							controlador_carreteras.fijar_preview_en_posicion(_pos_impacto_terreno)
 					elif _categoria_activa == "ciudad" and _subherramienta_activa == "auto_casas":
 						_ejecutar_accion_colocar()
 					elif _categoria_activa == "terreno" and _subherramienta_activa == "lotes":
@@ -1511,6 +1631,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			controlador_gasolineras.mover_punto(_punto_gasolinera_idx_zona, _punto_gasolinera_idx_pto, _pos_impacto_terreno)
 		elif _modo_camara_movil == "seleccionar":
 			return
+		elif _arrastrando_rotonda and _impacto_valido and controlador_carreteras:
+			var dist_rot_m := Vector2(_pos_impacto_terreno.x - _rotonda_centro_arrastre.x, _pos_impacto_terreno.z - _rotonda_centro_arrastre.z).length()
+			_rotonda_radio_arrastre = clampf(dist_rot_m, 14.0, 40.0) if dist_rot_m > 3.0 else 18.0
+			controlador_carreteras.actualizar_preview_rotonda_radio(_rotonda_centro_arrastre, _rotonda_radio_arrastre, true)
+		elif _categoria_activa == "vias" and controlador_carreteras and controlador_carreteras.modo_mejorar_via and _impacto_valido:
+			if _pos_impacto_terreno.distance_squared_to(_ultima_pos_mejorar_via) > 4.0:
+				_ultima_pos_mejorar_via = _pos_impacto_terreno
+				controlador_carreteras.mejorar_segmento_en_posicion(_pos_impacto_terreno, controlador_carreteras.tipo_via_actual)
 		elif _categoria_activa == "terreno" and _impacto_valido:
 			controlador_terreno.aplicar_trazo(_pos_impacto_terreno, camara_editor.angulo_yaw)
 		elif _categoria_activa == "ciudad" and _subherramienta_activa == "zonificar" and _impacto_valido and controlador_zonificacion:
@@ -1518,6 +1646,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif _categoria_activa in ["ciudad", "vegetacion"] and controlador_objetos.modo_demolicion and _impacto_valido:
 			controlador_objetos.demoler_en_radio(_pos_impacto_terreno, 6.0)
 		elif _arrastrando_camara:
+			if _toque_via_pendiente and event.position.distance_squared_to(_inicio_toque_via) > 196.0:
+				_camara_arrastrada_via = true
+				_toque_via_pendiente = false
 			var delta_drag = event.position - _pos_toque_pantalla_anterior
 			camara_editor.panear_por_arrastre(delta_drag)
 			_pos_toque_pantalla_anterior = event.position
@@ -1573,9 +1704,30 @@ func _iniciar_arrastre_objeto(obj: Node3D, eje: Vector3) -> void:
 		_offset_arrastre_libre = Vector3.ZERO
 
 func _finalizar_interaccion_puntero() -> void:
-	var estaba_editando := _puntero_presionado or _arrastrando_objeto != null or _arrastrando_punto_carretera or _arrastrando_esquina_parqueo or _arrastrando_punto_concreto or _arrastrando_punto_gasolinera
+	var estaba_editando := _puntero_presionado or _arrastrando_objeto != null or _arrastrando_punto_carretera or _arrastrando_esquina_parqueo or _arrastrando_punto_concreto or _arrastrando_punto_gasolinera or _arrastrando_rotonda
 	_puntero_presionado = false
 	_arrastrando_camara = false
+	if _toque_via_pendiente:
+		var ejecutar_tap := not _camara_arrastrada_via and _impacto_valido and _categoria_activa == "vias"
+		_toque_via_pendiente = false
+		_camara_arrastrada_via = false
+		if ejecutar_tap and controlador_carreteras:
+			if _subherramienta_activa in ["cruce_4", "cruce_t", "equipamiento_vias", "modificar_vias", "dividir"]:
+				controlador_carreteras.actualizar_cursor_via(_pos_impacto_terreno, true)
+				_ejecutar_accion_colocar()
+			else:
+				# Fijar o mover el punto de previsualización; se confirma con el botón "Colocar Punto de Vía"
+				controlador_carreteras.fijar_preview_en_posicion(_pos_impacto_terreno)
+				if ui_editor:
+					ui_editor.mostrar_boton_conectar_via(false)
+	if _arrastrando_rotonda and controlador_carreteras:
+		_arrastrando_rotonda = false
+		controlador_carreteras.finalizar_preview_rotonda()
+		_guardar_snapshot_vias()
+		var res_rot: Dictionary = controlador_carreteras.crear_rotonda(_rotonda_centro_arrastre, _rotonda_radio_arrastre)
+		if res_rot.get("exito", false):
+			_marcar_cambios_sin_guardar()
+			ui_editor.mostrar_notificacion("¡Rotonda (R=%.0fm) colocada!" % _rotonda_radio_arrastre)
 	controlador_terreno.finalizar_trazo()
 	if _categoria_activa == "ciudad" and _subherramienta_activa == "zonificar" and controlador_zonificacion:
 		var n_auto_z := controlador_zonificacion.finalizar_pintura()
@@ -1988,6 +2140,14 @@ func _verificar_seleccion_en_click() -> bool:
 		if not (_subherramienta_activa in ["cruce_4", "cruce_t", "conectar_vias", "equipamiento_vias"]):
 			var rp_cercano = controlador_carreteras.buscar_punto_carretera_cercano(_pos_impacto_terreno, 6.0)
 			if rp_cercano != null:
+				if is_instance_valid(controlador_carreteras._ultimo_road_point) and rp_cercano != controlador_carreteras._ultimo_road_point:
+					if controlador_carreteras.fijar_destino_union(rp_cercano):
+						ui_editor.mostrar_boton_conectar_via(true)
+						ui_editor.mostrar_notificacion("Vista previa lista. Pulsa 'Conectar' para unir los puntos.")
+					else:
+						ui_editor.mostrar_boton_conectar_via(false)
+						ui_editor.mostrar_notificacion("Ese punto ya tiene 2 conexiones. Toca un extremo libre.")
+					return true
 				controlador_carreteras.seleccionar_punto_carretera(rp_cercano)
 				_arrastrando_punto_carretera = true
 				_punto_carretera_fue_arrastrado = false
@@ -1995,6 +2155,9 @@ func _verificar_seleccion_en_click() -> bool:
 				ui_editor.mostrar_panel_edicion_punto_via(dp)
 				ui_editor.mostrar_notificacion("Punto de vía seleccionado. Usa ↕ ALTURA o arrástralo.")
 				return true
+			elif is_instance_valid(controlador_carreteras.punto_destino_union):
+				controlador_carreteras.punto_destino_union = null
+				ui_editor.mostrar_boton_conectar_via(false)
 			elif is_instance_valid(controlador_carreteras.punto_carretera_seleccionado):
 				var pos_sel = controlador_carreteras.punto_carretera_seleccionado.global_position
 				var dist_2d = Vector2(_pos_impacto_terreno.x, _pos_impacto_terreno.z).distance_to(Vector2(pos_sel.x, pos_sel.z))
@@ -2250,11 +2413,19 @@ func _ejecutar_accion_colocar() -> void:
 				else:
 					ui_editor.mostrar_notificacion("No hay espacio libre suficiente (o acércate a una vía en modo Borde de Vía)")
 			elif _subherramienta_activa == "zonificar" and controlador_zonificacion:
-				var n_z := controlador_zonificacion.pintar_en_posicion(_pos_impacto_terreno)
-				if n_z > 0:
-					ui_editor.mostrar_notificacion("✓ %d celdas zonificadas junto a la vía" % n_z)
+				if Input.is_key_pressed(KEY_SHIFT):
+					var n_manz := controlador_zonificacion.rellenar_manzana_en_posicion(_pos_impacto_terreno)
+					if n_manz > 0:
+						_marcar_cambios_sin_guardar()
+						ui_editor.mostrar_notificacion("⚡ Manzana rellenada (%d lotes/edificios)" % n_manz)
+					else:
+						ui_editor.mostrar_notificacion("Acerca el cursor a una vía para rellenar la manzana")
 				else:
-					ui_editor.mostrar_notificacion("Acerca el pincel a una carretera para pintar zonas")
+					var n_z := controlador_zonificacion.pintar_en_posicion(_pos_impacto_terreno)
+					if n_z > 0:
+						ui_editor.mostrar_notificacion("✓ %d celdas zonificadas junto a la vía" % n_z)
+					else:
+						ui_editor.mostrar_notificacion("Acerca el pincel a una carretera para pintar zonas")
 			elif controlador_objetos.modo_demolicion:
 				var antes_dem = _capturar_estado_categoria("objetos")
 				var cant_d := controlador_objetos.demoler_en_radio(_pos_impacto_terreno, 6.0)
@@ -2416,6 +2587,8 @@ func _aplicar_config_rendimiento_editor() -> void:
 		controlador_sol_luna.luz_sol.shadow_enabled = bool(_config_editor.get("sombras", false))
 	if is_instance_valid(world_env_editor):
 		var ligero := bool(_config_editor.get("modo_ligero", true))
+		if controlador_sol_luna and is_instance_valid(controlador_sol_luna.luz_luna):
+			controlador_sol_luna.luz_luna.visible = not ligero
 		if _env_editor:
 			_env_editor.glow_enabled = not ligero
 			_env_editor.volumetric_fog_enabled = false
