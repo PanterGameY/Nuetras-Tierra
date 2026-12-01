@@ -16,8 +16,8 @@ const BOB_AMP_Y = 0.025
 const BOB_AMP_X = 0.015
 const COYOTE_TIME = 0.12
 const LERP_AGACHAR = 12.0
-const BLEND_LOCOMOCION = 0.2
-const BLEND_OTROS = 0.1
+const BLEND_LOCOMOCION = 0.25
+const BLEND_OTROS = 0.16
 const CAM_1P_OFFSET = Vector3(0, 1.65, 0.05)
 const CAM_1P_FORWARD = 0.22
 const YAW_1P_MAX = PI * 0.72
@@ -205,9 +205,9 @@ func _ready():
 	
 	_skeleton = _buscar_nodo_tipo(self, "Skeleton3D")
 	if _skeleton:
-		_cabeza_bone_idx = _skeleton.find_bone("mixamorig_Head")
-		_hips_bone_idx = _skeleton.find_bone("mixamorig_Hips")
-		_spine_bone_idx = _skeleton.find_bone("mixamorig_Spine")
+		_cabeza_bone_idx = _buscar_hueso(["Head", "mixamorig_Head"])
+		_hips_bone_idx = _buscar_hueso(["Hips", "mixamorig_Hips"])
+		_spine_bone_idx = _buscar_hueso(["Spine", "mixamorig_Spine"])
 		if _hips_bone_idx >= 0:
 			_hips_base_pos = _skeleton.get_bone_rest(_hips_bone_idx).origin
 		if _spine_bone_idx >= 0:
@@ -215,23 +215,39 @@ func _ready():
 		_tiene_base_bones = true
 		
 		# Crear nodos IK de las manos para agarrar cajas programáticamente
-		mano_izq_ik = SkeletonIK3D.new()
-		mano_izq_ik.name = "ManoIzquierdaIK"
-		mano_izq_ik.root_bone = &"mixamorig_LeftShoulder"
-		mano_izq_ik.tip_bone = &"mixamorig_LeftHand"
-		mano_izq_ik.override_tip_basis = false # Desactivado para rotar la muñeca manualmente sin bugs
-		_skeleton.add_child(mano_izq_ik)
+		var izq_root := _nombre_hueso(["Shoulder_L", "UpperArm_L", "mixamorig_LeftShoulder"])
+		var izq_tip := _nombre_hueso(["Hand_L", "mixamorig_LeftHand"])
+		if izq_root != &"" and izq_tip != &"":
+			mano_izq_ik = SkeletonIK3D.new()
+			mano_izq_ik.name = "ManoIzquierdaIK"
+			mano_izq_ik.root_bone = izq_root
+			mano_izq_ik.tip_bone = izq_tip
+			mano_izq_ik.override_tip_basis = false # Desactivado para rotar la muñeca manualmente sin bugs
+			_skeleton.add_child(mano_izq_ik)
 		
-		mano_der_ik = SkeletonIK3D.new()
-		mano_der_ik.name = "ManoDerechaIK"
-		mano_der_ik.root_bone = &"mixamorig_RightShoulder"
-		mano_der_ik.tip_bone = &"mixamorig_RightHand"
-		mano_der_ik.override_tip_basis = false # Desactivado para rotar la muñeca manualmente sin bugs
-		_skeleton.add_child(mano_der_ik)
+		var der_root := _nombre_hueso(["Shoulder_R", "UpperArm_R", "mixamorig_RightShoulder"])
+		var der_tip := _nombre_hueso(["Hand_R", "mixamorig_RightHand"])
+		if der_root != &"" and der_tip != &"":
+			mano_der_ik = SkeletonIK3D.new()
+			mano_der_ik.name = "ManoDerechaIK"
+			mano_der_ik.root_bone = der_root
+			mano_der_ik.tip_bone = der_tip
+			mano_der_ik.override_tip_basis = false # Desactivado para rotar la muñeca manualmente sin bugs
+			_skeleton.add_child(mano_der_ik)
 	
 	anim_player = _buscar_nodo_tipo(self, "AnimationPlayer")
 	if anim_player:
-		_reproducir_anim(ANIM_IDLE)
+		anim_player.playback_default_blend_time = BLEND_LOCOMOCION
+		for nombre_loop in [ANIM_IDLE, ANIM_CAMINAR, ANIM_CORRER, "CaminarAgachado", "GirarIzq", "GirarDer"]:
+			if anim_player.has_animation(nombre_loop):
+				var anim_res := anim_player.get_animation(nombre_loop)
+				if anim_res:
+					anim_res.loop_mode = Animation.LOOP_LINEAR
+		if anim_player.has_animation(ANIM_AGACHARSE):
+			var anim_agachar := anim_player.get_animation(ANIM_AGACHARSE)
+			if anim_agachar:
+				anim_agachar.loop_mode = Animation.LOOP_NONE
+		_reproducir_anim(ANIM_IDLE, 0.0)
 		anim_player.animation_finished.connect(_on_animation_finished)
 	
 	if not spring_arm:
@@ -682,22 +698,22 @@ func _physics_process(delta: float) -> void:
 				
 			# Modificar directamente las muñecas/manos (tip bones) y hombros en el esqueleto
 			if _skeleton:
-				var left_hand_idx = _skeleton.find_bone("mixamorig_LeftHand")
+				var left_hand_idx = _buscar_hueso(["Hand_L", "mixamorig_LeftHand"])
 				if left_hand_idx >= 0:
 					var q = Quaternion.from_euler(mano_izq_offset_rot * (PI / 180.0))
 					_skeleton.set_bone_pose_rotation(left_hand_idx, q)
 					
-				var right_hand_idx = _skeleton.find_bone("mixamorig_RightHand")
+				var right_hand_idx = _buscar_hueso(["Hand_R", "mixamorig_RightHand"])
 				if right_hand_idx >= 0:
 					var q = Quaternion.from_euler(mano_der_offset_rot * (PI / 180.0))
 					_skeleton.set_bone_pose_rotation(right_hand_idx, q)
 					
-				var left_shoulder_idx = _skeleton.find_bone("mixamorig_LeftShoulder")
+				var left_shoulder_idx = _buscar_hueso(["Shoulder_L", "mixamorig_LeftShoulder"])
 				if left_shoulder_idx >= 0:
 					var q = Quaternion.from_euler(hombro_izq_offset_rot * (PI / 180.0))
 					_skeleton.set_bone_pose_rotation(left_shoulder_idx, q)
 					
-				var right_shoulder_idx = _skeleton.find_bone("mixamorig_RightShoulder")
+				var right_shoulder_idx = _buscar_hueso(["Shoulder_R", "mixamorig_RightShoulder"])
 				if right_shoulder_idx >= 0:
 					var q = Quaternion.from_euler(hombro_der_offset_rot * (PI / 180.0))
 					_skeleton.set_bone_pose_rotation(right_shoulder_idx, q)
@@ -860,8 +876,8 @@ func _physics_process(delta: float) -> void:
 				_hips_offset_y = lerp(_hips_offset_y, 0.0, delta * 9.0)
 				_spine_rot_x = lerp(_spine_rot_x, 0.0, delta * 9.0)
 		
-		# Aplicar modificaciones de postura SIN acumulación infinita entre frames
-		if anim_player == null or not anim_player.is_playing():
+		# Aplicar modificaciones de postura SIN acumulación infinita entre frames (no sobrescribir si está agachado)
+		if (anim_player == null or not anim_player.is_playing()) and not _agachado and _anim_actual != ANIM_AGACHARSE:
 			if _hips_bone_idx >= 0 and _tiene_base_bones:
 				_skeleton.set_bone_pose_position(_hips_bone_idx, _hips_base_pos + Vector3(0.0, _hips_offset_y, 0.0))
 			if _spine_bone_idx >= 0 and _tiene_base_bones:
@@ -882,7 +898,13 @@ func _physics_process(delta: float) -> void:
 		actualizar_transform_remoto.rpc(global_position, rotation.y, velocity, anim_red, _conduciendo)
 
 func _anim_loco(idir, run, suelo):
-	if _anim_lock: return
+	if _anim_lock:
+		if _reproduciendo_agachado_reverso and idir.length() > 0.1:
+			_reproduciendo_agachado_reverso = false
+			_anim_lock = false
+			_anim_actual = ""
+		else:
+			return
 	
 	# Si acaba de bajarse, evitar animaciones de caída/salto durante el tiempo de seguridad
 	if _recien_bajado_timer > 0.0:
@@ -898,6 +920,11 @@ func _anim_loco(idir, run, suelo):
 			_reproducir_anim(ANIM_CORRER if run else ANIM_CAMINAR)
 		else:
 			_reproducir_anim(ANIM_IDLE)
+	elif _agachado:
+		if idir.length() > 0.1:
+			_reproducir_anim("CaminarAgachado", BLEND_LOCOMOCION)
+		else:
+			_reproducir_anim(ANIM_AGACHARSE, 0.22)
 	elif idir.length() > 0.1:
 		_reproducir_anim(ANIM_CORRER if run else ANIM_CAMINAR)
 	else:
@@ -975,12 +1002,24 @@ func _set_agachado(v):
 	if v == _agachado: return
 	_agachado = v
 	if _agachado:
-		_reproducir_anim(ANIM_AGACHARSE)
+		_reproduciendo_agachado_reverso = false
+		_anim_lock = false
+		var idir: Vector2 = _get_idir()
+		if idir.length() > 0.1:
+			_reproducir_anim("CaminarAgachado", BLEND_LOCOMOCION)
+		else:
+			_reproducir_anim(ANIM_AGACHARSE, BLEND_OTROS)
 	else:
-		if anim_player and anim_player.has_animation(ANIM_AGACHARSE):
+		var idir: Vector2 = _get_idir()
+		if idir.length() > 0.1:
+			_reproduciendo_agachado_reverso = false
+			_anim_lock = false
+			_anim_actual = ""
+		elif anim_player and anim_player.has_animation(ANIM_AGACHARSE):
 			_reproduciendo_agachado_reverso = true
 			_anim_lock = true
-			anim_player.play(ANIM_AGACHARSE, -1, -1, true)
+			_anim_actual = ANIM_AGACHARSE
+			anim_player.play(ANIM_AGACHARSE, 0.12, -1.35, true)
 
 func _set_primera_persona(v):
 	var activar_1p := bool(v)
@@ -1352,6 +1391,8 @@ func _on_animation_finished(n):
 	if n == ANIM_AGACHARSE and _reproduciendo_agachado_reverso:
 		_reproduciendo_agachado_reverso = false
 		_anim_lock = false
+		_anim_actual = ""
+		_reproducir_anim(ANIM_IDLE, 0.15)
 
 func _manterner_en_vehiculo(v):
 	if _asiento_cache:
@@ -1362,14 +1403,19 @@ func _manterner_en_vehiculo(v):
 		global_position = v.global_position + Vector3.UP * 1.5
 
 func _reproducir_anim(n, b = BLEND_LOCOMOCION):
+	if not anim_player or _anim_lock:
+		return
 	if n == ANIM_IDLE:
-		if anim_player and _anim_actual != ANIM_IDLE:
-			anim_player.stop()
-			if is_instance_valid(_skeleton):
-				_skeleton.reset_bone_poses()
+		if _anim_actual != ANIM_IDLE:
+			if anim_player.has_animation(ANIM_IDLE):
+				anim_player.play(ANIM_IDLE, b)
+			else:
+				anim_player.stop()
+				if is_instance_valid(_skeleton):
+					_skeleton.reset_bone_poses()
 			_anim_actual = ANIM_IDLE
 		return
-	if anim_player and not _anim_lock and _anim_actual != n and anim_player.has_animation(n):
+	if _anim_actual != n and anim_player.has_animation(n):
 		anim_player.play(n, b)
 		_anim_actual = n
 
@@ -1884,3 +1930,22 @@ func soltar_caja() -> Node3D:
 		caja.freeze = false
 		
 	return caja
+
+
+func _buscar_hueso(candidatos: Array[String]) -> int:
+	if not _skeleton:
+		return -1
+	for nombre in candidatos:
+		var idx := _skeleton.find_bone(nombre)
+		if idx >= 0:
+			return idx
+	return -1
+
+
+func _nombre_hueso(candidatos: Array[String]) -> StringName:
+	if not _skeleton:
+		return &""
+	for nombre in candidatos:
+		if _skeleton.find_bone(nombre) >= 0:
+			return StringName(nombre)
+	return &""

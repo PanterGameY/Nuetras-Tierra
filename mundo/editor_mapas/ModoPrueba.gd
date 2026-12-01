@@ -8,7 +8,7 @@ signal prueba_iniciada()
 signal prueba_finalizada()
 
 const PATH_T800 := "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn"
-const PATH_JUGADOR := "res://modelos3d/personajes/Jugador/Jugador.tscn"
+const PATH_JUGADOR := "res://modelos3d/personajes/Jugador/JugadorVoxel.tscn"
 const RUTA_FUENTE_MODERNIZ := "res://recursos/fonts/Moderniz.otf"
 const RUTA_MENU_PERSONALIZACION := "res://interfaz/pantallas/tienda/MenuPersonalizacion.tscn"
 const VEHICULOS_GARAJE := [

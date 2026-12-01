@@ -15,6 +15,7 @@ signal modo_cenital_cambiado(es_cenital: bool)
 @export var angulo_pitch: float = -40.0 # Rotación vertical en grados (-89 a +15)
 @export var velocidad_paneo: float = 1.0
 @export var suavizado: float = 14.5
+@export var mover_hacia_camara_3d: bool = true
 
 var es_cenital: bool = false
 var _pitch_guardado: float = -40.0
@@ -36,6 +37,7 @@ var _objetivo_inicial: Vector3 = Vector3.ZERO
 var arrastre_camara_habilitado: bool = false
 var _vel_inercia_pan: Vector3 = Vector3.ZERO
 var _vel_inercia_yaw: float = 0.0
+var vector_joystick: Vector2 = Vector2.ZERO
 
 func _ready() -> void:
 	_construir_jerarquia_camara()
@@ -78,8 +80,23 @@ func _process(delta: float) -> void:
 	if not activa or not is_visible_in_tree():
 		return
 	_procesar_teclado_pc(delta)
+	if vector_joystick.length_squared() > 0.001:
+		panear_direccion(vector_joystick * 1.35, delta)
 	_aplicar_inercia_tactil(delta)
 	_actualizar_transformaciones(false, delta)
+
+func establecer_joystick(vec: Vector2) -> void:
+	vector_joystick = vec
+
+func resetear_camara() -> void:
+	objetivo = Vector3(0.0, 5.0, 0.0)
+	distancia_actual = 65.0
+	angulo_yaw = -45.0
+	angulo_pitch = -40.0
+	es_cenital = false
+	_vel_inercia_pan = Vector3.ZERO
+	_vel_inercia_yaw = 0.0
+	modo_cenital_cambiado.emit(false)
 
 
 func _aplicar_inercia_tactil(delta: float) -> void:
@@ -157,12 +174,16 @@ func _actualizar_transformaciones(inmediato: bool, delta: float = 0.0) -> void:
 # ── API DE CONTROL MÓVIL Y BOTONES EN PANTALLA ───────────────────────
 
 func panear_direccion(vector_pantalla: Vector2, delta: float = 0.016) -> void:
-	var forward = -_camara.global_transform.basis.z
-	forward.y = 0.0
+	if not _camara:
+		return
+	var forward: Vector3 = -_camara.global_transform.basis.z
+	if not mover_hacia_camara_3d:
+		forward.y = 0.0
 	forward = forward.normalized()
 	
-	var right = _camara.global_transform.basis.x
-	right.y = 0.0
+	var right: Vector3 = _camara.global_transform.basis.x
+	if not mover_hacia_camara_3d:
+		right.y = 0.0
 	right = right.normalized()
 	
 	var factor_escala = (distancia_actual / 50.0) * velocidad_paneo * 40.0 * delta
@@ -172,12 +193,14 @@ func panear_direccion(vector_pantalla: Vector2, delta: float = 0.016) -> void:
 func panear_por_arrastre(delta_pixeles: Vector2) -> void:
 	if not _camara:
 		return
-	var forward = -_camara.global_transform.basis.z
-	forward.y = 0.0
+	var forward: Vector3 = -_camara.global_transform.basis.z
+	if not mover_hacia_camara_3d:
+		forward.y = 0.0
 	forward = forward.normalized()
 	
-	var right = _camara.global_transform.basis.x
-	right.y = 0.0
+	var right: Vector3 = _camara.global_transform.basis.x
+	if not mover_hacia_camara_3d:
+		right.y = 0.0
 	right = right.normalized()
 	
 	var factor_escala = (distancia_actual / 850.0)
@@ -300,13 +323,15 @@ func manejar_evento_pantalla(event: InputEvent) -> bool:
 			return true
 			
 		# Un dedo en modo navegación de cámara
-		elif _toques_activos.size() == 1 and arrastre_camara_habilitado:
+		elif _toques_activos.size() == 1 and arrastre_camara_habilitado and _camara:
 			var delta_pos = event.position - _pos_toque_unipersonal_inicial
-			var forward = -_camara.global_transform.basis.z
-			forward.y = 0.0
+			var forward: Vector3 = -_camara.global_transform.basis.z
+			if not mover_hacia_camara_3d:
+				forward.y = 0.0
 			forward = forward.normalized()
-			var right = _camara.global_transform.basis.x
-			right.y = 0.0
+			var right: Vector3 = _camara.global_transform.basis.x
+			if not mover_hacia_camara_3d:
+				right.y = 0.0
 			right = right.normalized()
 			var escala = (distancia_actual / 800.0)
 			objetivo = _objetivo_inicial - (right * delta_pos.x - forward * delta_pos.y) * escala
