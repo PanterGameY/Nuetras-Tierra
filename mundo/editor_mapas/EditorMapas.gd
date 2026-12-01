@@ -40,7 +40,7 @@ var _sky_mat_editor: ProceduralSkyMaterial = null
 var _categoria_activa: String = "terreno"
 var _subherramienta_activa: String = "elevar"
 var _puntero_presionado: bool = false
-var _modo_camara_movil: String = "mover"
+var _modo_camara_movil: String = "" # "" = Pincel/Herramienta por defecto (Joystick y Zona Rotar mueven la cámara)
 var _puntos_rio_temp: Array[Vector3] = []
 var _pos_puntero_pantalla: Vector2 = Vector2.ZERO
 var _pos_impacto_terreno: Vector3 = Vector3.ZERO
@@ -48,6 +48,7 @@ var _impacto_valido: bool = false
 var _arrastrando_punto_carretera: bool = false
 var _punto_carretera_fue_arrastrado: bool = false
 var _rotando_punto_carretera_lado: int = 0
+var _snap_vias_arrastre: Dictionary = {}
 var _arrastrando_rotonda: bool = false
 var _rotonda_centro_arrastre: Vector3 = Vector3.ZERO
 var _rotonda_radio_arrastre: float = 18.0
@@ -432,8 +433,56 @@ func _conectar_senales_ui() -> void:
 	if ui_editor.has_signal("tramo_estilo_cambiado"):
 		ui_editor.tramo_estilo_cambiado.connect(func(sup: int, dem: int):
 			if controlador_equipamiento and not controlador_equipamiento.tramo_segmentos.is_empty():
+				_guardar_snapshot_vias()
 				controlador_carreteras.aplicar_estilo_segmentos(controlador_equipamiento.tramo_segmentos, sup, dem)
 				ui_editor.mostrar_notificacion("Superficie / demarcación aplicada al tramo.")
+		)
+	if ui_editor.has_signal("via_modo_recto_cambiado"):
+		ui_editor.via_modo_recto_cambiado.connect(func(recto: bool):
+			if controlador_carreteras:
+				controlador_carreteras.modo_trazo_recto = recto
+				ui_editor.mostrar_notificacion("Modo de trazo: " + ("Carretera Recta" if recto else "Carretera Curva"))
+		)
+	if ui_editor.has_signal("via_separador_cambiado"):
+		ui_editor.via_separador_cambiado.connect(func(tipo_sep: int):
+			if controlador_carreteras:
+				controlador_carreteras.separador_central_activo = tipo_sep
+				if is_instance_valid(controlador_carreteras._ultimo_road_point):
+					controlador_carreteras._ultimo_road_point.set_meta("separador_tipo", tipo_sep)
+					controlador_carreteras._actualizar_segmentos_trocha()
+				var nombres_sep := ["Sin separador", "Separador Verde", "Barrera New Jersey", "Sardinel Concreto"]
+				ui_editor.mostrar_notificacion("Separador: " + nombres_sep[clampi(tipo_sep, 0, 3)])
+		)
+	if ui_editor.has_signal("tramo_separador_cambiado"):
+		ui_editor.tramo_separador_cambiado.connect(func(tipo_sep: int):
+			if controlador_carreteras and controlador_equipamiento and not controlador_equipamiento.tramo_segmentos.is_empty():
+				_guardar_snapshot_vias()
+				controlador_carreteras.aplicar_separador_segmentos(controlador_equipamiento.tramo_segmentos, tipo_sep)
+				ui_editor.mostrar_notificacion("Separador central actualizado en el tramo.")
+		)
+	if ui_editor.has_signal("joystick_camara_movido"):
+		ui_editor.joystick_camara_movido.connect(func(vec: Vector2):
+			if camara_editor:
+				camara_editor.establecer_joystick(vec)
+		)
+	if ui_editor.has_signal("reset_camara_solicitado"):
+		ui_editor.reset_camara_solicitado.connect(func():
+			if camara_editor:
+				camara_editor.resetear_camara()
+				ui_editor.mostrar_notificacion("⟲ Vista de cámara restablecida")
+		)
+	if ui_editor.has_signal("rotacion_tactil_camara"):
+		ui_editor.rotacion_tactil_camara.connect(func(delta: Vector2):
+			if camara_editor:
+				camara_editor.rotar_orbita(-delta.x * 0.35)
+				camara_editor.inclinar_pitch(-delta.y * 0.25)
+		)
+	if ui_editor.has_signal("tramo_flechas_cambiado"):
+		ui_editor.tramo_flechas_cambiado.connect(func(tipo_flecha: int):
+			if controlador_carreteras and controlador_equipamiento and not controlador_equipamiento.tramo_segmentos.is_empty():
+				_guardar_snapshot_vias()
+				controlador_carreteras.aplicar_flechas_segmentos(controlador_equipamiento.tramo_segmentos, tipo_flecha)
+				ui_editor.mostrar_notificacion("Flechas direccionales actualizadas en el tramo.")
 		)
 	if ui_editor.has_signal("tramo_limpiar_equipamiento_solicitado"):
 		ui_editor.tramo_limpiar_equipamiento_solicitado.connect(func():
@@ -1712,7 +1761,7 @@ func _finalizar_interaccion_puntero() -> void:
 		_toque_via_pendiente = false
 		_camara_arrastrada_via = false
 		if ejecutar_tap and controlador_carreteras:
-			if _subherramienta_activa in ["cruce_4", "cruce_t", "equipamiento_vias", "modificar_vias", "dividir"]:
+			if _subherramienta_activa in ["cruce_4", "cruce_t", "equipamiento_vias", "modificar_vias", "dividir", "demoler"] or controlador_objetos.modo_demolicion:
 				controlador_carreteras.actualizar_cursor_via(_pos_impacto_terreno, true)
 				_ejecutar_accion_colocar()
 			else:
@@ -1762,14 +1811,18 @@ func _finalizar_interaccion_puntero() -> void:
 	if _rotando_punto_carretera_lado != 0:
 		controlador_carreteras.rotar_punto_por_arrastre(_rotando_punto_carretera_lado, _pos_impacto_terreno, false)
 		_rotando_punto_carretera_lado = 0
+		_confirmar_snapshot_vias_undo(_snap_vias_arrastre)
+		_snap_vias_arrastre = {}
 		_marcar_cambios_sin_guardar()
 	if _arrastrando_punto_carretera:
 		_arrastrando_punto_carretera = false
 		if _punto_carretera_fue_arrastrado and is_instance_valid(controlador_carreteras.punto_carretera_seleccionado):
 			controlador_carreteras.mover_punto_carretera(controlador_carreteras.punto_carretera_seleccionado, _pos_impacto_terreno, false)
+			_confirmar_snapshot_vias_undo(_snap_vias_arrastre)
 			_marcar_cambios_sin_guardar()
 			ui_editor.actualizar_datos_panel_punto_via(controlador_carreteras.obtener_datos_punto_seleccionado())
 			ui_editor.mostrar_notificacion("✓ Carretera actualizada")
+		_snap_vias_arrastre = {}
 		_punto_carretera_fue_arrastrado = false
 	if _arrastrando_esquina_parqueo:
 		if controlador_estacionamientos and _esquina_parqueo_idx_est >= 0 and _esquina_parqueo_idx_esq != 4:
@@ -2113,12 +2166,13 @@ func _verificar_seleccion_en_click() -> bool:
 			return true
 
 	if _categoria_activa == "vias":
-		if controlador_carreteras.modo_conectar_activo:
+		if controlador_carreteras.modo_conectar_activo or _subherramienta_activa == "demoler" or controlador_objetos.modo_demolicion:
 			return false
 
 		if not (_subherramienta_activa in ["cruce_4", "cruce_t", "conectar_vias", "equipamiento_vias"]):
 			var lado_rot := controlador_carreteras.detectar_manejador_rotacion_punto(_pos_impacto_terreno)
 			if lado_rot != 0:
+				_snap_vias_arrastre = _capturar_snap_vias_dict()
 				_rotando_punto_carretera_lado = lado_rot
 				return true
 			
@@ -2149,6 +2203,7 @@ func _verificar_seleccion_en_click() -> bool:
 						ui_editor.mostrar_notificacion("Ese punto ya tiene 2 conexiones. Toca un extremo libre.")
 					return true
 				controlador_carreteras.seleccionar_punto_carretera(rp_cercano)
+				_snap_vias_arrastre = _capturar_snap_vias_dict()
 				_arrastrando_punto_carretera = true
 				_punto_carretera_fue_arrastrado = false
 				var dp = controlador_carreteras.obtener_datos_punto_seleccionado()
@@ -2445,7 +2500,17 @@ func _ejecutar_accion_colocar() -> void:
 						set_meta("ultimo_garaje_colocado", obj)
 						ui_editor.mostrar_panel_variaciones_garaje(controlador_objetos.id_objeto_seleccionado)
 		"vias":
+			if _subherramienta_activa == "demoler" or controlador_objetos.modo_demolicion:
+				_guardar_snapshot_vias()
+				var res_dem := controlador_carreteras.demoler_en_posicion(_pos_impacto_terreno, 10.0)
+				if bool(res_dem.get("ok", false)):
+					_marcar_cambios_sin_guardar()
+					ui_editor.mostrar_notificacion("🗑 " + str(res_dem.get("mensaje", "Elemento demolido.")))
+				else:
+					ui_editor.mostrar_notificacion(str(res_dem.get("mensaje", "Toca sobre una vía o cruce.")))
+				return
 			if controlador_carreteras.modo_mejorar_via:
+				_guardar_snapshot_vias()
 				if controlador_carreteras.mejorar_segmento_en_posicion(_pos_impacto_terreno, controlador_carreteras.tipo_via_actual):
 					ui_editor.mostrar_notificacion("✓ Vía actualizada al tipo seleccionado")
 				else:
@@ -2923,13 +2988,18 @@ func cargar_mapa_desde_ruta(ruta_archivo: String) -> void:
 			aplicar_estado_mapa_dict(datos, true, ruta_archivo)
 			ui_editor.mostrar_notificacion("¡Mapa '%s' cargado!" % _nombre_mapa_actual)
 
-func _guardar_snapshot_vias() -> void:
-	if not controlador_carreteras or _ignorar_registro_undo:
-		return
-	var snap_antes := {
+func _capturar_snap_vias_dict() -> Dictionary:
+	if not controlador_carreteras:
+		return {}
+	return {
 		"vias": controlador_carreteras.serializar_carreteras(),
 		"equip": controlador_equipamiento.serializar_equipamiento() if controlador_equipamiento else []
 	}
+
+func _guardar_snapshot_vias() -> void:
+	if not controlador_carreteras or _ignorar_registro_undo:
+		return
+	var snap_antes := _capturar_snap_vias_dict()
 	call_deferred("_confirmar_snapshot_vias_undo", snap_antes)
 
 var _ignorar_registro_undo: bool = false

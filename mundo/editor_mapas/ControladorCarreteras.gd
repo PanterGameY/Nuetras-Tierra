@@ -69,6 +69,14 @@ var modo_conectar_activo: bool = false
 var punto_snap_detectado: RoadPoint = null
 var snap_angulo_activo: bool = true
 var modo_mejorar_via: bool = false
+var modo_trazo_recto: bool = false
+var separador_central_activo: int = 0 # 0: Ninguno, 1: Bulevar Verde, 2: Barrera New Jersey, 3: Concreto
+var _ultimo_recto_ghost: bool = false
+var _mat_sep_concreto: StandardMaterial3D = null
+var _mat_sep_verde: StandardMaterial3D = null
+var _mat_sep_jersey: StandardMaterial3D = null
+var _mat_demarcacion_blanca: StandardMaterial3D = null
+var _mat_demarcacion_amarilla: StandardMaterial3D = null
 var angulo_trazo_actual: float = 0.0
 var _angulo_snap_activo_actual: bool = false
 var _pos_cursor_snapped: Vector3 = Vector3.ZERO
@@ -100,9 +108,13 @@ var _mostrar_curvas_extremo: bool = true
 var _malla_ghost_calzada: MeshInstance3D = null
 var _immediate_ghost_calzada: ImmediateMesh = null
 var _mat_ghost_calzada: StandardMaterial3D = null
+var _malla_ghost_separador: MeshInstance3D = null
+var _immediate_ghost_separador: ImmediateMesh = null
+var _mat_ghost_separador: StandardMaterial3D = null
 var _ultima_pos_ghost: Vector3 = Vector3(1e9, 1e9, 1e9)
 var _ultimo_ref_ghost: Vector3 = Vector3(1e9, 1e9, 1e9)
 var _ultimo_tipo_ghost: int = -1
+var _ultimo_sep_ghost: int = -1
 var _ultima_alerta_ghost: String = ""
 var _alerta_trazo_actual: String = ""
 var vista_alturas_activa: bool = false
@@ -194,6 +206,20 @@ func _crear_marcador_preview() -> void:
 	_malla_ghost_calzada.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_malla_ghost_calzada.visible = false
 	add_child(_malla_ghost_calzada)
+
+	_malla_ghost_separador = MeshInstance3D.new()
+	_malla_ghost_separador.name = "GhostSeparadorPreview"
+	_immediate_ghost_separador = ImmediateMesh.new()
+	_malla_ghost_separador.mesh = _immediate_ghost_separador
+	_mat_ghost_separador = StandardMaterial3D.new()
+	_mat_ghost_separador.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mat_ghost_separador.albedo_color = Color(0.28, 0.72, 0.32, 0.85)
+	_mat_ghost_separador.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_ghost_separador.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_malla_ghost_separador.material_override = _mat_ghost_separador
+	_malla_ghost_separador.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_malla_ghost_separador.visible = false
+	add_child(_malla_ghost_separador)
 
 func _crear_marcador_seleccion_conexion() -> void:
 	_marcador_seleccion_conexion = MeshInstance3D.new()
@@ -820,6 +846,8 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 			_linea_instance.visible = false
 		if _malla_ghost_calzada:
 			_malla_ghost_calzada.visible = false
+		if _malla_ghost_separador:
+			_malla_ghost_separador.visible = false
 		if _marcador_preview:
 			_marcador_preview.visible = false
 		if _marcador_preview_cruce:
@@ -844,6 +872,8 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 			_linea_instance.visible = false
 		if _malla_ghost_calzada:
 			_malla_ghost_calzada.visible = false
+		if _malla_ghost_separador:
+			_malla_ghost_separador.visible = false
 		if _marcador_preview_cruce:
 			_marcador_preview_cruce.visible = false
 		if _salidas_preview_rotonda != clampi(rotonda_salidas, 3, 6) or not is_instance_valid(_marcador_preview_rotonda):
@@ -868,6 +898,8 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 			_linea_instance.visible = false
 		if _malla_ghost_calzada:
 			_malla_ghost_calzada.visible = false
+		if _malla_ghost_separador:
+			_malla_ghost_separador.visible = false
 		if _marcador_preview_cruce:
 			_marcador_preview_cruce.visible = true
 			_marcador_preview_cruce.global_position = target_pos
@@ -916,11 +948,13 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 	# Si hay un punto de referencia activo (último punto trazado o primer punto de conexión), actualizar línea guía y ghost
 	if ref_pt and is_instance_valid(ref_pt) and _linea_preview:
 		var pos_ref := ref_pt.global_position + Vector3(0, 0.1, 0)
-		var cambio_pos: bool = (target_pos.distance_squared_to(_ultima_pos_ghost) > 0.0025) or (pos_ref.distance_squared_to(_ultimo_ref_ghost) > 0.0025) or (int(tipo_via_actual) != _ultimo_tipo_ghost)
+		var cambio_pos: bool = (target_pos.distance_squared_to(_ultima_pos_ghost) > 0.0025) or (pos_ref.distance_squared_to(_ultimo_ref_ghost) > 0.0025) or (int(tipo_via_actual) != _ultimo_tipo_ghost) or (_ultimo_recto_ghost != modo_trazo_recto) or (_ultimo_sep_ghost != separador_central_activo)
 		if cambio_pos:
 			_ultima_pos_ghost = target_pos
 			_ultimo_ref_ghost = pos_ref
 			_ultimo_tipo_ghost = int(tipo_via_actual)
+			_ultimo_recto_ghost = modo_trazo_recto
+			_ultimo_sep_ghost = separador_central_activo
 
 			_linea_instance.visible = true
 			_linea_preview.clear_surfaces()
@@ -965,7 +999,10 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 			var dist_seg := d_out.length()
 			if dist_seg > 0.001:
 				d_out /= dist_seg
-			if t_salida_inicio == Vector3.ZERO:
+			if modo_trazo_recto:
+				t_salida_inicio = d_out
+				mag_salida_inicio = 1.0
+			elif t_salida_inicio == Vector3.ZERO:
 				if dir_ent != Vector3.ZERO and d_out != Vector3.ZERO:
 					var bis := (dir_ent + d_out)
 					if bis.length_squared() > 0.0001:
@@ -1008,6 +1045,8 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 			_linea_instance.visible = false
 		if _malla_ghost_calzada:
 			_malla_ghost_calzada.visible = false
+		if _malla_ghost_separador:
+			_malla_ghost_separador.visible = false
 		_ultima_pos_ghost = Vector3(1e9, 1e9, 1e9)
 		if _alerta_trazo_actual != "":
 			_alerta_trazo_actual = ""
@@ -1084,9 +1123,18 @@ func _actualizar_malla_ghost_calzada(p_inicio: Vector3, p_fin: Vector3, ancho: f
 	_immediate_ghost_calzada.clear_surfaces()
 	_immediate_ghost_calzada.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 
+	var mostrar_sep := separador_central_activo > 0 and _immediate_ghost_separador != null and _malla_ghost_separador != null
+	if mostrar_sep:
+		_mat_ghost_separador.albedo_color = Color(0.28, 0.72, 0.32, 0.85) if separador_central_activo == 1 else (Color(0.85, 0.86, 0.88, 0.85) if separador_central_activo == 2 else Color(0.62, 0.64, 0.66, 0.85))
+		_immediate_ghost_separador.clear_surfaces()
+		_immediate_ghost_separador.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	elif _malla_ghost_separador:
+		_malla_ghost_separador.visible = false
+
 	var semi := ancho * 0.5
-	var pasos := 12
-	var mag_fin := clampf(dist_xz * 0.35, 1.0, 30.0)
+	var semi_sep := 0.80 if separador_central_activo == 1 else (0.36 if separador_central_activo == 2 else 0.55)
+	var pasos := 4 if modo_trazo_recto else 12
+	var mag_fin := 1.0 if modo_trazo_recto else clampf(dist_xz * 0.35, 1.0, 30.0)
 	var p1 := p_inicio + t_inicio * mag_inicio
 	p1.y = lerpf(p_inicio.y, p_fin.y, 0.35)
 	var p2 := p_fin - t_fin * mag_fin
@@ -1106,12 +1154,20 @@ func _actualizar_malla_ghost_calzada(p_inicio: Vector3, p_fin: Vector3, ancho: f
 		if tang.length_squared() < 0.0001:
 			tang = Vector3(delta.x, 0.0, delta.z)
 		tang = tang.normalized()
-		var lat := Vector3(-tang.z, 0.0, tang.x) * semi
+		var lat_u := Vector3(-tang.z, 0.0, tang.x)
+		var lat := lat_u * semi
 		_immediate_ghost_calzada.surface_add_vertex(pt - lat + Vector3(0, 0.08, 0))
 		_immediate_ghost_calzada.surface_add_vertex(pt + lat + Vector3(0, 0.08, 0))
+		if mostrar_sep:
+			var lat_s := lat_u * semi_sep
+			_immediate_ghost_separador.surface_add_vertex(pt - lat_s + Vector3(0, 0.16, 0))
+			_immediate_ghost_separador.surface_add_vertex(pt + lat_s + Vector3(0, 0.16, 0))
 
 	_immediate_ghost_calzada.surface_end()
 	_malla_ghost_calzada.visible = true
+	if mostrar_sep:
+		_immediate_ghost_separador.surface_end()
+		_malla_ghost_separador.visible = true
 
 func actualizar_preview_rotonda_radio(centro: Vector3, radio: float, activo: bool) -> void:
 	_rotonda_preview_fija = activo
@@ -1228,20 +1284,24 @@ func _actualizar_orientaciones_lista(rps: Array) -> void:
 			# Inicio de tramo: la tangente sale apuntando directamente hacia el siguiente punto
 			t_dir = (p_next.global_position - rp.global_position).normalized()
 			var dist = rp.global_position.distance_to(p_next.global_position)
-			rp.next_mag = clamp(dist * 0.35, 1.0, 30.0)
+			var es_recto_ini: bool = bool(rp.get_meta("trazo_recto", false)) or bool(p_next.get_meta("trazo_recto", false))
+			rp.next_mag = 1.0 if es_recto_ini else clamp(dist * 0.35, 1.0, 30.0)
 			rp.prior_mag = rp.next_mag
 		elif p_prior != null and p_next == null:
 			# Fin de tramo: la tangente continúa recta perpendicular al tramo entrante
 			t_dir = (rp.global_position - p_prior.global_position).normalized()
 			var dist = p_prior.global_position.distance_to(rp.global_position)
-			rp.prior_mag = clamp(dist * 0.35, 1.0, 30.0)
+			var es_recto_fin: bool = bool(rp.get_meta("trazo_recto", false)) or bool(p_prior.get_meta("trazo_recto", false))
+			rp.prior_mag = 1.0 if es_recto_fin else clamp(dist * 0.35, 1.0, 30.0)
 			rp.next_mag = rp.prior_mag
 		elif p_prior != null and p_next != null:
-			# Punto intermedio: curvatura continua Bezier suave en 3D
+			# Punto intermedio: curvatura continua Bezier suave en 3D (o recta si trazo_recto)
 			var v_in = (rp.global_position - p_prior.global_position)
 			var v_out = (p_next.global_position - rp.global_position)
 			var d_in = v_in.normalized()
 			var d_out = v_out.normalized()
+			var es_recto_in: bool = bool(rp.get_meta("trazo_recto", false)) or bool(p_prior.get_meta("trazo_recto", false))
+			var es_recto_out: bool = bool(rp.get_meta("trazo_recto", false)) or bool(p_next.get_meta("trazo_recto", false))
 			
 			# Tangente angular continua (bisectriz suave de entrada y salida)
 			t_dir = (d_in + d_out).normalized()
@@ -1256,8 +1316,8 @@ func _actualizar_orientaciones_lista(rps: Array) -> void:
 			var dot = clamp(d_in.dot(d_out), -1.0, 1.0)
 			var turn_factor = lerp(0.18, 0.36, (dot + 1.0) * 0.5)
 			
-			rp.prior_mag = clamp(dist_prev * turn_factor, 1.0, 30.0)
-			rp.next_mag = clamp(dist_next * turn_factor, 1.0, 30.0)
+			rp.prior_mag = 1.0 if es_recto_in else clamp(dist_prev * turn_factor, 1.0, 30.0)
+			rp.next_mag = 1.0 if es_recto_out else clamp(dist_next * turn_factor, 1.0, 30.0)
 		else:
 			# Punto aislado no conectado
 			continue
@@ -1903,6 +1963,10 @@ func agregar_punto_carretera(pos_mundo: Vector3) -> RoadPoint:
 		offset_prev = float(_ultimo_road_point.get_meta("offset_y", 0.0))
 		target_pos.y += offset_prev
 	var rp := _crear_nodo_road_point(target_pos)
+	if modo_trazo_recto:
+		rp.set_meta("trazo_recto", true)
+	if separador_central_activo > 0:
+		rp.set_meta("separador_tipo", separador_central_activo)
 	if absf(offset_prev) > 0.01:
 		rp.set_meta("offset_y", offset_prev)
 	
@@ -3105,6 +3169,14 @@ func _actualizar_segmentos_trocha() -> void:
 			if inter._mesh.get_surface_override_material(0) == _mat_trocha_cruce:
 				inter._mesh.set_surface_override_material(0, road_container.material_resource)
 
+	for obj_f in road_container.get_segments():
+		var seg_f := obj_f as RoadSegment
+		if not is_instance_valid(seg_f):
+			continue
+		_etiquetar_fisica_superficie_segmento(seg_f)
+		_actualizar_separador_segmento(seg_f)
+		_actualizar_demarcacion_y_flechas_segmento(seg_f)
+
 	_actualizando_trochas = false
 
 func _aplicar_uvs_y_material_trocha_a_segmento(seg: RoadSegment) -> void:
@@ -3247,6 +3319,324 @@ func aplicar_estilo_segmentos(segs: Array[RoadSegment], superficie: int, demarca
 					rp.set_meta("demarcacion_via", demarcacion)
 	_actualizar_segmentos_trocha()
 	carretera_actualizada.emit()
+
+func aplicar_separador_segmentos(segs: Array[RoadSegment], tipo_sep: int) -> void:
+	if not road_container or segs.is_empty():
+		return
+	for seg in segs:
+		if not is_instance_valid(seg):
+			continue
+		for rp in [seg.start_point, seg.end_point]:
+			if is_instance_valid(rp):
+				rp.set_meta("separador_tipo", tipo_sep)
+	_actualizar_segmentos_trocha()
+	carretera_actualizada.emit()
+
+func aplicar_flechas_segmentos(segs: Array[RoadSegment], tipo_flecha: int) -> void:
+	if not road_container or segs.is_empty():
+		return
+	for seg in segs:
+		if not is_instance_valid(seg):
+			continue
+		for rp in [seg.start_point, seg.end_point]:
+			if is_instance_valid(rp):
+				rp.set_meta("flechas_via", tipo_flecha)
+	_actualizar_segmentos_trocha()
+	carretera_actualizada.emit()
+
+func _asegurar_materiales_extras_via() -> void:
+	if not _mat_sep_concreto:
+		_mat_sep_concreto = StandardMaterial3D.new()
+		_mat_sep_concreto.albedo_color = Color(0.58, 0.60, 0.62)
+		_mat_sep_concreto.roughness = 0.88
+	if not _mat_sep_verde:
+		_mat_sep_verde = StandardMaterial3D.new()
+		_mat_sep_verde.albedo_color = Color(0.22, 0.44, 0.18)
+		_mat_sep_verde.roughness = 0.94
+	if not _mat_sep_jersey:
+		_mat_sep_jersey = StandardMaterial3D.new()
+		_mat_sep_jersey.albedo_color = Color(0.72, 0.73, 0.74)
+		_mat_sep_jersey.roughness = 0.78
+	if not _mat_demarcacion_blanca:
+		_mat_demarcacion_blanca = StandardMaterial3D.new()
+		_mat_demarcacion_blanca.albedo_color = Color(0.95, 0.96, 0.97, 0.94)
+		_mat_demarcacion_blanca.roughness = 0.55
+		_mat_demarcacion_blanca.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if not _mat_demarcacion_amarilla:
+		_mat_demarcacion_amarilla = StandardMaterial3D.new()
+		_mat_demarcacion_amarilla.albedo_color = Color(0.96, 0.76, 0.16, 0.95)
+		_mat_demarcacion_amarilla.roughness = 0.55
+		_mat_demarcacion_amarilla.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+func _etiquetar_fisica_superficie_segmento(seg: RoadSegment) -> void:
+	var tipo_v := TipoVia.CALLE_2_VIAS
+	var sup_override := 0
+	if is_instance_valid(seg.start_point):
+		tipo_v = _obtener_tipo_via_de_punto(seg.start_point)
+		sup_override = int(seg.start_point.get_meta("superficie_via", 0))
+	elif is_instance_valid(seg.end_point):
+		tipo_v = _obtener_tipo_via_de_punto(seg.end_point)
+		sup_override = int(seg.end_point.get_meta("superficie_via", 0))
+
+	var sup_key := "asfalto"
+	var agarre := 1.0
+	var rugosidad := 0.0
+	if tipo_v == TipoVia.TROCHA:
+		sup_key = "trocha"
+		agarre = 0.55
+		rugosidad = 0.80
+	elif tipo_v == TipoVia.VIA_RECEBO or sup_override == 4:
+		sup_key = "recebo"
+		agarre = 0.72
+		rugosidad = 0.45
+	elif tipo_v == TipoVia.VIA_ADOQUINADA or sup_override == 3:
+		sup_key = "adoquin"
+		agarre = 0.88
+		rugosidad = 0.25
+	elif tipo_v == TipoVia.CICLOVIA_PEATONAL or sup_override == 5:
+		sup_key = "ciclovia"
+		agarre = 0.92
+		rugosidad = 0.10
+
+	seg.set_meta("superficie_fisica", sup_key)
+	seg.set_meta("agarre_via", agarre)
+	seg.set_meta("rugosidad_via", rugosidad)
+	var grupos_sup := ["superficie_asfalto", "superficie_trocha", "superficie_recebo", "superficie_adoquin", "superficie_ciclovia"]
+	var grupo_dest := "superficie_" + sup_key
+	if is_instance_valid(seg.road_mesh):
+		for ch in seg.road_mesh.get_children():
+			if ch is StaticBody3D:
+				for gs in grupos_sup:
+					if ch.is_in_group(gs):
+						ch.remove_from_group(gs)
+				ch.add_to_group(grupo_dest)
+				ch.set_meta("superficie_fisica", sup_key)
+				ch.set_meta("agarre_via", agarre)
+				ch.set_meta("rugosidad_via", rugosidad)
+
+func _actualizar_separador_segmento(seg: RoadSegment) -> void:
+	var prev := seg.get_node_or_null("SeparadorCentral3D")
+	var tipo_sep := 0
+	if is_instance_valid(seg.start_point):
+		tipo_sep = int(seg.start_point.get_meta("separador_tipo", 0))
+	if tipo_sep == 0 and is_instance_valid(seg.end_point):
+		tipo_sep = int(seg.end_point.get_meta("separador_tipo", 0))
+	if tipo_sep <= 0 or not seg.curve or seg.curve.get_baked_length() < 2.0:
+		if prev:
+			seg.remove_child(prev)
+			prev.queue_free()
+		return
+	_asegurar_materiales_extras_via()
+	var clen := seg.curve.get_baked_length()
+	var firma := "%d_%.2f" % [tipo_sep, clen]
+	if prev and str(prev.get_meta("firma_sep", "")) == firma:
+		return
+	if prev:
+		seg.remove_child(prev)
+		prev.queue_free()
+
+	var cont := Node3D.new()
+	cont.name = "SeparadorCentral3D"
+	cont.set_meta("firma_sep", firma)
+	seg.add_child(cont)
+
+	var pasos := maxi(4, int(ceil(clen / 2.2)))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var semi_w := 0.80 if tipo_sep == 1 else (0.36 if tipo_sep == 2 else 0.55)
+	var alto := 0.22 if tipo_sep == 1 else (0.85 if tipo_sep == 2 else 0.24)
+	var pts_l: Array[Vector3] = []
+	var pts_r: Array[Vector3] = []
+	for i in range(pasos + 1):
+		var s := clen * float(i) / float(pasos)
+		var c := seg.curve.sample_baked(s)
+		var t_norm := clampf(s / clen, 0.0, 1.0)
+		var lat := seg._normal_for_offset(seg.curve, t_norm)
+		lat.y = 0.0
+		if lat.length_squared() > 0.0001:
+			lat = lat.normalized()
+		else:
+			lat = Vector3.RIGHT
+		pts_l.append(c - lat * semi_w)
+		pts_r.append(c + lat * semi_w)
+
+	for i in range(pasos):
+		var bl0 := pts_l[i] + Vector3(0, 0.01, 0)
+		var br0 := pts_r[i] + Vector3(0, 0.01, 0)
+		var bl1 := pts_l[i + 1] + Vector3(0, 0.01, 0)
+		var br1 := pts_r[i + 1] + Vector3(0, 0.01, 0)
+		var tl0 := pts_l[i] + Vector3(0, alto, 0)
+		var tr0 := pts_r[i] + Vector3(0, alto, 0)
+		var tl1 := pts_l[i + 1] + Vector3(0, alto, 0)
+		var tr1 := pts_r[i + 1] + Vector3(0, alto, 0)
+		# Tapa superior
+		st.add_vertex(tl0); st.add_vertex(tr0); st.add_vertex(tr1)
+		st.add_vertex(tl0); st.add_vertex(tr1); st.add_vertex(tl1)
+		# Lado izquierdo
+		st.add_vertex(bl0); st.add_vertex(tl0); st.add_vertex(tl1)
+		st.add_vertex(bl0); st.add_vertex(tl1); st.add_vertex(bl1)
+		# Lado derecho
+		st.add_vertex(br0); st.add_vertex(br1); st.add_vertex(tr1)
+		st.add_vertex(br0); st.add_vertex(tr1); st.add_vertex(tr0)
+
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _mat_sep_verde if tipo_sep == 1 else (_mat_sep_jersey if tipo_sep == 2 else _mat_sep_concreto)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cont.add_child(mi)
+
+func _actualizar_demarcacion_y_flechas_segmento(seg: RoadSegment) -> void:
+	var prev := seg.get_node_or_null("DemarcacionFlechas3D")
+	var dem := 0
+	var flechas := 0
+	if is_instance_valid(seg.start_point):
+		dem = int(seg.start_point.get_meta("demarcacion_via", 0))
+		flechas = int(seg.start_point.get_meta("flechas_via", 0))
+	if dem == 0 and is_instance_valid(seg.end_point):
+		dem = int(seg.end_point.get_meta("demarcacion_via", 0))
+	if flechas == 0 and is_instance_valid(seg.end_point):
+		flechas = int(seg.end_point.get_meta("flechas_via", 0))
+
+	if (dem <= 0 and flechas <= 0) or not seg.curve or seg.curve.get_baked_length() < 3.0:
+		if prev:
+			seg.remove_child(prev)
+			prev.queue_free()
+		return
+
+	_asegurar_materiales_extras_via()
+	var clen := seg.curve.get_baked_length()
+	var firma := "%d_%d_%.2f" % [dem, flechas, clen]
+	if prev and str(prev.get_meta("firma_dem", "")) == firma:
+		return
+	if prev:
+		seg.remove_child(prev)
+		prev.queue_free()
+
+	var cont := Node3D.new()
+	cont.name = "DemarcacionFlechas3D"
+	cont.set_meta("firma_dem", firma)
+	seg.add_child(cont)
+
+	# 1. Línea central continua / discontinua / doble (dem: 1=Continua, 2=Discontinua, 3=Doble, 4=Asfalto limpio)
+	if dem in [1, 2, 3]:
+		var st_l := SurfaceTool.new()
+		st_l.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var pasos := maxi(4, int(ceil(clen / 2.0)))
+		var offsets_x: Array[float] = [-0.18, 0.18] if dem == 3 else [0.0]
+		for ox in offsets_x:
+			for i in range(pasos):
+				if dem == 2 and (i % 2 == 1):
+					continue
+				var s0 := clen * float(i) / float(pasos)
+				var s1 := clen * float(i + 1) / float(pasos)
+				var c0 := seg.curve.sample_baked(s0) + Vector3(0, 0.032, 0)
+				var c1 := seg.curve.sample_baked(s1) + Vector3(0, 0.032, 0)
+				var lat0 := seg._normal_for_offset(seg.curve, clampf(s0 / clen, 0.0, 1.0))
+				var lat1 := seg._normal_for_offset(seg.curve, clampf(s1 / clen, 0.0, 1.0))
+				lat0.y = 0.0; lat0 = lat0.normalized() if lat0.length_squared() > 0.0001 else Vector3.RIGHT
+				lat1.y = 0.0; lat1 = lat1.normalized() if lat1.length_squared() > 0.0001 else Vector3.RIGHT
+				var hw := 0.09
+				var a := c0 + lat0 * (ox - hw)
+				var b := c0 + lat0 * (ox + hw)
+				var c := c1 + lat1 * (ox + hw)
+				var d := c1 + lat1 * (ox - hw)
+				st_l.add_vertex(a); st_l.add_vertex(b); st_l.add_vertex(c)
+				st_l.add_vertex(a); st_l.add_vertex(c); st_l.add_vertex(d)
+		var mi_l := MeshInstance3D.new()
+		mi_l.mesh = st_l.commit()
+		mi_l.material_override = _mat_demarcacion_amarilla if dem != 2 else _mat_demarcacion_blanca
+		mi_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cont.add_child(mi_l)
+
+	# 2. Flechas direccionales en carriles (1=Recto, 2=Izq, 3=Der, 4=Recto+Izq, 5=Recto+Der)
+	if flechas > 0:
+		var st_f := SurfaceTool.new()
+		st_f.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var rp_ref: RoadPoint = seg.start_point if is_instance_valid(seg.start_point) else seg.end_point
+		var lw := rp_ref.lane_width if rp_ref else 4.0
+		var num_muestras := maxi(1, int(floor(clen / 22.0)))
+		for k in range(num_muestras):
+			var s_f := clen * (float(k) + 0.5) / float(num_muestras)
+			var pos_c := seg.curve.sample_baked(s_f) + Vector3(0, 0.036, 0)
+			var t_n := clampf(s_f / clen, 0.0, 1.0)
+			var lat := seg._normal_for_offset(seg.curve, t_n)
+			lat.y = 0.0
+			lat = lat.normalized() if lat.length_squared() > 0.0001 else Vector3.RIGHT
+			var p_nxt := seg.curve.sample_baked(minf(clen, s_f + 0.5))
+			var p_prv := seg.curve.sample_baked(maxf(0.0, s_f - 0.5))
+			var fwd := p_nxt - p_prv
+			fwd.y = 0.0
+			fwd = fwd.normalized() if fwd.length_squared() > 0.0001 else Vector3.FORWARD
+			# Dibujar flecha en carril derecho (+lat * lw*0.5) y espejo en izquierdo (-lat * lw*0.5)
+			for ds_v in [1.0, -1.0]:
+				var dir_sign: float = float(ds_v)
+				var f_base: Vector3 = pos_c + lat * (lw * 0.5 * dir_sign)
+				var f_dir: Vector3 = fwd * dir_sign
+				var r_dir: Vector3 = lat * dir_sign
+				# Tallo central
+				_agregar_quad_flecha(st_f, f_base - f_dir * 1.1, f_base + f_dir * 0.7, r_dir, 0.16)
+				# Punta recta (1, 4, 5)
+				if flechas in [1, 4, 5]:
+					var tip := f_base + f_dir * 1.45
+					var bl := f_base + f_dir * 0.55 - r_dir * 0.45
+					var br := f_base + f_dir * 0.55 + r_dir * 0.45
+					st_f.add_vertex(bl); st_f.add_vertex(br); st_f.add_vertex(tip)
+				# Brazo izquierdo (2, 4)
+				if flechas in [2, 4]:
+					_agregar_quad_flecha(st_f, f_base + f_dir * 0.1, f_base + f_dir * 0.55 - r_dir * 0.75, f_dir, 0.15)
+				# Brazo derecho (3, 5)
+				if flechas in [3, 5]:
+					_agregar_quad_flecha(st_f, f_base + f_dir * 0.1, f_base + f_dir * 0.55 + r_dir * 0.75, f_dir, 0.15)
+		var mi_f := MeshInstance3D.new()
+		mi_f.mesh = st_f.commit()
+		mi_f.material_override = _mat_demarcacion_blanca
+		mi_f.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cont.add_child(mi_f)
+
+func _agregar_quad_flecha(st: SurfaceTool, p0: Vector3, p1: Vector3, ancho_vec: Vector3, semi_w: float) -> void:
+	var a := p0 - ancho_vec * semi_w
+	var b := p0 + ancho_vec * semi_w
+	var c := p1 + ancho_vec * semi_w
+	var d := p1 - ancho_vec * semi_w
+	st.add_vertex(a); st.add_vertex(b); st.add_vertex(c)
+	st.add_vertex(a); st.add_vertex(c); st.add_vertex(d)
+
+func demoler_en_posicion(pos_mundo: Vector3, radio: float = 10.0) -> Dictionary:
+	if not road_container or not is_instance_valid(road_container):
+		return {"ok": false, "mensaje": "Sin contenedor vial."}
+	# 1. Priorizar cruce cercano
+	var cruce := buscar_cruce_cercano(pos_mundo, radio)
+	if cruce:
+		seleccionar_cruce(cruce)
+		eliminar_cruce_seleccionado()
+		return {"ok": true, "tipo": "cruce", "mensaje": "Cruce demolido."}
+	# 2. Punto de vía cercano
+	var rp := buscar_punto_carretera_cercano(pos_mundo, minf(radio, 6.5))
+	if rp:
+		seleccionar_punto_carretera(rp)
+		if eliminar_punto_carretera_seleccionado():
+			return {"ok": true, "tipo": "punto", "mensaje": "Nodo de vía demolido."}
+	# 3. Segmento de vía cercano: desconectar ambos extremos
+	var seg_info := buscar_segmento_cercano(pos_mundo, radio)
+	if not seg_info.is_empty():
+		var seg: RoadSegment = seg_info.get("segmento")
+		if is_instance_valid(seg) and is_instance_valid(seg.start_point) and is_instance_valid(seg.end_point):
+			var sp := seg.start_point
+			var ep := seg.end_point
+			_desconectar_puntos(sp, ep)
+			if sp.prior_pt_init.is_empty() and sp.next_pt_init.is_empty():
+				_puntos_creados.erase(sp)
+				sp.queue_free()
+			if ep.prior_pt_init.is_empty() and ep.next_pt_init.is_empty():
+				_puntos_creados.erase(ep)
+				ep.queue_free()
+			road_container.update_edges()
+			road_container.rebuild_segments(true)
+			actualizar_seleccionadores_puntos()
+			carretera_actualizada.emit()
+			return {"ok": true, "tipo": "tramo", "mensaje": "Tramo de vía demolido."}
+	return {"ok": false, "mensaje": "Toca sobre una vía, nodo o cruce para demoler."}
 
 func buscar_segmento_por_posicion(pos_mundo: Vector3, max_dist: float = 12.0) -> RoadSegment:
 	if not road_container or not is_instance_valid(road_container):
@@ -4093,6 +4483,9 @@ func serializar_carreteras() -> Array:
 			"peralte_grados": float(rp.get_meta("peralte_grados", 0.0)),
 			"superficie_via": int(rp.get_meta("superficie_via", 0)),
 			"demarcacion_via": int(rp.get_meta("demarcacion_via", 0)),
+			"flechas_via": int(rp.get_meta("flechas_via", 0)),
+			"separador_tipo": int(rp.get_meta("separador_tipo", 0)),
+			"trazo_recto": bool(rp.get_meta("trazo_recto", false)),
 			"es_rotonda": bool(rp.get_meta("es_rotonda", false))
 		})
 
@@ -4177,6 +4570,12 @@ func deserializar_carreteras(datos: Array) -> void:
 			rp.set_meta("superficie_via", int(item["superficie_via"]))
 		if item.has("demarcacion_via"):
 			rp.set_meta("demarcacion_via", int(item["demarcacion_via"]))
+		if item.has("flechas_via"):
+			rp.set_meta("flechas_via", int(item["flechas_via"]))
+		if item.has("separador_tipo"):
+			rp.set_meta("separador_tipo", int(item["separador_tipo"]))
+		if bool(item.get("trazo_recto", false)):
+			rp.set_meta("trazo_recto", true)
 		if bool(item.get("es_rotonda", false)):
 			rp.set_meta("es_rotonda", true)
 		_puntos_creados.append(rp)

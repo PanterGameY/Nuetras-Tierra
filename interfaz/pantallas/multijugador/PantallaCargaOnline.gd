@@ -42,9 +42,9 @@ func iniciar_carga(escena_destino: String, nombre_mapa: String = "") -> void:
 			get_tree().change_scene_to_file(_escena_destino)
 			_escena_cambiada = true
 		for extra in [
-			"res://modelos3d/personajes/Jugador/Jugador.tscn",
+			"res://modelos3d/personajes/Jugador/JugadorVoxel.tscn",
 			"res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
-			"res://modelos3d/personajes/Jugador/jugador_voxel_remoto.glb"
+			"res://modelos3d/personajes/Jugador/humano_nuevo.glb"
 		]:
 			if ResourceLoader.exists(extra) and ResourceLoader.load_threaded_request(extra, "", true) == OK:
 				_precarga_rutas.append(extra)

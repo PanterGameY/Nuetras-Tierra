@@ -8,7 +8,7 @@ extends Node
 #   - Servidor Dedicado VPS Headless (--server: hasta 5 Clientes = 5 personas)
 # ═══════════════════════════════════════════════════════════════════════
 
-const PLAYER_SCENE: String = "res://modelos3d/personajes/Jugador/Jugador.tscn"
+const PLAYER_SCENE: String = "res://modelos3d/personajes/Jugador/JugadorVoxel.tscn"
 const VEHICLE_SCENE: String = "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn"
 const VEHICLE_SCENE_FALLBACK: String = "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn"
 const MAX_JUGADORES: int = 5
@@ -503,7 +503,7 @@ func _crear_capsula_jugador_remoto(_peer_id: int) -> CharacterBody3D:
 	col.position = Vector3(0.0, 0.88, 0.0)
 	cuerpo.add_child(col)
 
-	var glb_path := "res://modelos3d/personajes/Jugador/jugador_voxel_remoto.glb"
+	var glb_path := "res://modelos3d/personajes/Jugador/humano_nuevo.glb"
 	var escena_voxel := load(glb_path) as PackedScene if ResourceLoader.exists(glb_path) else null
 	if escena_voxel:
 		var modelo := escena_voxel.instantiate() as Node3D
