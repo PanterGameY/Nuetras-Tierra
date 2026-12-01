@@ -551,8 +551,15 @@ func _obtener_rp_curvas_activo() -> RoadPoint:
 
 func establecer_visibilidad_manejadores_curva(vis: bool) -> void:
 	_mostrar_curvas_extremo = vis
-	if not vis and is_instance_valid(_marcador_curvas_extremo):
-		_marcador_curvas_extremo.visible = false
+	if is_instance_valid(_contenedor_seleccionadores_puntos):
+		_contenedor_seleccionadores_puntos.visible = vis
+	if not vis:
+		if is_instance_valid(_marcador_curvas_extremo):
+			_marcador_curvas_extremo.visible = false
+		if is_instance_valid(_marcador_cruce_seleccionado):
+			_marcador_cruce_seleccionado.visible = false
+		if is_instance_valid(_marcador_punto_seleccionado):
+			_marcador_punto_seleccionado.visible = false
 
 func _actualizar_marcador_curvas_extremo() -> void:
 	if not is_instance_valid(_marcador_curvas_extremo):
@@ -5002,7 +5009,8 @@ func serializar_carreteras() -> Array:
 					"ramales": ramales_nombres,
 					"control_trafico": str(inter.get_meta("control_trafico", "semaforo")),
 					"prioridad_ramales": (inter.get_meta("prioridad_ramales", {}) as Dictionary).duplicate(true),
-					"conexiones_carriles": (inter.get_meta("conexiones_carriles", {}) as Dictionary).duplicate(true)
+					"conexiones_carriles": (inter.get_meta("conexiones_carriles", {}) as Dictionary).duplicate(true),
+					"conexiones_trafico": (inter.get_meta("conexiones_trafico", {}) as Dictionary).duplicate(true)
 				})
 			elif child.is_in_group("rotonda_islas"):
 				islas_data.append({
@@ -5112,6 +5120,8 @@ func deserializar_carreteras(datos: Array) -> void:
 			var rp_ramal: RoadPoint = mapa_rps.get(str(r_nombre))
 			if rp_ramal:
 				inter.add_branch(rp_ramal)
+		if i_item.has("conexiones_trafico") and i_item["conexiones_trafico"] is Dictionary:
+			inter.set_meta("conexiones_trafico", (i_item["conexiones_trafico"] as Dictionary).duplicate(true))
 		if i_item.has("control_trafico"):
 			inter.set_meta("control_trafico", str(i_item["control_trafico"]))
 		if i_item.has("prioridad_ramales") and i_item["prioridad_ramales"] is Dictionary:

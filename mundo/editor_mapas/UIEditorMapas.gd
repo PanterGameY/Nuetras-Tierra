@@ -143,6 +143,10 @@ signal tramo_flechas_cambiado(tipo_flecha: int)
 signal joystick_camara_movido(vector: Vector2)
 signal reset_camara_solicitado()
 signal rotacion_tactil_camara(delta: Vector2)
+signal trafico_limpiar_nodo_solicitado()
+signal trafico_restablecer_cruce_solicitado()
+signal trafico_agregar_conexion_solicitado()
+signal trafico_quitar_conexion_solicitado()
 
 # Señales de estacionamientos procedurales
 signal parqueo_tipo_cambiado(tipo: int)
@@ -323,7 +327,8 @@ var _contenedor_raiz: Control
 
 # Barra superior
 var _hud_superior: PanelContainer
-var _box_categorias_hud: HBoxContainer
+var _box_categorias_hud: VBoxContainer
+var _panel_categorias_izq: PanelContainer
 var _dict_botones_categoria: Dictionary = {}
 var _btn_deshacer_hud: Button
 var _btn_rehacer_hud: Button
@@ -333,8 +338,8 @@ var _btn_menu_sistema: Button
 var _panel_herramientas: PanelContainer
 var _btn_colapsar_herramientas: Button
 var _esta_colapsado_herramientas: bool = false
-var _box_herramientas: VBoxContainer
-var _grid_herramientas: GridContainer
+var _box_herramientas: HBoxContainer
+var _grid_herramientas: HBoxContainer
 var _dict_botones_herramientas: Dictionary = {}
 
 # Panel contextual de propiedades (Derecha)
@@ -429,6 +434,16 @@ func _process(_delta: float) -> void:
 
 # ── HELPER DE CARGA DE ICONOS SVG ────────────────────────────────────
 func _cargar_icono_svg(nombre: String) -> Texture2D:
+	var ruta_png_sub := "res://recursos/iconos/editor_subtools/" + nombre + ".png"
+	if ResourceLoader.exists(ruta_png_sub):
+		var tex_s := load(ruta_png_sub) as Texture2D
+		if tex_s:
+			return tex_s
+	var ruta_png_cat := "res://recursos/iconos/editor_categorias/" + nombre + ".png"
+	if ResourceLoader.exists(ruta_png_cat):
+		var tex_c := load(ruta_png_cat) as Texture2D
+		if tex_c:
+			return tex_c
 	var ruta := "res://recursos/iconos_editor/" + nombre + ".svg"
 	if ResourceLoader.exists(ruta):
 		var tex := load(ruta) as Texture2D
@@ -454,9 +469,7 @@ func _construir_interfaz_completa() -> void:
 	_construir_panel_herramientas(_contenedor_raiz)
 	_construir_panel_propiedades(_contenedor_raiz)
 	_construir_panel_sliders(_contenedor_raiz)
-	_construir_hud_inferior_izquierdo(_contenedor_raiz)
 	_construir_dock_camara_movil(_contenedor_raiz)
-	_construir_hud_barra_estado(_contenedor_raiz)
 	_construir_panel_zonas_inferior(_contenedor_raiz)
 	_construir_boton_flotante_rotonda(_contenedor_raiz)
 	_construir_boton_flotante_conectar(_contenedor_raiz)
@@ -816,137 +829,51 @@ func mostrar_boton_conectar_via(visible_flag: bool) -> void:
 func _construir_barra_superior_hud(padre: Control) -> void:
 	_hud_superior = PanelContainer.new()
 	_hud_superior.name = "HUDSuperior"
-	_hud_superior.anchor_left = 0.0
+	_hud_superior.anchor_left = 1.0
 	_hud_superior.anchor_right = 1.0
 	_hud_superior.anchor_top = 0.0
 	_hud_superior.anchor_bottom = 0.0
-	_hud_superior.offset_left = 20.0
+	_hud_superior.offset_left = -760.0
 	_hud_superior.offset_right = -20.0
 	_hud_superior.offset_top = 12.0
-	_hud_superior.offset_bottom = 86.0 # 74px de altura óptima para interacción táctil y desktop
+	_hud_superior.offset_bottom = 86.0
 	_hud_superior.mouse_filter = Control.MOUSE_FILTER_STOP
 	_estilar_panel_glass(_hud_superior, COLOR_PANEL, COLOR_BORDE, 16.0, 8.0)
 	padre.add_child(_hud_superior)
 
 	var hbox := HBoxContainer.new()
 	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	hbox.add_theme_constant_override("separation", 12)
+	hbox.add_theme_constant_override("separation", 8)
 	_hud_superior.add_child(hbox)
 
-	# Logo "NUESTRA TIERRA 2.0"
-	var box_logo := HBoxContainer.new()
-	box_logo.alignment = BoxContainer.ALIGNMENT_CENTER
-	box_logo.add_theme_constant_override("separation", 10)
-	hbox.add_child(box_logo)
-
-	var tex_logo := _cargar_icono_svg("logo_nuestra_tierra_editor")
-	if tex_logo:
-		var rect_logo := TextureRect.new()
-		rect_logo.texture = tex_logo
-		rect_logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		rect_logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		rect_logo.custom_minimum_size = Vector2(48, 38)
-		box_logo.add_child(rect_logo)
-
-	var vbox_brand := VBoxContainer.new()
-	vbox_brand.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox_brand.add_theme_constant_override("separation", -4)
-	box_logo.add_child(vbox_brand)
-
-	var lbl_nuestra := Label.new()
-	lbl_nuestra.text = "NUESTRA"
-	lbl_nuestra.add_theme_font_size_override("font_size", 14)
-	lbl_nuestra.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
-	if _fuente_ui:
-		lbl_nuestra.add_theme_font_override("font", _fuente_ui)
-	elif _fuente_moderniz:
-		lbl_nuestra.add_theme_font_override("font", _fuente_moderniz)
-	vbox_brand.add_child(lbl_nuestra)
-
-	var lbl_tierra := Label.new()
-	lbl_tierra.text = "TIERRA 2.0"
-	lbl_tierra.add_theme_font_size_override("font_size", 20)
-	lbl_tierra.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
-	if _fuente_ui:
-		lbl_tierra.add_theme_font_override("font", _fuente_ui)
-	elif _fuente_moderniz:
-		lbl_tierra.add_theme_font_override("font", _fuente_moderniz)
-	vbox_brand.add_child(lbl_tierra)
-
-	# Espaciador flexible en la barra superior (las categorías pasan al dock inferior)
-	var spacer_top := Control.new()
-	spacer_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	spacer_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hbox.add_child(spacer_top)
-
-	# Dock inferior centrado de categorías principales (estilo móvil amplio y estilizado)
-	var panel_cats := PanelContainer.new()
-	panel_cats.name = "DockCategoriasInferior"
-	panel_cats.anchor_left = 0.5
-	panel_cats.anchor_right = 0.5
-	panel_cats.anchor_top = 1.0
-	panel_cats.anchor_bottom = 1.0
-	panel_cats.offset_left = -540.0
-	panel_cats.offset_right = 540.0
-	panel_cats.offset_top = -114.0
-	panel_cats.offset_bottom = -16.0
-	panel_cats.mouse_filter = Control.MOUSE_FILTER_STOP
-	_estilar_panel_glass(panel_cats, Color(0.06, 0.07, 0.08, 0.92), Color(0.78, 0.81, 0.85, 0.24), 18.0, 12.0)
-	padre.add_child(panel_cats)
-
-	var hbox_dock := HBoxContainer.new()
-	hbox_dock.add_theme_constant_override("separation", 8)
-	panel_cats.add_child(hbox_dock)
+	# Barra lateral izquierda de categorías principales (1 sola columna vertical, botones cuadrados grandes sin texto)
+	_panel_categorias_izq = PanelContainer.new()
+	_panel_categorias_izq.name = "BarraCategoriasIzquierda"
+	_panel_categorias_izq.anchor_left = 0.0
+	_panel_categorias_izq.anchor_right = 0.0
+	_panel_categorias_izq.anchor_top = 0.0
+	_panel_categorias_izq.anchor_bottom = 1.0
+	_panel_categorias_izq.offset_left = 16.0
+	_panel_categorias_izq.offset_top = 96.0
+	_panel_categorias_izq.offset_right = 132.0
+	_panel_categorias_izq.offset_bottom = -142.0
+	_panel_categorias_izq.mouse_filter = Control.MOUSE_FILTER_STOP
+	_estilar_panel_glass(_panel_categorias_izq, Color(0.06, 0.07, 0.08, 0.92), Color(0.78, 0.81, 0.85, 0.24), 18.0, 10.0)
+	padre.add_child(_panel_categorias_izq)
 
 	var scroll_cat := ScrollContainer.new()
 	scroll_cat.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll_cat.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll_cat.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll_cat.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll_cat.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll_cat.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll_cat.follow_focus = true
+	var vbar_cat := scroll_cat.get_v_scroll_bar()
+	if vbar_cat:
+		vbar_cat.custom_minimum_size.x = 3.0
+	_panel_categorias_izq.add_child(scroll_cat)
 
-	# Estilizar la barra de scroll como una línea sutil ámbar (y permitir arrastre táctil fluido)
-	var hbar := scroll_cat.get_h_scroll_bar()
-	if hbar:
-		hbar.custom_minimum_size.y = 4.0
-		var st_grab := StyleBoxFlat.new()
-		st_grab.bg_color = Color(0.88, 0.68, 0.28, 0.72)
-		st_grab.set_corner_radius_all(2)
-		var st_bg := StyleBoxFlat.new()
-		st_bg.bg_color = Color(0.78, 0.81, 0.85, 0.10)
-		st_bg.set_corner_radius_all(2)
-		hbar.add_theme_stylebox_override("grabber", st_grab)
-		hbar.add_theme_stylebox_override("grabber_highlight", st_grab)
-		hbar.add_theme_stylebox_override("grabber_pressed", st_grab)
-		hbar.add_theme_stylebox_override("scroll", st_bg)
-
-	var btn_scroll_izq := Button.new()
-	btn_scroll_izq.text = "◀"
-	btn_scroll_izq.custom_minimum_size = Vector2(48, 68)
-	btn_scroll_izq.add_theme_font_size_override("font_size", 20)
-	_estilar_boton(btn_scroll_izq, Color(0.08, 0.09, 0.11, 0.85), COLOR_BORDE, 12.0)
-	btn_scroll_izq.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
-	btn_scroll_izq.pressed.connect(func():
-		var tw := scroll_cat.create_tween()
-		tw.tween_property(scroll_cat, "scroll_horizontal", maxi(0, scroll_cat.scroll_horizontal - 300), 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	)
-	hbox_dock.add_child(btn_scroll_izq)
-	hbox_dock.add_child(scroll_cat)
-
-	var btn_scroll_der := Button.new()
-	btn_scroll_der.text = "▶"
-	btn_scroll_der.custom_minimum_size = Vector2(48, 68)
-	btn_scroll_der.add_theme_font_size_override("font_size", 20)
-	_estilar_boton(btn_scroll_der, Color(0.08, 0.09, 0.11, 0.85), COLOR_BORDE, 12.0)
-	btn_scroll_der.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
-	btn_scroll_der.pressed.connect(func():
-		var max_s := int(scroll_cat.get_h_scroll_bar().max_value) if scroll_cat.get_h_scroll_bar() else 1200
-		var tw := scroll_cat.create_tween()
-		tw.tween_property(scroll_cat, "scroll_horizontal", mini(max_s, scroll_cat.scroll_horizontal + 300), 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	)
-	hbox_dock.add_child(btn_scroll_der)
-
-	_box_categorias_hud = HBoxContainer.new()
-	_box_categorias_hud.alignment = BoxContainer.ALIGNMENT_CENTER
+	_box_categorias_hud = VBoxContainer.new()
+	_box_categorias_hud.alignment = BoxContainer.ALIGNMENT_BEGIN
 	_box_categorias_hud.add_theme_constant_override("separation", 10)
 	scroll_cat.add_child(_box_categorias_hud)
 
@@ -957,36 +884,45 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 		{"id": "vegetacion", "nombre": "Naturaleza", "ico": "cat_vegetacion"},
 		{"id": "muros", "nombre": "Muros", "ico": "cat_muros"},
 		{"id": "parqueo", "nombre": "Parqueos", "ico": "cat_parqueo"},
-		{"id": "concreto", "nombre": "Concreto", "ico": "cat_ciudad"},
-		{"id": "gasolinera", "nombre": "Gasolineras", "ico": "cat_parqueo"},
+		{"id": "concreto", "nombre": "Concreto", "ico": "cat_concreto"},
+		{"id": "gasolinera", "nombre": "Gasolineras", "ico": "cat_gasolinera"},
 		{"id": "agua", "nombre": "Agua", "ico": "cat_agua"},
+		{"id": "trafico", "nombre": "Tráfico", "ico": "cat_trafico"},
 		{"id": "spawn", "nombre": "Spawn", "ico": "cat_spawn"}
 	]
 
 	for c in cats:
 		var btn := Button.new()
-		btn.text = " " + c["nombre"]
-		btn.custom_minimum_size = Vector2(168, 68)
-		btn.add_theme_font_size_override("font_size", 22)
-		if _fuente_ui:
-			btn.add_theme_font_override("font", _fuente_ui)
-		_estilar_boton_pildora(btn, false)
+		btn.text = ""
+		btn.tooltip_text = c["nombre"]
+		btn.custom_minimum_size = Vector2(92, 92)
+		btn.focus_mode = Control.FOCUS_NONE
+		_estilar_boton_categoria_cuadrado(btn, false)
 
-		var ico := _cargar_icono_svg(c["ico"])
-		if ico:
-			btn.icon = ico
-			btn.expand_icon = true
-			btn.add_theme_constant_override("icon_max_width", 30)
+		var tex_ico: Texture2D = null
+		var ruta_png := "res://recursos/iconos/editor_categorias/%s.png" % c["ico"]
+		if ResourceLoader.exists(ruta_png):
+			tex_ico = load(ruta_png)
+		else:
+			tex_ico = _cargar_icono_svg(c["ico"])
+		if tex_ico:
+			var tr := TextureRect.new()
+			tr.texture = tex_ico
+			tr.set_anchors_preset(Control.PRESET_CENTER)
+			tr.custom_minimum_size = Vector2(68, 68)
+			tr.offset_left = -34.0
+			tr.offset_top = -34.0
+			tr.offset_right = 34.0
+			tr.offset_bottom = 34.0
+			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			btn.add_child(tr)
 
 		var cat_id: String = c["id"]
 		btn.pressed.connect(func(): seleccionar_categoria(cat_id))
 		_box_categorias_hud.add_child(btn)
 		_dict_botones_categoria[cat_id] = btn
-
-	# Separador vertical
-	var sep2 := VSeparator.new()
-	sep2.add_theme_constant_override("separation", 12)
-	hbox.add_child(sep2)
 
 	# Acciones rápidas a la derecha
 	var box_derecha := HBoxContainer.new()
@@ -1107,6 +1043,7 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 		_btn_menu_sistema.add_theme_font_size_override("font_size", 22)
 	_btn_menu_sistema.pressed.connect(_alternar_popup_sistema)
 	box_derecha.add_child(_btn_menu_sistema)
+	call_deferred("_ajustar_barra_superior_hud")
 
 	# Configuración exclusiva del Editor (Rendimiento y Resolución)
 	var btn_cfg_editor := Button.new()
@@ -1145,88 +1082,51 @@ func _construir_panel_herramientas(padre: Control) -> void:
 	_panel_herramientas = PanelContainer.new()
 	_panel_herramientas.name = "PanelHerramientasFlotante"
 	_panel_herramientas.anchor_left = 0.0
-	_panel_herramientas.anchor_right = 0.0
+	_panel_herramientas.anchor_right = 1.0
 	_panel_herramientas.anchor_top = 1.0
 	_panel_herramientas.anchor_bottom = 1.0
-	_panel_herramientas.offset_left = 20.0
-	_panel_herramientas.offset_top = -410.0
-	_panel_herramientas.offset_right = 280.0
-	_panel_herramientas.offset_bottom = -132.0
+	_panel_herramientas.offset_left = 248.0
+	_panel_herramientas.offset_top = -140.0
+	_panel_herramientas.offset_right = -600.0
+	_panel_herramientas.offset_bottom = -16.0
 	_panel_herramientas.mouse_filter = Control.MOUSE_FILTER_STOP
 	_estilar_panel_glass(_panel_herramientas, COLOR_PANEL, COLOR_BORDE, 18.0, 10.0)
 	padre.add_child(_panel_herramientas)
 
-	# Botón de colapso/expansión en el borde derecho (hermano del PanelContainer para no ser estirado)
-	_btn_colapsar_herramientas = Button.new()
-	_btn_colapsar_herramientas.name = "BtnColapsarHerramientas"
-	_btn_colapsar_herramientas.text = "❮"
-	_btn_colapsar_herramientas.anchor_left = 0.0
-	_btn_colapsar_herramientas.anchor_right = 0.0
-	_btn_colapsar_herramientas.anchor_top = 1.0
-	_btn_colapsar_herramientas.anchor_bottom = 1.0
-	_btn_colapsar_herramientas.offset_left = 284.0
-	_btn_colapsar_herramientas.offset_right = 312.0
-	_btn_colapsar_herramientas.offset_top = -300.0
-	_btn_colapsar_herramientas.offset_bottom = -240.0
-	_btn_colapsar_herramientas.custom_minimum_size = Vector2(28, 60)
-	_estilar_boton(_btn_colapsar_herramientas, COLOR_PANEL_SEC, COLOR_BORDE, 10.0)
-	_btn_colapsar_herramientas.add_theme_font_size_override("font_size", 18)
-	_btn_colapsar_herramientas.pressed.connect(_alternar_colapso_herramientas)
-	padre.add_child(_btn_colapsar_herramientas)
+	var scroll_h := ScrollContainer.new()
+	scroll_h.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll_h.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll_h.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll_h.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_panel_herramientas.add_child(scroll_h)
 
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 6)
-	margin.add_theme_constant_override("margin_top", 6)
-	margin.add_theme_constant_override("margin_right", 6)
-	margin.add_theme_constant_override("margin_bottom", 6)
-	_panel_herramientas.add_child(margin)
+	_box_herramientas = HBoxContainer.new()
+	_box_herramientas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_box_herramientas.alignment = BoxContainer.ALIGNMENT_CENTER
+	_box_herramientas.add_theme_constant_override("separation", 12)
+	scroll_h.add_child(_box_herramientas)
 
-	_box_herramientas = VBoxContainer.new()
-	_box_herramientas.add_theme_constant_override("separation", 10)
-	margin.add_child(_box_herramientas)
-
-	_grid_herramientas = GridContainer.new()
-	_grid_herramientas.columns = 3
-	_grid_herramientas.add_theme_constant_override("h_separation", 10)
-	_grid_herramientas.add_theme_constant_override("v_separation", 10)
+	_grid_herramientas = HBoxContainer.new()
+	_grid_herramientas.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_grid_herramientas.alignment = BoxContainer.ALIGNMENT_CENTER
+	_grid_herramientas.add_theme_constant_override("separation", 12)
 	_box_herramientas.add_child(_grid_herramientas)
 
 func _ajustar_tamano_panel_herramientas() -> void:
-	if not is_instance_valid(_panel_herramientas) or _esta_colapsado_herramientas:
+	if not is_instance_valid(_panel_herramientas):
 		return
-	var min_sz := _panel_herramientas.get_combined_minimum_size()
+	_panel_herramientas.anchor_left = 0.0
+	_panel_herramientas.anchor_right = 1.0
 	_panel_herramientas.anchor_top = 1.0
 	_panel_herramientas.anchor_bottom = 1.0
-	_panel_herramientas.offset_left = 20.0
-	_panel_herramientas.offset_right = 20.0 + min_sz.x
-	_panel_herramientas.offset_bottom = -132.0
-	_panel_herramientas.offset_top = -132.0 - min_sz.y
-	if is_instance_valid(_btn_colapsar_herramientas):
-		var cy := -132.0 - (min_sz.y * 0.5)
-		_btn_colapsar_herramientas.offset_left = 20.0 + min_sz.x + 4.0
-		_btn_colapsar_herramientas.offset_right = _btn_colapsar_herramientas.offset_left + 28.0
-		_btn_colapsar_herramientas.offset_top = cy - 30.0
-		_btn_colapsar_herramientas.offset_bottom = cy + 30.0
+	_panel_herramientas.offset_left = 248.0
+	_panel_herramientas.offset_right = -600.0
+	_panel_herramientas.offset_bottom = -16.0
+	_panel_herramientas.offset_top = -140.0
 	_posicionar_dock_camara_movil()
 
 func _alternar_colapso_herramientas() -> void:
-	_esta_colapsado_herramientas = not _esta_colapsado_herramientas
-	_btn_colapsar_herramientas.text = "❯" if _esta_colapsado_herramientas else "❮"
-	var ancho := _panel_herramientas.size.x
-	if ancho < 50.0:
-		ancho = _panel_herramientas.offset_right - _panel_herramientas.offset_left
-	var tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	if _esta_colapsado_herramientas:
-		tween.tween_property(_panel_herramientas, "offset_left", 20.0 - ancho, 0.25)
-		tween.parallel().tween_property(_panel_herramientas, "offset_right", 20.0, 0.25)
-		tween.parallel().tween_property(_btn_colapsar_herramientas, "offset_left", 24.0, 0.25)
-		tween.parallel().tween_property(_btn_colapsar_herramientas, "offset_right", 52.0, 0.25)
-	else:
-		tween.tween_property(_panel_herramientas, "offset_left", 20.0, 0.25)
-		tween.parallel().tween_property(_panel_herramientas, "offset_right", 20.0 + ancho, 0.25)
-		tween.parallel().tween_property(_btn_colapsar_herramientas, "offset_left", 24.0 + ancho, 0.25)
-		tween.parallel().tween_property(_btn_colapsar_herramientas, "offset_right", 52.0 + ancho, 0.25)
-	_posicionar_dock_camara_movil()
+	pass
 
 # ── 3. PANEL CONTEXTUAL DE PROPIEDADES (ZONA D — DERECHA) ─────────────
 func _construir_panel_propiedades(padre: Control) -> void:
@@ -1238,8 +1138,8 @@ func _construir_panel_propiedades(padre: Control) -> void:
 	_panel_propiedades.anchor_bottom = 1.0
 	_panel_propiedades.offset_left = -580.0
 	_panel_propiedades.offset_right = -20.0
-	_panel_propiedades.offset_top = -460.0
-	_panel_propiedades.offset_bottom = -78.0
+	_panel_propiedades.offset_top = -360.0
+	_panel_propiedades.offset_bottom = -16.0
 	_panel_propiedades.mouse_filter = Control.MOUSE_FILTER_STOP
 	_estilar_panel_glass(_panel_propiedades, COLOR_PANEL, COLOR_BORDE, 18.0, 16.0)
 	padre.add_child(_panel_propiedades)
@@ -1309,7 +1209,7 @@ func _construir_panel_propiedades(padre: Control) -> void:
 	_btn_colapsar_propiedades.pressed.connect(_alternar_colapso_propiedades)
 	hbox_header.add_child(_btn_colapsar_propiedades)
 
-	# Contenedor con scroll para evitar desbordes verticales en pantallas pequeñas o contenido largo
+	# Contenedor con scroll vertical en la parte inferior derecha
 	_scroll_prop_contenido = ScrollContainer.new()
 	_scroll_prop_contenido.name = "ScrollPropiedades"
 	_scroll_prop_contenido.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1318,12 +1218,12 @@ func _construir_panel_propiedades(padre: Control) -> void:
 	_scroll_prop_contenido.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	vbox_main.add_child(_scroll_prop_contenido)
 
-	# Contenedor dinámico de controles de la herramienta activa
+	# Contenedor dinámico vertical de controles de la herramienta activa
 	_box_prop_contenido = VBoxContainer.new()
 	_box_prop_contenido.name = "BoxPropContenido"
 	_box_prop_contenido.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_box_prop_contenido.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_box_prop_contenido.add_theme_constant_override("separation", 16)
+	_box_prop_contenido.add_theme_constant_override("separation", 14)
 	_scroll_prop_contenido.add_child(_box_prop_contenido)
 
 func _construir_panel_sliders(padre: Control) -> void:
@@ -1333,8 +1233,8 @@ func _construir_panel_sliders(padre: Control) -> void:
 	_panel_sliders.anchor_right = 0.0
 	_panel_sliders.anchor_top = 0.0
 	_panel_sliders.anchor_bottom = 0.0
-	_panel_sliders.offset_left = 20.0
-	_panel_sliders.offset_right = 430.0
+	_panel_sliders.offset_left = 148.0
+	_panel_sliders.offset_right = 620.0
 	_panel_sliders.offset_top = 96.0
 	_panel_sliders.offset_bottom = 260.0
 	_panel_sliders.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -1401,22 +1301,23 @@ func _alternar_colapso_propiedades() -> void:
 		_scroll_prop_contenido.visible = not _esta_colapsado_propiedades
 
 	var vp_h: float = float(get_viewport().size.y) if get_viewport() else 720.0
+	_panel_propiedades.anchor_left = 1.0
+	_panel_propiedades.anchor_right = 1.0
 	_panel_propiedades.anchor_top = 1.0
 	_panel_propiedades.anchor_bottom = 1.0
-	_panel_propiedades.offset_bottom = -78.0
-	if is_inside_tree():
-		var tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_panel_propiedades.offset_left = -580.0
+	_panel_propiedades.offset_right = -20.0
+	_panel_propiedades.offset_bottom = -16.0
+	if is_instance_valid(_panel_propiedades):
 		if _esta_colapsado_propiedades:
 			_panel_propiedades.custom_minimum_size.y = 0.0
-			tween.tween_property(_panel_propiedades, "offset_top", -78.0 - 64.0, 0.25)
+			if is_inside_tree():
+				var tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+				tween.tween_property(_panel_propiedades, "offset_top", -16.0 - 68.0, 0.25)
+			else:
+				_panel_propiedades.offset_top = -16.0 - 68.0
 			if is_instance_valid(_zona_rotacion_camara):
-				_zona_rotacion_camara.offset_bottom = maxf(340.0, vp_h - 154.0)
-		else:
-			_ajustar_tamano_panel_propiedades()
-	else:
-		if _esta_colapsado_propiedades:
-			_panel_propiedades.custom_minimum_size.y = 0.0
-			_panel_propiedades.offset_top = -78.0 - 64.0
+				_zona_rotacion_camara.offset_bottom = maxf(340.0, vp_h - 100.0)
 		else:
 			_ajustar_tamano_panel_propiedades()
 
@@ -1578,15 +1479,104 @@ func _actualizar_panel_contextual(categoria: String, subherramienta: String) -> 
 				_: _construir_vista_lago()
 		"spawn":
 			_construir_vista_spawn()
+		"trafico":
+			_construir_vista_trafico()
 	call_deferred("_ajustar_tamano_panel_propiedades")
+
+func _ajustar_barra_superior_hud() -> void:
+	if not is_instance_valid(_hud_superior):
+		return
+	var ancho := _hud_superior.get_combined_minimum_size().x
+	_hud_superior.anchor_left = 1.0
+	_hud_superior.anchor_right = 1.0
+	_hud_superior.offset_right = -20.0
+	_hud_superior.offset_left = -20.0 - ancho
+
+var _lbl_estado_trafico: Label = null
+
+func actualizar_estado_trafico_ui(hay_sel: bool, info: Dictionary) -> void:
+	if not is_instance_valid(_lbl_estado_trafico):
+		return
+	if not hay_sel:
+		_lbl_estado_trafico.text = "1. Toca un cuadrado VERDE (salida/entrada)\n2. Toca un cuadrado ÁMBAR (conexión) y pulsa Agregar"
+		return
+	var org := str(info.get("origen_clave", "-"))
+	var dst := str(info.get("destino_clave", ""))
+	if dst.is_empty():
+		_lbl_estado_trafico.text = "🟢 Origen: %s  (%d conexiones)\nAhora toca un cuadrado ÁMBAR de destino." % [org, int(info.get("num_conexiones", 0))]
+	else:
+		_lbl_estado_trafico.text = "🟢 %s  →  🟡 %s\nPulsa '＋ Agregar' o '✖ Quitar'." % [org, dst]
+
+func _construir_vista_trafico() -> void:
+	var card := _crear_tarjeta_seccion("PATHS Y CONEXIONES DE TRÁFICO", _box_prop_contenido)
+	_lbl_estado_trafico = Label.new()
+	_lbl_estado_trafico.text = "1. Toca un cuadrado VERDE (salida/entrada)\n2. Toca un cuadrado ÁMBAR (conexión) y pulsa Agregar"
+	_lbl_estado_trafico.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_estado_trafico.add_theme_font_size_override("font_size", 18)
+	_lbl_estado_trafico.add_theme_color_override("font_color", COLOR_TEXTO_SEC)
+	if _fuente_ui: _lbl_estado_trafico.add_theme_font_override("font", _fuente_ui)
+	card.add_child(_lbl_estado_trafico)
+
+	var hbox_conn := HBoxContainer.new()
+	hbox_conn.add_theme_constant_override("separation", 10)
+	card.add_child(hbox_conn)
+
+	var btn_agregar_c := Button.new()
+	btn_agregar_c.text = "＋ Agregar"
+	btn_agregar_c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_agregar_c.custom_minimum_size = Vector2(0, 58)
+	btn_agregar_c.add_theme_font_size_override("font_size", 21)
+	_estilar_boton(btn_agregar_c, Color(0.14, 0.24, 0.16, 0.94), Color(0.32, 0.85, 0.48, 0.88), 12.0, 2)
+	if _fuente_ui: btn_agregar_c.add_theme_font_override("font", _fuente_ui)
+	btn_agregar_c.pressed.connect(func(): trafico_agregar_conexion_solicitado.emit())
+	hbox_conn.add_child(btn_agregar_c)
+
+	var btn_quitar_c := Button.new()
+	btn_quitar_c.text = "✖ Quitar"
+	btn_quitar_c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_quitar_c.custom_minimum_size = Vector2(0, 58)
+	btn_quitar_c.add_theme_font_size_override("font_size", 21)
+	_estilar_boton(btn_quitar_c, Color(0.24, 0.10, 0.10, 0.90), Color(0.78, 0.28, 0.26, 0.95), 12.0)
+	if _fuente_ui: btn_quitar_c.add_theme_font_override("font", _fuente_ui)
+	btn_quitar_c.pressed.connect(func(): trafico_quitar_conexion_solicitado.emit())
+	hbox_conn.add_child(btn_quitar_c)
+
+	var btn_limpiar_n := Button.new()
+	btn_limpiar_n.text = "✂ Quitar Todas del Nodo"
+	btn_limpiar_n.custom_minimum_size = Vector2(0, 54)
+	btn_limpiar_n.add_theme_font_size_override("font_size", 19)
+	_estilar_boton(btn_limpiar_n, Color(0.08, 0.09, 0.11, 0.82), Color(0.78, 0.28, 0.26, 0.85), 12.0)
+	if _fuente_ui: btn_limpiar_n.add_theme_font_override("font", _fuente_ui)
+	btn_limpiar_n.pressed.connect(func(): trafico_limpiar_nodo_solicitado.emit())
+	card.add_child(btn_limpiar_n)
+
+	var btn_rest_c := Button.new()
+	btn_rest_c.text = "⟲ Restablecer Cruce"
+	btn_rest_c.custom_minimum_size = Vector2(0, 54)
+	btn_rest_c.add_theme_font_size_override("font_size", 19)
+	_estilar_boton(btn_rest_c, Color(0.08, 0.09, 0.11, 0.82), COLOR_BORDE, 12.0)
+	if _fuente_ui: btn_rest_c.add_theme_font_override("font", _fuente_ui)
+	btn_rest_c.pressed.connect(func(): trafico_restablecer_cruce_solicitado.emit())
+	card.add_child(btn_rest_c)
+
+	var btn_probar_tr := Button.new()
+	btn_probar_tr.text = "▶ Probar Tráfico en Vivo"
+	btn_probar_tr.custom_minimum_size = Vector2(0, 60)
+	btn_probar_tr.add_theme_font_size_override("font_size", 21)
+	_estilar_boton(btn_probar_tr, Color(0.22, 0.17, 0.08, 0.94), COLOR_AMARILLO_SEL, 12.0, 2)
+	btn_probar_tr.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
+	if _fuente_ui: btn_probar_tr.add_theme_font_override("font", _fuente_ui)
+	btn_probar_tr.pressed.connect(func(): iniciar_prueba_solicitado.emit())
+	card.add_child(btn_probar_tr)
 
 func _ajustar_tamano_panel_propiedades() -> void:
 	if not is_instance_valid(_panel_propiedades) or _esta_colapsado_propiedades:
 		return
 	var vp_h: float = _contenedor_raiz.size.y if (is_instance_valid(_contenedor_raiz) and _contenedor_raiz.size.y > 100.0) else (get_viewport().get_visible_rect().size.y if get_viewport() else 720.0)
-	var max_panel_h: float = maxf(210.0, vp_h - 430.0)
-	var header_y_margenes: float = 132.0
-	var max_scroll_h: float = maxf(120.0, max_panel_h - header_y_margenes)
+	var vp_w: float = _contenedor_raiz.size.x if (is_instance_valid(_contenedor_raiz) and _contenedor_raiz.size.x > 100.0) else (get_viewport().get_visible_rect().size.x if get_viewport() else 1280.0)
+	var max_panel_h: float = maxf(210.0, vp_h - 390.0)
+	var header_y_margenes: float = 120.0
+	var max_scroll_h: float = maxf(100.0, max_panel_h - header_y_margenes)
 
 	var box_h: float = 0.0
 	if is_instance_valid(_box_prop_contenido):
@@ -1605,20 +1595,28 @@ func _ajustar_tamano_panel_propiedades() -> void:
 	var necesita_scroll: bool = (box_h > max_scroll_h)
 	var scroll_h: float = max_scroll_h if necesita_scroll else maxf(60.0, box_h)
 	if is_instance_valid(_scroll_prop_contenido):
+		_scroll_prop_contenido.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		_scroll_prop_contenido.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if necesita_scroll else ScrollContainer.SCROLL_MODE_DISABLED
 		_scroll_prop_contenido.custom_minimum_size.y = scroll_h
 
-	var target_h: float = clampf(scroll_h + header_y_margenes, 200.0, max_panel_h)
+	var target_h: float = clampf(scroll_h + header_y_margenes, 190.0, max_panel_h)
+	var off_l: float = -500.0 if vp_w < 1200.0 else -580.0
+	_panel_propiedades.anchor_left = 1.0
+	_panel_propiedades.anchor_right = 1.0
 	_panel_propiedades.anchor_top = 1.0
 	_panel_propiedades.anchor_bottom = 1.0
+	_panel_propiedades.offset_left = off_l
+	_panel_propiedades.offset_right = -20.0
 	_panel_propiedades.custom_minimum_size.y = target_h
-	_panel_propiedades.offset_bottom = -78.0
-	_panel_propiedades.offset_top = -78.0 - target_h
+	_panel_propiedades.offset_bottom = -16.0
+	_panel_propiedades.offset_top = -16.0 - target_h
 	_panel_propiedades.size.y = target_h
 
 	if is_instance_valid(_zona_rotacion_camara):
-		var top_panel_px: float = vp_h - 78.0 - target_h
-		_zona_rotacion_camara.offset_bottom = maxf(340.0, top_panel_px - 12.0)
+		var top_panel_px: float = vp_h - 16.0 - target_h
+		_zona_rotacion_camara.offset_left = off_l
+		_zona_rotacion_camara.offset_right = -20.0
+		_zona_rotacion_camara.offset_bottom = maxf(260.0, top_panel_px - 16.0)
 
 	_actualizar_panel_sliders()
 	_actualizar_etiqueta_estado()
@@ -4951,13 +4949,16 @@ func _refrescar_grid_herramientas(cat_id: String) -> void:
 				{"id": "jugador", "nombre": "Jugador", "ico": "cat_spawn"},
 				{"id": "rotar", "nombre": "Rotar", "ico": "act_rotar"}
 			]
-
-	var es_layout_cinco: bool = (lista_tools.size() == 5)
-	_grid_herramientas.columns = 2 if (es_layout_cinco or lista_tools.size() == 4) else 3
+		"trafico":
+			lista_tools = [
+				{"id": "densidad", "nombre": "Densidad", "ico": "cat_trafico"},
+				{"id": "sentidos", "nombre": "Sentidos", "ico": "via_conectar"},
+				{"id": "semaforos", "nombre": "Semáforos", "ico": "via_equipamiento"}
+			]
 
 	for idx in lista_tools.size():
 		var t: Dictionary = lista_tools[idx]
-		var es_boton_ancho: bool = es_layout_cinco and idx == 4
+		var es_boton_ancho: bool = false
 		var btn_t := Button.new()
 		btn_t.text = t["nombre"]
 		btn_t.add_theme_font_size_override("font_size", FONT_BOTON_GRID) # 17px
@@ -4977,13 +4978,13 @@ func _refrescar_grid_herramientas(cat_id: String) -> void:
 				btn_t.expand_icon = true
 				btn_t.add_theme_constant_override("icon_max_width", 34)
 		else:
-			btn_t.custom_minimum_size = Vector2(138, 108) if es_layout_cinco else Vector2(114, 108)
+			btn_t.custom_minimum_size = Vector2(124, 102)
 			btn_t.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			btn_t.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 			if ico:
 				btn_t.icon = ico
 				btn_t.expand_icon = true
-				btn_t.add_theme_constant_override("icon_max_width", 44)
+				btn_t.add_theme_constant_override("icon_max_width", 50)
 
 		var tool_id: String = t["id"]
 		btn_t.pressed.connect(func():
@@ -5098,9 +5099,9 @@ func _actualizar_estilo_botones_herramientas() -> void:
 			btn.add_theme_stylebox_override("hover", sb_normal)
 			btn.add_theme_stylebox_override("pressed", sb_normal)
 			btn.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
-			btn.add_theme_color_override("icon_normal_color", COLOR_AMARILLO_SEL)
-			btn.add_theme_color_override("icon_hover_color", COLOR_AMARILLO_SEL)
-			btn.add_theme_color_override("icon_pressed_color", COLOR_AMARILLO_SEL)
+			btn.add_theme_color_override("icon_normal_color", Color.WHITE)
+			btn.add_theme_color_override("icon_hover_color", Color.WHITE)
+			btn.add_theme_color_override("icon_pressed_color", Color.WHITE)
 		else:
 			sb_normal.bg_color = Color(0.08, 0.09, 0.11, 0.84)
 			sb_normal.set_border_width_all(1)
@@ -5117,84 +5118,88 @@ func _actualizar_estilo_botones_herramientas() -> void:
 			btn.add_theme_stylebox_override("hover", sb_hover)
 			btn.add_theme_stylebox_override("pressed", sb_pressed)
 			btn.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
-			btn.add_theme_color_override("icon_normal_color", COLOR_TEXTO_PRI)
+			btn.add_theme_color_override("icon_normal_color", Color.WHITE)
 			btn.add_theme_color_override("icon_hover_color", Color.WHITE)
-			btn.add_theme_color_override("icon_pressed_color", COLOR_AMARILLO_SEL)
+			btn.add_theme_color_override("icon_pressed_color", Color.WHITE)
 
 # ── 4. HUD INFERIOR IZQUIERDO: BRÚJULA / MINIMAPA Y TELEMETRÍA ───────
 func _construir_hud_inferior_izquierdo(padre: Control) -> void:
 	_hud_inferior_izquierdo = HBoxContainer.new()
 	_hud_inferior_izquierdo.name = "HUDInferiorIzquierdo"
 	_hud_inferior_izquierdo.anchor_left = 0.0
-	_hud_inferior_izquierdo.anchor_right = 0.0
+	_hud_inferior_izquierdo.anchor_right = 1.0
 	_hud_inferior_izquierdo.anchor_top = 1.0
 	_hud_inferior_izquierdo.anchor_bottom = 1.0
-	_hud_inferior_izquierdo.offset_left = 20.0
-	_hud_inferior_izquierdo.offset_right = 340.0
-	_hud_inferior_izquierdo.offset_top = -116.0
-	_hud_inferior_izquierdo.offset_bottom = -20.0
+	_hud_inferior_izquierdo.offset_left = 116.0
+	_hud_inferior_izquierdo.offset_right = -496.0
+	_hud_inferior_izquierdo.offset_top = -76.0
+	_hud_inferior_izquierdo.offset_bottom = -16.0
 	_hud_inferior_izquierdo.mouse_filter = Control.MOUSE_FILTER_STOP
 	_hud_inferior_izquierdo.add_theme_constant_override("separation", 12)
 	padre.add_child(_hud_inferior_izquierdo)
 
-	# Widget de Brújula circular
-	_widget_brujula = Control.new()
-	_widget_brujula.name = "WidgetBrujula"
-	_widget_brujula.custom_minimum_size = Vector2(88, 88)
-	_widget_brujula.draw.connect(_dibujar_brujula_fallback)
-	_hud_inferior_izquierdo.add_child(_widget_brujula)
-
-	# Card de Telemetría
+	# Card larga horizontal abajo con Brújula + FPS + Resolución del Mapa
 	_panel_telemetria = PanelContainer.new()
-	_panel_telemetria.custom_minimum_size = Vector2(170, 68)
+	_panel_telemetria.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_panel_telemetria.custom_minimum_size = Vector2(360, 56)
 	_estilar_panel_glass(_panel_telemetria, COLOR_PANEL, COLOR_BORDE, 14.0, 8.0)
 	_hud_inferior_izquierdo.add_child(_panel_telemetria)
 
-	var vbox_tel := VBoxContainer.new()
-	vbox_tel.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox_tel.add_theme_constant_override("separation", 2)
-	_panel_telemetria.add_child(vbox_tel)
+	var hbox_tel := HBoxContainer.new()
+	hbox_tel.alignment = BoxContainer.ALIGNMENT_BEGIN
+	hbox_tel.add_theme_constant_override("separation", 16)
+	_panel_telemetria.add_child(hbox_tel)
+
+	# Widget de Brújula circular compacto
+	_widget_brujula = Control.new()
+	_widget_brujula.name = "WidgetBrujula"
+	_widget_brujula.custom_minimum_size = Vector2(46, 46)
+	_widget_brujula.draw.connect(_dibujar_brujula_fallback)
+	hbox_tel.add_child(_widget_brujula)
 
 	_lbl_fps = Label.new()
 	_lbl_fps.text = "FPS: 60"
-	_lbl_fps.add_theme_font_size_override("font_size", FONT_ESTADO_HUD) # 18px
+	_lbl_fps.add_theme_font_size_override("font_size", 19)
 	_lbl_fps.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
 	if _fuente_ui:
 		_lbl_fps.add_theme_font_override("font", _fuente_ui)
-	vbox_tel.add_child(_lbl_fps)
+	hbox_tel.add_child(_lbl_fps)
+
+	var sep_tel := VSeparator.new()
+	hbox_tel.add_child(sep_tel)
 
 	var hbox_map := HBoxContainer.new()
-	hbox_map.add_theme_constant_override("separation", 6)
-	vbox_tel.add_child(hbox_map)
+	hbox_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox_map.add_theme_constant_override("separation", 8)
+	hbox_tel.add_child(hbox_map)
 
 	var lbl_ico_net := Label.new()
 	lbl_ico_net.text = "📶"
-	lbl_ico_net.add_theme_font_size_override("font_size", 15)
+	lbl_ico_net.add_theme_font_size_override("font_size", 17)
 	lbl_ico_net.add_theme_color_override("font_color", COLOR_VERDE_ACTIVO)
 	hbox_map.add_child(lbl_ico_net)
 
 	_lbl_mapa_res = Label.new()
 	_lbl_mapa_res.text = "Mapa: 1024 x 1024"
-	_lbl_mapa_res.add_theme_font_size_override("font_size", 15)
+	_lbl_mapa_res.add_theme_font_size_override("font_size", 18)
 	_lbl_mapa_res.add_theme_color_override("font_color", COLOR_TEXTO_SEC)
 	if _fuente_ui:
 		_lbl_mapa_res.add_theme_font_override("font", _fuente_ui)
 	hbox_map.add_child(_lbl_mapa_res)
 
 func _dibujar_brujula_fallback() -> void:
-	var r := 40.0
-	var c := Vector2(44, 44)
+	var r := 20.0
+	var c := Vector2(23, 23)
 	_widget_brujula.draw_circle(c, r, COLOR_PANEL)
-	_widget_brujula.draw_arc(c, r, 0.0, TAU, 36, COLOR_BORDE, 2.0)
-	_widget_brujula.draw_arc(c, r * 0.72, 0.0, TAU, 24, Color(COLOR_BORDE.r, COLOR_BORDE.g, COLOR_BORDE.b, 0.4), 1.2)
-	_widget_brujula.draw_string(ThemeDB.fallback_font, c + Vector2(-6, -r + 20), "N", HORIZONTAL_ALIGNMENT_CENTER, -1, 16, COLOR_TEXTO_PRI)
+	_widget_brujula.draw_arc(c, r, 0.0, TAU, 36, COLOR_BORDE, 1.8)
+	_widget_brujula.draw_string(ThemeDB.fallback_font, c + Vector2(-4, -r + 12), "N", HORIZONTAL_ALIGNMENT_CENTER, -1, 11, COLOR_AMARILLO_SEL)
 
 	var cam := get_viewport().get_camera_3d()
 	var yaw: float = cam.global_rotation.y if cam else 0.0
-	var p_top := c + Vector2(0, -22).rotated(-yaw)
-	var p_der := c + Vector2(8, 12).rotated(-yaw)
-	var p_not := c + Vector2(0, 6).rotated(-yaw)
-	var p_izq := c + Vector2(-8, 12).rotated(-yaw)
+	var p_top := c + Vector2(0, -13).rotated(-yaw)
+	var p_der := c + Vector2(5, 7).rotated(-yaw)
+	var p_not := c + Vector2(0, 3).rotated(-yaw)
+	var p_izq := c + Vector2(-5, 7).rotated(-yaw)
 	_widget_brujula.draw_colored_polygon(PackedVector2Array([p_top, p_der, p_not, p_izq]), COLOR_TEXTO_PRI)
 
 # ── 5. HUD INFERIOR DERECHO: BARRA DE ESTADO CAPSULE ─────────────────
@@ -5663,7 +5668,7 @@ func seleccionar_categoria(cat_id: String) -> void:
 
 	for c_id in _dict_botones_categoria:
 		var btn: Button = _dict_botones_categoria[c_id]
-		_estilar_boton_pildora(btn, c_id == cat_id)
+		_estilar_boton_categoria_cuadrado(btn, c_id == cat_id)
 
 	_refrescar_grid_herramientas(cat_id)
 
@@ -5678,6 +5683,7 @@ func seleccionar_categoria(cat_id: String) -> void:
 		"concreto": sub_defecto = "concreto_crear"
 		"gasolinera": sub_defecto = "gasolinera_crear"
 		"agua": sub_defecto = "lago"
+		"trafico": sub_defecto = "densidad"
 		"spawn": sub_defecto = "vehiculo"
 
 	_seleccionar_subherramienta(sub_defecto)
@@ -5702,7 +5708,6 @@ func _construir_dock_camara_movil(padre: Control) -> void:
 	_panel_camara_movil.add_child(hbox)
 
 	var modos := [
-		{"id": "mover", "nom": "Mover", "ico": "cam_mover", "tip": "1 dedo: mover • 2 dedos: rotar y zoom con pellizco"},
 		{"id": "seleccionar", "nom": "Selec.", "ico": "cam_seleccionar", "tip": "Toca cualquier objeto, vía o elemento de la escena para seleccionarlo"},
 		{"id": "", "nom": "Pincel", "ico": "terreno_pintar", "tip": "Usar herramienta / pincel del editor"}
 	]
@@ -5710,7 +5715,7 @@ func _construir_dock_camara_movil(padre: Control) -> void:
 	for m in modos:
 		var btn := Button.new()
 		btn.tooltip_text = m["tip"]
-		btn.custom_minimum_size = Vector2(128, 128)
+		btn.custom_minimum_size = Vector2(96, 88)
 		btn.focus_mode = Control.FOCUS_NONE
 		var vb := VBoxContainer.new()
 		vb.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -5754,10 +5759,10 @@ func _construir_joystick_camara(padre: Control) -> void:
 	_joystick_camara.anchor_right = 0.0
 	_joystick_camara.anchor_top = 1.0
 	_joystick_camara.anchor_bottom = 1.0
-	_joystick_camara.offset_left = 360.0
-	_joystick_camara.offset_right = 560.0
-	_joystick_camara.offset_top = -224.0
-	_joystick_camara.offset_bottom = -24.0
+	_joystick_camara.offset_left = 148.0
+	_joystick_camara.offset_right = 488.0
+	_joystick_camara.offset_top = -496.0
+	_joystick_camara.offset_bottom = -156.0
 	_joystick_camara.joystick_cambiado.connect(func(v: Vector2): joystick_camara_movido.emit(v))
 	padre.add_child(_joystick_camara)
 
@@ -5769,10 +5774,10 @@ func _construir_joystick_camara(padre: Control) -> void:
 	_btn_reset_camara.anchor_right = 0.0
 	_btn_reset_camara.anchor_top = 1.0
 	_btn_reset_camara.anchor_bottom = 1.0
-	_btn_reset_camara.offset_left = 396.0
-	_btn_reset_camara.offset_right = 524.0
-	_btn_reset_camara.offset_top = -278.0
-	_btn_reset_camara.offset_bottom = -232.0
+	_btn_reset_camara.offset_left = 254.0
+	_btn_reset_camara.offset_right = 382.0
+	_btn_reset_camara.offset_top = -550.0
+	_btn_reset_camara.offset_bottom = -504.0
 	_btn_reset_camara.add_theme_font_size_override("font_size", 19)
 	_estilar_boton(_btn_reset_camara, COLOR_PANEL, COLOR_BORDE, 12.0)
 	if _fuente_ui:
@@ -5797,17 +5802,14 @@ func _posicionar_dock_camara_movil() -> void:
 	if not is_instance_valid(_panel_camara_movil):
 		return
 	var min_sz := _panel_camara_movil.get_combined_minimum_size()
-	var ancho := maxf(min_sz.x, 420.0)
-	var alto := maxf(min_sz.y, 148.0)
-	var base_bottom := -132.0
-	if is_instance_valid(_panel_herramientas) and not _esta_colapsado_herramientas:
-		base_bottom = _panel_herramientas.offset_top - 10.0
+	var ancho := maxf(min_sz.x, 218.0)
+	var alto := maxf(min_sz.y, 108.0)
 	_panel_camara_movil.anchor_top = 1.0
 	_panel_camara_movil.anchor_bottom = 1.0
-	_panel_camara_movil.offset_left = 20.0
-	_panel_camara_movil.offset_right = 20.0 + ancho
-	_panel_camara_movil.offset_bottom = base_bottom
-	_panel_camara_movil.offset_top = base_bottom - alto
+	_panel_camara_movil.offset_left = 16.0
+	_panel_camara_movil.offset_right = 16.0 + ancho
+	_panel_camara_movil.offset_bottom = -16.0
+	_panel_camara_movil.offset_top = -16.0 - alto
 
 func _alternar_modo_camara_movil(modo: String) -> void:
 	if modo != "" and _modo_camara_movil == modo:
@@ -5837,6 +5839,8 @@ func esta_sobre_interfaz(pos_pantalla: Vector2) -> bool:
 	if _hud_superior and _hud_superior.visible and _hud_superior.get_global_rect().has_point(pos_pantalla):
 		return true
 	if _panel_herramientas and _panel_herramientas.visible and _panel_herramientas.get_global_rect().has_point(pos_pantalla):
+		return true
+	if _panel_categorias_izq and _panel_categorias_izq.visible and _panel_categorias_izq.get_global_rect().has_point(pos_pantalla):
 		return true
 	if _panel_camara_movil and _panel_camara_movil.visible and _panel_camara_movil.get_global_rect().has_point(pos_pantalla):
 		return true
@@ -7031,6 +7035,33 @@ func _estilar_boton_pildora(btn: Button, activo: bool) -> void:
 	btn.add_theme_stylebox_override("hover", sb_h)
 	btn.add_theme_stylebox_override("pressed", sb)
 
+func _estilar_boton_categoria_cuadrado(btn: Button, activo: bool) -> void:
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var sb := StyleBoxFlat.new()
+	sb.corner_radius_top_left = 14
+	sb.corner_radius_top_right = 14
+	sb.corner_radius_bottom_right = 14
+	sb.corner_radius_bottom_left = 14
+	sb.border_width_left = 2 if activo else 1
+	sb.border_width_top = 2 if activo else 1
+	sb.border_width_right = 2 if activo else 1
+	sb.border_width_bottom = 2 if activo else 1
+	if activo:
+		sb.bg_color = Color(0.22, 0.17, 0.08, 0.96)
+		sb.border_color = COLOR_AMARILLO_SEL
+		sb.shadow_color = Color(0.88, 0.68, 0.28, 0.25)
+		sb.shadow_size = 6
+	else:
+		sb.bg_color = Color(0.08, 0.09, 0.11, 0.88)
+		sb.border_color = Color(0.78, 0.81, 0.85, 0.22)
+		sb.shadow_color = Color(0.0, 0.0, 0.0, 0.30)
+		sb.shadow_size = 4
+	btn.add_theme_stylebox_override("normal", sb)
+	var sb_h := sb.duplicate() as StyleBoxFlat
+	sb_h.border_color = COLOR_AMARILLO_SEL
+	btn.add_theme_stylebox_override("hover", sb_h)
+	btn.add_theme_stylebox_override("pressed", sb_h)
+
 func _estilar_slider_moderno(slider: HSlider) -> void:
 	var sb_bg := StyleBoxFlat.new()
 	sb_bg.bg_color = COLOR_FONDO_PRINCIPAL
@@ -7088,22 +7119,25 @@ func _on_viewport_size_changed() -> void:
 	var vp_size: Vector2i = get_viewport().size
 	if _panel_propiedades:
 		var off_l: float = -500.0 if vp_size.x < 1200 else -580.0
-		_panel_propiedades.offset_left = off_l
-		_panel_propiedades.offset_right = -20.0
+		_panel_propiedades.anchor_left = 1.0
+		_panel_propiedades.anchor_right = 1.0
 		_panel_propiedades.anchor_top = 1.0
 		_panel_propiedades.anchor_bottom = 1.0
-		_panel_propiedades.offset_bottom = -78.0
+		_panel_propiedades.offset_left = off_l
+		_panel_propiedades.offset_right = -20.0
+		_panel_propiedades.offset_bottom = -16.0
 		if _esta_colapsado_propiedades:
-			_panel_propiedades.offset_top = -78.0 - 64.0
+			_panel_propiedades.offset_top = -16.0 - 68.0
 		else:
 			_ajustar_tamano_panel_propiedades()
 	if _zona_rotacion_camara:
 		_zona_rotacion_camara.offset_left = -500.0 if vp_size.x < 1200 else -580.0
 		_zona_rotacion_camara.offset_right = -20.0
 	if _panel_sliders:
-		_panel_sliders.offset_left = 20.0
-		_panel_sliders.offset_right = 380.0 if vp_size.x < 1200 else 430.0
+		_panel_sliders.offset_left = 148.0
+		_panel_sliders.offset_right = 560.0 if vp_size.x < 1200 else 620.0
 		_actualizar_panel_sliders()
+	_ajustar_barra_superior_hud()
 	if _panel_herramientas and not _esta_colapsado_herramientas:
 		_ajustar_tamano_panel_herramientas()
 
@@ -7154,6 +7188,8 @@ func _obtener_metadatos_herramienta(categoria: String, subherramienta: String) -
 	}
 	if dict_nombres.has(subherramienta):
 		return dict_nombres[subherramienta]
+	if categoria == "trafico":
+		return {"titulo": "Tráfico (" + subherramienta.capitalize() + ")", "icono": "cat_trafico"}
 	return {"titulo": subherramienta.capitalize() + " (" + categoria.capitalize() + ")", "icono": "cat_" + categoria}
 
 func actualizar_estado_colab_ui(activo: bool, codigo: String, num_editores: int) -> void:
@@ -7517,81 +7553,83 @@ class MapaLotesCanvas extends Control:
 			draw_polyline(pts_ui, Color(0.88, 0.68, 0.28, 0.28), w_px + 4.0, true)
 			draw_polyline(pts_ui, Color(0.96, 0.78, 0.36, 0.98), w_px, true)
 
-class JoystickCamaraGlass extends Control:
+class JoystickCamaraGlass extends ColorRect:
 	signal joystick_cambiado(vector: Vector2)
 
 	var _touch_idx: int = -1
 	var _mouse_activo: bool = false
-	var _offset_thumb: Vector2 = Vector2.ZERO
 	var _vector_actual: Vector2 = Vector2.ZERO
 
 	func _init() -> void:
-		custom_minimum_size = Vector2(200, 200)
+		custom_minimum_size = Vector2(340, 340)
+		color = Color(1, 1, 1, 1)
 		mouse_filter = Control.MOUSE_FILTER_STOP
+		var ruta_sh := "res://interfaz/hud/a_pie/JoystickShader.gdshader"
+		if ResourceLoader.exists(ruta_sh):
+			var mat := ShaderMaterial.new()
+			mat.shader = load(ruta_sh)
+			mat.set_shader_parameter("joy_position", Vector2(0.5, 0.5))
+			mat.set_shader_parameter("limit_pulse", 0.0)
+			mat.set_shader_parameter("run_mode", 0.0)
+			material = mat
 
 	func _gui_input(event: InputEvent) -> void:
-		var centro := size * 0.5
-		var radio_max := minf(size.x, size.y) * 0.5 - 38.0
 		if event is InputEventScreenTouch:
-			if event.pressed and _touch_idx == -1:
-				_touch_idx = event.index
-				_actualizar_desde_local(event.position, centro, radio_max)
+			var st := event as InputEventScreenTouch
+			if st.pressed and _touch_idx == -1:
+				_touch_idx = st.index
+				_actualizar_desde_local(st.position)
 				accept_event()
-			elif not event.pressed and event.index == _touch_idx:
+			elif not st.pressed and st.index == _touch_idx:
 				_soltar()
 				accept_event()
-		elif event is InputEventScreenDrag and event.index == _touch_idx:
-			_actualizar_desde_local(event.position, centro, radio_max)
+		elif event is InputEventScreenDrag and (event as InputEventScreenDrag).index == _touch_idx:
+			_actualizar_desde_local((event as InputEventScreenDrag).position)
 			accept_event()
-		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-			if event.pressed:
+		elif event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			var mb := event as InputEventMouseButton
+			if mb.pressed:
 				_mouse_activo = true
-				_actualizar_desde_local(event.position, centro, radio_max)
+				_actualizar_desde_local(mb.position)
 				accept_event()
 			elif _mouse_activo:
 				_soltar()
 				accept_event()
 		elif event is InputEventMouseMotion and _mouse_activo:
-			_actualizar_desde_local(event.position, centro, radio_max)
+			_actualizar_desde_local((event as InputEventMouseMotion).position)
 			accept_event()
 
-	func _actualizar_desde_local(pos_local: Vector2, centro: Vector2, radio_max: float) -> void:
-		var delta := pos_local - centro
-		var dist := delta.length()
-		if dist > radio_max and dist > 0.001:
-			delta = delta * (radio_max / dist)
-		_offset_thumb = delta
-		var norm := delta / maxf(radio_max, 1.0)
+	func _actualizar_desde_local(pos_local: Vector2) -> void:
+		var centro := size * 0.5
+		var diff := pos_local - centro
+		var radio_max := maxf(size.x * 0.5, 1.0)
+		var limite := radio_max * 0.65
+		var clamped_diff := diff.limit_length(limite)
+		var norm := clamped_diff / maxf(limite, 1.0)
 		if norm.length() < 0.08:
 			norm = Vector2.ZERO
 		if norm != _vector_actual:
 			_vector_actual = norm
 			joystick_cambiado.emit(_vector_actual)
-		queue_redraw()
+		if material:
+			var joy_pos_shader := (clamped_diff / size) + Vector2(0.5, 0.5)
+			var pulse_amount := 0.0
+			if clamped_diff.length() >= limite * 0.95:
+				pulse_amount = clampf((clamped_diff.length() - (limite * 0.95)) / (limite * 0.05), 0.0, 1.0)
+			(material as ShaderMaterial).set_shader_parameter("joy_position", joy_pos_shader)
+			(material as ShaderMaterial).set_shader_parameter("limit_pulse", pulse_amount)
+			(material as ShaderMaterial).set_shader_parameter("run_mode", 0.0)
 
 	func _soltar() -> void:
 		_touch_idx = -1
 		_mouse_activo = false
-		_offset_thumb = Vector2.ZERO
 		if _vector_actual != Vector2.ZERO:
 			_vector_actual = Vector2.ZERO
 			joystick_cambiado.emit(Vector2.ZERO)
-		queue_redraw()
-
-	func _draw() -> void:
-		var centro := size * 0.5
-		var radio_ext := minf(size.x, size.y) * 0.5 - 6.0
-		var activo := _touch_idx != -1 or _mouse_activo
-		# Base Glassmorphic oscura
-		draw_circle(centro, radio_ext, Color(0.06, 0.07, 0.08, 0.78))
-		draw_arc(centro, radio_ext, 0.0, TAU, 48, Color(0.88, 0.68, 0.28, 0.85) if activo else Color(0.78, 0.81, 0.85, 0.28), 2.0, true)
-		# Marcas cardinales sutiles
-		for dir in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
-			draw_line(centro + dir * (radio_ext - 16.0), centro + dir * (radio_ext - 6.0), Color(0.78, 0.81, 0.85, 0.35), 2.0, true)
-		# Pulgar interno
-		var pos_thumb := centro + _offset_thumb
-		draw_circle(pos_thumb, 36.0, Color(0.88, 0.68, 0.28, 0.90) if activo else Color(0.14, 0.16, 0.19, 0.92))
-		draw_arc(pos_thumb, 36.0, 0.0, TAU, 36, Color(1.0, 0.88, 0.58, 0.95) if activo else Color(0.78, 0.81, 0.85, 0.38), 2.0, true)
+		if material:
+			(material as ShaderMaterial).set_shader_parameter("joy_position", Vector2(0.5, 0.5))
+			(material as ShaderMaterial).set_shader_parameter("limit_pulse", 0.0)
+			(material as ShaderMaterial).set_shader_parameter("run_mode", 0.0)
 
 class ZonaRotacionCamaraGlass extends Control:
 	signal rotacion_arrastrada(delta: Vector2)
@@ -7604,15 +7642,15 @@ class ZonaRotacionCamaraGlass extends Control:
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		_lbl_hint = Label.new()
-		_lbl_hint.text = "↻ Desliza aquí para rotar"
+		_lbl_hint.text = "↻ Rotar"
 		_lbl_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		_lbl_hint.anchor_right = 1.0
-		_lbl_hint.offset_left = -320.0
-		_lbl_hint.offset_right = -14.0
-		_lbl_hint.offset_top = 10.0
-		_lbl_hint.offset_bottom = 36.0
-		_lbl_hint.add_theme_font_size_override("font_size", 16)
-		_lbl_hint.add_theme_color_override("font_color", Color(0.78, 0.81, 0.85, 0.65))
+		_lbl_hint.offset_left = -160.0
+		_lbl_hint.offset_right = -10.0
+		_lbl_hint.offset_top = 8.0
+		_lbl_hint.offset_bottom = 30.0
+		_lbl_hint.add_theme_font_size_override("font_size", 14)
+		_lbl_hint.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92, 0.35))
 		_lbl_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(_lbl_hint)
 
@@ -7652,14 +7690,16 @@ class ZonaRotacionCamaraGlass extends Control:
 
 	func _draw() -> void:
 		var activo := _touch_idx != -1 or _mouse_activo
+		if not activo:
+			return
 		var r := Rect2(Vector2.ZERO, size)
 		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.06, 0.07, 0.08, 0.56 if activo else 0.30)
+		sb.bg_color = Color(0.06, 0.07, 0.08, 0.08)
 		sb.border_width_left = 1
 		sb.border_width_top = 1
 		sb.border_width_right = 1
 		sb.border_width_bottom = 1
-		sb.border_color = Color(0.88, 0.68, 0.28, 0.82) if activo else Color(0.78, 0.81, 0.85, 0.20)
+		sb.border_color = Color(0.88, 0.68, 0.28, 0.28)
 		sb.corner_radius_top_left = 16
 		sb.corner_radius_top_right = 16
 		sb.corner_radius_bottom_right = 16

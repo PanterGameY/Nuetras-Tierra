@@ -6,10 +6,10 @@ extends Node3D
 
 signal modo_cenital_cambiado(es_cenital: bool)
 
-@export var objetivo: Vector3 = Vector3(0.0, 5.0, 0.0)
-@export var distancia_actual: float = 65.0
-@export var distancia_minima: float = 1.5
-@export var distancia_maxima: float = 800.0
+@export var objetivo: Vector3 = Vector3(45.0, 48.0, 45.0)
+@export var distancia_actual: float = 0.0
+@export var distancia_minima: float = 0.0
+@export var distancia_maxima: float = 0.0
 
 @export var angulo_yaw: float = -45.0  # Rotación horizontal en grados
 @export var angulo_pitch: float = -40.0 # Rotación vertical en grados (-89 a +15)
@@ -89,8 +89,8 @@ func establecer_joystick(vec: Vector2) -> void:
 	vector_joystick = vec
 
 func resetear_camara() -> void:
-	objetivo = Vector3(0.0, 5.0, 0.0)
-	distancia_actual = 65.0
+	objetivo = Vector3(45.0, 48.0, 45.0)
+	distancia_actual = 0.0
 	angulo_yaw = -45.0
 	angulo_pitch = -40.0
 	es_cenital = false
@@ -156,22 +156,25 @@ func _actualizar_transformaciones(inmediato: bool, delta: float = 0.0) -> void:
 	if not _pivot_yaw or not _pivot_pitch or not _camara:
 		return
 	
-	distancia_actual = clamp(distancia_actual, distancia_minima, distancia_maxima)
-	angulo_pitch = clamp(angulo_pitch, -89.0, 15.0)
+	distancia_actual = 0.0
+	angulo_pitch = clamp(angulo_pitch, -89.0, 80.0)
 	
 	if inmediato:
 		global_position = objetivo
 		_pivot_yaw.rotation_degrees.y = angulo_yaw
 		_pivot_pitch.rotation_degrees.x = angulo_pitch
-		_camara.position = Vector3(0, 0, distancia_actual)
+		_camara.position = Vector3.ZERO
 	else:
 		var peso: float = 1.0 - exp(-suavizado * delta)
 		global_position = global_position.lerp(objetivo, peso)
 		_pivot_yaw.rotation_degrees.y = lerp_angle(deg_to_rad(_pivot_yaw.rotation_degrees.y), deg_to_rad(angulo_yaw), peso) * (180.0 / PI)
 		_pivot_pitch.rotation_degrees.x = lerp(_pivot_pitch.rotation_degrees.x, angulo_pitch, peso)
-		_camara.position.z = lerp(_camara.position.z, distancia_actual, peso)
+		_camara.position = Vector3.ZERO
 
 # ── API DE CONTROL MÓVIL Y BOTONES EN PANTALLA ───────────────────────
+
+func _obtener_escala_velocidad() -> float:
+	return clampf(maxf(20.0, absf(objetivo.y) * 1.35), 20.0, 260.0)
 
 func panear_direccion(vector_pantalla: Vector2, delta: float = 0.016) -> void:
 	if not _camara:
@@ -186,7 +189,7 @@ func panear_direccion(vector_pantalla: Vector2, delta: float = 0.016) -> void:
 		right.y = 0.0
 	right = right.normalized()
 	
-	var factor_escala = (distancia_actual / 50.0) * velocidad_paneo * 40.0 * delta
+	var factor_escala: float = _obtener_escala_velocidad() * velocidad_paneo * delta
 	var movimiento = (right * vector_pantalla.x + forward * (-vector_pantalla.y)) * factor_escala
 	objetivo += movimiento
 
@@ -203,7 +206,7 @@ func panear_por_arrastre(delta_pixeles: Vector2) -> void:
 		right.y = 0.0
 	right = right.normalized()
 	
-	var factor_escala = (distancia_actual / 850.0)
+	var factor_escala: float = _obtener_escala_velocidad() / 900.0
 	var movimiento = (right * delta_pixeles.x - forward * delta_pixeles.y) * factor_escala
 	objetivo -= movimiento
 
@@ -217,10 +220,14 @@ func rotar_orbita(grados_yaw: float) -> void:
 func inclinar_pitch(grados_pitch: float) -> void:
 	if es_cenital:
 		alternar_cenital()
-	angulo_pitch = clamp(angulo_pitch + grados_pitch, -89.0, 15.0)
+	angulo_pitch = clamp(angulo_pitch + grados_pitch, -89.0, 80.0)
 
 func zoom(factor: float) -> void:
-	distancia_actual = clamp(distancia_actual * factor, distancia_minima, distancia_maxima)
+	if not _camara:
+		return
+	var fwd: Vector3 = (-_camara.global_transform.basis.z).normalized()
+	var paso: float = (1.0 - factor) * _obtener_escala_velocidad() * 0.9
+	objetivo += fwd * paso
 
 func alternar_cenital() -> void:
 	es_cenital = not es_cenital
@@ -232,9 +239,12 @@ func alternar_cenital() -> void:
 	modo_cenital_cambiado.emit(es_cenital)
 
 func enfocar_punto(pos: Vector3, distancia: float = -1.0) -> void:
-	objetivo = pos
-	if distancia > 0.0:
-		distancia_actual = distancia
+	var dist_foco: float = distancia if distancia > 0.0 else 35.0
+	if _camara:
+		var fwd: Vector3 = (-_camara.global_transform.basis.z).normalized()
+		objetivo = pos - fwd * dist_foco
+	else:
+		objetivo = pos + Vector3(0.0, dist_foco * 0.6, dist_foco * 0.8)
 
 func obtener_camara() -> Camera3D:
 	return _camara

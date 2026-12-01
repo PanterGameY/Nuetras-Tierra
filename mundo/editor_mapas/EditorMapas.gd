@@ -45,10 +45,12 @@ var _puntos_rio_temp: Array[Vector3] = []
 var _pos_puntero_pantalla: Vector2 = Vector2.ZERO
 var _pos_impacto_terreno: Vector3 = Vector3.ZERO
 var _impacto_valido: bool = false
+const ControladorTraficoScript = preload("res://mundo/editor_mapas/ControladorTrafico.gd")
 var _arrastrando_punto_carretera: bool = false
 var _punto_carretera_fue_arrastrado: bool = false
 var _rotando_punto_carretera_lado: int = 0
 var _snap_vias_arrastre: Dictionary = {}
+var controlador_trafico: Node3D = null
 var _arrastrando_rotonda: bool = false
 var _rotonda_centro_arrastre: Vector3 = Vector3.ZERO
 var _rotonda_radio_arrastre: float = 18.0
@@ -141,6 +143,20 @@ func _ready() -> void:
 	controlador_zonificacion.controlador_carreteras = controlador_carreteras
 	controlador_zonificacion.controlador_objetos = controlador_objetos
 	add_child(controlador_zonificacion)
+
+	controlador_trafico = ControladorTraficoScript.new()
+	controlador_trafico.name = "ControladorTrafico"
+	if controlador_carreteras:
+		controlador_trafico.road_container = controlador_carreteras.road_container
+		controlador_carreteras.carretera_actualizada.connect(func():
+			if controlador_trafico and controlador_trafico.modo_trafico_activo:
+				controlador_trafico.reconstruir_visualizacion_trafico()
+		)
+	controlador_trafico.nodo_trafico_seleccionado.connect(func(hay_sel: bool, info: Dictionary):
+		if ui_editor:
+			ui_editor.actualizar_estado_trafico_ui(hay_sel, info)
+	)
+	add_child(controlador_trafico)
 
 	colab_manager = EditorColabManager.new()
 	colab_manager.name = "EditorColabManager"
@@ -470,6 +486,38 @@ func _conectar_senales_ui() -> void:
 			if camara_editor:
 				camara_editor.resetear_camara()
 				ui_editor.mostrar_notificacion("⟲ Vista de cámara restablecida")
+		)
+	if ui_editor.has_signal("trafico_agregar_conexion_solicitado"):
+		ui_editor.trafico_agregar_conexion_solicitado.connect(func():
+			if controlador_trafico:
+				var res_a: Dictionary = controlador_trafico.agregar_conexion_seleccionada()
+				if bool(res_a.get("ok", false)):
+					_marcar_cambios_sin_guardar()
+				ui_editor.mostrar_notificacion(str(res_a.get("mensaje", "")))
+		)
+	if ui_editor.has_signal("trafico_quitar_conexion_solicitado"):
+		ui_editor.trafico_quitar_conexion_solicitado.connect(func():
+			if controlador_trafico:
+				var res_q: Dictionary = controlador_trafico.quitar_conexion_seleccionada()
+				if bool(res_q.get("ok", false)):
+					_marcar_cambios_sin_guardar()
+				ui_editor.mostrar_notificacion(str(res_q.get("mensaje", "")))
+		)
+	if ui_editor.has_signal("trafico_limpiar_nodo_solicitado"):
+		ui_editor.trafico_limpiar_nodo_solicitado.connect(func():
+			if controlador_trafico and controlador_trafico.limpiar_conexiones_nodo_activo():
+				_marcar_cambios_sin_guardar()
+				ui_editor.mostrar_notificacion("Salidas del nodo eliminadas.")
+			else:
+				ui_editor.mostrar_notificacion("Primero toca un cuadrado verde (entrada) en un cruce.")
+		)
+	if ui_editor.has_signal("trafico_restablecer_cruce_solicitado"):
+		ui_editor.trafico_restablecer_cruce_solicitado.connect(func():
+			if controlador_trafico and controlador_trafico.restablecer_conexiones_cruce_activo():
+				_marcar_cambios_sin_guardar()
+				ui_editor.mostrar_notificacion("✓ Conexiones del cruce restablecidas.")
+			else:
+				ui_editor.mostrar_notificacion("Primero toca un cuadrado verde (entrada) en un cruce.")
 		)
 	if ui_editor.has_signal("rotacion_tactil_camara"):
 		ui_editor.rotacion_tactil_camara.connect(func(delta: Vector2):
@@ -1310,6 +1358,7 @@ func _on_categoria_cambiada(cat: String) -> void:
 	if controlador_carreteras:
 		controlador_carreteras.establecer_visibilidad_manejadores_curva(cat == "vias")
 	if cat != "vias":
+		controlador_carreteras.deseleccionar_todo()
 		if controlador_carreteras.modo_conectar_activo:
 			controlador_carreteras.desactivar_modo_conexion()
 			ui_editor.actualizar_boton_modo_conectar(false)
@@ -1330,6 +1379,8 @@ func _on_categoria_cambiada(cat: String) -> void:
 		controlador_estacionamientos.establecer_visibilidad_manejadores(cat == "parqueo")
 	if controlador_concreto:
 		controlador_concreto.establecer_visibilidad_manejadores(cat == "concreto")
+	if controlador_trafico:
+		controlador_trafico.establecer_modo_trafico_visible(cat == "trafico")
 	if controlador_gasolineras:
 		controlador_gasolineras.establecer_manejadores_visibles(cat == "gasolinera")
 	_actualizar_visibilidad_cursores()
@@ -1590,7 +1641,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_pos_toque_pantalla_anterior = event.position
 			if _modo_camara_movil == "seleccionar":
 				_actualizar_raycast_terreno()
-				_seleccionar_cualquier_objeto_en_escena()
+				if _categoria_activa == "trafico":
+					_manejar_toque_en_modo_trafico()
+				else:
+					_seleccionar_cualquier_objeto_en_escena()
 				get_viewport().set_input_as_handled()
 				return
 			elif _modo_camara_movil != "":
@@ -1615,6 +1669,8 @@ func _unhandled_input(event: InputEvent) -> void:
 						_inicio_toque_via = event.position
 						_camara_arrastrada_via = false
 						controlador_carreteras.fijar_preview_en_posicion(_pos_impacto_terreno)
+				elif _categoria_activa == "trafico" and _impacto_valido:
+					_ejecutar_accion_colocar()
 				elif _categoria_activa == "ciudad" and _subherramienta_activa == "auto_casas":
 					_ejecutar_accion_colocar()
 				elif _categoria_activa == "terreno" and _subherramienta_activa == "lotes":
@@ -1682,7 +1738,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_pos_toque_pantalla_anterior = event.position
 				if _modo_camara_movil == "seleccionar":
 					_actualizar_raycast_terreno()
-					_seleccionar_cualquier_objeto_en_escena()
+					if _categoria_activa == "trafico":
+						_manejar_toque_en_modo_trafico()
+					else:
+						_seleccionar_cualquier_objeto_en_escena()
 					get_viewport().set_input_as_handled()
 					return
 				elif _modo_camara_movil != "":
@@ -1708,6 +1767,8 @@ func _unhandled_input(event: InputEvent) -> void:
 							_camara_arrastrada_via = false
 							controlador_carreteras.fijar_preview_en_posicion(_pos_impacto_terreno)
 					elif _categoria_activa == "ciudad" and _subherramienta_activa == "auto_casas":
+						_ejecutar_accion_colocar()
+					elif _categoria_activa == "trafico" and _impacto_valido:
 						_ejecutar_accion_colocar()
 					elif _categoria_activa == "terreno" and _subherramienta_activa == "lotes":
 						_manejar_click_lote(event.position)
@@ -1981,6 +2042,17 @@ func _buscar_punto_via_bajo_puntero() -> RoadPoint:
 			mejor_dist = d
 			mejor_rp = rp
 	return mejor_rp
+
+func _manejar_toque_en_modo_trafico() -> void:
+	if not controlador_trafico or not camara_editor:
+		return
+	var ray_orig := camara_editor.proyectar_rayo_origen(_pos_puntero_pantalla)
+	var ray_dir := camara_editor.proyectar_rayo_direccion(_pos_puntero_pantalla).normalized()
+	var res_tr: Dictionary = controlador_trafico.manejar_toque_trafico_rayo(ray_orig, ray_dir, _pos_impacto_terreno)
+	if bool(res_tr.get("ok", false)):
+		_marcar_cambios_sin_guardar()
+	if res_tr.has("mensaje"):
+		ui_editor.mostrar_notificacion(str(res_tr["mensaje"]))
 
 func _seleccionar_cualquier_objeto_en_escena() -> bool:
 	if not camara_editor:
@@ -2607,6 +2679,8 @@ func _ejecutar_accion_colocar() -> void:
 					if controlador_objetos.id_objeto_seleccionado in ["garaje_camiones", "garaje_doble", "garaje_terminal", "garaje_moderno"]:
 						set_meta("ultimo_garaje_colocado", obj)
 						ui_editor.mostrar_panel_variaciones_garaje(controlador_objetos.id_objeto_seleccionado)
+		"trafico":
+			_manejar_toque_en_modo_trafico()
 		"vias":
 			if _subherramienta_activa == "demoler" or controlador_objetos.modo_demolicion:
 				_guardar_snapshot_vias()
@@ -2917,6 +2991,8 @@ func _on_prueba_finalizada() -> void:
 		controlador_estacionamientos.establecer_visibilidad_manejadores(_categoria_activa == "parqueo")
 	if is_instance_valid(controlador_carreteras):
 		controlador_carreteras.establecer_visibilidad_manejadores_curva(_categoria_activa == "vias")
+	if is_instance_valid(controlador_trafico):
+		controlador_trafico.establecer_modo_trafico_visible(_categoria_activa == "trafico")
 	_actualizar_visibilidad_cursores()
 
 # ── GUARDAR Y CARGAR MAPAS (PERSISTENCIA COMPLETA) ───────────────────
