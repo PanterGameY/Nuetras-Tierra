@@ -110,6 +110,7 @@ var _cruzando_interseccion: bool = false
 var _cruce_destino_pos: Vector3 = Vector3.ZERO
 var _cruce_camino_destino: Path3D = null
 var _cruce_offset_destino: float = 0.0
+var _camino_siguiente_planificado: Path3D = null
 
 # ── Luces y parpadeo universal ────────────────────────────────────────────────
 var _luces_universales: Node3D = null
@@ -536,6 +537,7 @@ func activar(nuevo_path_follow: PathFollow3D, progreso_inicial: float, nuevo_sen
 	_estado_carril = EstadoCarril.CARRIL_BASE
 	_cruzando_interseccion = false
 	_cruce_camino_destino = null
+	_camino_siguiente_planificado = null
 	_cooldown_cambio_carril = randf_range(1.5, 4.0)
 	visible = true
 	aplicar_apariencia_aleatoria()
@@ -548,6 +550,7 @@ func desactivar() -> void:
 	set_physics_process(false)
 	_cruzando_interseccion = false
 	_cruce_camino_destino = null
+	_camino_siguiente_planificado = null
 	visible = false
 	velocidad_actual = 0.0
 	distancia_lider = INF
@@ -1220,6 +1223,37 @@ func _actualizar_direccion_y_fisica_lane(delta: float) -> void:
 			angulo_ruedas = lerpf(angulo_ruedas, objetivo_ang, clampf(delta * 8.0, 0.0, 1.0))
 
 
+func _sample_camino_continuo(camino: Path3D, longitud: float, dist: float, es_cerrado: bool) -> Vector3:
+	if dist >= 0.0 and dist <= longitud:
+		return camino.to_global(camino.curve.sample_baked(dist))
+	if es_cerrado and longitud > 0.0:
+		return camino.to_global(camino.curve.sample_baked(fposmod(dist, longitud)))
+	if dist > longitud:
+		var exceso := dist - longitud
+		var prox := _camino_siguiente_planificado
+		if not is_instance_valid(prox) and camino is TrafficLane3D:
+			var tl := camino as TrafficLane3D
+			if not tl.next_lanes.is_empty() and is_instance_valid(tl.next_lanes[0]):
+				prox = tl.next_lanes[0]
+		if is_instance_valid(prox) and prox != camino and prox.is_inside_tree() and prox.curve != null:
+			var p_len := prox.curve.get_baked_length()
+			if p_len > 0.1:
+				return prox.to_global(prox.curve.sample_baked(clampf(exceso, 0.0, p_len)))
+		var p_end := camino.to_global(camino.curve.sample_baked(longitud))
+		var p_prev := camino.to_global(camino.curve.sample_baked(maxf(longitud - 1.5, 0.0)))
+		var dir_e := (p_end - p_prev)
+		if dir_e.length_squared() > 0.0001:
+			return p_end + dir_e.normalized() * exceso
+		return p_end
+	# dist < 0.0
+	var p0 := camino.to_global(camino.curve.sample_baked(0.0))
+	var p1 := camino.to_global(camino.curve.sample_baked(minf(1.5, longitud)))
+	var dir_s := (p1 - p0)
+	if dir_s.length_squared() > 0.0001:
+		return p0 + dir_s.normalized() * dist
+	return p0
+
+
 func _actualizar_direccion_y_fisica_path(delta: float) -> void:
 	if not is_inside_tree() or path_follow == null:
 		return
@@ -1227,45 +1261,40 @@ func _actualizar_direccion_y_fisica_path(delta: float) -> void:
 	if camino != null and camino.is_inside_tree() and camino.curve != null:
 		var longitud := camino.curve.get_baked_length()
 		if longitud > 0.0:
-			# 1. Cinemática de giro sobre eje trasero (Bicycle/Ackerman Model estilo ATS/ETS2)
+			# 1. Cinemática continua de giro sobre eje trasero con anticipación entre empalmes (estilo Highways & Co.)
 			var L := clampf(distancia_ejes, 2.4, 5.5)
 			var prog := path_follow.progress
 			var es_cerrado := camino.curve.sample_baked(0.0).distance_to(camino.curve.sample_baked(longitud)) < 3.0
-			var prog_rear: float
-			var prog_front: float
-			if es_cerrado:
-				prog_rear = fposmod(prog - (L * 0.45 * float(sentido)), longitud)
-				prog_front = fposmod(prog + (L * 0.55 * float(sentido)), longitud)
-			else:
-				prog_rear = clampf(prog - (L * 0.45 * float(sentido)), 0.0, longitud)
-				prog_front = clampf(prog + (L * 0.55 * float(sentido)), 0.0, longitud)
+			var prog_rear := prog - (L * 0.45 * float(sentido))
+			var prog_front := prog + (L * 0.55 * float(sentido))
 
-			var pt_rear := camino.to_global(camino.curve.sample_baked(prog_rear))
-			var pt_front := camino.to_global(camino.curve.sample_baked(prog_front))
+			var pt_rear := _sample_camino_continuo(camino, longitud, prog_rear, es_cerrado)
+			var pt_front := _sample_camino_continuo(camino, longitud, prog_front, es_cerrado)
 			var dir_chasis := (pt_front - pt_rear)
-			dir_chasis.y = 0.0
 
-			if dir_chasis.length_squared() > 0.01:
+			if dir_chasis.length_squared() > 0.005:
 				if sentido < 0:
 					dir_chasis = -dir_chasis
+				# Limitar pendiente longitudinal extrema manteniendo adherencia natural en puentes y rampas
+				var h_len := Vector2(dir_chasis.x, dir_chasis.z).length()
+				if h_len > 0.01:
+					var max_dy := h_len * tan(deg_to_rad(18.0))
+					dir_chasis.y = clampf(dir_chasis.y, -max_dy, max_dy)
 				var target_basis := Basis.looking_at(dir_chasis.normalized(), Vector3.UP)
-				# Aplicar desfase lateral siempre perpendicular a la vía (evita desviarse hacia aceras cuando ROTATION_NONE)
+				# Desfase lateral perpendicular a la curva
 				var offset_local := path_follow.to_local(path_follow.global_position + (target_basis.x.normalized() * _desfase_lateral_actual))
 				position.x = offset_local.x
 				position.z = offset_local.z
 				if absf(_yaw_cambio_carril) > 0.001:
 					target_basis = target_basis.rotated(Vector3.UP, _yaw_cambio_carril)
-				# Inercia angular pesada y continua de camión (sin saltos ni interferencias de riel)
-				var factor_suave := 1.0 if delta >= 1.0 else clampf(delta * 5.5, 0.0, 1.0)
+				# Agilidad adaptativa: suave en rectas, seguimiento preciso en curvas cerradas y cruces
+				var agilidad := clampf(7.5 + absf(angulo_ruedas) * 16.0 + velocidad_actual * 0.16, 7.5, 17.5)
+				var factor_suave := 1.0 if delta >= 1.0 else clampf(delta * agilidad, 0.0, 1.0)
 				global_transform.basis = global_transform.basis.slerp(target_basis, factor_suave)
 
-				# 2. Las ruedas delanteras doblan hacia la curva por delante de la cabina
-				var prog_look: float
-				if es_cerrado:
-					prog_look = fposmod(prog_front + (2.5 * float(sentido)), longitud)
-				else:
-					prog_look = clampf(prog_front + (2.5 * float(sentido)), 0.0, longitud)
-				var pt_look := camino.to_global(camino.curve.sample_baked(prog_look))
+				# 2. Las ruedas delanteras doblan anticipando la curvatura por delante de la cabina
+				var prog_look := prog_front + (2.8 * float(sentido))
+				var pt_look := _sample_camino_continuo(camino, longitud, prog_look, es_cerrado)
 				var dir_look := (pt_look - pt_front)
 				dir_look.y = 0.0
 				if dir_look.length_squared() > 0.01:
@@ -1273,14 +1302,15 @@ func _actualizar_direccion_y_fisica_path(delta: float) -> void:
 						dir_look = -dir_look
 					var fwd_chasis := -global_transform.basis.z
 					fwd_chasis.y = 0.0
-					var angle_diff := fwd_chasis.normalized().signed_angle_to(dir_look.normalized(), Vector3.UP)
-					var objetivo_ang := clampf(angle_diff * 1.35, -deg_to_rad(32.0), deg_to_rad(32.0))
-					angulo_ruedas = lerpf(angulo_ruedas, objetivo_ang, clampf(delta * 6.5, 0.0, 1.0))
+					if fwd_chasis.length_squared() > 0.001:
+						var angle_diff := fwd_chasis.normalized().signed_angle_to(dir_look.normalized(), Vector3.UP)
+						var objetivo_ang := clampf(angle_diff * 1.45, -deg_to_rad(36.0), deg_to_rad(36.0))
+						angulo_ruedas = lerpf(angulo_ruedas, objetivo_ang, clampf(delta * 8.5, 0.0, 1.0))
 			else:
 				var dir_fwd := -global_transform.basis.z
 				if dir_fwd.length_squared() > 0.01:
 					var target_basis := Basis.looking_at(dir_fwd, Vector3.UP)
-					global_transform.basis = global_transform.basis.slerp(target_basis, clampf(delta * 5.5, 0.0, 1.0))
+					global_transform.basis = global_transform.basis.slerp(target_basis, clampf(delta * 7.5, 0.0, 1.0))
 
 	# Vector de velocidad real para alimentar dinámicas de suspensión, cabeceo, balanceo y rodadura
 	linear_velocity = -global_transform.basis.z * velocidad_actual
@@ -1443,12 +1473,13 @@ func _calcular_velocidad_objetivo() -> float:
 		if limite_ms > 0.0:
 			objetivo = minf(objetivo, limite_ms)
 
-	# 0. Reducción natural y progresiva de velocidad en rotondas y curvas cerradas
+	# 0. Reducción predictiva de velocidad antes y durante curvas, rampas, rotondas e intersecciones
+	objetivo = minf(objetivo, _calcular_velocidad_curva_anticipada(objetivo))
 	var angulo_curva := absf(angulo_ruedas)
-	if angulo_curva > deg_to_rad(15.0):
-		var t_curva := clampf((angulo_curva - deg_to_rad(15.0)) / deg_to_rad(25.0), 0.0, 1.0)
-		var factor_curva := lerpf(1.0, 0.70, smoothstep(0.0, 1.0, t_curva))
-		var vel_curva := maxf(objetivo * factor_curva, 9.5)
+	if angulo_curva > deg_to_rad(14.0):
+		var t_curva := clampf((angulo_curva - deg_to_rad(14.0)) / deg_to_rad(24.0), 0.0, 1.0)
+		var factor_curva := lerpf(1.0, 0.60, smoothstep(0.0, 1.0, t_curva))
+		var vel_curva := maxf(objetivo * factor_curva, 6.2)
 		objetivo = minf(objetivo, vel_curva)
 
 	# 1. Distancia de líder sobre la curva calculada por TrafficNetworkManager3D / GestorTrafico
@@ -1469,6 +1500,49 @@ func _calcular_velocidad_objetivo() -> float:
 		objetivo = 0.0
 
 	return objetivo
+
+
+func _calcular_velocidad_curva_anticipada(vel_base: float) -> float:
+	if path_follow == null or not is_instance_valid(path_follow):
+		return vel_base
+	var camino := path_follow.get_parent() as Path3D
+	if camino == null or not camino.is_inside_tree() or camino.curve == null:
+		return vel_base
+	var longitud := camino.curve.get_baked_length()
+	if longitud < 2.0:
+		return vel_base
+
+	var es_cerrado := camino.curve.sample_baked(0.0).distance_to(camino.curve.sample_baked(longitud)) < 3.0
+	var prog := path_follow.progress
+	var s_dir := float(sentido)
+
+	var p0 := _sample_camino_continuo(camino, longitud, prog, es_cerrado)
+	var p1 := _sample_camino_continuo(camino, longitud, prog + 6.0 * s_dir, es_cerrado)
+	var p2 := _sample_camino_continuo(camino, longitud, prog + 13.0 * s_dir, es_cerrado)
+	var p3 := _sample_camino_continuo(camino, longitud, prog + 21.0 * s_dir, es_cerrado)
+	var p4 := _sample_camino_continuo(camino, longitud, prog + 30.0 * s_dir, es_cerrado)
+
+	var pts := [p0, p1, p2, p3, p4]
+	var max_kappa: float = 0.0
+	for k in range(pts.size() - 2):
+		var v_a: Vector3 = pts[k + 1] - pts[k]
+		var v_b: Vector3 = pts[k + 2] - pts[k + 1]
+		v_a.y = 0.0
+		v_b.y = 0.0
+		var la := v_a.length()
+		var lb := v_b.length()
+		if la > 0.5 and lb > 0.5:
+			var ang := absf(v_a.normalized().signed_angle_to(v_b.normalized(), Vector3.UP))
+			var kappa := ang / ((la + lb) * 0.5)
+			if kappa > max_kappa:
+				max_kappa = kappa
+
+	if max_kappa < 0.012:
+		return vel_base
+	# Aceleración lateral confortable: camiones pesados más cautos en curva cerrada que turismos
+	var a_lat := 3.1 if longitud_vehiculo > 9.0 else 4.5
+	var v_curva := sqrt(a_lat / max_kappa)
+	return clampf(v_curva, 5.2, vel_base)
 
 
 ## Curva de desaceleración progresiva continua (IDM-like) para paradas suaves sin tirones

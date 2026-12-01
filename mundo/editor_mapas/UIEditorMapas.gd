@@ -194,6 +194,11 @@ signal via_elevacion_reset_solicitada()
 signal via_mejorar_alternado(activo: bool)
 signal cruce_control_trafico_cambiado(modo: String)
 signal cruce_mas_opcion_solicitada(id_opcion: String)
+signal cruce_modo_edicion_cambiado(modo: String)
+signal cruce_conector_preset_solicitado(preset: String)
+signal cruce_prioridad_preset_solicitado(preset: String)
+signal cruce_ramal_prioridad_ciclar_solicitado(indice_ramal: int)
+signal cruce_acceso_directo_solicitado(modo: String)
 signal abrir_mapa_lotes_solicitado()
 signal agregar_lote_coord_solicitado(coord: Vector2i)
 signal snap_via_ciudad_alternado(activo: bool)
@@ -228,6 +233,8 @@ signal borrar_follaje_alternado(borrar: bool)
 var _tipo_senal_ui_actual: int = 0
 var _info_vista_actual: int = 0
 var _via_snap_angulo_ui: bool = true
+var _ultimo_datos_cruce: Dictionary = {}
+var _ultimo_ramales_cruce: Array = []
 var _via_mejorar_ui: bool = false
 var _snap_via_ciudad_ui: bool = true
 var _zona_tipo_ui: int = 1
@@ -971,7 +978,7 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 	# Acciones rápidas a la derecha
 	var box_derecha := HBoxContainer.new()
 	box_derecha.alignment = BoxContainer.ALIGNMENT_CENTER
-	box_derecha.add_theme_constant_override("separation", 10)
+	box_derecha.add_theme_constant_override("separation", 6)
 	hbox.add_child(box_derecha)
 
 	# Botón Mapa (Carreteras y Lotes)
@@ -979,8 +986,8 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 	btn_mapa_hud.name = "BtnMapaHUD"
 	btn_mapa_hud.text = "🗺 Mapa"
 	btn_mapa_hud.tooltip_text = "Ver mapa de carreteras y añadir lotes"
-	btn_mapa_hud.custom_minimum_size = Vector2(126, 52)
-	btn_mapa_hud.add_theme_font_size_override("font_size", 20)
+	btn_mapa_hud.custom_minimum_size = Vector2(98, 50)
+	btn_mapa_hud.add_theme_font_size_override("font_size", 18)
 	if _fuente_moderniz:
 		btn_mapa_hud.add_theme_font_override("font", _fuente_moderniz)
 	elif _fuente_ui:
@@ -993,32 +1000,32 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 	# Deshacer (↶)
 	_btn_deshacer_hud = Button.new()
 	_btn_deshacer_hud.tooltip_text = "Deshacer última acción"
-	_btn_deshacer_hud.custom_minimum_size = Vector2(52, 52)
+	_btn_deshacer_hud.custom_minimum_size = Vector2(46, 50)
 	_estilar_boton(_btn_deshacer_hud, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
 	var ico_des := _cargar_icono_svg("act_deshacer")
 	if ico_des:
 		_btn_deshacer_hud.icon = ico_des
 		_btn_deshacer_hud.expand_icon = true
-		_btn_deshacer_hud.add_theme_constant_override("icon_max_width", 26)
+		_btn_deshacer_hud.add_theme_constant_override("icon_max_width", 24)
 	else:
 		_btn_deshacer_hud.text = "↶"
-		_btn_deshacer_hud.add_theme_font_size_override("font_size", 24)
+		_btn_deshacer_hud.add_theme_font_size_override("font_size", 22)
 	_btn_deshacer_hud.pressed.connect(func(): deshacer_punto_via_solicitado.emit())
 	box_derecha.add_child(_btn_deshacer_hud)
 
 	# Rehacer (↷)
 	_btn_rehacer_hud = Button.new()
 	_btn_rehacer_hud.tooltip_text = "Rehacer acción"
-	_btn_rehacer_hud.custom_minimum_size = Vector2(52, 52)
+	_btn_rehacer_hud.custom_minimum_size = Vector2(46, 50)
 	_estilar_boton(_btn_rehacer_hud, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
 	var ico_reh := _cargar_icono_svg("act_rehacer")
 	if ico_reh:
 		_btn_rehacer_hud.icon = ico_reh
 		_btn_rehacer_hud.expand_icon = true
-		_btn_rehacer_hud.add_theme_constant_override("icon_max_width", 26)
+		_btn_rehacer_hud.add_theme_constant_override("icon_max_width", 24)
 	else:
 		_btn_rehacer_hud.text = "↷"
-		_btn_rehacer_hud.add_theme_font_size_override("font_size", 24)
+		_btn_rehacer_hud.add_theme_font_size_override("font_size", 22)
 	_btn_rehacer_hud.pressed.connect(func(): rehacer_solicitado.emit())
 	box_derecha.add_child(_btn_rehacer_hud)
 
@@ -1027,8 +1034,8 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 	btn_colab_hud.name = "BtnColabHUD"
 	btn_colab_hud.text = " COLAB"
 	btn_colab_hud.tooltip_text = "Crear o unirse a proyecto de mapas online colaborativo"
-	btn_colab_hud.custom_minimum_size = Vector2(142, 52)
-	btn_colab_hud.add_theme_font_size_override("font_size", 18)
+	btn_colab_hud.custom_minimum_size = Vector2(104, 50)
+	btn_colab_hud.add_theme_font_size_override("font_size", 16)
 	if _fuente_ui:
 		btn_colab_hud.add_theme_font_override("font", _fuente_ui)
 	_estilar_boton(btn_colab_hud, COLOR_PANEL_SEC, COLOR_VERDE_ACTIVO, 12.0)
@@ -1042,8 +1049,8 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 	btn_guardar_hud.name = "BtnGuardarMapaHUD"
 	btn_guardar_hud.text = " Guardar"
 	btn_guardar_hud.tooltip_text = "Guardar mapa actual"
-	btn_guardar_hud.custom_minimum_size = Vector2(138, 52)
-	btn_guardar_hud.add_theme_font_size_override("font_size", 18)
+	btn_guardar_hud.custom_minimum_size = Vector2(110, 50)
+	btn_guardar_hud.add_theme_font_size_override("font_size", 16)
 	if _fuente_ui:
 		btn_guardar_hud.add_theme_font_override("font", _fuente_ui)
 	_estilar_boton(btn_guardar_hud, COLOR_PANEL_SEC, COLOR_AMARILLO_SEL, 12.0)
@@ -1053,34 +1060,48 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 	if ico_g:
 		btn_guardar_hud.icon = ico_g
 		btn_guardar_hud.expand_icon = true
-		btn_guardar_hud.add_theme_constant_override("icon_max_width", 24)
+		btn_guardar_hud.add_theme_constant_override("icon_max_width", 22)
 	btn_guardar_hud.pressed.connect(func(): guardar_mapa_solicitado.emit())
 	box_derecha.add_child(btn_guardar_hud)
 	set_meta("_btn_guardar_hud", btn_guardar_hud)
 
+	# Probar Mapa en Vivo directo (siempre visible sin abrir menús)
+	var btn_probar_hud := Button.new()
+	btn_probar_hud.name = "BtnProbarMapaHUD"
+	btn_probar_hud.text = "▶ Probar"
+	btn_probar_hud.tooltip_text = "Iniciar prueba del mapa en vivo con tráfico IA"
+	btn_probar_hud.custom_minimum_size = Vector2(112, 50)
+	btn_probar_hud.add_theme_font_size_override("font_size", 17)
+	if _fuente_ui:
+		btn_probar_hud.add_theme_font_override("font", _fuente_ui)
+	_estilar_boton(btn_probar_hud, COLOR_AMARILLO_SEL, COLOR_AMARILLO_PRI, 12.0)
+	btn_probar_hud.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL)
+	btn_probar_hud.pressed.connect(func(): iniciar_prueba_solicitado.emit())
+	box_derecha.add_child(btn_probar_hud)
+
 	# Opciones / Sistema (⚙)
 	_btn_menu_sistema = Button.new()
-	_btn_menu_sistema.tooltip_text = "Configuración, Hora Solar, Cuadrícula, Guardar y Cargar"
-	_btn_menu_sistema.custom_minimum_size = Vector2(52, 52)
+	_btn_menu_sistema.tooltip_text = "Hora Solar, Cuadrícula, Guardar y Cargar"
+	_btn_menu_sistema.custom_minimum_size = Vector2(46, 50)
 	_estilar_boton(_btn_menu_sistema, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
 	var ico_opc := _cargar_icono_svg("act_opciones")
 	if ico_opc:
 		_btn_menu_sistema.icon = ico_opc
 		_btn_menu_sistema.expand_icon = true
-		_btn_menu_sistema.add_theme_constant_override("icon_max_width", 26)
+		_btn_menu_sistema.add_theme_constant_override("icon_max_width", 24)
 	else:
 		_btn_menu_sistema.text = "⚙"
-		_btn_menu_sistema.add_theme_font_size_override("font_size", 24)
+		_btn_menu_sistema.add_theme_font_size_override("font_size", 22)
 	_btn_menu_sistema.pressed.connect(_alternar_popup_sistema)
 	box_derecha.add_child(_btn_menu_sistema)
 
 	# Configuración exclusiva del Editor (Rendimiento y Resolución)
 	var btn_cfg_editor := Button.new()
 	btn_cfg_editor.name = "BtnConfigEditorHUD"
-	btn_cfg_editor.text = " ⚙ Config"
+	btn_cfg_editor.text = "⚙ Config"
 	btn_cfg_editor.tooltip_text = "Rendimiento, resolución y ajustes exclusivos del Editor de Mapas"
-	btn_cfg_editor.custom_minimum_size = Vector2(138, 52)
-	btn_cfg_editor.add_theme_font_size_override("font_size", 18)
+	btn_cfg_editor.custom_minimum_size = Vector2(96, 50)
+	btn_cfg_editor.add_theme_font_size_override("font_size", 16)
 	if _fuente_ui:
 		btn_cfg_editor.add_theme_font_override("font", _fuente_ui)
 	_estilar_boton(btn_cfg_editor, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
@@ -1088,13 +1109,13 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 	btn_cfg_editor.pressed.connect(_alternar_panel_config_editor)
 	box_derecha.add_child(btn_cfg_editor)
 
-	# Salir (Botón con icono y etiqueta en amarillo ámbar o crimson)
+	# Salir
 	var btn_salir := Button.new()
 	btn_salir.text = " Salir"
-	btn_salir.custom_minimum_size = Vector2(120, 52)
-	_estilar_boton(btn_salir, COLOR_AMARILLO_SEL, COLOR_AMARILLO_PRI, 12.0)
-	btn_salir.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL)
-	btn_salir.add_theme_font_size_override("font_size", FONT_BOTON_MEDIO) # 21px
+	btn_salir.custom_minimum_size = Vector2(92, 50)
+	_estilar_boton(btn_salir, COLOR_PANEL_SEC, COLOR_CRIMSON_SALIR, 12.0)
+	btn_salir.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+	btn_salir.add_theme_font_size_override("font_size", 17)
 	if _fuente_ui:
 		btn_salir.add_theme_font_override("font", _fuente_ui)
 	var ico_sal := _cargar_icono_svg("act_salir")
@@ -4704,6 +4725,8 @@ func _refrescar_grid_herramientas(cat_id: String) -> void:
 					]
 				"cruces":
 					lista_tools = [
+						{"id": "conectores_cruce", "nombre": "Carriles", "ico": "via_conectar"},
+						{"id": "prioridad_cruce", "nombre": "Prioridad", "ico": "via_cruce_4"},
 						{"id": "conectar", "nombre": "Conectar", "ico": "via_conectar"},
 						{"id": "cruce_t", "nombre": "Cruce en T", "ico": "via_cruce_t"},
 						{"id": "cruce_4", "nombre": "Cruce Cruz", "ico": "via_cruce_4"},
@@ -4870,6 +4893,11 @@ func _seleccionar_subherramienta(tool_id: String) -> void:
 			return
 		"nivelar":
 			nivelar_terreno_vias_solicitado.emit()
+			return
+		"conectores_cruce", "prioridad_cruce":
+			if _modo_camara_movil != "seleccionar":
+				_alternar_modo_camara_movil("seleccionar")
+			cruce_acceso_directo_solicitado.emit("conectores" if tool_id == "conectores_cruce" else "prioridad")
 			return
 		"dispersion":
 			_modo_dispersion_activo = not _modo_dispersion_activo
@@ -5733,72 +5761,163 @@ func obtener_ancho_rio() -> float:
 	return _ancho_rio
 
 # ── 9. INSPECTORES CONTEXTUALES DE CRUCES, PUNTOS Y OBJETOS ──────────
-func mostrar_panel_edicion_cruce(datos: Dictionary, _datos_ramales: Array = []) -> void:
+func _crear_btn_cruce_compacto(texto: String, fondo: Color, borde: Color, al_pulsar: Callable, altura: float = 42.0, tam_fuente: int = 16) -> Button:
+	var btn := Button.new()
+	btn.text = texto
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.custom_minimum_size = Vector2(0, altura)
+	btn.clip_text = true
+	btn.add_theme_font_size_override("font_size", tam_fuente)
+	_estilar_boton(btn, fondo, borde, 10.0)
+	if _fuente_ui:
+		btn.add_theme_font_override("font", _fuente_ui)
+	btn.pressed.connect(al_pulsar)
+	return btn
+
+func _estilo_prioridad_badge(prio: String) -> Dictionary:
+	match prio:
+		"ceda":
+			return {"txt": "▽ CEDA", "bg": Color(0.24, 0.12, 0.12, 0.92), "borde": Color(0.86, 0.24, 0.24, 0.95)}
+		"pare":
+			return {"txt": "🛑 PARE", "bg": Color(0.26, 0.08, 0.10, 0.94), "borde": COLOR_CRIMSON_SALIR}
+		"semaforo":
+			return {"txt": "🚦 SEMÁFORO", "bg": Color(0.10, 0.20, 0.14, 0.92), "borde": Color(0.24, 0.85, 0.50, 0.95)}
+		_:
+			return {"txt": "◆ PRIORIDAD", "bg": Color(0.18, 0.15, 0.08, 0.92), "borde": COLOR_AMARILLO_SEL}
+
+func mostrar_panel_edicion_cruce(datos: Dictionary, datos_ramales: Array = []) -> void:
 	_asegurar_panel_propiedades_visible_y_expandido()
 	mostrar_boton_centrar_seleccion(true)
+	if _btn_flotante_rotonda:
+		_btn_flotante_rotonda.visible = false
+	_ultimo_datos_cruce = datos.duplicate()
+	if not datos_ramales.is_empty():
+		_ultimo_ramales_cruce = datos_ramales.duplicate()
 
+	var modo_ed := str(datos.get("modo_edicion", "general"))
 	_ico_prop_header.texture = _cargar_icono_svg("via_cruce_4")
 	if not _ico_prop_header.texture:
 		_ico_prop_header.texture = _cargar_icono_svg("via_calle_2")
 	_lbl_prop_titulo.text = "Editar Cruce"
-	_lbl_prop_badge.text = "● Cruce"
+	_lbl_prop_badge.text = {"conectores": "● Carriles", "prioridad": "● Prioridad"}.get(modo_ed, "● Cruce")
 	for child in _box_prop_contenido.get_children():
 		_box_prop_contenido.remove_child(child)
 		child.queue_free()
 	_limpiar_sliders_contenido()
 
-	_crear_fila_slider("Radio de Cruce", "ico_pincel_radio", 8.0, 45.0, float(datos.get("radio", 16.0)), "m", 1.0, func(v):
-		cruce_radio_cambiado.emit(v)
-	)
-	_crear_fila_slider("Rotación Cruce", "act_rotar", 0.0, 360.0, float(datos.get("rotacion", 0.0)), "°", 5.0, func(v):
-		cruce_rotacion_cambiada.emit(v)
-	)
+	# Selector de 3 sub-herramientas estilo Highways & Co. (General / Conectores de Carril / Prioridad de Paso)
+	var hbox_modos := HBoxContainer.new()
+	hbox_modos.add_theme_constant_override("separation", 6)
+	_box_prop_contenido.add_child(hbox_modos)
+	for m_info in [
+		{"id": "general", "nom": "📐 General"},
+		{"id": "conectores", "nom": "🔀 Carriles"},
+		{"id": "prioridad", "nom": "⚠ Prioridad"}
+	]:
+		var mid := str(m_info["id"])
+		var act_m := (modo_ed == mid)
+		var btn_m := _crear_btn_cruce_compacto(
+			str(m_info["nom"]),
+			Color(0.20, 0.16, 0.08, 0.95) if act_m else COLOR_PANEL_SEC,
+			COLOR_AMARILLO_SEL if act_m else COLOR_BORDE,
+			func(): cruce_modo_edicion_cambiado.emit(mid),
+			44.0,
+			15
+		)
+		hbox_modos.add_child(btn_m)
 
-	var hbox_brazos := HBoxContainer.new()
-	hbox_brazos.add_theme_constant_override("separation", 8)
-	_box_prop_contenido.add_child(hbox_brazos)
-
-	var btn_b3 := Button.new()
-	btn_b3.text = "Cruce en T (3)"
-	btn_b3.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_b3.custom_minimum_size = Vector2(0, 36)
-	btn_b3.add_theme_font_size_override("font_size", 12)
-	_estilar_boton(btn_b3, COLOR_PANEL_SEC, COLOR_BORDE, 8.0)
-	if _fuente_ui:
-		btn_b3.add_theme_font_override("font", _fuente_ui)
-	btn_b3.pressed.connect(func(): cruce_num_brazos_cambiado.emit(3))
-	hbox_brazos.add_child(btn_b3)
-
-	var btn_b4 := Button.new()
-	btn_b4.text = "Cruce en Cruz (4)"
-	btn_b4.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_b4.custom_minimum_size = Vector2(0, 36)
-	btn_b4.add_theme_font_size_override("font_size", 17)
-	_estilar_boton(btn_b4, COLOR_PANEL_SEC, COLOR_BORDE, 10.0)
-	if _fuente_ui:
-		btn_b4.add_theme_font_override("font", _fuente_ui)
-	btn_b4.pressed.connect(func(): cruce_num_brazos_cambiado.emit(4))
-	hbox_brazos.add_child(btn_b4)
-
-	var hbox_ctrl := HBoxContainer.new()
-	hbox_ctrl.add_theme_constant_override("separation", 6)
-	_box_prop_contenido.add_child(hbox_ctrl)
-	var ctrl_act := str(datos.get("control_trafico", "semaforo"))
-	for ct in [{"id": "semaforo", "nom": "🚦 Semáforos"}, {"id": "pare", "nom": "🛑 PARE"}, {"id": "libre", "nom": "➡ Libre"}]:
-		var btn_ct := Button.new()
-		btn_ct.text = ct["nom"]
-		btn_ct.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn_ct.custom_minimum_size = Vector2(0, 42)
-		btn_ct.add_theme_font_size_override("font_size", 15)
-		var act_ct := (ctrl_act == str(ct["id"]))
-		_estilar_boton(btn_ct, Color(0.18, 0.15, 0.08, 0.92) if act_ct else COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if act_ct else COLOR_BORDE, 8.0)
+	if modo_ed == "conectores":
+		var carril_act := str(datos.get("carril_activo", ""))
+		var lbl_guia := Label.new()
+		lbl_guia.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl_guia.text = ("Origen activo: %s\nToca salidas violetas/verdes para conectar o quitar." % carril_act) if not carril_act.is_empty() else "Toca en el 3D un círculo de entrada (verde) y luego sus salidas."
+		lbl_guia.add_theme_font_size_override("font_size", 15)
+		lbl_guia.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if not carril_act.is_empty() else Color(0.82, 0.85, 0.90))
 		if _fuente_ui:
-			btn_ct.add_theme_font_override("font", _fuente_ui)
-		var cid := str(ct["id"])
-		btn_ct.pressed.connect(func(): cruce_control_trafico_cambiado.emit(cid))
-		hbox_ctrl.add_child(btn_ct)
+			lbl_guia.add_theme_font_override("font", _fuente_ui)
+		_box_prop_contenido.add_child(lbl_guia)
 
-	_agregar_menu_mas_opciones_cruce()
+		for p_info in [
+			{"id": "mantener_carril", "nom": "⇄ Mantener en carril", "fondo": COLOR_PANEL_SEC, "borde": COLOR_BORDE},
+			{"id": "permitir_giros_u", "nom": "↷ Permitir retornos en U", "fondo": COLOR_PANEL_SEC, "borde": COLOR_AMARILLO_SEL},
+			{"id": "restablecer", "nom": "↺ Restablecer por defecto", "fondo": COLOR_PANEL_SEC, "borde": COLOR_BORDE},
+			{"id": "quitar_todas", "nom": "⊘ Quitar todas las conexiones", "fondo": Color(0.18, 0.08, 0.09, 0.88), "borde": COLOR_CRIMSON_SALIR},
+		]:
+			var pid := str(p_info["id"])
+			_box_prop_contenido.add_child(_crear_btn_cruce_compacto(
+				str(p_info["nom"]), p_info["fondo"], p_info["borde"],
+				func(): cruce_conector_preset_solicitado.emit(pid),
+				46.0, 16
+			))
+	elif modo_ed == "prioridad":
+		var lbl_prio := Label.new()
+		lbl_prio.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl_prio.text = "Toca una señal 3D en el cruce o elige un ramal abajo para cambiar su prioridad:"
+		lbl_prio.add_theme_font_size_override("font_size", 15)
+		lbl_prio.add_theme_color_override("font_color", Color(0.82, 0.85, 0.90))
+		if _fuente_ui:
+			lbl_prio.add_theme_font_override("font", _fuente_ui)
+		_box_prop_contenido.add_child(lbl_prio)
+
+		var grid_pre := GridContainer.new()
+		grid_pre.columns = 2
+		grid_pre.add_theme_constant_override("h_separation", 6)
+		grid_pre.add_theme_constant_override("v_separation", 6)
+		_box_prop_contenido.add_child(grid_pre)
+		for pr_info in [
+			{"id": "ceda_secundaria", "nom": "▽ Ceda secundaria", "borde": Color(0.86, 0.28, 0.28, 0.95)},
+			{"id": "semaforo", "nom": "🚦 Semáforos", "borde": Color(0.24, 0.85, 0.50, 0.95)},
+			{"id": "pare", "nom": "🛑 Todos PARE", "borde": COLOR_CRIMSON_SALIR},
+			{"id": "prioridad", "nom": "◆ Todos Prioridad", "borde": COLOR_AMARILLO_SEL},
+		]:
+			var prid := str(pr_info["id"])
+			grid_pre.add_child(_crear_btn_cruce_compacto(
+				str(pr_info["nom"]), COLOR_PANEL_SEC, pr_info["borde"],
+				func(): cruce_prioridad_preset_solicitado.emit(prid),
+				42.0, 14
+			))
+
+		for r_raw in _ultimo_ramales_cruce:
+			var r: Dictionary = r_raw
+			var idx_r := int(r.get("indice", 0))
+			var etq := str(r.get("etiqueta", "Ramal %d" % (idx_r + 1)))
+			var st := _estilo_prioridad_badge(str(r.get("prioridad", "prioridad")))
+			_box_prop_contenido.add_child(_crear_btn_cruce_compacto(
+				"%s  →  %s" % [etq, str(st["txt"])],
+				st["bg"], st["borde"],
+				func(): cruce_ramal_prioridad_ciclar_solicitado.emit(idx_r),
+				44.0, 15
+			))
+	else:
+		_crear_fila_slider("Radio de Cruce", "ico_pincel_radio", 8.0, 45.0, float(datos.get("radio", 16.0)), "m", 1.0, func(v):
+			cruce_radio_cambiado.emit(v)
+		)
+		_crear_fila_slider("Rotación Cruce", "act_rotar", 0.0, 360.0, float(datos.get("rotacion", 0.0)), "°", 5.0, func(v):
+			cruce_rotacion_cambiada.emit(v)
+		)
+
+		var hbox_brazos := HBoxContainer.new()
+		hbox_brazos.add_theme_constant_override("separation", 8)
+		_box_prop_contenido.add_child(hbox_brazos)
+		hbox_brazos.add_child(_crear_btn_cruce_compacto("Cruce en T (3)", COLOR_PANEL_SEC, COLOR_BORDE, func(): cruce_num_brazos_cambiado.emit(3), 40.0, 14))
+		hbox_brazos.add_child(_crear_btn_cruce_compacto("Cruce en Cruz (4)", COLOR_PANEL_SEC, COLOR_BORDE, func(): cruce_num_brazos_cambiado.emit(4), 40.0, 15))
+
+		var hbox_ctrl := HBoxContainer.new()
+		hbox_ctrl.add_theme_constant_override("separation", 6)
+		_box_prop_contenido.add_child(hbox_ctrl)
+		var ctrl_act := str(datos.get("control_trafico", "semaforo"))
+		for ct in [{"id": "semaforo", "nom": "🚦 Semáforos"}, {"id": "pare", "nom": "🛑 PARE"}, {"id": "libre", "nom": "➡ Prioridad"}]:
+			var act_ct := (ctrl_act == str(ct["id"]))
+			var cid := str(ct["id"])
+			hbox_ctrl.add_child(_crear_btn_cruce_compacto(
+				str(ct["nom"]),
+				Color(0.18, 0.15, 0.08, 0.92) if act_ct else COLOR_PANEL_SEC,
+				COLOR_AMARILLO_SEL if act_ct else COLOR_BORDE,
+				func(): cruce_control_trafico_cambiado.emit(cid),
+				42.0, 14
+			))
+
+		_agregar_menu_mas_opciones_cruce()
 
 	_crear_botones_accion_inferiores(
 		func(): cruce_eliminar_solicitado.emit(),
@@ -5814,8 +5933,10 @@ func actualizar_datos_panel_cruce(datos: Dictionary) -> void:
 	if datos.has("rotacion"):
 		_actualizar_slider_val("Rotación Cruce", float(datos["rotacion"]))
 
-func actualizar_seccion_ramales(_datos_ramales: Array) -> void:
-	pass
+func actualizar_seccion_ramales(datos_ramales: Array) -> void:
+	_ultimo_ramales_cruce = datos_ramales.duplicate()
+	if not _ultimo_datos_cruce.is_empty() and str(_ultimo_datos_cruce.get("modo_edicion", "general")) == "prioridad":
+		mostrar_panel_edicion_cruce(_ultimo_datos_cruce, _ultimo_ramales_cruce)
 
 func ocultar_panel_edicion_cruce() -> void:
 	mostrar_boton_centrar_seleccion(false)
@@ -6684,6 +6805,8 @@ func _obtener_metadatos_herramienta(categoria: String, subherramienta: String) -
 		"cruce_4": {"titulo": "Cruce en Cruz", "icono": "via_cruce_4"},
 		"dividir": {"titulo": "Dividir Vía", "icono": "via_dividir"},
 		"conectar": {"titulo": "Conectar Vías", "icono": "via_conectar"},
+		"conectores_cruce": {"titulo": "Conectores de Carril", "icono": "via_conectar"},
+		"prioridad_cruce": {"titulo": "Prioridad de Paso", "icono": "via_cruce_4"},
 		"nivelar": {"titulo": "Nivelar Terreno", "icono": "act_nivelar"},
 		"res": {"titulo": "Zona Residencial", "icono": "cat_ciudad"},
 		"com": {"titulo": "Zona Comercial", "icono": "cat_ciudad"},

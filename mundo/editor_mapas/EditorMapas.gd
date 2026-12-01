@@ -1014,9 +1014,74 @@ func _conectar_senales_ui() -> void:
 	ui_editor.cruce_control_trafico_cambiado.connect(func(modo: String):
 		if controlador_carreteras:
 			controlador_carreteras.establecer_control_cruce_seleccionado(modo)
-			ui_editor.mostrar_panel_edicion_cruce(controlador_carreteras.obtener_datos_cruce_seleccionado())
+			ui_editor.mostrar_panel_edicion_cruce(controlador_carreteras.obtener_datos_cruce_seleccionado(), controlador_carreteras.obtener_datos_ramales_cruce())
 			ui_editor.mostrar_notificacion("Control de cruce: " + modo.capitalize())
+			_marcar_cambios_sin_guardar()
 	)
+	ui_editor.cruce_modo_edicion_cambiado.connect(func(modo: String):
+		if controlador_carreteras:
+			controlador_carreteras.establecer_modo_edicion_cruce(modo)
+			var msg := str({"general": "Modo General de cruce", "conectores": "Conectores de Carril activos: toca una entrada y elige salidas", "prioridad": "Prioridad de Paso activa: toca una señal o ramal"}.get(modo, modo))
+			ui_editor.mostrar_notificacion(msg)
+	)
+	ui_editor.cruce_conector_preset_solicitado.connect(func(preset: String):
+		if controlador_carreteras:
+			controlador_carreteras.aplicar_preset_conectores_cruce(preset)
+			var msg := str({"mantener_carril": "Carriles bloqueados recto (sin giros cruzados)", "permitir_giros_u": "Retornos en U actualizados", "restablecer": "Conexiones restablecidas por defecto", "quitar_todas": "Conexiones removidas"}.get(preset, "Conexiones actualizadas"))
+			ui_editor.mostrar_notificacion(msg)
+			_marcar_cambios_sin_guardar()
+	)
+	ui_editor.cruce_prioridad_preset_solicitado.connect(func(preset: String):
+		if controlador_carreteras:
+			controlador_carreteras.aplicar_preset_prioridad_cruce(preset)
+			ui_editor.mostrar_notificacion("Prioridad aplicada en el cruce.")
+			_marcar_cambios_sin_guardar()
+	)
+	ui_editor.cruce_ramal_prioridad_ciclar_solicitado.connect(func(idx_ramal: int):
+		if controlador_carreteras and is_instance_valid(controlador_carreteras.cruce_seleccionado):
+			var edges := controlador_carreteras.cruce_seleccionado.edge_points
+			if idx_ramal >= 0 and idx_ramal < edges.size() and is_instance_valid(edges[idx_ramal]):
+				var nueva := controlador_carreteras.ciclar_prioridad_ramal(edges[idx_ramal])
+				ui_editor.mostrar_notificacion("Prioridad del ramal: " + nueva.to_upper())
+				_marcar_cambios_sin_guardar()
+	)
+	if ui_editor.has_signal("cruce_acceso_directo_solicitado"):
+		ui_editor.cruce_acceso_directo_solicitado.connect(func(modo: String):
+			if not controlador_carreteras:
+				return
+			controlador_carreteras.desactivar_modo_conexion()
+			controlador_carreteras.finalizar_tramo_actual()
+			ui_editor.actualizar_boton_modo_conectar(false)
+			if not is_instance_valid(controlador_carreteras.cruce_seleccionado) and controlador_carreteras.road_container:
+				var ref_pos := camara_editor.obtener_camara().global_position if camara_editor and camara_editor.obtener_camara() else Vector3.ZERO
+				var inters := controlador_carreteras.road_container.get_intersections()
+				var mejor: RoadIntersection = null
+				var menor := INF
+				for obj in inters:
+					var inter := obj as RoadIntersection
+					if is_instance_valid(inter):
+						var d := inter.global_position.distance_squared_to(ref_pos)
+						if d < menor:
+							menor = d
+							mejor = inter
+				if mejor != null:
+					controlador_carreteras.seleccionar_cruce(mejor)
+			controlador_carreteras.establecer_modo_edicion_cruce(modo)
+			if is_instance_valid(controlador_carreteras.cruce_seleccionado):
+				ui_editor.mostrar_panel_edicion_cruce(
+					controlador_carreteras.obtener_datos_cruce_seleccionado(),
+					controlador_carreteras.obtener_datos_ramales_cruce()
+				)
+				var txt := "Modo Carriles activo: toca una entrada verde y sus salidas." if modo == "conectores" else "Modo Prioridad activo: toca una señal 3D o ramal."
+				ui_editor.mostrar_notificacion(txt)
+			else:
+				ui_editor.mostrar_notificacion("No hay ningún cruce todavía. Coloca o une carreteras para crear un cruce.")
+		)
+	if controlador_carreteras.has_signal("herramientas_cruce_actualizadas"):
+		controlador_carreteras.herramientas_cruce_actualizadas.connect(func(d: Dictionary):
+			if is_instance_valid(controlador_carreteras.cruce_seleccionado):
+				ui_editor.mostrar_panel_edicion_cruce(d, controlador_carreteras.obtener_datos_ramales_cruce())
+		)
 	if ui_editor.has_signal("cruce_mas_opcion_solicitada"):
 		ui_editor.cruce_mas_opcion_solicitada.connect(func(id_op: String):
 			if not controlador_carreteras or not controlador_equipamiento:
@@ -1997,8 +2062,60 @@ func _seleccionar_cualquier_objeto_en_escena() -> bool:
 				ui_editor.mostrar_notificacion("Gasolinera #%d seleccionada." % (idx_g + 1))
 				return true
 
-	# 5. Vías (puntos de carretera, cruces y tramos)
+	# 5. Vías (herramienta activa de cruce, cruces, puntos de carretera y tramos)
+	if _seleccionar_vias_en_posicion_actual():
+		return true
+
+	# Si tocó espacio vacío y había algo seleccionado, deseleccionar limpiamente
+	if controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado):
+		controlador_objetos.deseleccionar_objeto()
+		ui_editor.ocultar_panel_edicion_objeto()
+	if controlador_carreteras and is_instance_valid(controlador_carreteras.cruce_seleccionado):
+		controlador_carreteras.deseleccionar_cruce()
+		ui_editor.ocultar_panel_edicion_cruce()
+	return false
+
+func _manejar_herramienta_cruce_activa() -> bool:
+	if not controlador_carreteras or not is_instance_valid(controlador_carreteras.cruce_seleccionado):
+		return false
+	var res_h := controlador_carreteras.procesar_clic_herramienta_cruce(_pos_impacto_terreno)
+	if bool(res_h.get("consumido", false)):
+		if not str(res_h.get("mensaje", "")).is_empty():
+			ui_editor.mostrar_notificacion(str(res_h["mensaje"]))
+		if bool(res_h.get("cambio", false)):
+			_marcar_cambios_sin_guardar()
+		return true
+	if controlador_carreteras.modo_edicion_cruce != "general":
+		var r_keep := maxf(controlador_carreteras._calcular_radio_cruce(controlador_carreteras.cruce_seleccionado) + 12.0, 26.0)
+		if _pos_impacto_terreno.distance_to(controlador_carreteras.cruce_seleccionado.global_position) <= r_keep:
+			return true
+	return false
+
+func _intentar_seleccionar_cruce_en_pos(solo_si_mas_cercano_que_punto: bool = true) -> bool:
+	if not controlador_carreteras or not _impacto_valido:
+		return false
+	var inter_cercana := controlador_carreteras.buscar_cruce_cercano(_pos_impacto_terreno, 14.0)
+	if inter_cercana == null:
+		return false
+	if solo_si_mas_cercano_que_punto:
+		var dist_inter := Vector2(_pos_impacto_terreno.x - inter_cercana.global_position.x, _pos_impacto_terreno.z - inter_cercana.global_position.z).length()
+		var r_cruce := maxf(controlador_carreteras._calcular_radio_cruce(inter_cercana), 10.0)
+		var rp_cerc := controlador_carreteras.buscar_punto_carretera_cercano(_pos_impacto_terreno, 6.0)
+		if rp_cerc != null and dist_inter > r_cruce * 0.92 and not (rp_cerc in inter_cercana.edge_points and inter_cercana != controlador_carreteras.cruce_seleccionado):
+			return false
+	controlador_carreteras.seleccionar_cruce(inter_cercana)
+	var datos := controlador_carreteras.obtener_datos_cruce_seleccionado()
+	var datos_ramales := controlador_carreteras.obtener_datos_ramales_cruce()
+	ui_editor.mostrar_panel_edicion_cruce(datos, datos_ramales)
+	ui_editor.mostrar_notificacion("Cruce seleccionado: usa 🔀 Carriles o ⚠ Prioridad.")
+	return true
+
+func _seleccionar_vias_en_posicion_actual() -> bool:
 	if controlador_carreteras and _impacto_valido:
+		if _manejar_herramienta_cruce_activa():
+			return true
+		if _intentar_seleccionar_cruce_en_pos(true):
+			return true
 		var rp_cercano = controlador_carreteras.buscar_punto_carretera_cercano(_pos_impacto_terreno, 7.0)
 		if rp_cercano != null:
 			controlador_carreteras.seleccionar_punto_carretera(rp_cercano)
@@ -2006,12 +2123,6 @@ func _seleccionar_cualquier_objeto_en_escena() -> bool:
 			_punto_carretera_fue_arrastrado = false
 			ui_editor.mostrar_panel_edicion_punto_via(controlador_carreteras.obtener_datos_punto_seleccionado())
 			ui_editor.mostrar_notificacion("Punto de vía seleccionado.")
-			return true
-		var inter_cercana = controlador_carreteras.buscar_cruce_cercano(_pos_impacto_terreno, 12.0)
-		if inter_cercana != null:
-			controlador_carreteras.seleccionar_cruce(inter_cercana)
-			ui_editor.mostrar_panel_edicion_cruce(controlador_carreteras.obtener_datos_cruce_seleccionado(), controlador_carreteras.obtener_datos_ramales_cruce())
-			ui_editor.mostrar_notificacion("Cruce seleccionado para editar.")
 			return true
 		var seg_cercano = controlador_carreteras.buscar_segmento_por_posicion(_pos_impacto_terreno, 10.0)
 		if seg_cercano != null:
@@ -2021,11 +2132,6 @@ func _seleccionar_cualquier_objeto_en_escena() -> bool:
 				ui_editor.mostrar_panel_edicion_punto_via(controlador_carreteras.obtener_datos_punto_seleccionado())
 				ui_editor.mostrar_notificacion("Vía seleccionada.")
 				return true
-
-	# Si tocó espacio vacío y había algo seleccionado, deseleccionar limpiamente
-	if controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado):
-		controlador_objetos.deseleccionar_objeto()
-		ui_editor.ocultar_panel_edicion_objeto()
 	return false
 
 func _verificar_seleccion_en_click() -> bool:
@@ -2123,20 +2229,28 @@ func _verificar_seleccion_en_click() -> bool:
 				return true
 			
 			
-		# 1. Si ya hay un cruce seleccionado, verificar primero si se hizo clic en una de sus salidas
+		# 1. Si ya hay un cruce seleccionado, procesar herramientas de Conectores / Prioridad o clic en ramales
 		if is_instance_valid(controlador_carreteras.cruce_seleccionado):
-			var ramal_cercano = controlador_carreteras.buscar_ramal_cruce_cercano(_pos_impacto_terreno, 6.0)
-			if ramal_cercano != null:
-				controlador_carreteras.seleccionar_ramal_cruce(ramal_cercano)
-				var dr = controlador_carreteras.obtener_datos_ramales_cruce()
-				ui_editor.actualizar_seccion_ramales(dr)
-				var tipo = controlador_carreteras._obtener_tipo_via_de_punto(ramal_cercano)
-				ui_editor._seleccionar_boton_tipo_via(tipo)
-				var etq = controlador_carreteras._obtener_etiqueta_cardinal(controlador_carreteras.cruce_seleccionado.global_position, ramal_cercano.global_position)
-				ui_editor.mostrar_notificacion("Salida (%s) seleccionada para editar carriles." % etq)
+			if _manejar_herramienta_cruce_activa():
+				return true
+			if controlador_carreteras.modo_edicion_cruce == "general":
+				var ramal_cercano = controlador_carreteras.buscar_ramal_cruce_cercano(_pos_impacto_terreno, 6.0)
+				if ramal_cercano != null:
+					controlador_carreteras.seleccionar_ramal_cruce(ramal_cercano)
+					var dr = controlador_carreteras.obtener_datos_ramales_cruce()
+					ui_editor.actualizar_seccion_ramales(dr)
+					var tipo = controlador_carreteras._obtener_tipo_via_de_punto(ramal_cercano)
+					ui_editor._seleccionar_boton_tipo_via(tipo)
+					var etq = controlador_carreteras._obtener_etiqueta_cardinal(controlador_carreteras.cruce_seleccionado.global_position, ramal_cercano.global_position)
+					ui_editor.mostrar_notificacion("Salida (%s) seleccionada para editar carriles." % etq)
+					return true
+
+		# 2. Si no hay trazo activo, priorizar selección del cruce cuando se toca sobre la intersección
+		if controlador_carreteras._ultimo_road_point == null and not (_subherramienta_activa in ["cruce_4", "cruce_t", "conectar_vias", "equipamiento_vias"]):
+			if _intentar_seleccionar_cruce_en_pos(true):
 				return true
 
-		# 2. Permitir seleccionar y arrastrar cualquier punto de vía existente al tocarlo directamente:
+		# 3. Permitir seleccionar y arrastrar cualquier punto de vía existente al tocarlo directamente:
 		if not (_subherramienta_activa in ["cruce_4", "cruce_t", "conectar_vias", "equipamiento_vias"]):
 			var rp_cercano = controlador_carreteras.buscar_punto_carretera_cercano(_pos_impacto_terreno, 6.0)
 			if rp_cercano != null:
@@ -2166,15 +2280,9 @@ func _verificar_seleccion_en_click() -> bool:
 					_punto_carretera_fue_arrastrado = false
 					return true
 
-		# 3. Si no hay trazo activo, permitir seleccionar cualquier cruce tocándolo
+		# 4. Respaldo: seleccionar cualquier cruce tocando fuera de punto o deseleccionar si tocó vacío
 		if controlador_carreteras._ultimo_road_point == null and not (_subherramienta_activa in ["cruce_4", "cruce_t"]):
-			var inter_cercana = controlador_carreteras.buscar_cruce_cercano(_pos_impacto_terreno, 12.0)
-			if inter_cercana != null:
-				controlador_carreteras.seleccionar_cruce(inter_cercana)
-				var datos = controlador_carreteras.obtener_datos_cruce_seleccionado()
-				var datos_ramales = controlador_carreteras.obtener_datos_ramales_cruce()
-				ui_editor.mostrar_panel_edicion_cruce(datos, datos_ramales)
-				ui_editor.mostrar_notificacion("Cruce seleccionado para editar.")
+			if _intentar_seleccionar_cruce_en_pos(false):
 				return true
 			elif is_instance_valid(controlador_carreteras.cruce_seleccionado):
 				# Clic en terreno vacío alejado: deseleccionar cruce actual

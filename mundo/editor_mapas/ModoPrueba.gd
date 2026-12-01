@@ -20,8 +20,7 @@ const VEHICULOS_GARAJE := [
 	{"nombre": "Chevrolet Spark", "categoria": "AUTOMÓVIL", "ruta": "res://modelos3d/vehiculos/automoviles/Mespark/mespark.tscn"},
 ]
 const TrafficNetworkManager3D = preload("res://sistema_trafico_gps/TrafficNetworkManager3D.gd")
-const TrafficLane3D = preload("res://sistema_trafico_gps/TrafficLane3D.gd")
-const RoadSegment = preload("res://addons/road-generator/nodes/road_segment.gd")
+const RedTraficoEditor = preload("res://mundo/editor_mapas/RedTraficoEditor.gd")
 
 var en_prueba: bool = false
 var _instancia_vehiculo: Node3D = null
@@ -511,43 +510,23 @@ func _estilar_panel_glass(panel: PanelContainer) -> void:
 func _generar_red_trafico_ia(road_container: Node3D) -> void:
 	if not road_container or not _nodo_padre_ref:
 		return
-		
+
 	var traffic_mgr := TrafficNetworkManager3D.new()
 	traffic_mgr.name = "TrafficNetworkManager3D_Prueba"
-	traffic_mgr.max_ai_vehicles = 10
-	traffic_mgr.spawn_radius = 220.0
-	traffic_mgr.despawn_radius = 300.0
+	traffic_mgr.auto_scan_children = false
+	traffic_mgr.spawn_traffic_on_start = false
+	traffic_mgr.max_ai_vehicles = 12
+	traffic_mgr.spawn_radius = 240.0
+	traffic_mgr.despawn_radius = 320.0
 	_nodo_padre_ref.add_child(traffic_mgr)
 	_instancia_trafico = traffic_mgr
-	
-	# Recorrer todos los segmentos de carretera
-	for child in road_container.get_children():
-		var seg = child as RoadSegment
-		if not seg or not seg.curve or seg.curve.get_point_count() < 2:
-			continue
-			
-		var lane := TrafficLane3D.new()
-		lane.name = "TrafficLane_%s" % seg.name
-		lane.curve = seg.curve.duplicate()
-		lane.speed_limit = 60.0
-		lane.global_transform = seg.global_transform
-		traffic_mgr.add_child(lane)
-		traffic_mgr.lanes.append(lane)
-		traffic_mgr.all_paths.append(lane)
-		
-	# Conectar carriles continuos
-	for lane_a in traffic_mgr.lanes:
-		if lane_a.curve.get_point_count() < 2:
-			continue
-		var fin_a = lane_a.to_global(lane_a.curve.get_point_position(lane_a.curve.get_point_count() - 1))
-		for lane_b in traffic_mgr.lanes:
-			if lane_a == lane_b or lane_b.curve.get_point_count() < 2:
-				continue
-			var ini_b = lane_b.to_global(lane_b.curve.get_point_position(0))
-			if fin_a.distance_to(ini_b) < 6.0:
-				lane_a.next_lanes.append(lane_b)
-				
-	traffic_mgr.build_network_graph()
+
+	var stats: Dictionary = RedTraficoEditor.construir_red_trafico(road_container, traffic_mgr)
+	if traffic_mgr.all_paths.is_empty():
+		print("[ModoPrueba] Red de tráfico sin carriles válidos; tráfico IA en espera.")
+		return
+
+	print("[ModoPrueba] Red de tráfico Highways-Editor lista: ", stats)
 	traffic_mgr.call_deferred("_iniciar_pool_trafico")
 
 # ── SISTEMA DE GARAJE Y SELECTOR DE VEHÍCULOS ──────────────────────────

@@ -2,6 +2,7 @@ class_name ControladorCarreteras
 extends Node3D
 
 const RoadSegment = preload("res://addons/road-generator/nodes/road_segment.gd")
+const RedTraficoEditorSc = preload("res://mundo/editor_mapas/RedTraficoEditor.gd")
 
 ## ControladorCarreteras.gd — Generador y editor interactivo de carreteras (Road Generator)
 ## Permite trazar calles, avenidas y autopistas con mallas 3D, colisiones automáticas
@@ -11,6 +12,7 @@ signal carretera_actualizada()
 signal tramo_finalizado()
 signal cruce_seleccionado_cambiado(cruce: RoadIntersection)
 signal ramal_cruce_seleccionado_cambiado(ramal: RoadPoint)
+signal herramientas_cruce_actualizadas(datos_cruce: Dictionary)
 signal punto_carretera_seleccionado_cambiado(rp: RoadPoint)
 signal telemetria_trazo_actualizada(activa: bool, distancia_m: float, pendiente_pct: float)
 signal telemetria_trazo_extendida(activa: bool, distancia_m: float, pendiente_pct: float, radio_curva_m: float, alerta: String)
@@ -81,6 +83,11 @@ var _marcador_preview_rotonda: Node3D = null
 var _salidas_preview_rotonda: int = 0
 var cruce_seleccionado: RoadIntersection = null
 var ramal_cruce_seleccionado: RoadPoint = null
+var modo_edicion_cruce: String = "general" # "general", "conectores", "prioridad"
+var carril_conector_seleccionado: String = ""
+var _nodo_overlay_herramientas_cruce: Node3D = null
+var _nodos_hit_conectores: Array[Dictionary] = []
+var _nodos_hit_prioridad: Array[Dictionary] = []
 var punto_carretera_seleccionado: RoadPoint = null
 var _contenedor_seleccionadores_puntos: Node3D = null
 var _marcador_punto_seleccionado: Node3D = null
@@ -375,6 +382,12 @@ func _crear_marcador_cruce_seleccionado() -> void:
 	
 	_marcador_cruce_seleccionado.visible = false
 	add_child(_marcador_cruce_seleccionado)
+
+	# 5. Overlay independiente (escala 1:1) para Conectores de Carril y Señales de Prioridad
+	_nodo_overlay_herramientas_cruce = Node3D.new()
+	_nodo_overlay_herramientas_cruce.name = "OverlayHerramientasCruce"
+	_nodo_overlay_herramientas_cruce.visible = false
+	add_child(_nodo_overlay_herramientas_cruce)
 
 func _process(_delta: float) -> void:
 	if is_instance_valid(cruce_seleccionado) and _marcador_cruce_seleccionado and _marcador_cruce_seleccionado.visible:
@@ -1214,27 +1227,28 @@ func _actualizar_orientaciones_lista(rps: Array) -> void:
 				t_dir.y = 0.0
 				
 			var dist_ext = rp.global_position.distance_to(p_ext.global_position)
-			var mag_ext = clampf(dist_ext * 0.32, 1.0, 16.0)
+			var mag_ext = clampf(dist_ext * 0.28, 0.15, 16.0)
+			var mag_inter = clampf(dist_ext * 0.22, 0.15, 1.0)
 			
-			# En el extremo que conecta con el cruce, la magnitud debe ser fija y corta (1.0)
-			# para que el generador de mallas una la parada sin bucles ni deformaciones Bezier.
+			# En el extremo que conecta con el cruce, la magnitud es corta y proporcional al tramo
+			# para que jamás haya bucles ni deformaciones Bezier aunque el puente sea corto.
 			if inter_prior != null:
-				rp.prior_mag = 1.0
+				rp.prior_mag = mag_inter
 				rp.next_mag = mag_ext
 			else:
-				rp.next_mag = 1.0
+				rp.next_mag = mag_inter
 				rp.prior_mag = mag_ext
 		elif p_prior == null and p_next != null:
 			# Inicio de tramo: la tangente sale apuntando directamente hacia el siguiente punto
 			t_dir = (p_next.global_position - rp.global_position).normalized()
 			var dist = rp.global_position.distance_to(p_next.global_position)
-			rp.next_mag = clamp(dist * 0.35, 1.0, 30.0)
+			rp.next_mag = clampf(dist * 0.35, 0.15, 30.0)
 			rp.prior_mag = rp.next_mag
 		elif p_prior != null and p_next == null:
 			# Fin de tramo: la tangente continúa recta perpendicular al tramo entrante
 			t_dir = (rp.global_position - p_prior.global_position).normalized()
 			var dist = p_prior.global_position.distance_to(rp.global_position)
-			rp.prior_mag = clamp(dist * 0.35, 1.0, 30.0)
+			rp.prior_mag = clampf(dist * 0.35, 0.15, 30.0)
 			rp.next_mag = rp.prior_mag
 		elif p_prior != null and p_next != null:
 			# Punto intermedio: curvatura continua Bezier suave en 3D
@@ -1256,8 +1270,8 @@ func _actualizar_orientaciones_lista(rps: Array) -> void:
 			var dot = clamp(d_in.dot(d_out), -1.0, 1.0)
 			var turn_factor = lerp(0.18, 0.36, (dot + 1.0) * 0.5)
 			
-			rp.prior_mag = clamp(dist_prev * turn_factor, 1.0, 30.0)
-			rp.next_mag = clamp(dist_next * turn_factor, 1.0, 30.0)
+			rp.prior_mag = clampf(dist_prev * turn_factor, 0.15, 30.0)
+			rp.next_mag = clampf(dist_next * turn_factor, 0.15, 30.0)
 		else:
 			# Punto aislado no conectado
 			continue
@@ -1591,10 +1605,10 @@ func crear_cruce_automatico_en_interseccion(p_origen: RoadPoint, pos_destino_mun
 	var dist_a_ep = pos_cruce.distance_to(ep.global_position)
 	var dist_a_orig = pos_cruce.distance_to(p_origen.global_position)
 	
-	# Las ramas no deben sobrepasar el 65% del espacio disponible hacia los extremos existentes
-	var r_sp = clampf(r_seguro, 8.0, maxf(dist_a_sp * 0.65, 8.0))
-	var r_ep = clampf(r_seguro, 8.0, maxf(dist_a_ep * 0.65, 8.0))
-	var r_orig = clampf(r_seguro, 8.0, maxf(dist_a_orig * 0.65, 8.0))
+	# Las ramas no deben sobrepasar el 60% del espacio disponible ni cruzarse jamás con extremos cercanos
+	var r_sp = _calcular_radio_rama_seguro(dist_a_sp, r_seguro, 0.60)
+	var r_ep = _calcular_radio_rama_seguro(dist_a_ep, r_seguro, 0.60)
+	var r_orig = _calcular_radio_rama_seguro(dist_a_orig, r_seguro, 0.52)
 	var r_dest = r_seguro
 	
 	# 4. Desconectar los dos puntos del tramo existente atravesado
@@ -1625,7 +1639,7 @@ func crear_cruce_automatico_en_interseccion(p_origen: RoadPoint, pos_destino_mun
 	
 	if punto_destino_existente != null and is_instance_valid(punto_destino_existente):
 		var dist_a_dest_pt = pos_cruce.distance_to(punto_destino_existente.global_position)
-		var r_dest_pt = clampf(r_seguro, 8.0, maxf(dist_a_dest_pt * 0.65, 8.0))
+		var r_dest_pt = _calcular_radio_rama_seguro(dist_a_dest_pt, r_seguro, 0.45)
 		var tipo_dest = _obtener_tipo_via_de_punto(punto_destino_existente)
 		var b_dest = _crear_brazo_hacia(inter, punto_destino_existente.global_position, r_dest_pt, tipo_dest, d2)
 		conectar_dos_puntos(b_dest, punto_destino_existente)
@@ -1660,6 +1674,10 @@ func _es_punto_intermedio(rp: RoadPoint) -> bool:
 		return false
 	return (not rp.is_bare_edge(RoadPoint.PointInit.NEXT)) and (not rp.is_bare_edge(RoadPoint.PointInit.PRIOR))
 
+func _calcular_radio_rama_seguro(dist_disponible: float, r_seguro: float, factor_max: float = 0.60) -> float:
+	var limite := maxf(dist_disponible * factor_max, 2.2)
+	return clampf(r_seguro, minf(4.2, limite), limite)
+
 ## Convierte un punto intermedio existente en un cruce en T al ramificar o conectar una nueva vía desde él
 func crear_cruce_t_en_punto_medio(rp_medio: RoadPoint, pos_destino_mundo: Vector3, punto_destino_existente: RoadPoint = null, crear_punto_final: bool = true) -> RoadIntersection:
 	if not road_container or not is_instance_valid(rp_medio):
@@ -1687,8 +1705,8 @@ func crear_cruce_t_en_punto_medio(rp_medio: RoadPoint, pos_destino_mundo: Vector
 	var ancho_2 := _obtener_ancho_total_via(tipo_via_actual)
 	var r_seguro := _calcular_distancia_segura_ramales(d1, d2, ancho_1, ancho_2)
 
-	var r_sp := clampf(r_seguro, 8.0, maxf(pos_cruce.distance_to(sp.global_position) * 0.65, 8.0))
-	var r_ep := clampf(r_seguro, 8.0, maxf(pos_cruce.distance_to(ep.global_position) * 0.65, 8.0))
+	var r_sp := _calcular_radio_rama_seguro(pos_cruce.distance_to(sp.global_position), r_seguro, 0.60)
+	var r_ep := _calcular_radio_rama_seguro(pos_cruce.distance_to(ep.global_position), r_seguro, 0.60)
 
 	_desconectar_puntos(sp, rp_medio)
 	_desconectar_puntos(rp_medio, ep)
@@ -1708,16 +1726,17 @@ func crear_cruce_t_en_punto_medio(rp_medio: RoadPoint, pos_destino_mundo: Vector
 	conectar_dos_puntos(b_ep, ep)
 
 	if is_instance_valid(punto_destino_existente):
-		var r_dest_pt := clampf(r_seguro, 8.0, maxf(pos_cruce.distance_to(punto_destino_existente.global_position) * 0.65, 8.0))
+		var dist_a_dest := pos_cruce.distance_to(punto_destino_existente.global_position)
+		var r_dest_pt := _calcular_radio_rama_seguro(dist_a_dest, r_seguro, 0.45)
 		var tipo_dest := _obtener_tipo_via_de_punto(punto_destino_existente)
 		var b_dest := _crear_brazo_hacia(inter, punto_destino_existente.global_position, r_dest_pt, tipo_dest, d2)
 		conectar_dos_puntos(b_dest, punto_destino_existente)
 		_ultimo_road_point = punto_destino_existente
 	else:
-		var r_brazo := minf(r_seguro, maxf(pos_cruce.distance_to(pos_destino_mundo) * 0.35, 6.0)) if not crear_punto_final else r_seguro
-		var b_dest := _crear_brazo_hacia(inter, pos_cruce + d2 * r_brazo, r_brazo, tipo_via_actual, d2)
 		var dist_clic := pos_cruce.distance_to(pos_destino_mundo)
-		if crear_punto_final and dist_clic >= (r_seguro + 8.0):
+		var r_brazo := _calcular_radio_rama_seguro(dist_clic, r_seguro, 0.28) if not crear_punto_final else _calcular_radio_rama_seguro(dist_clic, r_seguro, 0.45)
+		var b_dest := _crear_brazo_hacia(inter, pos_cruce + d2 * r_brazo, r_brazo, tipo_via_actual, d2)
+		if crear_punto_final and dist_clic >= (r_brazo + 8.0):
 			var rp_dest := _crear_nodo_road_point(_ajustar_altura_a_terreno(pos_destino_mundo))
 			conectar_dos_puntos(b_dest, rp_dest)
 			_ultimo_road_point = rp_dest
@@ -2298,6 +2317,7 @@ func seleccionar_cruce(inter: RoadIntersection) -> void:
 		cruce_seleccionado._mesh.material_overlay = null
 		
 	cruce_seleccionado = inter
+	carril_conector_seleccionado = ""
 	if is_instance_valid(punto_carretera_seleccionado):
 		deseleccionar_punto_carretera()
 	deseleccionar_ramal_cruce()
@@ -2307,22 +2327,25 @@ func seleccionar_cruce(inter: RoadIntersection) -> void:
 			var r = _calcular_radio_cruce(inter)
 			var esc = (r / 6.0)
 			_marcador_cruce_seleccionado.scale = Vector3(esc, 1.0, esc)
-			_marcador_cruce_seleccionado.visible = true
+			_marcador_cruce_seleccionado.visible = (modo_edicion_cruce == "general")
 			if is_instance_valid(inter._mesh):
 				inter._mesh.material_overlay = _mat_overlay_cruce
 			_actualizar_marcadores_ramales_en_cruce()
 		else:
 			_marcador_cruce_seleccionado.visible = false
+	_actualizar_overlay_herramientas_cruce()
 	cruce_seleccionado_cambiado.emit(inter)
 
 func deseleccionar_cruce() -> void:
 	if is_instance_valid(cruce_seleccionado) and is_instance_valid(cruce_seleccionado._mesh):
 		cruce_seleccionado._mesh.material_overlay = null
 	cruce_seleccionado = null
+	carril_conector_seleccionado = ""
 	deseleccionar_ramal_cruce()
 	if _marcador_cruce_seleccionado:
 		_marcador_cruce_seleccionado.visible = false
 	_limpiar_marcadores_ramales()
+	_limpiar_overlay_herramientas_cruce()
 	cruce_seleccionado_cambiado.emit(null)
 
 func _limpiar_marcadores_ramales() -> void:
@@ -2359,6 +2382,7 @@ func _actualizar_marcadores_ramales_en_cruce() -> void:
 		
 		_nodo_ramales_cruce.add_child(m)
 		m.global_position = rp.global_position + Vector3(0, 0.28, 0)
+	_actualizar_overlay_herramientas_cruce()
 
 func seleccionar_ramal_cruce(rp: RoadPoint) -> void:
 	ramal_cruce_seleccionado = rp
@@ -2577,6 +2601,7 @@ func obtener_datos_ramales_cruce() -> Array[Dictionary]:
 		var etiqueta = _obtener_etiqueta_cardinal(centro, rp.global_position)
 		var tipo = _obtener_tipo_via_de_punto(rp)
 		var num_carriles = rp.traffic_dir.size()
+		var prioridad = RedTraficoEditorSc.obtener_prioridad_brazo(cruce_seleccionado, rp)
 		lista.append({
 			"indice": i,
 			"nodo": rp,
@@ -2584,6 +2609,7 @@ func obtener_datos_ramales_cruce() -> Array[Dictionary]:
 			"nombre": rp.name,
 			"tipo_via": tipo,
 			"num_carriles": num_carriles,
+			"prioridad": prioridad,
 			"seleccionado": (rp == ramal_cruce_seleccionado)
 		})
 	return lista
@@ -2612,6 +2638,7 @@ func _obtener_tipo_via_de_puntos(puntos: Array[RoadPoint]) -> TipoVia:
 func obtener_datos_cruce_seleccionado() -> Dictionary:
 	if not is_instance_valid(cruce_seleccionado):
 		return {}
+	var topo := RedTraficoEditorSc.calcular_topologia_interseccion(cruce_seleccionado)
 	return {
 		"nombre": cruce_seleccionado.name,
 		"posicion": cruce_seleccionado.global_position,
@@ -2620,12 +2647,481 @@ func obtener_datos_cruce_seleccionado() -> Dictionary:
 		"num_brazos": cruce_seleccionado.edge_points.size(),
 		"tipo_via": _obtener_tipo_via_de_puntos(cruce_seleccionado.edge_points),
 		"flatten_terrain": cruce_seleccionado.flatten_terrain,
-		"control_trafico": str(cruce_seleccionado.get_meta("control_trafico", "semaforo"))
+		"control_trafico": str(cruce_seleccionado.get_meta("control_trafico", "semaforo")),
+		"modo_edicion": modo_edicion_cruce,
+		"carril_activo": carril_conector_seleccionado,
+		"num_entradas": (topo["entradas"] as Array).size(),
+		"topologia": topo,
 	}
 
 func establecer_control_cruce_seleccionado(modo: String) -> void:
 	if is_instance_valid(cruce_seleccionado):
+		var norm := "prioridad" if modo == "libre" else modo
 		cruce_seleccionado.set_meta("control_trafico", modo)
+		var mapa_p: Dictionary = {}
+		for rp in cruce_seleccionado.edge_points:
+			if is_instance_valid(rp):
+				mapa_p[rp.name] = norm
+		cruce_seleccionado.set_meta("prioridad_ramales", mapa_p)
+		_actualizar_overlay_herramientas_cruce()
+		herramientas_cruce_actualizadas.emit(obtener_datos_cruce_seleccionado())
+
+func establecer_modo_edicion_cruce(modo: String) -> void:
+	if not (modo in ["general", "conectores", "prioridad"]):
+		modo = "general"
+	modo_edicion_cruce = modo
+	if modo != "conectores":
+		carril_conector_seleccionado = ""
+	if _marcador_cruce_seleccionado and is_instance_valid(cruce_seleccionado):
+		_marcador_cruce_seleccionado.visible = (modo == "general")
+	_actualizar_overlay_herramientas_cruce()
+	if is_instance_valid(cruce_seleccionado):
+		herramientas_cruce_actualizadas.emit(obtener_datos_cruce_seleccionado())
+
+func establecer_prioridad_ramal(rp: RoadPoint, prioridad: String) -> void:
+	if not is_instance_valid(cruce_seleccionado) or not is_instance_valid(rp):
+		return
+	var mapa: Dictionary = (cruce_seleccionado.get_meta("prioridad_ramales", {}) as Dictionary).duplicate()
+	mapa[rp.name] = prioridad
+	cruce_seleccionado.set_meta("prioridad_ramales", mapa)
+	_actualizar_overlay_herramientas_cruce()
+	herramientas_cruce_actualizadas.emit(obtener_datos_cruce_seleccionado())
+
+func ciclar_prioridad_ramal(rp: RoadPoint) -> String:
+	if not is_instance_valid(cruce_seleccionado) or not is_instance_valid(rp):
+		return ""
+	var orden := ["prioridad", "ceda", "pare", "semaforo"]
+	var act := RedTraficoEditorSc.obtener_prioridad_brazo(cruce_seleccionado, rp)
+	var idx := orden.find(act)
+	var sig: String = orden[(idx + 1) % orden.size()] if idx >= 0 else "ceda"
+	establecer_prioridad_ramal(rp, sig)
+	return sig
+
+func aplicar_preset_prioridad_cruce(preset: String) -> void:
+	if not is_instance_valid(cruce_seleccionado):
+		return
+	var edges := cruce_seleccionado.edge_points
+	if preset == "ceda_secundaria":
+		# Vía principal (pareja más alineada en 180°) con PRIORIDAD; demás ramales con CEDA EL PASO
+		var mapa: Dictionary = {}
+		var best_a := -1
+		var best_b := -1
+		var best_dot := -1.0
+		for i in range(edges.size()):
+			var ri := edges[i]
+			if not is_instance_valid(ri):
+				continue
+			var di := RedTraficoEditorSc._dir_hacia_cruce(ri, cruce_seleccionado)
+			di.y = 0.0
+			for j in range(i + 1, edges.size()):
+				var rj := edges[j]
+				if not is_instance_valid(rj):
+					continue
+				var dj := RedTraficoEditorSc._dir_hacia_cruce(rj, cruce_seleccionado)
+				dj.y = 0.0
+				var align := -di.normalized().dot(dj.normalized())
+				if align > best_dot:
+					best_dot = align
+					best_a = i
+					best_b = j
+		for k in range(edges.size()):
+			var rk := edges[k]
+			if not is_instance_valid(rk):
+				continue
+			mapa[rk.name] = "prioridad" if (k == best_a or k == best_b) else "ceda"
+		cruce_seleccionado.set_meta("prioridad_ramales", mapa)
+		cruce_seleccionado.set_meta("control_trafico", "ceda")
+		_actualizar_overlay_herramientas_cruce()
+		herramientas_cruce_actualizadas.emit(obtener_datos_cruce_seleccionado())
+	else:
+		establecer_control_cruce_seleccionado(preset)
+
+func alternar_conexion_carril_cruce(src_key: String, dst_key: String) -> bool:
+	if not is_instance_valid(cruce_seleccionado) or src_key.is_empty() or dst_key.is_empty():
+		return false
+	var topo := RedTraficoEditorSc.calcular_topologia_interseccion(cruce_seleccionado)
+	var conexiones: Dictionary = topo["conexiones"]
+	var actuales: Array = (conexiones.get(src_key, []) as Array).duplicate()
+	var mapa_custom: Dictionary = (cruce_seleccionado.get_meta("conexiones_carriles", {}) as Dictionary).duplicate()
+	var activada := false
+	if actuales.has(dst_key):
+		actuales.erase(dst_key)
+		activada = false
+	else:
+		actuales.append(dst_key)
+		activada = true
+	mapa_custom[src_key] = actuales
+	cruce_seleccionado.set_meta("conexiones_carriles", mapa_custom)
+	_actualizar_overlay_herramientas_cruce()
+	herramientas_cruce_actualizadas.emit(obtener_datos_cruce_seleccionado())
+	return activada
+
+func aplicar_preset_conectores_cruce(preset: String) -> void:
+	if not is_instance_valid(cruce_seleccionado):
+		return
+	var topo := RedTraficoEditorSc.calcular_topologia_interseccion(cruce_seleccionado)
+	var entradas: Array = topo["entradas"]
+	var conexiones: Dictionary = topo["conexiones"]
+	var mapa_custom: Dictionary = (cruce_seleccionado.get_meta("conexiones_carriles", {}) as Dictionary).duplicate()
+
+	match preset:
+		"restablecer":
+			cruce_seleccionado.set_meta("conexiones_carriles", {})
+		"quitar_todas":
+			if not carril_conector_seleccionado.is_empty():
+				mapa_custom[carril_conector_seleccionado] = []
+				cruce_seleccionado.set_meta("conexiones_carriles", mapa_custom)
+			else:
+				for ent_raw in entradas:
+					var ent: Dictionary = ent_raw
+					mapa_custom[str(ent["key"])] = []
+				cruce_seleccionado.set_meta("conexiones_carriles", mapa_custom)
+		"mantener_carril":
+			for ent_raw in entradas:
+				var ent: Dictionary = ent_raw
+				var sk := str(ent["key"])
+				if not carril_conector_seleccionado.is_empty() and sk != carril_conector_seleccionado:
+					continue
+				mapa_custom[sk] = (ent["stay_targets"] as Array).duplicate()
+			cruce_seleccionado.set_meta("conexiones_carriles", mapa_custom)
+		"permitir_giros_u":
+			# Alterna si los carriles elegibles (o el seleccionado) tienen retorno en U habilitado
+			var elegibles: Array[Dictionary] = []
+			for ent_raw in entradas:
+				var ent: Dictionary = ent_raw
+				var sk := str(ent["key"])
+				if not carril_conector_seleccionado.is_empty() and sk != carril_conector_seleccionado:
+					continue
+				var ut := str(ent.get("uturn_target", ""))
+				if not ut.is_empty():
+					elegibles.append(ent)
+			var todos_con_u := not elegibles.is_empty()
+			for ent in elegibles:
+				var cur: Array = conexiones.get(str(ent["key"]), [])
+				if not cur.has(str(ent["uturn_target"])):
+					todos_con_u = false
+					break
+			for ent in elegibles:
+				var sk := str(ent["key"])
+				var ut := str(ent["uturn_target"])
+				var cur: Array = (conexiones.get(sk, []) as Array).duplicate()
+				if todos_con_u:
+					cur.erase(ut)
+				elif not cur.has(ut):
+					cur.append(ut)
+				mapa_custom[sk] = cur
+			cruce_seleccionado.set_meta("conexiones_carriles", mapa_custom)
+
+	_actualizar_overlay_herramientas_cruce()
+	herramientas_cruce_actualizadas.emit(obtener_datos_cruce_seleccionado())
+
+func procesar_clic_herramienta_cruce(pos_mundo: Vector3) -> Dictionary:
+	var res := {"consumido": false, "mensaje": "", "cambio": false}
+	if not is_instance_valid(cruce_seleccionado) or modo_edicion_cruce == "general":
+		return res
+
+	if modo_edicion_cruce == "prioridad":
+		var mejor_p: Dictionary = {}
+		var mejor_d := 5.2
+		for item in _nodos_hit_prioridad:
+			var p: Vector3 = item["pos"]
+			var d := Vector2(pos_mundo.x - p.x, pos_mundo.z - p.z).length()
+			if d < mejor_d:
+				mejor_d = d
+				mejor_p = item
+		if not mejor_p.is_empty():
+			var edge := mejor_p["edge"] as RoadPoint
+			var nueva := ciclar_prioridad_ramal(edge)
+			var etq := _obtener_etiqueta_cardinal(cruce_seleccionado.global_position, edge.global_position)
+			var txt := str({"prioridad": "PRIORIDAD", "ceda": "CEDA EL PASO", "pare": "PARE", "semaforo": "SEMÁFORO"}.get(nueva, nueva.to_upper()))
+			res["consumido"] = true
+			res["cambio"] = true
+			res["mensaje"] = "Ramal %s: %s" % [etq, txt]
+		return res
+
+	if modo_edicion_cruce == "conectores":
+		var mejor_c: Dictionary = {}
+		var mejor_dc := 2.7
+		for item in _nodos_hit_conectores:
+			var p: Vector3 = item["pos"]
+			var d := Vector2(pos_mundo.x - p.x, pos_mundo.z - p.z).length()
+			# Ligera preferencia hacia nodos de salida si ya hay una entrada activa
+			var peso := d - (0.35 if (not carril_conector_seleccionado.is_empty() and str(item["tipo"]) == "salida") else 0.0)
+			if d < 2.7 and peso < mejor_dc:
+				mejor_dc = peso
+				mejor_c = item
+		if mejor_c.is_empty():
+			return res
+		var tipo_n := str(mejor_c["tipo"])
+		var k_n := str(mejor_c["key"])
+		if tipo_n == "entrada":
+			if carril_conector_seleccionado == k_n:
+				carril_conector_seleccionado = ""
+				res["mensaje"] = "Deseleccionado carril de entrada."
+			else:
+				carril_conector_seleccionado = k_n
+				res["mensaje"] = "Carril origen seleccionado. Toca los destinos azules/violetas para conectar."
+			_actualizar_overlay_herramientas_cruce()
+			herramientas_cruce_actualizadas.emit(obtener_datos_cruce_seleccionado())
+			res["consumido"] = true
+			return res
+		elif tipo_n == "salida" and not carril_conector_seleccionado.is_empty():
+			var on := alternar_conexion_carril_cruce(carril_conector_seleccionado, k_n)
+			res["consumido"] = true
+			res["cambio"] = true
+			res["mensaje"] = "Conexión activada." if on else "Conexión eliminada."
+			return res
+
+	return res
+
+func _limpiar_overlay_herramientas_cruce() -> void:
+	_nodos_hit_conectores.clear()
+	_nodos_hit_prioridad.clear()
+	if not _nodo_overlay_herramientas_cruce:
+		return
+	_nodo_overlay_herramientas_cruce.visible = false
+	for c in _nodo_overlay_herramientas_cruce.get_children():
+		_nodo_overlay_herramientas_cruce.remove_child(c)
+		c.queue_free()
+
+func _actualizar_overlay_herramientas_cruce() -> void:
+	_limpiar_overlay_herramientas_cruce()
+	if not is_instance_valid(cruce_seleccionado) or not _nodo_overlay_herramientas_cruce:
+		return
+	if modo_edicion_cruce == "general":
+		return
+	_nodo_overlay_herramientas_cruce.visible = true
+	if modo_edicion_cruce == "conectores":
+		_dibujar_overlay_conectores_cruce()
+	elif modo_edicion_cruce == "prioridad":
+		_dibujar_overlay_prioridad_cruce()
+
+func _crear_disco_conector(pos: Vector3, radio: float, col: Color, alto_y: float = 0.24) -> MeshInstance3D:
+	var m := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = radio
+	cyl.bottom_radius = radio
+	cyl.height = 0.08
+	cyl.radial_segments = 24
+	m.mesh = cyl
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = col
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.material_override = mat
+	_nodo_overlay_herramientas_cruce.add_child(m)
+	m.global_position = pos + Vector3(0.0, alto_y, 0.0)
+	return m
+
+func _agregar_cinta_curva_cruce(im: ImmediateMesh, pts: PackedVector3Array, ancho: float, alto_y: float) -> void:
+	if pts.size() < 2:
+		return
+	var mitad := ancho * 0.5
+	for idx in range(pts.size() - 1):
+		var a := pts[idx] + Vector3(0.0, alto_y, 0.0)
+		var b := pts[idx + 1] + Vector3(0.0, alto_y, 0.0)
+		var d := b - a
+		d.y = 0.0
+		if d.length_squared() < 0.0001:
+			continue
+		var lat := Vector3.UP.cross(d.normalized()).normalized() * mitad
+		var a_l := a - lat
+		var a_r := a + lat
+		var b_l := b - lat
+		var b_r := b + lat
+		im.surface_add_vertex(a_l)
+		im.surface_add_vertex(a_r)
+		im.surface_add_vertex(b_r)
+		im.surface_add_vertex(a_l)
+		im.surface_add_vertex(b_r)
+		im.surface_add_vertex(b_l)
+
+func _dibujar_overlay_conectores_cruce() -> void:
+	var topo := RedTraficoEditorSc.calcular_topologia_interseccion(cruce_seleccionado)
+	var entradas: Array = topo["entradas"]
+	var salidas: Dictionary = topo["salidas"]
+	var salidas_lista: Array = topo["salidas_lista"]
+	var conexiones: Dictionary = topo["conexiones"]
+	var hay_sel := not carril_conector_seleccionado.is_empty()
+
+	# 1. Cintas Bézier de conexiones activas (brillantes para origen seleccionado, tenues para el resto)
+	var im_act := ImmediateMesh.new()
+	var im_dim := ImmediateMesh.new()
+	var tiene_act := false
+	var tiene_dim := false
+
+	for ent_raw in entradas:
+		var ent: Dictionary = ent_raw
+		var sk := str(ent["key"])
+		var es_sel := (sk == carril_conector_seleccionado)
+		for dk_raw in conexiones.get(sk, []):
+			var dk := str(dk_raw)
+			if not salidas.has(dk):
+				continue
+			var sal: Dictionary = salidas[dk]
+			var pts := RedTraficoEditorSc.calcular_puntos_arco_cruce(
+				ent["pos"], ent["dir"], sal["pos"], sal["dir"],
+				float(ent["lane_width"]), float(sal["lane_width"]), true
+			)
+			if pts.size() < 2:
+				continue
+			if es_sel or not hay_sel:
+				if not tiene_act:
+					im_act.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+					tiene_act = true
+				_agregar_cinta_curva_cruce(im_act, pts, 0.42 if es_sel else 0.30, 0.16 if es_sel else 0.13)
+			else:
+				if not tiene_dim:
+					im_dim.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+					tiene_dim = true
+				_agregar_cinta_curva_cruce(im_dim, pts, 0.24, 0.11)
+	if tiene_act:
+		im_act.surface_end()
+	if tiene_dim:
+		im_dim.surface_end()
+
+	if tiene_act:
+		var m_act := MeshInstance3D.new()
+		m_act.mesh = im_act
+		var mat_act := StandardMaterial3D.new()
+		mat_act.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat_act.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat_act.albedo_color = Color(0.18, 0.92, 0.62, 0.95) if hay_sel else Color(0.24, 0.86, 0.68, 0.85)
+		mat_act.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m_act.material_override = mat_act
+		_nodo_overlay_herramientas_cruce.add_child(m_act)
+
+	if tiene_dim:
+		var m_dim := MeshInstance3D.new()
+		m_dim.mesh = im_dim
+		var mat_dim := StandardMaterial3D.new()
+		mat_dim.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat_dim.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat_dim.albedo_color = Color(0.58, 0.46, 0.92, 0.32)
+		mat_dim.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m_dim.material_override = mat_dim
+		_nodo_overlay_herramientas_cruce.add_child(m_dim)
+
+	# 2. Discos de nodos de entrada y salida para tocar con ratón o dedo
+	var act_targets: Array = conexiones.get(carril_conector_seleccionado, []) if hay_sel else []
+	for ent_raw in entradas:
+		var ent: Dictionary = ent_raw
+		var sk := str(ent["key"])
+		var es_sel := (sk == carril_conector_seleccionado)
+		var col := Color(0.18, 0.95, 1.0, 0.98) if es_sel else (Color(0.22, 0.88, 0.56, 0.94) if not hay_sel else Color(0.22, 0.65, 0.45, 0.48))
+		_crear_disco_conector(ent["pos"], 1.05 if es_sel else 0.86, col, 0.25 if es_sel else 0.20)
+		_nodos_hit_conectores.append({"tipo": "entrada", "key": sk, "pos": ent["pos"]})
+
+	for sal_raw in salidas_lista:
+		var sal: Dictionary = sal_raw
+		var dk := str(sal["key"])
+		var conectado := act_targets.has(dk)
+		var col_s := Color(0.18, 0.95, 0.55, 0.96) if conectado else (Color(0.62, 0.46, 0.96, 0.92) if hay_sel else Color(0.55, 0.45, 0.88, 0.65))
+		_crear_disco_conector(sal["pos"], 0.95 if conectado else 0.78, col_s, 0.22)
+		_nodos_hit_conectores.append({"tipo": "salida", "key": dk, "pos": sal["pos"]})
+
+func _dibujar_overlay_prioridad_cruce() -> void:
+	for rp in cruce_seleccionado.edge_points:
+		if not is_instance_valid(rp):
+			continue
+		var dir_in := RedTraficoEditorSc._dir_hacia_cruce(rp, cruce_seleccionado)
+		dir_in.y = 0.0
+		dir_in = dir_in.normalized() if dir_in.length_squared() > 0.001 else Vector3.FORWARD
+		var facing := RedTraficoEditorSc._obtener_facing_borde(rp, cruce_seleccionado)
+		if facing == -1:
+			continue
+		var dir_ent := RoadPoint.LaneDir.REVERSE if facing == 1 else RoadPoint.LaneDir.FORWARD
+		var ent_lanes := RedTraficoEditorSc._carriles_direccionales(rp, dir_ent)
+		var pos_badge: Vector3
+		if not ent_lanes.is_empty():
+			var mid_l: Dictionary = ent_lanes[int(ent_lanes.size() / 2)]
+			pos_badge = RedTraficoEditorSc._pos_parada_carril(rp, cruce_seleccionado, int(mid_l["index"])) - dir_in * 4.2
+		else:
+			pos_badge = rp.global_position - dir_in * 3.5
+
+		var prio := RedTraficoEditorSc.obtener_prioridad_brazo(cruce_seleccionado, rp)
+		_nodos_hit_prioridad.append({"edge": rp, "pos": pos_badge})
+
+		# Soporte 3D plano + etiqueta legible en vista aérea/isométrica (estilo Highways & Co.)
+		var nodo := Node3D.new()
+		_nodo_overlay_herramientas_cruce.add_child(nodo)
+		nodo.global_position = pos_badge + Vector3(0.0, 0.35, 0.0)
+
+		var badge := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.height = 0.14
+		var texto_badge := "PRIO"
+		var col_borde := Color(0.88, 0.68, 0.22, 0.96)
+		var col_fondo := Color(0.08, 0.12, 0.10, 0.95)
+		match prio:
+			"ceda":
+				cyl.radial_segments = 3
+				cyl.top_radius = 2.05
+				cyl.bottom_radius = 2.05
+				texto_badge = "CEDA"
+				col_borde = Color(0.86, 0.18, 0.18, 0.98)
+				col_fondo = Color(0.96, 0.96, 0.98, 0.96)
+			"pare":
+				cyl.radial_segments = 8
+				cyl.top_radius = 1.85
+				cyl.bottom_radius = 1.85
+				texto_badge = "PARE"
+				col_borde = Color(0.95, 0.95, 0.95, 0.98)
+				col_fondo = Color(0.82, 0.12, 0.14, 0.98)
+			"semaforo":
+				cyl.radial_segments = 24
+				cyl.top_radius = 1.75
+				cyl.bottom_radius = 1.75
+				texto_badge = "SEM"
+				col_borde = Color(0.20, 0.85, 0.45, 0.98)
+				col_fondo = Color(0.10, 0.12, 0.15, 0.96)
+			_:
+				cyl.radial_segments = 4
+				cyl.top_radius = 1.85
+				cyl.bottom_radius = 1.85
+				texto_badge = "PRIO"
+				col_borde = Color(0.24, 0.88, 0.56, 0.98)
+				col_fondo = Color(0.95, 0.78, 0.24, 0.98)
+
+		badge.mesh = cyl
+		var mat_b := StandardMaterial3D.new()
+		mat_b.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat_b.albedo_color = col_borde
+		mat_b.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		badge.material_override = mat_b
+		# Orientar vértice del triángulo hacia el cruce en CEDA
+		if prio == "ceda":
+			var ang_b := atan2(dir_in.x, dir_in.z)
+			badge.rotation.y = ang_b
+		nodo.add_child(badge)
+
+		var inner := MeshInstance3D.new()
+		var cyl_in := CylinderMesh.new()
+		cyl_in.radial_segments = cyl.radial_segments
+		cyl_in.top_radius = cyl.top_radius * 0.72
+		cyl_in.bottom_radius = cyl.bottom_radius * 0.72
+		cyl_in.height = 0.17
+		inner.mesh = cyl_in
+		var mat_in := StandardMaterial3D.new()
+		mat_in.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat_in.albedo_color = col_fondo
+		mat_in.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		inner.material_override = mat_in
+		if prio == "ceda":
+			inner.rotation.y = badge.rotation.y
+		nodo.add_child(inner)
+
+		var lbl := Label3D.new()
+		lbl.text = texto_badge
+		lbl.font_size = 64
+		lbl.pixel_size = 0.028
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.no_depth_test = true
+		lbl.modulate = Color(0.10, 0.10, 0.12) if (prio == "ceda" or prio == "prioridad" or prio == "libre") else Color(0.98, 0.98, 0.98)
+		lbl.outline_size = 8
+		lbl.outline_modulate = Color(0.05, 0.05, 0.07) if lbl.modulate.r > 0.5 else Color(0.98, 0.98, 0.98)
+		lbl.position = Vector3(0.0, 1.35, 0.0)
+		nodo.add_child(lbl)
 
 func _aplicar_snap_angulo(origen: Vector3, destino: Vector3) -> Vector3:
 	var dv := Vector2(destino.x - origen.x, destino.z - origen.z)
@@ -4110,7 +4606,10 @@ func serializar_carreteras() -> Array:
 					"nombre": inter.name,
 					"posicion": [inter.position.x, inter.position.y, inter.position.z],
 					"rotacion": [inter.rotation.x, inter.rotation.y, inter.rotation.z],
-					"ramales": ramales_nombres
+					"ramales": ramales_nombres,
+					"control_trafico": str(inter.get_meta("control_trafico", "semaforo")),
+					"prioridad_ramales": (inter.get_meta("prioridad_ramales", {}) as Dictionary).duplicate(true),
+					"conexiones_carriles": (inter.get_meta("conexiones_carriles", {}) as Dictionary).duplicate(true)
 				})
 			elif child.is_in_group("rotonda_islas"):
 				islas_data.append({
@@ -4214,6 +4713,12 @@ func deserializar_carreteras(datos: Array) -> void:
 			var rp_ramal: RoadPoint = mapa_rps.get(str(r_nombre))
 			if rp_ramal:
 				inter.add_branch(rp_ramal)
+		if i_item.has("control_trafico"):
+			inter.set_meta("control_trafico", str(i_item["control_trafico"]))
+		if i_item.has("prioridad_ramales") and i_item["prioridad_ramales"] is Dictionary:
+			inter.set_meta("prioridad_ramales", (i_item["prioridad_ramales"] as Dictionary).duplicate(true))
+		if i_item.has("conexiones_carriles") and i_item["conexiones_carriles"] is Dictionary:
+			inter.set_meta("conexiones_carriles", (i_item["conexiones_carriles"] as Dictionary).duplicate(true))
 
 	for isla in islas_data:
 		if isla is Dictionary:

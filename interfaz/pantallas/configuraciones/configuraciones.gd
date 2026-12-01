@@ -42,6 +42,12 @@ const SND_FRENO = preload("res://recursos/sonidos_vehiculo/efectos/Hidraulico.mp
 @onready var pagina_demas: VBoxContainer = find_child("PaginaDemas", true, false)
 @onready var scroll_contenido: ScrollContainer = find_child("ScrollContenido", true, false)
 
+var pagina_menu_categorias: VBoxContainer = null
+var btn_regresar_cat: Button = null
+var footer_info_node: Control = null
+var lbl_header_titulo: Label = null
+var _tab_actual: int = -1
+
 @onready var vbox_inspector: VBoxContainer = find_child("VBoxInspector", true, false)
 @onready var audio_tester: AudioStreamPlayer = get_node_or_null("AudioTesterPlayer")
 
@@ -67,6 +73,7 @@ var chk_modo_pc: CheckButton = null
 
 # --- DICCIONARIO DE SELECTORES PILL Y TOGGLES ---
 var pill_groups: Dictionary = {}
+var _tableta_pill_groups: Dictionary = {}
 var _toggle_sync_callbacks: Dictionary = {}
 
 # --- INSPECTOR NODES ---
@@ -117,19 +124,23 @@ func _ready() -> void:
 	_apply_settings()
 	_connect_signals()
 	_apply_controls_settings()
-	_switch_tab(0)
+	var tab_botones := find_child("TabBotones", true, false) as Control
+	if tab_botones:
+		tab_botones.visible = false
+	lbl_header_titulo = find_child("Titulo", true, false) as Label
+	_switch_tab(-1)
 	
-	# Transicion suave de entrada
+	# Transicion suave de entrada a pantalla completa
 	var panel_princ = find_child("PanelPrincipal", true, false) as Control
 	if panel_princ:
-		panel_princ.scale = Vector2(0.95, 0.95)
+		panel_princ.scale = Vector2(0.985, 0.985)
 		panel_princ.pivot_offset = panel_princ.size * 0.5
 		panel_princ.modulate.a = 0.0
 		var tw = create_tween().set_parallel(true)
-		tw.tween_property(panel_princ, "scale", Vector2.ONE, 0.28)\
-			.set_trans(Tween.TRANS_BACK)\
+		tw.tween_property(panel_princ, "scale", Vector2.ONE, 0.24)\
+			.set_trans(Tween.TRANS_CUBIC)\
 			.set_ease(Tween.EASE_OUT)
-		tw.tween_property(panel_princ, "modulate:a", 1.0, 0.22)\
+		tw.tween_property(panel_princ, "modulate:a", 1.0, 0.20)\
 			.set_trans(Tween.TRANS_CUBIC)\
 			.set_ease(Tween.EASE_OUT)
 
@@ -200,108 +211,160 @@ func _populate_options() -> void:
 # =======================================================================
 func _construir_dashboard_interactivo() -> void:
 	_toggle_sync_callbacks.clear()
+	_tableta_pill_groups.clear()
+	if pagina_menu_categorias and is_instance_valid(pagina_menu_categorias):
+		pagina_menu_categorias.queue_free()
+		pagina_menu_categorias = null
+
 	for pagina in [pagina_graficos, pagina_sonido, pagina_controles, pagina_demas]:
 		if pagina:
 			for child in pagina.get_children():
 				child.queue_free()
 
-	var grabber_tex = _crear_textura_grabber(20, Color(0.88, 0.68, 0.28), Color(0.78, 0.81, 0.85))
+	var grabber_tex = _crear_textura_grabber(24, Color(0.88, 0.68, 0.28), Color(0.78, 0.81, 0.85))
 
 	for ctrl in [opt_calidad, opt_cielo, opt_sombras, opt_aa, chk_vsync, slider_render, lbl_render_val, opt_fps, slider_vol, lbl_vol, slider_musica, lbl_musica, slider_efectos, lbl_efectos]:
 		if ctrl and ctrl.get_parent():
 			ctrl.get_parent().remove_child(ctrl)
 
-	# --- PAGINA 1: GRAFICOS ---
-	# 1. Presets Globales
-	var presets_pills = _crear_selector_pills("presets", ["BAJO", "MEDIO", "ALTO", "ULTRA"], 1, func(idx):
-		_aplicar_preset_global(idx)
-	)
-	var card_presets = _crear_tarjeta("AJUSTES PREESTABLECIDOS RAPIDOS", "PRESETS", [presets_pills])
-	pagina_graficos.add_child(card_presets)
+	# --- MENU PRINCIPAL DE CATEGORIAS (Estilo Tableta) ---
+	if pagina_graficos and pagina_graficos.get_parent():
+		var vbox_opciones := pagina_graficos.get_parent()
+		pagina_menu_categorias = VBoxContainer.new()
+		pagina_menu_categorias.name = "PaginaMenuCategorias"
+		pagina_menu_categorias.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pagina_menu_categorias.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		pagina_menu_categorias.add_theme_constant_override("separation", 18)
+		vbox_opciones.add_child(pagina_menu_categorias)
+		vbox_opciones.move_child(pagina_menu_categorias, 0)
 
-	# 2. Pantalla y Motor Grafico
-	var p_calidad = _crear_fila_con_pills("Calidad General", "Nivel base de shaders y geometria", "calidad", ["BAJA", "MEDIA", "ALTA", "ULTRA"], opt_calidad.selected, func(idx):
+		var cats_menu := [
+			{"idx": 0, "titulo": "GRAFICOS Y RENDIMIENTO"},
+			{"idx": 1, "titulo": "AUDIO Y SONIDO"},
+			{"idx": 2, "titulo": "CONTROLES"},
+			{"idx": 3, "titulo": "OPTIMIZACION"}
+		]
+		for cat in cats_menu:
+			pagina_menu_categorias.add_child(_crear_card_categoria_tableta(cat["titulo"], func():
+				_switch_tab(cat["idx"])
+			))
+
+	# Boton "< REGRESAR" comodo en el lado izquierdo del footer para volver al menu de categorias
+	footer_info_node = find_child("FooterInfo", true, false) as Control
+	var footer_row := find_child("FooterRow", true, false)
+	if footer_row and not is_instance_valid(btn_regresar_cat):
+		btn_regresar_cat = Button.new()
+		btn_regresar_cat.name = "BtnRegresarCategoria"
+		btn_regresar_cat.text = "<  REGRESAR"
+		btn_regresar_cat.custom_minimum_size = Vector2(270, 66)
+		btn_regresar_cat.focus_mode = Control.FOCUS_NONE
+		btn_regresar_cat.add_theme_font_override("font", FONT)
+		btn_regresar_cat.add_theme_font_size_override("font_size", 25)
+		btn_regresar_cat.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 0.98))
+		var sb_reg := StyleBoxFlat.new()
+		sb_reg.bg_color = Color(0.10, 0.12, 0.15, 0.88)
+		sb_reg.set_border_width_all(1)
+		sb_reg.border_color = Color(0.78, 0.81, 0.85, 0.28)
+		sb_reg.set_corner_radius_all(10)
+		sb_reg.content_margin_left = 28
+		sb_reg.content_margin_right = 28
+		sb_reg.content_margin_top = 12
+		sb_reg.content_margin_bottom = 12
+		var sb_reg_h := sb_reg.duplicate() as StyleBoxFlat
+		sb_reg_h.bg_color = Color(0.16, 0.18, 0.22, 0.96)
+		sb_reg_h.border_color = Color(0.88, 0.68, 0.28, 0.90)
+		btn_regresar_cat.add_theme_stylebox_override("normal", sb_reg)
+		btn_regresar_cat.add_theme_stylebox_override("hover", sb_reg_h)
+		btn_regresar_cat.add_theme_stylebox_override("pressed", sb_reg_h)
+		btn_regresar_cat.pressed.connect(func(): _switch_tab(-1))
+		btn_regresar_cat.visible = false
+		footer_row.add_child(btn_regresar_cat)
+		footer_row.move_child(btn_regresar_cat, 0)
+
+	# --- PAGINA 1: GRAFICOS (Estilo Tableta) ---
+	if pagina_graficos:
+		pagina_graficos.add_theme_constant_override("separation", 14)
+
+	pagina_graficos.add_child(_crear_card_chips_tableta("CALIDAD GRAFICA", "presets", ["BAJO", "MEDIO", "ALTO", "ULTRA"], 1, func(idx):
+		_aplicar_preset_global(idx)
+	))
+
+	pagina_graficos.add_child(_crear_card_chips_tableta("NIVEL DE DETALLE", "calidad", ["BAJA", "MEDIA", "ALTA", "ULTRA"], opt_calidad.selected, func(idx):
 		opt_calidad.selected = idx
 		_verificar_preset_activo()
 		_actualizar_telemetria_graficos()
-	)
-	var p_fps = _crear_fila_con_pills("Limite de Cuadros", "Tasa maxima de refresco en Hz", "fps", ["30 FPS", "60 FPS", "90 FPS", "120 FPS", "MAXIMO"], opt_fps.selected, func(idx):
-		opt_fps.selected = idx
-		_verificar_preset_activo()
-		_actualizar_telemetria_graficos()
-	)
-	var p_vsync = _crear_fila_con_toggle("Sincronizacion Vertical (VSync)", "Elimina artefactos de corte de pantalla", chk_vsync.button_pressed, func(pressed):
-		chk_vsync.button_pressed = pressed
-		chk_vsync.text = "ACTIVO" if pressed else "DESACT."
-		_actualizar_telemetria_graficos()
-	, chk_vsync)
+	))
+
 	if slider_render:
 		slider_render.min_value = 40
 		slider_render.max_value = 100
 		slider_render.step = 5
-	var p_scale_pills = _crear_fila_con_pills("Escala de Resolución 3D", "Baja la resolución interna para ganar FPS (igual que en el Editor)", "res_scale_pills", ["40%", "55%", "75%", "100%"], 2, func(idx):
-		var vals := [40, 55, 75, 100]
-		if slider_render and idx >= 0 and idx < vals.size():
-			slider_render.value = vals[idx]
-			lbl_render_val.text = "%d%%" % vals[idx]
-			_verificar_preset_activo()
-			_actualizar_telemetria_graficos()
-	)
-	var p_scale = _crear_fila_slider("Ajuste Fino de Resolución", "Porcentaje exacto de escala 3D (40% - 100%)", slider_render, lbl_render_val)
+	pagina_graficos.add_child(_crear_card_slider_tableta("ESCALA DE RESOLUCION", slider_render, lbl_render_val, grabber_tex))
 
-	var card_motor = _crear_tarjeta("PANTALLA & RENDIMIENTO", "MOTOR 3D", [p_calidad, p_fps, p_vsync, p_scale_pills, p_scale])
-	pagina_graficos.add_child(card_motor)
-
-	# 3. Entorno e Iluminacion
-	var p_cielo = _crear_fila_con_pills("Calidad del Cielo", "Resolucion de nubes y boveda celeste", "cielo", ["MOVIL", "MEDIO", "ALTO", "ULTRA"], opt_cielo.selected, func(idx):
-		opt_cielo.selected = idx
+	pagina_graficos.add_child(_crear_card_chips_tableta("LIMITE DE FPS", "fps", ["30", "60", "90", "120", "MAX"], opt_fps.selected, func(idx):
+		opt_fps.selected = idx
 		_verificar_preset_activo()
 		_actualizar_telemetria_graficos()
-	)
-	var p_sombras = _crear_fila_con_pills("Calidad de Sombras", "Filtrado suave y resolucion proyectada", "sombras", ["OFF", "BAJA", "MEDIA", "ALTA"], opt_sombras.selected, func(idx):
+	))
+
+	pagina_graficos.add_child(_crear_card_chips_tableta("SOMBRAS", "sombras", ["OFF", "BAJA", "MEDIA", "ALTA"], opt_sombras.selected, func(idx):
 		opt_sombras.selected = idx
 		_verificar_preset_activo()
 		_actualizar_telemetria_graficos()
-	)
-	var p_aa = _crear_fila_con_pills("Anti-Aliasing", "Suavizado de bordes aserrados", "aa", ["OFF", "FXAA", "2X", "4X", "8X"], opt_aa.selected, func(idx):
+	))
+
+	pagina_graficos.add_child(_crear_card_chips_tableta("CALIDAD DEL CIELO", "cielo", ["MOVIL", "MEDIO", "ALTO", "ULTRA"], opt_cielo.selected, func(idx):
+		opt_cielo.selected = idx
+		_verificar_preset_activo()
+		_actualizar_telemetria_graficos()
+	))
+
+	pagina_graficos.add_child(_crear_card_chips_tableta("ANTI-ALIASING", "aa", ["OFF", "FXAA", "2X", "4X", "8X"], opt_aa.selected, func(idx):
 		opt_aa.selected = idx
 		_verificar_preset_activo()
 		_actualizar_telemetria_graficos()
-	)
-	var card_env = _crear_tarjeta("ILUMINACION & AMBIENTACION", "ENTORNO", [p_cielo, p_sombras, p_aa])
-	pagina_graficos.add_child(card_env)
+	))
 
-	# 4. Postprocesado Optico
+	pagina_graficos.add_child(_crear_card_toggle_tableta("V-SYNC", chk_vsync.button_pressed, func(pressed):
+		chk_vsync.button_pressed = pressed
+		chk_vsync.text = "ACTIVO" if pressed else "DESACT."
+		_actualizar_telemetria_graficos()
+	, chk_vsync))
+
 	if not chk_ssao: chk_ssao = CheckButton.new()
 	if not chk_glow: chk_glow = CheckButton.new()
 	if not chk_sdfgi: chk_sdfgi = CheckButton.new()
 
-	var p_ssao = _crear_fila_con_toggle("Oclusion Ambiental (SSAO)", "Sombras de contacto realistas en hendiduras", chk_ssao.button_pressed, func(pressed):
-		chk_ssao.button_pressed = pressed
-		_verificar_preset_activo()
-		_actualizar_telemetria_graficos()
-	, chk_ssao)
-	var p_glow = _crear_fila_con_toggle("Resplandor Optico (Glow)", "Destellos luminicos en faros de tractomulas", chk_glow.button_pressed, func(pressed):
+	pagina_graficos.add_child(_crear_card_toggle_tableta("BRILLO / GLOW", chk_glow.button_pressed, func(pressed):
 		chk_glow.button_pressed = pressed
 		_verificar_preset_activo()
 		_actualizar_telemetria_graficos()
-	, chk_glow)
-	var p_sdfgi = _crear_fila_con_toggle("Iluminacion Global (SDFGI)", "Rebote de luz indirecta de alta fidelidad", chk_sdfgi.button_pressed, func(pressed):
+	, chk_glow))
+
+	pagina_graficos.add_child(_crear_card_toggle_tableta("OCLUSION AMBIENTAL (SSAO)", chk_ssao.button_pressed, func(pressed):
+		chk_ssao.button_pressed = pressed
+		_verificar_preset_activo()
+		_actualizar_telemetria_graficos()
+	, chk_ssao))
+
+	pagina_graficos.add_child(_crear_card_toggle_tableta("ILUMINACION GLOBAL (SDFGI)", chk_sdfgi.button_pressed, func(pressed):
 		chk_sdfgi.button_pressed = pressed
 		_verificar_preset_activo()
 		_actualizar_telemetria_graficos()
-	, chk_sdfgi)
-	var card_post = _crear_tarjeta("EFECTOS Y POSTPROCESADO", "OPTICA", [p_ssao, p_glow, p_sdfgi])
-	pagina_graficos.add_child(card_post)
+	, chk_sdfgi))
 
-	# --- PAGINA 2: AUDIO ---
-	var p_vol_gen = _crear_fila_slider("Volumen Maestro / General", "Nivel global de audio de todo el simulador", slider_vol, lbl_vol)
-	var p_vol_mus = _crear_fila_slider("Musica de Radio y Menus", "Volumen de bandas sonoras y emisoras", slider_musica, lbl_musica)
-	var p_vol_sfx = _crear_fila_slider("Efectos de Sonido (SFX)", "Motores diesel, frenos de aire y bocinas", slider_efectos, lbl_efectos)
-	var card_audio = _crear_tarjeta("CANALES DE AUDIO & VOLUMEN", "ACUSTICA", [p_vol_gen, p_vol_mus, p_vol_sfx])
-	pagina_sonido.add_child(card_audio)
+	# --- PAGINA 2: AUDIO (Estilo Tableta) ---
+	if pagina_sonido:
+		pagina_sonido.add_theme_constant_override("separation", 14)
 
-	# --- PAGINA 3: CONTROLES ---
+	pagina_sonido.add_child(_crear_card_slider_tableta("VOLUMEN GENERAL", slider_vol, lbl_vol, grabber_tex))
+	pagina_sonido.add_child(_crear_card_slider_tableta("MUSICA", slider_musica, lbl_musica, grabber_tex))
+	pagina_sonido.add_child(_crear_card_slider_tableta("EFECTOS Y MOTOR", slider_efectos, lbl_efectos, grabber_tex))
+
+	# --- PAGINA 3: CONTROLES (Estilo Tableta) ---
+	if pagina_controles:
+		pagina_controles.add_theme_constant_override("separation", 14)
+
 	if not slider_volante:
 		slider_volante = HSlider.new()
 		slider_volante.min_value = 50
@@ -337,15 +400,10 @@ func _construir_dashboard_interactivo() -> void:
 		lbl_suavizado_ped_val = Label.new()
 		lbl_suavizado_ped_val.text = "3.5"
 
-	var p_sens = _crear_fila_slider("Sensibilidad del Giro", "Multiplicador de respuesta del volante", slider_volante, lbl_volante_val)
-	var p_suav_dir = _crear_fila_slider("Suavizado de Direccion", "Filtra movimientos bruscos para giros progresivos", slider_suavizado_dir, lbl_suavizado_dir_val)
-	var p_ret = _crear_fila_slider("Fuerza de Autocentrado", "Velocidad de retorno automatico del volante", slider_retorno_vol, lbl_retorno_vol_val)
-	var card_vol = _crear_tarjeta("CALIBRACION DEL VOLANTE", "DIRECCION", [p_sens, p_suav_dir, p_ret])
-	pagina_controles.add_child(card_vol)
-
-	var p_ped = _crear_fila_slider("Suavizado de Aceleracion y Freno", "Progresion de frenada para evitar bloqueos", slider_suavizado_ped, lbl_suavizado_ped_val)
-	var card_ped = _crear_tarjeta("RESPUESTA DE PEDALES", "TRACCION", [p_ped])
-	pagina_controles.add_child(card_ped)
+	pagina_controles.add_child(_crear_card_slider_tableta("SENSIBILIDAD DEL VOLANTE", slider_volante, lbl_volante_val, grabber_tex))
+	pagina_controles.add_child(_crear_card_slider_tableta("SUAVIZADO DE DIRECCION", slider_suavizado_dir, lbl_suavizado_dir_val, grabber_tex))
+	pagina_controles.add_child(_crear_card_slider_tableta("FUERZA DE AUTOCENTRADO", slider_retorno_vol, lbl_retorno_vol_val, grabber_tex))
+	pagina_controles.add_child(_crear_card_slider_tableta("SUAVIZADO DE PEDALES", slider_suavizado_ped, lbl_suavizado_ped_val, grabber_tex))
 
 	if not chk_modo_pc:
 		chk_modo_pc = CheckButton.new()
@@ -354,13 +412,14 @@ func _construir_dashboard_interactivo() -> void:
 		chk_modo_pc.button_pressed = bool(cfg_pc.get_value("controles", "modo_pc", false))
 	else:
 		chk_modo_pc.button_pressed = false
-	var p_modo_pc = _crear_fila_con_toggle("MODO PC", "Desactiva los botones tactiles del jugador y vehiculo; mantiene activas las interfaces.", chk_modo_pc.button_pressed, func(on: bool):
+	pagina_controles.add_child(_crear_card_toggle_tableta("MODO PC (SIN TACTIL)", chk_modo_pc.button_pressed, func(on: bool):
 		chk_modo_pc.button_pressed = on
-	, chk_modo_pc)
-	var card_entrada = _crear_tarjeta("MODO DE ENTRADA", "PC / TACTIL", [p_modo_pc])
-	pagina_controles.add_child(card_entrada)
+	, chk_modo_pc))
 
-	# --- PAGINA 4: OPTIMIZACION ---
+	# --- PAGINA 4: OPTIMIZACION (Estilo Tableta) ---
+	if pagina_demas:
+		pagina_demas.add_theme_constant_override("separation", 14)
+
 	if not chk_city_opt: chk_city_opt = CheckButton.new()
 	if not slider_city_dist:
 		slider_city_dist = HSlider.new()
@@ -371,23 +430,16 @@ func _construir_dashboard_interactivo() -> void:
 		lbl_city_dist_val = Label.new()
 		lbl_city_dist_val.text = "200m"
 
-	var p_chunk = _crear_fila_con_toggle("Carga Modular Urbana (Chunks)", "Descarga edificios distantes para ahorrar memoria RAM", chk_city_opt.button_pressed, func(pressed):
+	pagina_demas.add_child(_crear_card_toggle_tableta("CARGA MODULAR URBANA (CHUNKS)", chk_city_opt.button_pressed, func(pressed):
 		chk_city_opt.button_pressed = pressed
 		chk_city_opt.text = "ACTIVO" if pressed else "DESACT."
 		if row_city_dist_container:
 			row_city_dist_container.visible = pressed
 		_actualizar_telemetria_opt()
-	, chk_city_opt)
-	var p_dist = _crear_fila_slider("Distancia de Carga de Objetos", "Radio de dibujado de elementos 3D en el mapa", slider_city_dist, lbl_city_dist_val)
-	row_city_dist_container = p_dist
+	, chk_city_opt))
 
-	var card_opt = _crear_tarjeta("GESTION DE MEMORIA Y MAPA", "STREAMING", [p_chunk, p_dist])
-	pagina_demas.add_child(card_opt)
-
-	# Estilizar masivamente todos los sliders
-	for sl in [slider_render, slider_vol, slider_musica, slider_efectos, slider_volante, slider_suavizado_dir, slider_retorno_vol, slider_suavizado_ped, slider_city_dist]:
-		if sl:
-			_estilizar_slider(sl, grabber_tex)
+	row_city_dist_container = _crear_card_slider_tableta("DISTANCIA DE CARGA DE OBJETOS", slider_city_dist, lbl_city_dist_val, grabber_tex)
+	pagina_demas.add_child(row_city_dist_container)
 
 # =======================================================================
 # CONSTRUCCION DE LA COLUMNA DERECHA: PANEL INSPECTOR INTERACTIVO
@@ -422,7 +474,7 @@ func _construir_panel_inspector() -> void:
 	var lbl_g1 := Label.new()
 	lbl_g1.text = "CARGA ESTIMADA GPU"
 	lbl_g1.add_theme_font_override("font", FONT)
-	lbl_g1.add_theme_font_size_override("font_size", 19)
+	lbl_g1.add_theme_font_size_override("font_size", 22)
 	lbl_g1.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92, 0.9))
 	lbl_g1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h_lbl_gpu.add_child(lbl_g1)
@@ -430,7 +482,7 @@ func _construir_panel_inspector() -> void:
 	lbl_gpu_score = Label.new()
 	lbl_gpu_score.text = "58%"
 	lbl_gpu_score.add_theme_font_override("font", FONT)
-	lbl_gpu_score.add_theme_font_size_override("font_size", 24)
+	lbl_gpu_score.add_theme_font_size_override("font_size", 28)
 	lbl_gpu_score.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 1.0))
 	h_lbl_gpu.add_child(lbl_gpu_score)
 	v_gpu.add_child(h_lbl_gpu)
@@ -473,14 +525,14 @@ func _construir_panel_inspector() -> void:
 	lbl_active_preset_name = Label.new()
 	lbl_active_preset_name.text = "PERFIL: MEDIO (RECOMENDADO)"
 	lbl_active_preset_name.add_theme_font_override("font", FONT)
-	lbl_active_preset_name.add_theme_font_size_override("font_size", 21)
+	lbl_active_preset_name.add_theme_font_size_override("font_size", 24)
 	lbl_active_preset_name.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 1.0))
 	v_pinfo.add_child(lbl_active_preset_name)
 
 	lbl_active_preset_info = Label.new()
 	lbl_active_preset_info.text = "Balance optimo entre nitidez visual, estabilidad de frames y autonomia de bateria."
 	lbl_active_preset_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_active_preset_info.add_theme_font_size_override("font_size", 17)
+	lbl_active_preset_info.add_theme_font_size_override("font_size", 20)
 	lbl_active_preset_info.add_theme_color_override("font_color", Color(0.70, 0.74, 0.78, 0.90))
 	v_pinfo.add_child(lbl_active_preset_info)
 
@@ -659,21 +711,21 @@ func _construir_panel_inspector() -> void:
 	lbl_radar_dist = Label.new()
 	lbl_radar_dist.text = "RADIO ACTIVO: 200 METROS"
 	lbl_radar_dist.add_theme_font_override("font", FONT)
-	lbl_radar_dist.add_theme_font_size_override("font_size", 23)
+	lbl_radar_dist.add_theme_font_size_override("font_size", 25)
 	lbl_radar_dist.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 1.0))
 	v_radar.add_child(lbl_radar_dist)
 
 	lbl_mem_savings = Label.new()
 	lbl_mem_savings.text = "AHORRO ESTIMADO DE MEMORIA: ~42%"
 	lbl_mem_savings.add_theme_font_override("font", FONT)
-	lbl_mem_savings.add_theme_font_size_override("font_size", 20)
+	lbl_mem_savings.add_theme_font_size_override("font_size", 22)
 	lbl_mem_savings.add_theme_color_override("font_color", Color(0.3, 0.85, 0.5, 1.0))
 	v_radar.add_child(lbl_mem_savings)
 
 	var lbl_desc_radar := Label.new()
 	lbl_desc_radar.text = "El sistema de particionamiento modular descarga de forma inteligente los bloques de la ciudad y trafico que quedan fuera de la vision de la tractomula, garantizando que el juego no se ralentice ni se cierre por falta de memoria RAM."
 	lbl_desc_radar.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_desc_radar.add_theme_font_size_override("font_size", 17)
+	lbl_desc_radar.add_theme_font_size_override("font_size", 19)
 	lbl_desc_radar.add_theme_color_override("font_color", Color(0.70, 0.74, 0.78, 0.90))
 	v_radar.add_child(lbl_desc_radar)
 
@@ -713,13 +765,34 @@ func _crear_selector_pills(group_name: String, items: Array, selected_idx: int, 
 func _seleccionar_pill(group_name: String, active_idx: int) -> void:
 	if not pill_groups.has(group_name):
 		return
+	var es_tableta := _tableta_pill_groups.has(group_name)
 	var buttons: Array = pill_groups[group_name]
 	for i in range(buttons.size()):
 		var btn: Button = buttons[i]
 		var style := StyleBoxFlat.new()
-		style.set_corner_radius_all(6)
+		style.set_corner_radius_all(10 if es_tableta else 6)
 		style.set_border_width_all(1)
-		
+
+		if es_tableta:
+			if i == active_idx:
+				style.bg_color = Color(0.88, 0.68, 0.28, 0.92)
+				style.set_border_width_all(0)
+				btn.add_theme_stylebox_override("normal", style)
+				btn.add_theme_stylebox_override("hover", style)
+				btn.add_theme_stylebox_override("pressed", style)
+				btn.add_theme_color_override("font_color", Color(0.06, 0.07, 0.08, 1.0))
+			else:
+				style.bg_color = Color(0.09, 0.10, 0.12, 0.90)
+				style.border_color = Color(0.78, 0.81, 0.85, 0.22)
+				var hover_t := style.duplicate() as StyleBoxFlat
+				hover_t.bg_color = Color(0.13, 0.15, 0.18, 0.95)
+				hover_t.border_color = Color(0.88, 0.68, 0.28, 0.65)
+				btn.add_theme_stylebox_override("normal", style)
+				btn.add_theme_stylebox_override("hover", hover_t)
+				btn.add_theme_stylebox_override("pressed", style)
+				btn.add_theme_color_override("font_color", Color(0.92, 0.94, 0.96, 0.95))
+			continue
+
 		if i == active_idx:
 			style.bg_color = Color(0.18, 0.20, 0.24, 0.94)
 			style.border_color = Color(0.88, 0.68, 0.28, 0.92)
@@ -740,6 +813,265 @@ func _seleccionar_pill(group_name: String, active_idx: int) -> void:
 			btn.add_theme_stylebox_override("normal", style)
 			btn.add_theme_stylebox_override("hover", hover)
 			btn.add_theme_color_override("font_color", Color(0.75, 0.78, 0.82, 0.85))
+
+func _crear_card_categoria_tableta(titulo: String, on_press: Callable) -> PanelContainer:
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(0, 134)
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.09, 0.10, 0.12, 0.90)
+	st.set_corner_radius_all(12)
+	st.set_border_width_all(1)
+	st.border_color = Color(0.78, 0.81, 0.85, 0.22)
+	st.content_margin_left = 28
+	st.content_margin_right = 28
+	st.content_margin_top = 16
+	st.content_margin_bottom = 16
+	st.shadow_color = Color(0.0, 0.0, 0.0, 0.40)
+	st.shadow_size = 5
+
+	var st_hover := st.duplicate() as StyleBoxFlat
+	st_hover.bg_color = Color(0.13, 0.15, 0.18, 0.95)
+	st_hover.border_color = Color(0.88, 0.68, 0.28, 0.92)
+	card.add_theme_stylebox_override("panel", st)
+
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 18)
+	hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(hbox)
+
+	var accent_bar := ColorRect.new()
+	accent_bar.custom_minimum_size = Vector2(5, 52)
+	accent_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	accent_bar.color = Color(0.88, 0.68, 0.28, 0.92)
+	accent_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hbox.add_child(accent_bar)
+
+	var lbl_t := Label.new()
+	lbl_t.text = titulo
+	lbl_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl_t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	lbl_t.add_theme_font_override("font", FONT)
+	lbl_t.add_theme_font_size_override("font_size", 36)
+	lbl_t.add_theme_color_override("font_color", Color(0.92, 0.94, 0.96, 0.98))
+	hbox.add_child(lbl_t)
+
+	var arrow := Label.new()
+	arrow.text = ">"
+	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	arrow.add_theme_font_override("font", FONT)
+	arrow.add_theme_font_size_override("font_size", 36)
+	arrow.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.92))
+	hbox.add_child(arrow)
+
+	var btn := Button.new()
+	btn.flat = true
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	btn.mouse_entered.connect(func(): card.add_theme_stylebox_override("panel", st_hover))
+	btn.mouse_exited.connect(func(): card.add_theme_stylebox_override("panel", st))
+	btn.pressed.connect(on_press)
+	card.add_child(btn)
+	return card
+
+func _crear_card_shell_tableta() -> Dictionary:
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(0, 102)
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.09, 0.10, 0.12, 0.90)
+	st.set_corner_radius_all(12)
+	st.set_border_width_all(1)
+	st.border_color = Color(0.78, 0.81, 0.85, 0.22)
+	st.content_margin_left = 26
+	st.content_margin_right = 26
+	st.content_margin_top = 16
+	st.content_margin_bottom = 16
+	st.shadow_color = Color(0.0, 0.0, 0.0, 0.40)
+	st.shadow_size = 5
+	card.add_theme_stylebox_override("panel", st)
+
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 18)
+	hbox.mouse_filter = Control.MOUSE_FILTER_PASS
+	card.add_child(hbox)
+
+	var accent_bar := ColorRect.new()
+	accent_bar.custom_minimum_size = Vector2(5, 48)
+	accent_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	accent_bar.color = Color(0.88, 0.68, 0.28, 0.92)
+	accent_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hbox.add_child(accent_bar)
+
+	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	body.add_theme_constant_override("separation", 12)
+	body.mouse_filter = Control.MOUSE_FILTER_PASS
+	hbox.add_child(body)
+
+	return {"card": card, "hbox": hbox, "body": body, "st": st}
+
+func _crear_card_chips_tableta(titulo: String, group_name: String, items: Array, initial_idx: int, on_selected: Callable) -> PanelContainer:
+	var sh := _crear_card_shell_tableta()
+	var card: PanelContainer = sh["card"]
+	var body: VBoxContainer = sh["body"]
+
+	var lbl := Label.new()
+	lbl.text = titulo
+	lbl.add_theme_font_override("font", FONT)
+	lbl.add_theme_font_size_override("font_size", 27)
+	lbl.add_theme_color_override("font_color", Color(0.92, 0.94, 0.96, 0.98))
+	body.add_child(lbl)
+
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 10)
+	hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var btn_list: Array[Button] = []
+	for i in range(items.size()):
+		var btn := Button.new()
+		btn.text = str(items[i])
+		btn.custom_minimum_size = Vector2(0, 68)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_font_override("font", FONT)
+		btn.add_theme_font_size_override("font_size", 24)
+		var idx_capture := i
+		btn.pressed.connect(func():
+			_seleccionar_pill(group_name, idx_capture)
+			on_selected.call(idx_capture)
+		)
+		hbox.add_child(btn)
+		btn_list.append(btn)
+
+	_tableta_pill_groups[group_name] = true
+	pill_groups[group_name] = btn_list
+	_seleccionar_pill(group_name, clampi(initial_idx, 0, max(0, items.size() - 1)))
+	body.add_child(hbox)
+	return card
+
+func _crear_card_slider_tableta(titulo: String, slider_node: HSlider, val_label: Label, grabber_tex: ImageTexture) -> PanelContainer:
+	var sh := _crear_card_shell_tableta()
+	var card: PanelContainer = sh["card"]
+	var body: VBoxContainer = sh["body"]
+
+	var h_lbl := HBoxContainer.new()
+	h_lbl.add_theme_constant_override("separation", 10)
+
+	var lbl := Label.new()
+	lbl.text = titulo + ":"
+	lbl.add_theme_font_override("font", FONT)
+	lbl.add_theme_font_size_override("font_size", 27)
+	lbl.add_theme_color_override("font_color", Color(0.92, 0.94, 0.96, 0.98))
+	h_lbl.add_child(lbl)
+
+	if val_label:
+		if val_label.get_parent():
+			val_label.get_parent().remove_child(val_label)
+		val_label.add_theme_font_override("font", FONT)
+		val_label.add_theme_font_size_override("font_size", 27)
+		val_label.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 1.0))
+		h_lbl.add_child(val_label)
+	body.add_child(h_lbl)
+
+	if slider_node:
+		if slider_node.get_parent():
+			slider_node.get_parent().remove_child(slider_node)
+		slider_node.custom_minimum_size = Vector2(0, 56)
+		slider_node.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slider_node.focus_mode = Control.FOCUS_NONE
+
+		var sb_sl := StyleBoxFlat.new()
+		sb_sl.bg_color = Color(0.05, 0.06, 0.08, 0.95)
+		sb_sl.set_corner_radius_all(12)
+		sb_sl.content_margin_top = 12
+		sb_sl.content_margin_bottom = 12
+
+		var sb_fill := StyleBoxFlat.new()
+		sb_fill.bg_color = Color(0.88, 0.68, 0.28, 0.95)
+		sb_fill.set_corner_radius_all(12)
+		sb_fill.content_margin_top = 12
+		sb_fill.content_margin_bottom = 12
+
+		if grabber_tex:
+			slider_node.add_theme_icon_override("grabber", grabber_tex)
+			slider_node.add_theme_icon_override("grabber_highlight", grabber_tex)
+		slider_node.add_theme_stylebox_override("slider", sb_sl)
+		slider_node.add_theme_stylebox_override("grabber_area", sb_fill)
+		slider_node.add_theme_stylebox_override("grabber_area_highlight", sb_fill)
+		body.add_child(slider_node)
+
+	return card
+
+func _crear_card_toggle_tableta(titulo: String, initial_val: bool, on_toggled: Callable, target_chk: CheckButton = null) -> PanelContainer:
+	var sh := _crear_card_shell_tableta()
+	var card: PanelContainer = sh["card"]
+	var hbox: HBoxContainer = sh["hbox"]
+	var body: VBoxContainer = sh["body"]
+	var st: StyleBoxFlat = sh["st"]
+
+	var lbl := Label.new()
+	lbl.text = titulo
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	lbl.add_theme_font_override("font", FONT)
+	lbl.add_theme_font_size_override("font_size", 27)
+	lbl.add_theme_color_override("font_color", Color(0.92, 0.94, 0.96, 0.98))
+	body.add_child(lbl)
+
+	var track := Panel.new()
+	track.custom_minimum_size = Vector2(96, 50)
+	track.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hbox.add_child(track)
+
+	var knob := Panel.new()
+	knob.custom_minimum_size = Vector2(40, 40)
+	knob.size = Vector2(40, 40)
+	knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.add_child(knob)
+
+	var btn := Button.new()
+	btn.flat = true
+	btn.toggle_mode = true
+	btn.button_pressed = initial_val
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	card.add_child(btn)
+
+	var actualizar_visual := func(on: bool):
+		var sb_tr := StyleBoxFlat.new()
+		sb_tr.set_corner_radius_all(25)
+		sb_tr.set_border_width_all(2)
+		var sb_kn := StyleBoxFlat.new()
+		sb_kn.set_corner_radius_all(20)
+		if on:
+			sb_tr.bg_color = Color(0.88, 0.68, 0.28, 0.92)
+			sb_tr.border_color = Color(0.98, 0.82, 0.42, 1.0)
+			sb_kn.bg_color = Color(0.06, 0.07, 0.08, 1.0)
+			knob.position = Vector2(50, 5)
+			st.border_color = Color(0.88, 0.68, 0.28, 0.55)
+		else:
+			sb_tr.bg_color = Color(0.06, 0.07, 0.09, 0.95)
+			sb_tr.border_color = Color(0.78, 0.81, 0.85, 0.28)
+			sb_kn.bg_color = Color(0.78, 0.81, 0.85, 0.85)
+			knob.position = Vector2(6, 5)
+			st.border_color = Color(0.78, 0.81, 0.85, 0.22)
+		track.add_theme_stylebox_override("panel", sb_tr)
+		knob.add_theme_stylebox_override("panel", sb_kn)
+		btn.set_pressed_no_signal(on)
+
+	actualizar_visual.call(initial_val)
+	if target_chk:
+		_toggle_sync_callbacks[target_chk] = actualizar_visual
+
+	btn.toggled.connect(func(on: bool):
+		actualizar_visual.call(on)
+		on_toggled.call(on)
+	)
+	return card
 
 func _crear_fila_con_pills(titulo: String, desc: String, group_name: String, items: Array, initial_idx: int, on_selected: Callable) -> PanelContainer:
 	var row = _crear_panel_fila()
@@ -984,14 +1316,14 @@ func _crear_header_inspector(titulo: String, tag: String) -> HBoxContainer:
 	var dot := Label.new()
 	dot.text = ">"
 	dot.add_theme_font_override("font", FONT)
-	dot.add_theme_font_size_override("font_size", 18)
+	dot.add_theme_font_size_override("font_size", 22)
 	dot.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 1.0))
 	h.add_child(dot)
 
 	var l := Label.new()
 	l.text = titulo
 	l.add_theme_font_override("font", FONT)
-	l.add_theme_font_size_override("font_size", 23)
+	l.add_theme_font_size_override("font_size", 26)
 	l.add_theme_color_override("font_color", Color(0.92, 0.94, 0.97, 1.0))
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(l)
@@ -999,7 +1331,7 @@ func _crear_header_inspector(titulo: String, tag: String) -> HBoxContainer:
 	var t := Label.new()
 	t.text = "[ " + tag + " ]"
 	t.add_theme_font_override("font", FONT)
-	t.add_theme_font_size_override("font_size", 16)
+	t.add_theme_font_size_override("font_size", 18)
 	t.add_theme_color_override("font_color", Color(0.6, 0.65, 0.7, 0.85))
 	h.add_child(t)
 	return h
@@ -1010,15 +1342,15 @@ func _crear_badge_inspector(texto: String, color: Color) -> PanelContainer:
 	s.bg_color = Color(color.r * 0.15, color.g * 0.15, color.b * 0.15, 0.85)
 	s.set_border_width_all(1)
 	s.border_color = color
-	s.set_corner_radius_all(6)
-	s.set_content_margin_all(8)
+	s.set_corner_radius_all(8)
+	s.set_content_margin_all(10)
 	p.add_theme_stylebox_override("panel", s)
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 	var l := Label.new()
 	l.text = texto
 	l.add_theme_font_override("font", FONT)
-	l.add_theme_font_size_override("font_size", 16)
+	l.add_theme_font_size_override("font_size", 19)
 	l.add_theme_color_override("font_color", color)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	p.add_child(l)
@@ -1027,9 +1359,9 @@ func _crear_badge_inspector(texto: String, color: Color) -> PanelContainer:
 func _crear_boton_inspector(texto: String, on_click: Callable) -> Button:
 	var b := Button.new()
 	b.text = texto
-	b.custom_minimum_size = Vector2(0, 54)
+	b.custom_minimum_size = Vector2(0, 62)
 	b.add_theme_font_override("font", FONT)
-	b.add_theme_font_size_override("font_size", 20)
+	b.add_theme_font_size_override("font_size", 22)
 	
 	var sb_n = StyleBoxFlat.new()
 	sb_n.bg_color = Color(0.12, 0.14, 0.18, 0.85)
@@ -1188,13 +1520,13 @@ func _actualizar_telemetria_graficos() -> void:
 			var l_icon := Label.new()
 			l_icon.text = "[OK]" if item[2] else "[--]"
 			l_icon.add_theme_font_override("font", FONT)
-			l_icon.add_theme_font_size_override("font_size", 17)
+			l_icon.add_theme_font_size_override("font_size", 20)
 			l_icon.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28) if item[2] else Color(0.5, 0.55, 0.6))
 			h.add_child(l_icon)
 
 			var l_name := Label.new()
 			l_name.text = " " + item[0] + ":"
-			l_name.add_theme_font_size_override("font_size", 16)
+			l_name.add_theme_font_size_override("font_size", 19)
 			l_name.add_theme_color_override("font_color", Color(0.75, 0.78, 0.82))
 			l_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			h.add_child(l_name)
@@ -1202,7 +1534,7 @@ func _actualizar_telemetria_graficos() -> void:
 			var l_val := Label.new()
 			l_val.text = item[1]
 			l_val.add_theme_font_override("font", FONT)
-			l_val.add_theme_font_size_override("font_size", 17)
+			l_val.add_theme_font_size_override("font_size", 20)
 			l_val.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28) if item[2] else Color(0.5, 0.55, 0.6))
 			h.add_child(l_val)
 			list_checklist.add_child(h)
@@ -1224,26 +1556,42 @@ func _actualizar_telemetria_opt() -> void:
 # NAVEGACION ENTRE PESTANAS
 # =======================================================================
 func _switch_tab(idx: int) -> void:
-	pagina_graficos.visible = (idx == 0)
-	pagina_sonido.visible = (idx == 1)
-	pagina_controles.visible = (idx == 2)
-	pagina_demas.visible = (idx == 3)
-	
-	btn_tab_graficos.button_pressed = (idx == 0)
-	btn_tab_sonido.button_pressed = (idx == 1)
-	btn_tab_controles.button_pressed = (idx == 2)
-	btn_tab_demas.button_pressed = (idx == 3)
+	_tab_actual = idx
+	if is_instance_valid(pagina_menu_categorias):
+		pagina_menu_categorias.visible = (idx < 0)
+	if pagina_graficos: pagina_graficos.visible = (idx == 0)
+	if pagina_sonido: pagina_sonido.visible = (idx == 1)
+	if pagina_controles: pagina_controles.visible = (idx == 2)
+	if pagina_demas: pagina_demas.visible = (idx == 3)
 
-	# Cambiar tambien el panel del inspector
-	if inspector_graficos: inspector_graficos.visible = (idx == 0)
+	if is_instance_valid(btn_regresar_cat):
+		btn_regresar_cat.visible = (idx >= 0)
+	if is_instance_valid(footer_info_node):
+		footer_info_node.visible = (idx < 0)
+
+	if is_instance_valid(lbl_header_titulo):
+		match idx:
+			0: lbl_header_titulo.text = "GRAFICOS Y RENDIMIENTO"
+			1: lbl_header_titulo.text = "AUDIO Y SONIDO"
+			2: lbl_header_titulo.text = "CONTROLES"
+			3: lbl_header_titulo.text = "OPTIMIZACION"
+			_: lbl_header_titulo.text = "CONFIGURACIONES"
+
+	if btn_tab_graficos: btn_tab_graficos.button_pressed = (idx == 0)
+	if btn_tab_sonido: btn_tab_sonido.button_pressed = (idx == 1)
+	if btn_tab_controles: btn_tab_controles.button_pressed = (idx == 2)
+	if btn_tab_demas: btn_tab_demas.button_pressed = (idx == 3)
+
+	# Mantener la telemetría activa en la columna derecha
+	if inspector_graficos: inspector_graficos.visible = (idx == 0 or idx < 0)
 	if inspector_audio: inspector_audio.visible = (idx == 1)
 	if inspector_controles: inspector_controles.visible = (idx == 2)
 	if inspector_demas: inspector_demas.visible = (idx == 3)
-	
+
 	if scroll_contenido:
 		scroll_contenido.scroll_vertical = 0
 
-	if idx == 0: _actualizar_telemetria_graficos()
+	if idx == 0 or idx < 0: _actualizar_telemetria_graficos()
 	elif idx == 3: _actualizar_telemetria_opt()
 
 func _style_tab_buttons() -> void:
