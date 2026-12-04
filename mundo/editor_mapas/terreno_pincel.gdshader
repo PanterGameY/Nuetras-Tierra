@@ -226,39 +226,13 @@ void vertex() {
 	// UV coordinates in region space + texel offset. Values are 0 to 1 within regions
 	UV2 = fma(UV, vec2(_region_texel_size), vec2(0.5 * _region_texel_size));
 
-	// Discard vertices for Holes. 1 lookup
-	ivec3 v_region = get_index_coord(start_pos);
-	uint control = floatBitsToUint(texelFetch(_control_maps, v_region, 0)).r;
-	bool hole = DECODE_HOLE(control);
-
-	// Mantener intacta la malla de montaña encima de los túneles (los huecos allí solo desactivan colisión física)
-	bool en_tunel_xz = false;
-	if (_tunel_count > 0 && hole) {
-		vec2 vxz = v_vertex.xz;
-		for (int ti = 0; ti < 256; ti++) {
-			if (ti >= _tunel_count) {
-				break;
-			}
-			vec4 ta = texelFetch(_tunel_data, ivec2(ti, 0), 0);
-			vec4 tb = texelFetch(_tunel_data, ivec2(ti, 1), 0);
-			vec2 d2 = vxz - ta.xz;
-			vec2 f2 = vec2(ta.w, tb.w);
-			float flen = length(f2);
-			f2 = (flen > 0.0001) ? (f2 / flen) : vec2(0.0, 1.0);
-			vec2 l2 = vec2(-f2.y, f2.x);
-			if (abs(dot(d2, f2)) <= tb.z + 3.5 && abs(dot(d2, l2)) <= tb.x + 3.5) {
-				en_tunel_xz = true;
-				break;
-			}
-		}
-	}
-
 	bool es_camara_raton = (CAMERA_VISIBLE_LAYERS == _mouse_layer);
 	v_es_camara_raton = es_camara_raton ? 1.0 : 0.0;
 
-	// Show holes to all cameras except mouse camera (on exactly 1 layer)
-	if ( !es_camara_raton &&
-			((hole && !en_tunel_xz) || (_background_mode == 0u && is_none_bg(UV)))) {
+	// Solo descartar fuera del área de regiones (_background_mode == NONE).
+	// Los huecos de control se reservan para colisión física en túneles, evitando grietas o perforaciones
+	// a través de las montañas en móviles (GLES3) y niveles LOD lejanos.
+	if ( !es_camara_raton && _background_mode == 0u && is_none_bg(UV)) {
 		v_vertex.x = 0. / 0.;
 	} else {
 		// Set final vertex height, and vertex normal.
@@ -348,8 +322,8 @@ void fragment() {
 			if (abs(along) <= tb.z && lat <= tb.x) {
 				float y_road = tc.g + tc.r * along;
 				float nx = clamp(lat / max(tb.x, 0.01), 0.0, 1.0);
-				float arch_h = 3.10 + 3.38 * sqrt(max(0.0, 1.0 - nx * nx));
-				if (v_vertex.y >= (y_road - 0.15) && v_vertex.y <= (y_road + arch_h)) {
+				float arch_h = 3.12 + 3.46 * sqrt(max(0.0, 1.0 - nx * nx));
+				if (v_vertex.y >= (y_road - 0.30) && v_vertex.y <= (y_road + arch_h)) {
 					discard;
 				}
 			}

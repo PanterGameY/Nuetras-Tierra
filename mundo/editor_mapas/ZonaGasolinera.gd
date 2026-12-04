@@ -178,6 +178,8 @@ func _apagar_motor_vehiculo() -> void:
 		if "motor_encendido" in iv:
 			iv.set("motor_encendido", false)
 	if is_instance_valid(_vehiculo_actual):
+		if "motor_encendido_vehiculo" in _vehiculo_actual:
+			_vehiculo_actual.set("motor_encendido_vehiculo", false)
 		var motor := _vehiculo_actual.find_child("Motor", true, false)
 		if motor and "encendido" in motor:
 			motor.set("encendido", false)

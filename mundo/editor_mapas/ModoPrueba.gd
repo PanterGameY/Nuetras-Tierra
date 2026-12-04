@@ -323,15 +323,29 @@ func _physics_process(_delta: float) -> void:
 		elif not conduciendo and is_instance_valid(_instancia_jugador):
 			if t.collision_target != _instancia_jugador:
 				t.collision_target = _instancia_jugador
-	# Red de seguridad anti-caída al vacío si Terrain3D tarda 1-2 frames en construir colisión dinámica (solo consulta terreno, no techos ni túneles)
+	# Red de seguridad anti-caída al vacío si Terrain3D tarda 1-2 frames en construir colisión dinámica (solo cuando cae sin suelo y sin techo de túnel encima)
 	if is_instance_valid(_instancia_jugador) and not _instancia_jugador.get("_conduciendo"):
-		if ctrl_terr and "terrain" in ctrl_terr and is_instance_valid(ctrl_terr.terrain) and ctrl_terr.terrain.data:
+		var en_suelo_p: bool = (_instancia_jugador is CharacterBody3D) and (_instancia_jugador as CharacterBody3D).is_on_floor()
+		if not en_suelo_p and ctrl_terr and "terrain" in ctrl_terr and is_instance_valid(ctrl_terr.terrain) and ctrl_terr.terrain.data:
 			if not bool(ctrl_terr.terrain.data.get_control_hole(_instancia_jugador.global_position)):
 				var h_terr: float = ctrl_terr.terrain.data.get_height(_instancia_jugador.global_position)
 				if not is_nan(h_terr) and not is_inf(h_terr) and _instancia_jugador.global_position.y < h_terr - 2.5:
-					_instancia_jugador.global_position.y = h_terr + 0.35
-					if _instancia_jugador is CharacterBody3D:
-						(_instancia_jugador as CharacterBody3D).velocity.y = 0.0
+					var bloqueado_por_tunel := false
+					var space := _nodo_padre_ref.get_world_3d().direct_space_state if _nodo_padre_ref.get_world_3d() else null
+					if space:
+						var orig_t := _instancia_jugador.global_position + Vector3(0.0, 0.35, 0.0)
+						var dest_t := _instancia_jugador.global_position + Vector3(0.0, 18.0, 0.0)
+						var qt := PhysicsRayQueryParameters3D.create(orig_t, dest_t, 1, [_instancia_jugador.get_rid()])
+						var rt := space.intersect_ray(qt)
+						if not rt.is_empty() and rt["collider"] is Node:
+							var n_col := (rt["collider"] as Node).name.to_lower()
+							var n_pad := (rt["collider"] as Node).get_parent().name.to_lower() if (rt["collider"] as Node).get_parent() else ""
+							if n_col.begins_with("tubosec_") or n_col.begins_with("portal_") or n_pad.contains("tunel"):
+								bloqueado_por_tunel = true
+					if not bloqueado_por_tunel:
+						_instancia_jugador.global_position.y = h_terr + 0.35
+						if _instancia_jugador is CharacterBody3D:
+							(_instancia_jugador as CharacterBody3D).velocity.y = 0.0
 
 	_actualizar_deteccion_garaje()
 

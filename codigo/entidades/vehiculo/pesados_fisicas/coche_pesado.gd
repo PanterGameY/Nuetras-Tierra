@@ -69,6 +69,8 @@ var direccional_izquierda: bool = false
 var direccional_derecha: bool = false
 var angulo_direccion_red: float = 0.0
 var bloqueo_diferencial: bool = false
+## Estado de ignición propio de este vehículo (se conserva al bajar y volver a subir)
+var motor_encendido_vehiculo: bool = true
 const SonidoChoqueScript = preload("res://codigo/entidades/vehiculo/sonido_choque_vehiculo.gd")
 
 var _iv_cache: Node = null
@@ -243,6 +245,10 @@ func _physics_process(delta: float) -> void:
 
 	if not activo:
 		return
+
+	var iv_sync := _get_iv()
+	if iv_sync:
+		motor_encendido_vehiculo = (iv_sync.get("motor_encendido") == true)
 	
 	# Estabilización anti-vuelco adaptada a tractocamiones pesados (solo en conducción normal, sin enderezar volcados)
 	var factor_apoyo_obj: float = clampf(float(ruedas_suelo - 1) / 2.0, 0.0, 1.0)
@@ -456,20 +462,38 @@ func subir_jugador(p_jugador: Node3D) -> void:
 			if dash.has_method("_ensure_rpm_source"):
 				dash.call("_ensure_rpm_source")
 
-	# Activación de banderas de entrada del conductor en el singleton (BUG-011 corregido: inicia apagado y con freno de mano)
+	# Sincronizar bandera de entrada del conductor con el estado propio del vehículo
+	var estado_motor: bool = motor_encendido_vehiculo
+	if is_instance_valid(motor) and "nivel_combustible_l" in motor and float(motor.get("nivel_combustible_l")) <= 0.0:
+		estado_motor = false
+		motor_encendido_vehiculo = false
+
 	var iv = _get_iv()
 	if iv:
 		iv.set("conduciendo", true)
 		if iv.has_method("set_marcha_enum"):
 			iv.call("set_marcha_enum", 2) # NEUTRO
 		iv.set("freno_mano", false)
-		iv.set("motor_encendido", true)
+		iv.set("motor_encendido", estado_motor)
 
 	_alternar_sistemas(true)
 	_activar_luces(true)
+	if is_instance_valid(motor) and "_motor_estaba_encendido" in motor:
+		motor.set("_motor_estaba_encendido", estado_motor)
 	if motor and "sonidos_nodo" in motor and is_instance_valid(motor.sonidos_nodo):
-		if iv and iv.get("motor_encendido") == true and motor.sonidos_nodo.has_method("encender_motor"):
-			motor.sonidos_nodo.call("encender_motor")
+		if estado_motor:
+			if motor.sonidos_nodo.get("motor_encendido") != true and motor.sonidos_nodo.has_method("encender_motor"):
+				motor.sonidos_nodo.call("encender_motor")
+		elif motor.sonidos_nodo.has_method("detener_todos_los_sonidos"):
+			motor.sonidos_nodo.call("detener_todos_los_sonidos")
+
+	if ui_vehiculo:
+		if ui_vehiculo.has_method("_sincronizar_estado_motor"):
+			ui_vehiculo.call("_sincronizar_estado_motor")
+		if ui_vehiculo.has_method("_actualizar_color_botones"):
+			ui_vehiculo.call("_actualizar_color_botones")
+		if ui_vehiculo.has_method("_actualizar_testigos_tablero"):
+			ui_vehiculo.call("_actualizar_testigos_tablero")
 
 	# Vinculación de la cámara del jugador al SpringArm del coche
 	p_jugador.process_mode = Node.PROCESS_MODE_INHERIT
@@ -518,7 +542,10 @@ func bajar_jugador() -> void:
 			dash_clear.set("vehicle", null)
 
 	var motor_sigue_encendido: bool = (iv != null and iv.get("motor_encendido") == true)
+	motor_encendido_vehiculo = motor_sigue_encendido
 	if not motor_sigue_encendido:
+		if is_instance_valid(motor) and "_motor_estaba_encendido" in motor:
+			motor.set("_motor_estaba_encendido", false)
 		if motor and "sonidos_nodo" in motor and is_instance_valid(motor.sonidos_nodo):
 			if motor.sonidos_nodo.has_method("detener_todos_los_sonidos"):
 				motor.sonidos_nodo.call("detener_todos_los_sonidos")
@@ -1189,7 +1216,8 @@ func _actualizar_animacion_motor(delta: float) -> void:
 		return
 	var iv := _get_iv()
 	var tiene_comb: bool = (not is_instance_valid(motor)) or (float(motor.get("nivel_combustible_l")) > 0.0)
-	var encendido: bool = (iv != null and iv.get("motor_encendido") == true and tiene_comb)
+	var encendido_ref: bool = (iv != null and iv.get("motor_encendido") == true) if activo else motor_encendido_vehiculo
+	var encendido: bool = (encendido_ref and tiene_comb)
 
 	var rpm_obj: float = 0.0
 	if encendido:

@@ -204,8 +204,14 @@ func _process(_delta: float) -> void:
 	if not is_instance_valid(iv):
 		return
 
-	var gas: float     = iv.gas
+	var gas: float = iv.gas
 	var motor_on: bool = iv.motor_encendido
+	var padre: Node = get_parent()
+	while padre and not (padre is RigidBody3D):
+		padre = padre.get_parent()
+	if padre and padre.get("activo") == false and "motor_encendido_vehiculo" in padre:
+		motor_on = bool(padre.get("motor_encendido_vehiculo"))
+		gas = 0.0
 
 	_p.direction = direccion.normalized()
 

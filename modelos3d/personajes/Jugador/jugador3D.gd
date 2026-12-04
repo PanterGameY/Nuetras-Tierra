@@ -1848,10 +1848,23 @@ func _ajustar_altura_aparicion() -> void:
 			global_position.y = hit_y + 0.25
 
 
+func _es_nodo_tunel(nodo: Node) -> bool:
+	var cur: Node = nodo
+	for _d in range(4):
+		if not is_instance_valid(cur):
+			break
+		var n_low := cur.name.to_lower()
+		if n_low.begins_with("tubosec_") or n_low.begins_with("portal_") or n_low.begins_with("tunelmontana") or n_low.contains("tunel"):
+			return true
+		cur = cur.get_parent()
+	return false
+
 func _es_colision_via_o_base(col: Object, incluir_terreno: bool = false) -> bool:
 	if not (col is StaticBody3D or col is CSGShape3D):
 		return false
 	var nodo: Node = col as Node
+	if _es_nodo_tunel(nodo):
+		return false
 	var nom: String = nodo.name.to_lower()
 	var nom_p: String = nodo.get_parent().name.to_lower() if nodo.get_parent() else ""
 	for kw in ["carretera", "acera", "trocha", "asfalto", "calle", "rotonda", "edificio_base", "suelo", "piso"]:
@@ -1913,6 +1926,20 @@ func _raycast_via_arriba_en_xz(pos: Vector3, incluir_terreno: bool) -> float:
 		return -9999.0
 	var space := mundo.direct_space_state
 	var excl: Array[RID] = [get_rid()]
+	# Primero comprobar de abajo hacia arriba si existe un techo de túnel justo sobre el jugador;
+	# así nunca se confunde el techo o la montaña encima de un túnel con suelo traspasado.
+	var q_techo := PhysicsRayQueryParameters3D.create(
+		Vector3(pos.x, pos.y + 0.35, pos.z),
+		Vector3(pos.x, pos.y + 18.0, pos.z),
+		1,
+		excl
+	)
+	var res_techo := space.intersect_ray(q_techo)
+	if not res_techo.is_empty():
+		var col_t = res_techo["collider"]
+		if col_t is Node and _es_nodo_tunel(col_t as Node):
+			return -9999.0
+
 	var cur_y: float = pos.y + 40.0
 	var min_y: float = pos.y + 0.35
 	for _i in range(6):
@@ -1928,14 +1955,11 @@ func _raycast_via_arriba_en_xz(pos: Vector3, incluir_terreno: bool) -> float:
 		if res.is_empty():
 			break
 		var hit_col = res["collider"]
+		if hit_col is Node and _es_nodo_tunel(hit_col as Node):
+			return -9999.0
 		var norm: Vector3 = res["normal"]
 		if norm.y >= 0.45 and _es_colision_via_o_base(hit_col, incluir_terreno):
 			return (res["position"] as Vector3).y
-		# Si hay un techo sólido de túnel encima del jugador, no rescatar hacia la montaña superior
-		if hit_col is StaticBody3D:
-			var nom_c: String = (hit_col as Node).name
-			if nom_c.begins_with("TuboSec_") or nom_c.begins_with("Portal_"):
-				return -9999.0
 		excl.append(res["rid"])
 		cur_y = (res["position"] as Vector3).y - 0.05
 	return -9999.0
@@ -1997,8 +2021,8 @@ func _verificar_seguridad_mapa(forzar: bool = false) -> void:
 			_rescatar_a_superficie_segura()
 			return
 
-	# 2. Jugador atrapado bajo una carretera/acera (o cayendo bajo un terreno de montaña)
-	var chequear_arriba: bool = forzar or (not en_suelo) or (_spawn_estabilizar_timer > 0.0) or (global_position.y < 0.35) or (Engine.get_physics_frames() % 4 == 0)
+	# 2. Jugador atrapado bajo una carretera/acera (solo si no pisa suelo o cayó por debajo de cota segura)
+	var chequear_arriba: bool = forzar or (not en_suelo) or (_spawn_estabilizar_timer > 0.0) or (global_position.y < -0.35)
 	if chequear_arriba:
 		var y_via: float = _buscar_superficie_via_arriba(global_position, not en_suelo)
 		if y_via > -9000.0:

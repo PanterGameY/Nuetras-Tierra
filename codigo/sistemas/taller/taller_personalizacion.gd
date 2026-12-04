@@ -400,6 +400,8 @@ func abrir_taller() -> void:
 			iv.freno_mano = true
 		if "motor_encendido" in iv:
 			iv.motor_encendido = false
+		if "motor_encendido_vehiculo" in vehiculo_dentro:
+			vehiculo_dentro.set("motor_encendido_vehiculo", false)
 		if iv.has_method("_reset_inputs_instant"):
 			iv._reset_inputs_instant()
 

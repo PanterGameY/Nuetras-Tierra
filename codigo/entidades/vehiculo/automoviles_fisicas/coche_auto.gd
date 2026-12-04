@@ -34,6 +34,8 @@ var icono_entrada: Node3D = null
 var luces_emergencia: bool = false
 var direccional_izquierda: bool = false
 var direccional_derecha: bool = false
+## Estado de ignición propio de este vehículo (se conserva al bajar y volver a subir)
+var motor_encendido_vehiculo: bool = true
 var luz_stop_node: Node = null
 var luz_delantera_node: Node = null
 var luz_direccional_node: Node = null
@@ -168,10 +170,13 @@ func _physics_process(delta: float) -> void:
 		_sonido_choque.actualizar(delta, ruedas_suelo)
 	if not activo:
 		return
-	
+
+	var iv_sync := _get_iv()
+	if iv_sync:
+		motor_encendido_vehiculo = (iv_sync.get("motor_encendido") == true)
+
 	# Estabilización anti-vuelco (Antiroll) solo en conducción normal (sin enderezar vehículos volcados)
 	var factor_apoyo_obj: float = clampf(float(ruedas_suelo - 1) / 2.0, 0.0, 1.0)
-	_factor_apoyo_suave = lerpf(_factor_apoyo_suave, factor_apoyo_obj, clampf(delta * 10.0, 0.0, 1.0))
 	var factor_apoyo: float = _factor_apoyo_suave
 	var local_up = global_transform.basis.y
 	var dot_up = local_up.dot(Vector3.UP)
@@ -235,16 +240,24 @@ func subir_jugador(p_jugador: Node3D) -> void:
 			if dash.has_method("_ensure_rpm_source"):
 				dash.call("_ensure_rpm_source")
 
-	# Activación de banderas de entrada del conductor en el singleton
+	# Sincronizar bandera de entrada del conductor con el estado propio del vehículo
 	var iv = _get_iv()
 	if iv:
 		iv.set("conduciendo", true)
 		iv.call("set_marcha_enum", iv.get("Marcha").NEUTRO)
 		iv.set("freno_mano", false)
-		iv.set("motor_encendido", true)
+		iv.set("motor_encendido", motor_encendido_vehiculo)
 
 	_alternar_sistemas(true)
 	_activar_luces(true)
+
+	if ui_vehiculo:
+		if ui_vehiculo.has_method("_sincronizar_estado_motor"):
+			ui_vehiculo.call("_sincronizar_estado_motor")
+		if ui_vehiculo.has_method("_actualizar_color_botones"):
+			ui_vehiculo.call("_actualizar_color_botones")
+		if ui_vehiculo.has_method("_actualizar_testigos_tablero"):
+			ui_vehiculo.call("_actualizar_testigos_tablero")
 
 	# Vinculación de la cámara del jugador al SpringArm del coche
 	p_jugador.process_mode = Node.PROCESS_MODE_INHERIT
@@ -264,6 +277,7 @@ func bajar_jugador() -> void:
 	# Restablecimiento de los valores de entrada en el singleton
 	var iv = _get_iv()
 	if iv:
+		motor_encendido_vehiculo = (iv.get("motor_encendido") == true)
 		iv.set("conduciendo", false)
 		iv.set("gas", 0.0)
 		iv.set("freno", 0.0)

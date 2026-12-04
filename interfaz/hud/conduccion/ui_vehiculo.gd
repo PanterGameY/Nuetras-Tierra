@@ -288,6 +288,9 @@ func aplicar_modo_pc(activo: bool) -> void:
 func _on_visibility_changed() -> void:
 	if visible:
 		_desactivar_ui_pie()
+		_sincronizar_estado_motor()
+		_actualizar_color_botones()
+		_actualizar_testigos_tablero()
 		var sm := get_node_or_null("/root/SettingsManager")
 		if sm:
 			aplicar_modo_pc(bool(sm.get("modo_pc")))
@@ -306,6 +309,8 @@ func _on_boton_motor_pressed() -> void:
 	if is_instance_valid(iv):
 		var nuevo_estado: bool = not bool(iv.get("motor_encendido"))
 		iv.set("motor_encendido", nuevo_estado)
+		if is_instance_valid(vehiculo) and "motor_encendido_vehiculo" in vehiculo:
+			vehiculo.set("motor_encendido_vehiculo", nuevo_estado)
 		if nuevo_estado and iv.get("freno_mano") == true and iv.has_method("set_fmano"):
 			iv.call("set_fmano", false)
 	_sincronizar_estado_motor()

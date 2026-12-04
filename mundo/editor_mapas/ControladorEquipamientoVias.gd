@@ -2271,13 +2271,14 @@ func sincronizar_tuneles_shader() -> void:
 			var escala_x := maxf(half_w / 3.6, 0.5)
 			var ancho_acera := 1.25 * escala_x
 			for tramo in tramos:
-				# Cubrir toda la boca del portal + margen de triángulos del terreno (3.5m) para eliminar picos verdes en la entrada
-				var s_ini: float = maxf(0.0, float(tramo["s_inicio"]) - (3.5 if bool(tramo["portal_entrada"]) else 0.0))
-				var s_fin: float = minf(clen, float(tramo["s_fin"]) + (3.5 if bool(tramo["portal_salida"]) else 0.0))
+				# Cubrir exactamente hasta la fachada frontal del portal (Portal_FranjaChevron en z=+-1.94m..2.04m)
+				# y el ancho interior de aceras/paredes (5.65m * escala_x), contenido dentro del revestimiento 3D (6.50m)
+				var s_ini: float = maxf(0.0, float(tramo["s_inicio"]) - (2.05 if bool(tramo["portal_entrada"]) else 0.0))
+				var s_fin: float = minf(clen, float(tramo["s_fin"]) + (2.05 if bool(tramo["portal_salida"]) else 0.0))
 				var long_t := s_fin - s_ini
 				if long_t <= 0.5:
 					continue
-				var n_sub: int = maxi(1, int(ceil(long_t / 6.0)))
+				var n_sub: int = maxi(1, int(ceil(long_t / 4.0)))
 				var ds := long_t / float(n_sub)
 				for k in range(n_sub):
 					var sa := s_ini + float(k) * ds
@@ -2294,15 +2295,15 @@ func sincronizar_tuneles_shader() -> void:
 					var y_road_mid := (pa.y + pb.y) * 0.5
 					var min_y := minf(pa.y, pb.y)
 					var max_y := maxf(pa.y, pb.y)
-					var y_bot := min_y - 0.06
-					var y_top := max_y + 6.48
+					var y_bot := min_y - 0.30
+					var y_top := max_y + 6.65
 					var caja := {
 						"cx": (pa.x + pb.x) * 0.5,
 						"cy": (y_bot + y_top) * 0.5,
 						"cz": (pa.z + pb.z) * 0.5,
 						"dx": dir_xz.x,
 						"dz": dir_xz.y,
-						"hw": 4.35 * escala_x + ancho_acera,
+						"hw": (4.35 + 1.30) * escala_x,
 						"hh": (y_top - y_bot) * 0.5,
 						"hl": len_xz * 0.5 + 0.35,
 						"slope_y": slope_y,

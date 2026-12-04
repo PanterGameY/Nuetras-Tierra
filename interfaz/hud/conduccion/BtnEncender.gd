@@ -77,6 +77,8 @@ func _on_boton_pulsado() -> void:
 	if encender:
 		# Encendido garantizado e inmediato en el singleton
 		iv.set("motor_encendido", true)
+		if is_instance_valid(vehiculo) and "motor_encendido_vehiculo" in vehiculo:
+			vehiculo.set("motor_encendido_vehiculo", true)
 		if iv.get("freno_mano") == true and iv.has_method("set_fmano"):
 			iv.call("set_fmano", false)
 		if sonido:
@@ -86,5 +88,7 @@ func _on_boton_pulsado() -> void:
 				sonido.solicitar_encendido()
 	else:
 		iv.set("motor_encendido", false)
+		if is_instance_valid(vehiculo) and "motor_encendido_vehiculo" in vehiculo:
+			vehiculo.set("motor_encendido_vehiculo", false)
 		if sonido and sonido.has_method("reproducir_apagar"):
 			sonido.reproducir_apagar()

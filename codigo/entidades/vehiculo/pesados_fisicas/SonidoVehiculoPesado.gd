@@ -68,7 +68,7 @@ var _p_sfx_bov: AudioStreamPlayer3D
 var _freno_servicio_activo: bool = false
 
 # --- ESTADO EN TIEMPO REAL ---
-var motor_encendido: bool = true
+var motor_encendido: bool = false
 var freno_motor_activo: bool = false
 var en_reversa: bool = false
 var en_cambio: bool = false

@@ -4408,6 +4408,34 @@ func nivelar_terreno_bajo_carreteras() -> void:
 		if equipamiento_controller and equipamiento_controller.has_method("actualizar_puentes_y_tuneles_automaticos"):
 			equipamiento_controller.actualizar_puentes_y_tuneles_automaticos()
 
+## Sincroniza únicamente los huecos de colisión física en túneles después de esculpir montañas
+## sin aplastar ni deformar las elevaciones creadas por el usuario sobre la carretera.
+func sincronizar_huecos_colision_tuneles() -> void:
+	if not controlador_terreno or not is_instance_valid(controlador_terreno):
+		return
+	var terrain = (controlador_terreno as ControladorTerreno).terrain
+	if not terrain or not is_instance_valid(terrain) or not terrain.data:
+		return
+	if not road_container or not is_instance_valid(road_container):
+		return
+	var segs = road_container.get_segments()
+	if segs.is_empty():
+		return
+	var modificado := false
+	_ultimo_altura_boca_modificada = false
+	var modifico_altura_boca := false
+	for seg in segs:
+		if not is_instance_valid(seg) or not seg.curve:
+			continue
+		if _nivelar_segmento(seg, terrain, false, true):
+			modificado = true
+			if _ultimo_altura_boca_modificada:
+				modifico_altura_boca = true
+	if modificado:
+		terrain.data.update_maps(3 if modifico_altura_boca else 1, true, modifico_altura_boca)
+		if modifico_altura_boca:
+			terrain.data.calc_height_range()
+
 func _flatten_curve(curve: Curve3D, normalization_value: float) -> void:
 	for i in range(curve.point_count):
 		var pos: Vector3 = curve.get_point_position(i)
@@ -4424,7 +4452,7 @@ func _obtener_ancho_via_punto(rp: RoadPoint) -> float:
 	var n_lanes = rp.lanes.size() if rp.lanes.size() > 0 else rp.traffic_dir.size()
 	return rp.gutter_profile.x * 2.0 + rp.shoulder_width_l + rp.shoulder_width_r + rp.lane_width * n_lanes
 
-func _nivelar_segmento(seg: RoadSegment, terrain: Terrain3D, forzar_adaptacion: bool = false) -> bool:
+func _nivelar_segmento(seg: RoadSegment, terrain: Terrain3D, forzar_adaptacion: bool = false, solo_huecos: bool = false) -> bool:
 	var curve: Curve3D = seg.curve
 	if not curve or curve.get_baked_length() <= 0.001:
 		return false
@@ -4519,21 +4547,26 @@ func _nivelar_segmento(seg: RoadSegment, terrain: Terrain3D, forzar_adaptacion: 
 								if terrain.data.get_control_hole(world_pos):
 									terrain.data.set_control_hole(world_pos, false)
 									modificado = true
-								# Si la montaña supera los 12.0m por encima de la vía, conservar la montaña intacta para generar túnel
-								var es_montana_tunel: bool = (curr_h >= target_road_bed + 12.0)
-								# Si la vía va en viaducto (umbral_altura_puente+ sobre el terreno), no rellenar el valle salvo que se fuerce
-								var es_valle_puente: bool = (not forzar_adaptacion) and (target_road_bed - curr_h >= umbral_altura_puente)
-								if not es_montana_tunel and not es_valle_puente:
-									if lat_dist <= half_w + edge_margin:
-										if absf(curr_h - target_road_bed) > 0.02:
-											terrain.data.set_height(world_pos, target_road_bed)
-											modificado = true
-									elif lat_dist <= half_w + edge_margin + edge_falloff:
-										var factor: float = (lat_dist - (half_w + edge_margin)) / edge_falloff
-										var desired := lerpf(target_road_bed, curr_h, factor)
-										if absf(curr_h - desired) > 0.02:
-											terrain.data.set_height(world_pos, desired)
-											modificado = true
+								if solo_huecos and not tramos_tunel.is_empty():
+									if _limpiar_boca_portal_si_corresponde(terrain, world_pos, closest_offset, lat_dist, half_w, target_road_bed, curr_h, tramos_tunel):
+										modificado = true
+										_ultimo_altura_boca_modificada = true
+								elif not solo_huecos:
+									# Si la montaña supera los 12.0m por encima de la vía, conservar la montaña intacta para generar túnel
+									var es_montana_tunel: bool = (curr_h >= target_road_bed + 12.0)
+									# Si la vía va en viaducto (umbral_altura_puente+ sobre el terreno), no rellenar el valle salvo que se fuerce
+									var es_valle_puente: bool = (not forzar_adaptacion) and (target_road_bed - curr_h >= umbral_altura_puente)
+									if not es_montana_tunel and not es_valle_puente:
+										if lat_dist <= half_w + edge_margin:
+											if absf(curr_h - target_road_bed) > 0.02:
+												terrain.data.set_height(world_pos, target_road_bed)
+												modificado = true
+										elif lat_dist <= half_w + edge_margin + edge_falloff:
+											var factor: float = (lat_dist - (half_w + edge_margin)) / edge_falloff
+											var desired := lerpf(target_road_bed, curr_h, factor)
+											if absf(curr_h - desired) > 0.02:
+												terrain.data.set_height(world_pos, desired)
+												modificado = true
 
 			z += vertex_spacing
 		x += vertex_spacing
@@ -4541,6 +4574,34 @@ func _nivelar_segmento(seg: RoadSegment, terrain: Terrain3D, forzar_adaptacion: 
 	return modificado
 
 var _ultimo_cambio_tunel: bool = false
+var _ultimo_altura_boca_modificada: bool = false
+
+## Limpia la tierra que invade la calzada delante de las bocas del portal existente
+## (con transición lateral suave hacia las aletas) sin aplastar la montaña sobre el túnel.
+func _limpiar_boca_portal_si_corresponde(terrain: Terrain3D, world_pos: Vector3, closest_offset: float, lat_dist: float, half_w: float, target_road_bed: float, curr_h: float, tramos_tunel: Array) -> bool:
+	var borde_calzada := half_w + 1.15
+	var borde_talud := half_w + 4.5
+	if lat_dist > borde_talud or curr_h <= target_road_bed + 0.02:
+		return false
+	for t in tramos_tunel:
+		if not bool(t.get("elevado", true)):
+			continue
+		var s_ini := float(t["s_inicio"])
+		var s_fin := float(t["s_fin"])
+		var dist_fuera := -1.0
+		if bool(t["portal_entrada"]) and closest_offset >= (s_ini - 12.0) and closest_offset < (s_ini - 0.85):
+			dist_fuera = (s_ini - 0.85) - closest_offset
+		elif bool(t["portal_salida"]) and closest_offset > (s_fin + 0.85) and closest_offset <= (s_fin + 12.0):
+			dist_fuera = closest_offset - (s_fin + 0.85)
+		if dist_fuera >= 0.0 and curr_h < (target_road_bed + 7.2):
+			var deseado := target_road_bed
+			if lat_dist > borde_calzada:
+				var f_lat := (lat_dist - borde_calzada) / maxf(borde_talud - borde_calzada, 0.1)
+				deseado = lerpf(target_road_bed, curr_h, f_lat)
+			if curr_h > deseado + 0.02:
+				terrain.data.set_height(world_pos, deseado)
+				return true
+	return false
 
 ## Protege la montaña y el interior del túnel sin deformarla:
 ## - No modifica alturas de la montaña dentro del tramo de túnel.
@@ -4548,9 +4609,11 @@ var _ultimo_cambio_tunel: bool = false
 ##   (terreno_pincel.gdshader mantiene la cima sólida y recorta únicamente el volumen interior del túnel).
 func _aplicar_regla_vertice_tunel(terrain: Terrain3D, world_pos: Vector3, closest_offset: float, lat_dist: float, half_w: float, vertex_spacing: float, _portal_hole_half: float, target_road_bed: float, curr_h: float, tramos_tunel: Array) -> bool:
 	_ultimo_cambio_tunel = false
-	var margen_boca := 1.4
+	# Proteger la montaña solo a partir del interior de la fachada del portal (+0.85m hacia adentro),
+	# permitiendo que la calzada justo frente al umbral (hasta -0.85m) quede nivelada sin muros de pasto.
+	var margen_boca := 0.85
 	var escala_x := maxf(half_w / 3.6, 0.5)
-	var hole_open_half := (4.35 + 1.25) * escala_x
+	var hole_open_half := (4.35 + 1.30) * escala_x
 
 	for t in tramos_tunel:
 		if not bool(t.get("elevado", true)):

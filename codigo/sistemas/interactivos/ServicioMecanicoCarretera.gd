@@ -505,6 +505,8 @@ func _completar_servicio_en_vehiculo() -> void:
 				var iv = get_node("/root/InputVehiculo")
 				iv.set("combustible", maxf(float(iv.get("combustible")), 50.0))
 				iv.set("motor_encendido", false)
+			if is_instance_valid(camión_objetivo) and "motor_encendido_vehiculo" in camión_objetivo:
+				camión_objetivo.set("motor_encendido_vehiculo", false)
 				
 			var motor = camión_objetivo.find_child("Motor", true, false)
 			if motor and "nivel_combustible_l" in motor and "capacidad_combustible_l" in motor:
@@ -537,6 +539,8 @@ func _completar_servicio_en_vehiculo() -> void:
 			if has_node("/root/InputVehiculo"):
 				var iv = get_node("/root/InputVehiculo")
 				iv.set("motor_encendido", false)
+			if is_instance_valid(camión_objetivo) and "motor_encendido_vehiculo" in camión_objetivo:
+				camión_objetivo.set("motor_encendido_vehiculo", false)
 			if CelularUI.instance:
 				CelularUI.instance.notificar("✅ Motor y transmisión calibrados al 100%. Vehículo operativo.", "exito")
 				

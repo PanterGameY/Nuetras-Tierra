@@ -362,8 +362,12 @@ func _physics_process(delta: float) -> void:
 		fuerza_ruedas = 0.0
 		freno_motor_activo = false
 		auto_hold_activo = false
-		var iv_fuera := _get_iv()
-		var enc_fuera: bool = (iv_fuera != null and iv_fuera.get("motor_encendido") == true and nivel_combustible_l > 0.0)
+		var enc_fuera: bool = false
+		if coche and "motor_encendido_vehiculo" in coche:
+			enc_fuera = (bool(coche.get("motor_encendido_vehiculo")) and nivel_combustible_l > 0.0)
+		else:
+			var iv_fuera := _get_iv()
+			enc_fuera = (iv_fuera != null and iv_fuera.get("motor_encendido") == true and nivel_combustible_l > 0.0)
 		_actualizar_telemetria_diagnostico(delta, enc_fuera, 0.0)
 		if is_instance_valid(_humo_dano):
 			_humo_dano.emitting = motor_danado and (coche.activo if coche else false)
@@ -401,6 +405,8 @@ func _physics_process(delta: float) -> void:
 			encendido = false
 			if iv:
 				iv.set("motor_encendido", false)
+			if coche and "motor_encendido_vehiculo" in coche:
+				coche.set("motor_encendido_vehiculo", false)
 			if not _alerta_sin_combustible_emitida:
 				_alerta_sin_combustible_emitida = true
 				var cel = get_tree().get_first_node_in_group("celular_ui")
@@ -701,7 +707,12 @@ func _actualizar_telemetria_diagnostico(delta: float, encendido: bool, pedal: fl
 
 func obtener_estado_motor() -> Dictionary:
 	var iv := _get_iv()
-	var encendido: bool = (iv != null and iv.get("motor_encendido") == true and nivel_combustible_l > 0.0)
+	var encendido_flag: bool = false
+	if coche and not coche.activo and "motor_encendido_vehiculo" in coche:
+		encendido_flag = bool(coche.get("motor_encendido_vehiculo"))
+	else:
+		encendido_flag = (iv != null and iv.get("motor_encendido") == true)
+	var encendido: bool = (encendido_flag and nivel_combustible_l > 0.0)
 	var rpm_actual: float = rpm_motor if (encendido and coche and coche.activo) else (rpm_idle if encendido else 0.0)
 	return {
 		"encendido": encendido,

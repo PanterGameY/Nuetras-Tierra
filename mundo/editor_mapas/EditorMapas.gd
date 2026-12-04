@@ -1911,6 +1911,10 @@ func _finalizar_interaccion_puntero() -> void:
 			_marcar_cambios_sin_guardar()
 			ui_editor.mostrar_notificacion("¡Rotonda (R=%.0fm) colocada!" % _rotonda_radio_arrastre)
 	controlador_terreno.finalizar_trazo()
+	if estaba_editando and _categoria_activa == "terreno" and controlador_carreteras and not controlador_carreteras._puntos_creados.is_empty():
+		if controlador_equipamiento:
+			controlador_equipamiento.actualizar_puentes_y_tuneles_automaticos()
+		controlador_carreteras.sincronizar_huecos_colision_tuneles()
 	if _categoria_activa == "ciudad" and _subherramienta_activa == "zonificar" and controlador_zonificacion:
 		var n_auto_z := controlador_zonificacion.finalizar_pintura()
 		if n_auto_z > 0:
@@ -2534,7 +2538,9 @@ func _ejecutar_accion_colocar() -> void:
 				controlador_terreno.aplicar_trazo(_pos_impacto_terreno, camara_editor.angulo_yaw)
 				controlador_terreno.finalizar_trazo()
 				if controlador_carreteras and not controlador_carreteras._puntos_creados.is_empty():
-					controlador_carreteras.nivelar_terreno_bajo_carreteras()
+					if controlador_equipamiento:
+						controlador_equipamiento.actualizar_puentes_y_tuneles_automaticos()
+					controlador_carreteras.sincronizar_huecos_colision_tuneles()
 				ui_editor.mostrar_notificacion("Terreno modificado")
 		"vegetacion":
 			if controlador_objetos.modo_demolicion:

@@ -54,6 +54,8 @@ var icono_entrada: Node3D = null
 @export var fuerza_freno_mano: float = 12000.0
 @export var vel_umbral_parado: float = 0.15
 @export var omega_umbral_parado: float = 0.05
+## Estado de ignición propio de este vehículo (se conserva al bajar y volver a subir)
+var motor_encendido_vehiculo: bool = true
 
 @export_group("Torsión de Chasis Lateral (Torque Twist)")
 ## Habilita la inclinación lateral del chasis al acelerar con carga pesada.
@@ -367,6 +369,9 @@ func _physics_process(delta: float) -> void:
 	if not activo:
 		return
 
+	var iv_sync := get_node_or_null("/root/InputVehiculo")
+	if is_instance_valid(iv_sync):
+		motor_encendido_vehiculo = (iv_sync.get("motor_encendido") == true)
 	var vel_vec: Vector3 = linear_velocity
 	var vel_escalar: float = vel_vec.length()
 
@@ -766,11 +771,9 @@ func subir_jugador(p_jugador: Node3D) -> void:
 		iv.conduciendo = true
 		iv.set_marcha_enum(iv.Marcha.NEUTRO)
 		iv.freno_mano = true
-		# Leer si el motor del vehículo ya estaba físicamente activo o sincronizado
-		if motor:
-			iv.motor_encendido = motor.get("motor_encendido") == true or motor.get("encendido") == true
-		else:
-			iv.motor_encendido = iv.motor_encendido
+		iv.motor_encendido = motor_encendido_vehiculo
+		if motor and "motor_encendido" in motor:
+			motor.set("motor_encendido", motor_encendido_vehiculo)
 
 	_collect_local_cameras()
 	if camera_manager and camera_manager.has_method("activar_camaras"):
@@ -807,6 +810,13 @@ func subir_jugador(p_jugador: Node3D) -> void:
 		cam_p.current = false
 
 	_conectar_senales_ui()
+	if ui_vehiculo:
+		if ui_vehiculo.has_method("_sincronizar_estado_motor"):
+			ui_vehiculo.call("_sincronizar_estado_motor")
+		if ui_vehiculo.has_method("_actualizar_color_botones"):
+			ui_vehiculo.call("_actualizar_color_botones")
+		if ui_vehiculo.has_method("_actualizar_testigos_tablero"):
+			ui_vehiculo.call("_actualizar_testigos_tablero")
 	
 	if ui_vehiculo:
 		var dash = ui_vehiculo.find_child("Dashboard", true, false)
@@ -900,6 +910,9 @@ func bajar_jugador() -> void:
 			# NO llamar a stop_driving() completo porque apaga el motor. 
 			# En su lugar, desactivar el flag conduciendo y resetear inputs temporales sin apagar el motor.
 			var iv = get_node("/root/InputVehiculo")
+			motor_encendido_vehiculo = (iv.get("motor_encendido") == true)
+			if motor and "motor_encendido" in motor:
+				motor.set("motor_encendido", motor_encendido_vehiculo)
 			iv.conduciendo = false
 			iv.gas = 0.0
 			iv.freno = 0.0

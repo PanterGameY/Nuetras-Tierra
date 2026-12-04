@@ -56,6 +56,7 @@ var par_actual: float = 0.0
 var freno_suavizado: float = 0.0
 var gas_suavizado: float = 0.0
 var freno_motor_activo: bool = false
+var motor_encendido: bool = true
 var _enganche_node: Node = null
 var _con_remolque: bool = false
 
@@ -154,6 +155,7 @@ func _physics_process(delta: float) -> void:
 
 	if motor_on and nivel_combustible_l <= 0.0:
 		motor_on = false
+	motor_encendido = motor_on
 
 	var en_drive: bool = false
 	var en_reversa: bool = false
@@ -552,8 +554,11 @@ func _procesar_combustible(delta: float, motor_on: bool, gas: float) -> void:
 		iv.combustible = clamp(nivel_combustible_l / capacidad_combustible_l * 100.0, 0.0, 100.0)
 
 	if nivel_combustible_l <= 0.0:
+		motor_encendido = false
 		if iv:
 			iv.motor_encendido = false
+		if coche and "motor_encendido_vehiculo" in coche:
+			coche.set("motor_encendido_vehiculo", false)
 		var sd: Node = null
 		if coche:
 			sd = coche.get_node_or_null("Sonido_dual")
