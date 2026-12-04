@@ -13,12 +13,13 @@ func subir_jugador_a_vehiculo(jugador: Node3D, vehiculo: Node3D) -> void:
 	if jugador.get_meta("llevando_pistola_gasolina", false):
 		return
 	vehiculo_actual = vehiculo
-	if jugador.has_method("ocultar_interfaz_pie"):
-		jugador.ocultar_interfaz_pie()
 	# Sincronizar estado en el jugador si este no había iniciado la subida directamente
 	if jugador.has_method("_subir_al_vehiculo") and not jugador.get("_conduciendo"):
-		jugador._subir_al_vehiculo(vehiculo)
+		if not jugador.get("_entrando_vehiculo"):
+			jugador._subir_al_vehiculo(vehiculo)
 	elif jugador.has_method("entrar_al_vehiculo") and not jugador.get("esta_conduciendo"):
+		if jugador.has_method("ocultar_interfaz_pie"):
+			jugador.ocultar_interfaz_pie()
 		jugador.entrar_al_vehiculo(vehiculo)
 
 
@@ -74,7 +75,9 @@ func bajar_jugador_de_vehiculo(jugador: Node3D, vehiculo: Node3D, posicion_salid
 		jugador.set_process(true)
 
 	# 6. Asegurar visibilidad del modelo 3D del personaje
-	var modelo = jugador.get_node_or_null("RootNode")
+	var modelo = jugador.get_node_or_null("Modelo")
+	if not modelo:
+		modelo = jugador.get_node_or_null("RootNode")
 	if not modelo:
 		modelo = jugador.find_child("RootNode", true, false)
 	if modelo:

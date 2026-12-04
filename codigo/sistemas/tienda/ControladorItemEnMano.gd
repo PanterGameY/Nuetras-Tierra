@@ -165,9 +165,9 @@ func vincular_jugador(p_jugador: CharacterBody3D, p_camara: Camera3D) -> void:
 			p_camara.add_child(self)
 		position = posicion_reposo
 		rotation_degrees = rotacion_reposo_deg
-		# Si ya hay un item equipado, mantenerlo visible
-		if not item_id_actual.is_empty():
-			visible = true
+		# Solo mantener visible si está en primera persona y tiene un item equipado
+		var en_1p := is_instance_valid(p_jugador) and bool(p_jugador.get("_primera_persona"))
+		visible = (not item_id_actual.is_empty()) and en_1p
 
 func tiene_item_equipado() -> bool:
 	return not item_id_actual.is_empty() and is_instance_valid(modelo_nodo)

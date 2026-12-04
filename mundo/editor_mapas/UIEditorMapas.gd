@@ -219,6 +219,7 @@ signal zona_desarrollar_solicitado()
 signal zona_limpiar_solicitado()
 signal zona_auto_construir_cambiado(activo: bool)
 signal variacion_garaje_cambiada(nuevo_id: String)
+signal salir_editor_solicitado()
 
 const VARIACIONES_GARAJE := [
 	{"id": "garaje_camiones", "nom": "Clásico 1 Bahía"},
@@ -1074,7 +1075,7 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 		btn_salir.expand_icon = true
 		btn_salir.add_theme_constant_override("icon_max_width", 24)
 		btn_salir.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	btn_salir.pressed.connect(func(): get_tree().change_scene_to_file("res://mundo/editor_mapas/HubEditorMapas.tscn"))
+	btn_salir.pressed.connect(func(): salir_editor_solicitado.emit())
 	box_derecha.add_child(btn_salir)
 
 # ── 2. PANEL FLOTANTE DE HERRAMIENTAS (ZONA C — IZQUIERDA) ───────────
@@ -4825,8 +4826,7 @@ func _refrescar_grid_herramientas(cat_id: String) -> void:
 				{"id": "suavizar", "nombre": "Suavizar", "ico": "terreno_suavizar"},
 				{"id": "pendiente", "nombre": "Rampa", "ico": "act_nivelar"},
 				{"id": "pintar", "nombre": "Pintar", "ico": "terreno_pintar"},
-				{"id": "follaje", "nombre": "Follaje 3D", "ico": "terreno_cesped"},
-				{"id": "lotes", "nombre": "+ Lotes", "ico": "terreno_aplanar"}
+				{"id": "follaje", "nombre": "Follaje 3D", "ico": "terreno_cesped"}
 			]
 		"vias":
 			# Biblioteca organizada por secciones compactas: Vías, Rotondas y Cruces/Obra

@@ -581,6 +581,12 @@ func _conectar_senales_ui() -> void:
 				ui_editor.mostrar_notificacion("＋ Lote (%d, %d) añadido al mapa" % [coord.x, coord.y])
 		)
 	ui_editor.guardar_mapa_solicitado.connect(guardar_mapa)
+	if ui_editor.has_signal("salir_editor_solicitado"):
+		ui_editor.salir_editor_solicitado.connect(func():
+			if _cambios_sin_guardar and not modo_prueba.en_prueba and not _en_modo_multijugador:
+				guardar_mapa()
+			get_tree().change_scene_to_file("res://mundo/editor_mapas/HubEditorMapas.tscn")
+		)
 	if ui_editor.has_signal("colab_online_solicitado"):
 		ui_editor.colab_online_solicitado.connect(func():
 			if colab_manager:
@@ -1837,6 +1843,7 @@ func _manejar_click_lote(pos_pantalla: Vector2) -> void:
 	if hit_l != null:
 		var res_l: Dictionary = controlador_terreno.intentar_agregar_lote_en(hit_l)
 		if bool(res_l.get("ok", false)):
+			_marcar_cambios_sin_guardar()
 			var c_l: Vector2i = res_l.get("coord", Vector2i.ZERO)
 			if ui_editor:
 				ui_editor.mostrar_notificacion("＋ Lote de terreno añadido (%d, %d)" % [c_l.x, c_l.y])

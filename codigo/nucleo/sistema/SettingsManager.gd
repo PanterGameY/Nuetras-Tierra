@@ -3,11 +3,13 @@ extends Node
 const SAVE_PATH = "user://settings.cfg"
 
 signal modo_pc_cambiado(activo: bool)
+signal trafico_activo_cambiado(activo: bool)
 
 var last_scene_path: String = ""
 var _instancia_ui: Node = null
 var current_sombras: int = 2
 var modo_pc: bool = false
+var trafico_activo: bool = true
 
 func change_to_settings() -> void:
 	if _instancia_ui and is_instance_valid(_instancia_ui):
@@ -35,6 +37,7 @@ func return_from_settings() -> void:
 		_instancia_ui.visible = false
 
 func _ready() -> void:
+	_ensure_audio_buses()
 	_adaptar_ventana_pc()
 	# Aplicar configuraciones al arrancar el juego
 	apply_all_settings()
@@ -78,10 +81,14 @@ func apply_all_settings() -> void:
 	if err != OK:
 		print("[SettingsManager] No se pudo cargar settings.cfg (error %d), inicializando con preset Medio." % err)
 		apply_preset(1)
+		var cfg_def := ConfigFile.new()
+		cfg_def.load(SAVE_PATH)
+		_apply_audio(cfg_def)
 		return
 
 	_apply_audio(cfg)
 	_apply_controls(cfg)
+	_apply_juego(cfg)
 	if not _es_modo_editor_mapas():
 		_apply_graphics(cfg)
 	print("[SettingsManager] Configuraciones aplicadas correctamente.")
@@ -246,23 +253,33 @@ func _apply_graphics(cfg: ConfigFile) -> void:
 		var cielo_calidad = cfg.get_value("graficos", "cielo_calidad", 2)
 		if "perfil_calidad" in cielo:
 			cielo.perfil_calidad = cielo_calidad
-	
-	# Asegurar que los cambios se propaguen al RenderingServer
-	RenderingServer.force_draw(false)
+
+func _ensure_audio_buses() -> void:
+	while AudioServer.get_bus_count() < 3:
+		AudioServer.add_bus()
+	if AudioServer.get_bus_name(1) != &"Musica":
+		AudioServer.set_bus_name(1, &"Musica")
+	AudioServer.set_bus_send(1, &"Master")
+	if AudioServer.get_bus_name(2) != &"Efectos":
+		AudioServer.set_bus_name(2, &"Efectos")
+	AudioServer.set_bus_send(2, &"Master")
 
 func _apply_audio(cfg: ConfigFile) -> void:
-	var master_vol = cfg.get_value("audio", "vol_general", 100) / 100.0
-	var music_vol = cfg.get_value("audio", "musica", 80) / 100.0
-	var sfx_vol = cfg.get_value("audio", "efectos", 100) / 100.0
+	_ensure_audio_buses()
+	var master_vol = float(cfg.get_value("audio", "vol_general", 100)) / 100.0
+	var music_vol = float(cfg.get_value("audio", "musica", 80)) / 100.0
+	var sfx_vol = float(cfg.get_value("audio", "efectos", 100)) / 100.0
 	
 	_set_bus_volume(0, master_vol)
 	_set_bus_volume(1, music_vol)
 	_set_bus_volume(2, sfx_vol)
 
 func _set_bus_volume(bus_idx: int, linear: float) -> void:
-	if bus_idx >= AudioServer.get_bus_count():
+	_ensure_audio_buses()
+	if bus_idx < 0 or bus_idx >= AudioServer.get_bus_count():
 		return
 	var db = linear_to_db(linear) if linear > 0.001 else -80.0
+	AudioServer.set_bus_mute(bus_idx, linear <= 0.001)
 	AudioServer.set_bus_volume_db(bus_idx, db)
 
 func _configurar_luz_sombras(l: Light3D, nivel_sombras: int) -> void:
@@ -424,6 +441,49 @@ func _aplicar_modo_pc_en_arbol(node: Node, activo: bool) -> void:
 	for child in node.get_children():
 		_aplicar_modo_pc_en_arbol(child, activo)
 
+func _apply_juego(cfg: ConfigFile) -> void:
+	var nuevo_trafico: bool = bool(cfg.get_value("juego", "trafico_activo", true))
+	var cambio: bool = (nuevo_trafico != trafico_activo)
+	trafico_activo = nuevo_trafico
+	var tree := get_tree()
+	if tree and is_instance_valid(tree.root):
+		_aplicar_trafico_en_arbol(tree.root, trafico_activo)
+	if cambio:
+		trafico_activo_cambiado.emit(trafico_activo)
+
+func set_trafico_activo(activo: bool, guardar: bool = true) -> void:
+	var cambio: bool = (activo != trafico_activo)
+	trafico_activo = activo
+	if guardar:
+		var cfg := ConfigFile.new()
+		cfg.load(SAVE_PATH)
+		cfg.set_value("juego", "trafico_activo", activo)
+		cfg.save(SAVE_PATH)
+	var tree := get_tree()
+	if tree and is_instance_valid(tree.root):
+		_aplicar_trafico_en_arbol(tree.root, activo)
+	if cambio:
+		trafico_activo_cambiado.emit(activo)
+
+func esta_trafico_activo() -> bool:
+	return trafico_activo
+
+func _aplicar_trafico_en_arbol(node: Node, activo: bool) -> void:
+	if not is_instance_valid(node):
+		return
+	if node.has_method("aplicar_estado_trafico"):
+		node.call("aplicar_estado_trafico", activo)
+	elif not activo and node.is_in_group("trafico"):
+		if "visible" in node:
+			node.visible = false
+		node.set_physics_process(false)
+		node.process_mode = Node.PROCESS_MODE_DISABLED
+		if node is CollisionObject3D:
+			(node as CollisionObject3D).collision_layer = 0
+			(node as CollisionObject3D).collision_mask = 0
+	for child in node.get_children():
+		_aplicar_trafico_en_arbol(child, activo)
+
 func _apply_volante_sensitivity_recursive(node: Node, s: float) -> void:
 	for child in node.get_children():
 		var scr = child.get_script()
@@ -447,6 +507,8 @@ func _on_node_added(node: Node) -> void:
 
 	if node.has_method("aplicar_modo_pc"):
 		node.call_deferred("aplicar_modo_pc", modo_pc)
+	if node.has_method("aplicar_estado_trafico"):
+		node.call_deferred("aplicar_estado_trafico", trafico_activo)
 	if (node.has_method("aplicar_configuracion_camara") and node.get_script() != get_script()) or node.is_in_group("zona_camara") or ("inercia_habilitada" in node and "sensibilidad_pellizco" in node):
 		call_deferred("_aplicar_camara_nodo_diferido", node)
 

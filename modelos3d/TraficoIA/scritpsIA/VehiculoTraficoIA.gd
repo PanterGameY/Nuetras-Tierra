@@ -127,6 +127,9 @@ var _timer_direccional_giro: float = 0.0
 # ── Sensores y ruedas internos ────────────────────────────────────────────────
 var _sensor_suelo: RayCast3D = null
 var _sensores_frontales: Array[RayCast3D] = []
+var _sensores_habilitados: bool = true
+var _info_jug_frame: int = -1
+var _info_jug_cache: Dictionary = {"dist": INF, "obj": null}
 var _retroceso_ray: float = 0.0
 var _ultimo_col_ray: Object = null
 var _ruedas_visuales: Array[Node3D] = []
@@ -173,6 +176,14 @@ func _ready() -> void:
 
 	if mostrar_velocidad:
 		_crear_etiqueta()
+
+	var sm := get_node_or_null("/root/SettingsManager")
+	if sm and "trafico_activo" in sm and not bool(sm.get("trafico_activo")):
+		visible = false
+		set_physics_process(false)
+		process_mode = Node.PROCESS_MODE_DISABLED
+		collision_layer = 0
+		collision_mask = 0
 
 
 func aplicar_apariencia_aleatoria() -> void:
@@ -541,6 +552,7 @@ func activar(nuevo_path_follow: PathFollow3D, progreso_inicial: float, nuevo_sen
 	_cooldown_cambio_carril = randf_range(1.5, 4.0)
 	visible = true
 	aplicar_apariencia_aleatoria()
+	_set_sensores_habilitados(true)
 	set_physics_process(true)
 	_actualizar_contacto_suelo(1.0)
 
@@ -548,6 +560,7 @@ func activar(nuevo_path_follow: PathFollow3D, progreso_inicial: float, nuevo_sen
 ## Devolución limpia al pool
 func desactivar() -> void:
 	set_physics_process(false)
+	_set_sensores_habilitados(false)
 	_cruzando_interseccion = false
 	_cruce_camino_destino = null
 	_camino_siguiente_planificado = null
@@ -655,6 +668,7 @@ func _physics_process(delta: float) -> void:
 		_lod_level = 1
 	else:
 		_lod_level = 2
+	_set_sensores_habilitados(_lod_level < 2)
 
 	# 0. Si el vehículo está en estado de choque / accidente: detenerlo y encender intermitentes
 	if _en_choque:
@@ -1316,6 +1330,20 @@ func _actualizar_direccion_y_fisica_path(delta: float) -> void:
 	linear_velocity = -global_transform.basis.z * velocidad_actual
 
 
+func _set_sensores_habilitados(habilitado: bool) -> void:
+	if _sensores_habilitados == habilitado:
+		return
+	_sensores_habilitados = habilitado
+	if is_instance_valid(_sensor_suelo):
+		_sensor_suelo.enabled = habilitado
+	for ray in _sensores_frontales:
+		if is_instance_valid(ray):
+			ray.enabled = habilitado
+	if not habilitado:
+		_distancia_ray_cache = INF
+		_ultimo_col_ray = null
+
+
 func _obtener_menor_distancia_sensores() -> float:
 	# En LOD 2 (> 85m), la separación con otros vehículos se calcula 100% analíticamente sin raycasts
 	if _lod_level >= 2:
@@ -1395,6 +1423,10 @@ func _obtener_distancia_jugador_directa() -> float:
 func _obtener_info_jugador_directa() -> Dictionary:
 	if not is_inside_tree():
 		return {"dist": INF, "obj": null}
+	var frame_actual := Engine.get_physics_frames()
+	if _info_jug_frame == frame_actual:
+		return _info_jug_cache
+	_info_jug_frame = frame_actual
 	var mitad_largo: float = longitud_vehiculo * 0.5
 	var menor_j: float = INF
 	var mejor_obj: Object = null
@@ -1439,7 +1471,8 @@ func _obtener_info_jugador_directa() -> Dictionary:
 							menor_j = dist_t
 							mejor_obj = tr
 
-	return {"dist": menor_j, "obj": mejor_obj}
+	_info_jug_cache = {"dist": menor_j, "obj": mejor_obj}
+	return _info_jug_cache
 
 
 func _es_obstaculo_valido(col: Object) -> bool:

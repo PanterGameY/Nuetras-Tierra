@@ -3,16 +3,22 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bd7x510k4wte7"
-valid=false
+path.s3tc="res://.godot/imported/male_torso_skin_texture_seamless_1796023578816.jpg-1b9a0edfec26a23a23ced27d2b9f5023.s3tc.ctex"
+path.etc2="res://.godot/imported/male_torso_skin_texture_seamless_1796023578816.jpg-1b9a0edfec26a23a23ced27d2b9f5023.etc2.ctex"
+metadata={
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
+}
 generator_parameters={}
 
 [deps]
 
 source_file="res://modelos3d/personajes/Jugador/textures/male_torso_skin_texture_seamless_1796023578816.jpg"
+dest_files=["res://.godot/imported/male_torso_skin_texture_seamless_1796023578816.jpg-1b9a0edfec26a23a23ced27d2b9f5023.s3tc.ctex", "res://.godot/imported/male_torso_skin_texture_seamless_1796023578816.jpg-1b9a0edfec26a23a23ced27d2b9f5023.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -34,4 +40,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

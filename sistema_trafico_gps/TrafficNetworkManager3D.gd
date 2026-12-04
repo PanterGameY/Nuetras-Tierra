@@ -21,7 +21,7 @@ const ESCENAS_DEFAULT: Array[String] = [
 @export_group("Configuración de Tráfico y Pool")
 @export var auto_scan_children: bool = true
 @export var spawn_traffic_on_start: bool = true
-@export_range(10, 60, 1) var max_ai_vehicles: int = 35
+@export_range(6, 40, 1) var max_ai_vehicles: int = 16
 @export var spawn_radius: float = 240.0
 @export var despawn_radius: float = 320.0
 @export var separacion_minima: float = 45.0
@@ -42,6 +42,7 @@ var _graph_built: bool = false
 var _pool_vehiculos: Array[Node3D] = []
 var _pool_path_follows: Array[PathFollow3D] = []
 var _pool_caminos_asignados: Array[Path3D] = []
+var _cache_camino_cerrado: Dictionary = {}
 var _cached_player: Node3D = null
 var _timer_reciclaje: Timer = null
 var _salidas_rotonda: Dictionary = {}
@@ -51,6 +52,7 @@ var _intersecciones_editor: Array[Dictionary] = []
 var _intersecciones_por_id: Dictionary = {}
 var _in_degree_caminos: Dictionary = {}
 var _tiempo_semaforo_global: float = 0.0
+var trafico_habilitado: bool = true
 
 
 func _ready() -> void:
@@ -58,12 +60,44 @@ func _ready() -> void:
 	if Engine.is_editor_hint():
 		return
 
+	var sm := get_node_or_null("/root/SettingsManager")
+	if sm and "trafico_activo" in sm:
+		trafico_habilitado = bool(sm.get("trafico_activo"))
+
 	if auto_scan_children:
 		scan_network_nodes()
 	build_network_graph()
 
-	if spawn_traffic_on_start:
+	if spawn_traffic_on_start and trafico_habilitado:
 		call_deferred("_iniciar_pool_trafico")
+
+
+func aplicar_estado_trafico(activo: bool) -> void:
+	trafico_habilitado = activo
+	if _timer_reciclaje and is_instance_valid(_timer_reciclaje):
+		_timer_reciclaje.paused = not activo
+
+	if not activo:
+		_limpiar_pool_trafico()
+		return
+
+	if _pool_vehiculos.is_empty():
+		if not all_paths.is_empty():
+			call_deferred("_iniciar_pool_trafico")
+
+
+func _limpiar_pool_trafico() -> void:
+	for v in _pool_vehiculos:
+		if is_instance_valid(v):
+			v.visible = false
+			v.set_physics_process(false)
+			v.queue_free()
+	for pf in _pool_path_follows:
+		if is_instance_valid(pf):
+			pf.queue_free()
+	_pool_vehiculos.clear()
+	_pool_path_follows.clear()
+	_pool_caminos_asignados.clear()
 
 
 func scan_network_nodes() -> void:
@@ -146,6 +180,11 @@ func configurar_intersecciones_editor(lista: Array[Dictionary]) -> void:
 # ══════════════════════════════════════════════════════════════════════════════
 
 func _iniciar_pool_trafico() -> void:
+	var sm := get_node_or_null("/root/SettingsManager")
+	if sm and "trafico_activo" in sm:
+		trafico_habilitado = bool(sm.get("trafico_activo"))
+	if not trafico_habilitado:
+		return
 	if all_paths.is_empty():
 		scan_network_nodes()
 	if all_paths.is_empty():
@@ -187,6 +226,12 @@ func _iniciar_pool_trafico() -> void:
 				caminos_cercanos.append(p)
 
 	var flota_total := max_ai_vehicles
+	if OS.get_name() in ["Android", "iOS"]:
+		flota_total = mini(flota_total, 10)
+	elif sm:
+		var cfg_cal := ConfigFile.new()
+		if cfg_cal.load("user://settings.cfg") == OK and int(cfg_cal.get_value("graficos", "calidad", 1)) == 0:
+			flota_total = mini(flota_total, 10)
 
 	for i in range(flota_total):
 		# Elegir camino: alternar entre caminos cercanos al jugador y red general
@@ -253,7 +298,7 @@ func _iniciar_pool_trafico() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if Engine.is_editor_hint() or _pool_vehiculos.is_empty():
+	if Engine.is_editor_hint() or not trafico_habilitado or _pool_vehiculos.is_empty():
 		return
 
 	_tiempo_semaforo_global += delta
@@ -264,6 +309,8 @@ func _physics_process(delta: float) -> void:
 	var player := _find_player()
 	var player_pos: Vector3 = player.global_position if player != null and is_instance_valid(player) else Vector3.ZERO
 	var has_player: bool = player != null and is_instance_valid(player)
+
+	var actualizar_lideres_frame := (Engine.get_physics_frames() % 2 == 0)
 
 	# Agrupar vehículos válidos por camino
 	var por_camino: Dictionary = {}
@@ -302,6 +349,9 @@ func _physics_process(delta: float) -> void:
 								finalizar_cruce_camino(veh, p_sal, off_sal)
 							break
 
+		if not actualizar_lideres_frame:
+			continue
+
 		# Los vehículos que están cruzando una intersección ya abandonaron su Path3D previo:
 		# no deben generar bloqueo fantasma sobre quienes vienen detrás en el carril anterior
 		if veh._cruzando_interseccion:
@@ -312,6 +362,9 @@ func _physics_process(delta: float) -> void:
 			por_camino[camino] = []
 		por_camino[camino].append({"veh": veh, "pf": pf, "prog": pf.progress})
 
+	if not actualizar_lideres_frame:
+		return
+
 	# Calcular hueco hacia el líder precedente mediante ordenamiento O(N log N)
 	for camino in por_camino.keys():
 		var lista: Array = por_camino[camino]
@@ -320,8 +373,13 @@ func _physics_process(delta: float) -> void:
 		if c_len <= 0.0 or n_veh == 0:
 			continue
 
-		var curva := (camino as Path3D).curve
-		var es_cerrado: bool = curva.sample_baked(0.0).distance_to(curva.sample_baked(c_len)) < 15.0
+		var es_cerrado: bool
+		if _cache_camino_cerrado.has(camino):
+			es_cerrado = bool(_cache_camino_cerrado[camino])
+		else:
+			var curva := (camino as Path3D).curve
+			es_cerrado = curva.sample_baked(0.0).distance_to(curva.sample_baked(c_len)) < 15.0
+			_cache_camino_cerrado[camino] = es_cerrado
 
 		if n_veh == 1:
 			lista[0]["veh"].distancia_lider = INF
@@ -817,7 +875,7 @@ func _obtener_escenas_validas() -> Array[PackedScene]:
 
 
 func _actualizar_proximidad_pool() -> void:
-	if _pool_vehiculos.is_empty():
+	if not trafico_habilitado or _pool_vehiculos.is_empty():
 		return
 
 	var player := _find_player()
@@ -1360,6 +1418,8 @@ func get_nearest_lane(pos: Vector3) -> TrafficLane3D:
 
 
 func spawn_vehicle(vehicle_scene: PackedScene = null, spawn_lane: TrafficLane3D = null) -> Node:
+	if not trafico_habilitado:
+		return null
 	var escenas := _obtener_escenas_validas()
 	if escenas.is_empty() and vehicle_scene == null:
 		return null

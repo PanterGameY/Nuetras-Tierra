@@ -24,11 +24,20 @@ extends CanvasLayer
 # ==========================================
 
 var fps_label: Label
-var _update_timer: float = 0.0
+var _frame_count: int = 0
+var _last_sample_usec: int = 0
+var _smoothed_fps: float = 0.0
+var _current_fps: int = 0
+var _last_color_tier: int = -1
+
+const SAMPLE_INTERVAL_SEC: float = 0.25
 
 func _ready() -> void:
+	# Mantener activo incluso cuando el árbol está en pausa
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	# Ajustar la capa para asegurar que esté por encima de otros elementos de la interfaz
 	layer = 128
+	_last_sample_usec = Time.get_ticks_usec()
 	
 	# Crear un contenedor de control a pantalla completa que no intercepte clics ni toques
 	var UI_container = Control.new()
@@ -48,6 +57,7 @@ func _ready() -> void:
 	
 	# Crear un panel de fondo sutil y compacto (Glassmorphic style)
 	var panel = PanelContainer.new()
+	panel.custom_minimum_size = Vector2(76, 0)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin_container.add_child(panel)
 	
@@ -83,25 +93,46 @@ func _ready() -> void:
 	
 	# Sombra de texto para legibilidad premium
 	fps_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
-	fps_label.add_theme_constant_override("shadow_offset_x", shadow_offset.x)
-	fps_label.add_theme_constant_override("shadow_offset_y", shadow_offset.y)
+	fps_label.add_theme_constant_override("shadow_offset_x", int(shadow_offset.x))
+	fps_label.add_theme_constant_override("shadow_offset_y", int(shadow_offset.y))
 	fps_label.add_theme_constant_override("shadow_outline_size", shadow_outline_size)
 	
 	panel.add_child(fps_label)
 
-func _process(delta: float) -> void:
-	_update_timer += delta
-	if _update_timer < 0.12:
+func _process(_delta: float) -> void:
+	_frame_count += 1
+	var now_usec := Time.get_ticks_usec()
+	var elapsed_sec := float(now_usec - _last_sample_usec) / 1_000_000.0
+	if elapsed_sec < SAMPLE_INTERVAL_SEC:
 		return
-	_update_timer = 0.0
 
-	var fps = Engine.get_frames_per_second()
-	fps_label.text = "FPS: %d" % fps
-	
-	# Cambiar dinámicamente el color del texto según los FPS
-	if fps >= 50:
-		fps_label.add_theme_color_override("font_color", color_stable)
-	elif fps >= 30:
-		fps_label.add_theme_color_override("font_color", color_warning)
+	var frames := _frame_count
+	_frame_count = 0
+	_last_sample_usec = now_usec
+
+	# Descartar saltos extremos (ej. al minimizar o pausar la app en el SO)
+	if elapsed_sec <= 0.0 or elapsed_sec > 5.0:
+		return
+
+	var instant_fps := float(frames) / elapsed_sec
+	if _smoothed_fps <= 0.0:
+		_smoothed_fps = instant_fps
 	else:
-		fps_label.add_theme_color_override("font_color", color_danger)
+		_smoothed_fps = lerpf(_smoothed_fps, instant_fps, 0.4)
+
+	_current_fps = maxi(0, roundi(_smoothed_fps))
+	if fps_label:
+		fps_label.text = "FPS: %d" % _current_fps
+		var tier := 2 if _current_fps >= 50 else (1 if _current_fps >= 30 else 0)
+		if tier != _last_color_tier:
+			_last_color_tier = tier
+			match tier:
+				2:
+					fps_label.add_theme_color_override("font_color", color_stable)
+				1:
+					fps_label.add_theme_color_override("font_color", color_warning)
+				_:
+					fps_label.add_theme_color_override("font_color", color_danger)
+
+func get_fps_actual() -> int:
+	return _current_fps

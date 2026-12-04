@@ -409,10 +409,21 @@ func _aplicar_torsion_chasis_carga(delta: float) -> void:
 func subir_jugador(p_jugador: Node3D) -> void:
 	if activo:
 		return
+	if is_instance_valid(p_jugador) and p_jugador.has_method("_subir_al_vehiculo") and not bool(p_jugador.get("_conduciendo")):
+		if not bool(p_jugador.get("_entrando_vehiculo")):
+			p_jugador._subir_al_vehiculo(self)
+		return
 	activo = true
 	jugador_ref = p_jugador
-	if is_instance_valid(icono_entrada) and icono_entrada.has_method("ocultar"):
-		icono_entrada.ocultar()
+	if is_instance_valid(icono_entrada):
+		if icono_entrada.has_method("ocultar"):
+			icono_entrada.ocultar()
+		icono_entrada.visible = false
+	if is_instance_valid(_sprite_capo): _sprite_capo.visible = false
+	if is_instance_valid(_btn_capo): _btn_capo.visible = false
+	if is_instance_valid(_sprite_mangueras): _sprite_mangueras.visible = false
+	if is_instance_valid(_sprite_motor): _sprite_motor.visible = false
+	if is_instance_valid(_btn_motor): _btn_motor.visible = false
 	var gv = _get_gv()
 	if gv and gv.has_method("subir_jugador_a_vehiculo"):
 		gv.subir_jugador_a_vehiculo(p_jugador, self)
@@ -579,6 +590,8 @@ func _on_body_entered(body: Node3D) -> void:
 	if not es_autoridad_local():
 		return
 	if body and body.is_in_group("jugador") and (not body.has_method("es_autoridad_local") or body.es_autoridad_local()) and not activo:
+		if bool(body.get("_entrando_vehiculo")) or bool(body.get("_conduciendo")):
+			return
 		jugador_cerca = true
 		jugador_ref = body
 		if is_instance_valid(icono_entrada) and icono_entrada.has_method("mostrar"):
@@ -821,7 +834,8 @@ func _actualizar_punto_capo() -> void:
 	if not is_instance_valid(j):
 		j = tree.get_first_node_in_group("player") as Node3D
 
-	var mostrar := (not activo) and is_instance_valid(j) and (_sprite_capo.global_position.distance_to(j.global_position) <= 4.5)
+	var ocupado := is_instance_valid(j) and (bool(j.get("_entrando_vehiculo")) or bool(j.get("_conduciendo")))
+	var mostrar := (not activo) and (not ocupado) and is_instance_valid(j) and (_sprite_capo.global_position.distance_to(j.global_position) <= 4.5)
 	_sprite_capo.visible = mostrar
 	if mostrar:
 		var cam := get_viewport().get_camera_3d()
@@ -1009,11 +1023,12 @@ func _actualizar_punto_mangueras() -> void:
 		j = tree.get_first_node_in_group("player") as Node3D
 
 	var hay_objetivo := is_instance_valid(trailer) or _mangueras_conectadas
-	var mostrar := (not activo) and hay_objetivo and is_instance_valid(j) and (_punto_mangueras_camion.global_position.distance_to(j.global_position) <= 2.6)
+	var ocupado := is_instance_valid(j) and (bool(j.get("_entrando_vehiculo")) or bool(j.get("_conduciendo")))
+	var mostrar := (not activo) and (not ocupado) and hay_objetivo and is_instance_valid(j) and (_punto_mangueras_camion.global_position.distance_to(j.global_position) <= 2.6)
 	_sprite_mangueras.visible = mostrar
 
 	# Evitar saturacion visual: ocultar el punto de conducir mientras el jugador esta en la zona de mangueras
-	if is_instance_valid(icono_entrada) and not activo:
+	if is_instance_valid(icono_entrada) and not activo and not ocupado:
 		if mostrar:
 			icono_entrada.visible = false
 		elif icono_entrada.get("_activo") == true:
@@ -1297,7 +1312,8 @@ func _actualizar_punto_motor() -> void:
 	if not is_instance_valid(j):
 		j = tree.get_first_node_in_group("player") as Node3D
 
-	var mostrar: bool = (not activo) and _capo_abierto and not _motor_panel_abierto and is_instance_valid(j) and (_sprite_motor.global_position.distance_to(j.global_position) <= 4.8)
+	var ocupado := is_instance_valid(j) and (bool(j.get("_entrando_vehiculo")) or bool(j.get("_conduciendo")))
+	var mostrar: bool = (not activo) and (not ocupado) and _capo_abierto and not _motor_panel_abierto and is_instance_valid(j) and (_sprite_motor.global_position.distance_to(j.global_position) <= 4.8)
 	_sprite_motor.visible = mostrar
 	if mostrar:
 		var cam := get_viewport().get_camera_3d()

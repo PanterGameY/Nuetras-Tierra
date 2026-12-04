@@ -25,7 +25,7 @@ class_name GestorTrafico
 
 @export_group("Pool y Burbuja de Tráfico")
 @export var pista_en_bucle: bool = false                         # true para circuito cerrado, false para red abierta
-@export var tamano_pool: int = 16
+@export var tamano_pool: int = 10
 @export var distancia_spawn: float = 140.0                       # m, alcance máximo al que aparecen autos
 @export var distancia_spawn_minima: float = 40.0                 # m, distancia mínima de aparición
 @export var distancia_despawn: float = 160.0                     # m por detrás del jugador
@@ -66,14 +66,37 @@ var _inactivos: Array[int] = []
 var _activos: Array[int] = []
 
 var _temporizador_spawn: Timer
+var trafico_habilitado: bool = true
 
 
 func _ready() -> void:
+	var sm := get_node_or_null("/root/SettingsManager")
+	if sm and "trafico_activo" in sm:
+		trafico_habilitado = bool(sm.get("trafico_activo"))
 	_resolver_referencias()
 	_recopilar_caminos()
 
 	if not _caminos.is_empty() and (escena_vehiculo != null or not escenas_vehiculo.is_empty()):
 		_construir_pool()
+
+
+func aplicar_estado_trafico(activo: bool) -> void:
+	trafico_habilitado = activo
+	if _temporizador_spawn and is_instance_valid(_temporizador_spawn):
+		_temporizador_spawn.paused = not activo
+
+	if not activo:
+		for idx in _activos.duplicate():
+			_desactivar(idx)
+			if not _inactivos.has(idx):
+				_inactivos.append(idx)
+		_activos.clear()
+		return
+
+	if _pool.is_empty() and not _caminos.is_empty() and (escena_vehiculo != null or not escenas_vehiculo.is_empty()):
+		_construir_pool()
+	elif _activos.is_empty():
+		_poblar_inicial()
 
 
 func _resolver_referencias() -> void:
@@ -205,26 +228,31 @@ func _construir_pool() -> void:
 		_inactivos.append(_pool.size() - 1)
 
 	_actualizar_jugador()
-	_poblar_inicial()
+	if trafico_habilitado:
+		_poblar_inicial()
 
 	_temporizador_spawn = Timer.new()
 	_temporizador_spawn.wait_time = intervalo_revision_spawn
 	_temporizador_spawn.autostart = true
+	_temporizador_spawn.paused = not trafico_habilitado
 	_temporizador_spawn.timeout.connect(_revisar_spawn)
 	add_child(_temporizador_spawn)
 
 
 func _physics_process(_delta: float) -> void:
-	if _caminos.is_empty() or _pool.is_empty():
+	if not trafico_habilitado or _caminos.is_empty() or _pool.is_empty():
 		return
 
-	_actualizar_jugador()
+	var frame_fis := Engine.get_physics_frames()
+	if frame_fis % 3 == 0:
+		_actualizar_jugador()
 	if _activos.is_empty():
 		return
 
 	_revisar_transiciones_de_carril()
-	_revisar_despawn()
-	_actualizar_lideres()
+	if frame_fis % 2 == 0:
+		_revisar_despawn()
+		_actualizar_lideres()
 
 
 # ── Posición y carril del jugador respecto a la red vial ──────────────────────
@@ -312,7 +340,7 @@ func _poblar_inicial() -> void:
 
 
 func _revisar_spawn() -> void:
-	if _inactivos.is_empty() or _caminos.is_empty():
+	if not trafico_habilitado or _inactivos.is_empty() or _caminos.is_empty():
 		return
 
 	var caminos_candidatos := _obtener_caminos_cercanos_a_jugador(distancia_spawn * 1.3)
@@ -544,10 +572,8 @@ func _desactivar(indice: int) -> void:
 
 
 func _set_colision_vehiculo(vehiculo: VehiculoTraficoIA, activa: bool) -> void:
-	for hijo in vehiculo.get_children():
-		var col := hijo as CollisionShape3D
-		if col != null:
-			col.disabled = not activa
+	for col in vehiculo.find_children("*", "CollisionShape3D", true, false):
+		(col as CollisionShape3D).disabled = not activa
 
 
 func _elegir_escena() -> PackedScene:

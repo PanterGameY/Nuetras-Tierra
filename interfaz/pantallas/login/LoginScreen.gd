@@ -1339,6 +1339,8 @@ func _start_login_music() -> void:
 	# Reducir volumen por defecto para que no sea intrusiva
 	_audio_player.volume_db = -6
 	_audio_player.autoplay = false
+	if AudioServer.get_bus_index(&"Musica") >= 0:
+		_audio_player.bus = &"Musica"
 	add_child(_audio_player)
 	_audio_player.play()
 	_login_music_playing = true

@@ -361,8 +361,6 @@ func _inicializar_terreno() -> void:
 	
 	# Nota: En tiempo de ejecución (fuera del editor de Godot), operamos directamente
 	# sobre terrain.data para evitar errores de EditorUndoRedoManager (_store_undo).
-	if terrain.assets and terrain.assets.has_method("update_texture_list"):
-		terrain.assets.update_texture_list()
 	actualizar_parametros_pincel()
 
 
@@ -452,11 +450,14 @@ func _crear_textura_terreno(
 	tex_asset.ao_strength = 0.85
 	tex_asset.detiling_rotation = 0.15
 
-	var tex_albedo := _normalizar_textura(ruta_albedo, fallback_albedo, 1024)
+	var es_movil_o_compat := OS.has_feature("mobile") or OS.get_name() in ["Android", "iOS"] or RenderingServer.get_current_rendering_method() == "gl_compatibility"
+	var tamano_tex: int = 512 if es_movil_o_compat else 1024
+
+	var tex_albedo := _normalizar_textura(ruta_albedo, fallback_albedo, tamano_tex)
 	if tex_albedo:
 		tex_asset.albedo_texture = tex_albedo
 
-	var tex_normal := _normalizar_textura(ruta_normal, "", 1024)
+	var tex_normal := _normalizar_textura(ruta_normal, "", tamano_tex)
 	if tex_normal:
 		tex_asset.normal_texture = tex_normal
 	return tex_asset
@@ -465,7 +466,7 @@ func _normalizar_textura(ruta: String, fallback: String, tamano: int = 1024) -> 
 	var tex: Texture2D = null
 	if not ruta.is_empty() and ResourceLoader.exists(ruta):
 		tex = load(ruta) as Texture2D
-	elif not fallback.is_empty() and ResourceLoader.exists(fallback):
+	if not tex and not fallback.is_empty() and ResourceLoader.exists(fallback):
 		tex = load(fallback) as Texture2D
 	if not tex:
 		return null
@@ -474,13 +475,18 @@ func _normalizar_textura(ruta: String, fallback: String, tamano: int = 1024) -> 
 	if not img:
 		return tex
 	if img.is_compressed():
-		img.decompress()
+		if img.decompress() != OK:
+			if not fallback.is_empty() and ResourceLoader.exists(fallback):
+				var tex_fb := load(fallback) as Texture2D
+				if tex_fb:
+					var img_fb := tex_fb.get_image()
+					if img_fb and (not img_fb.is_compressed() or img_fb.decompress() == OK):
+						img = img_fb
 	if img.get_width() != tamano or img.get_height() != tamano:
 		img.resize(tamano, tamano, Image.INTERPOLATE_BILINEAR)
 	if img.get_format() != Image.FORMAT_RGBA8:
 		img.convert(Image.FORMAT_RGBA8)
-	if not img.has_mipmaps():
-		img.generate_mipmaps()
+	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
 func configurar_camara(cam: Camera3D) -> void:
@@ -1433,7 +1439,12 @@ func cargar_terreno(dir_terreno: String) -> bool:
 	if not terrain or not terrain.data or not _tiene_regiones_terreno(dir_terreno):
 		return false
 	if str(get_meta("ultimo_dir_terreno_cargado", "")) == dir_terreno and terrain.data.get_region_count() > 0:
+		terrain.data.update_maps(3, true, true)
 		terrain.data.calc_height_range()
+		if is_inside_tree() and get_viewport():
+			var cam_act := get_viewport().get_camera_3d()
+			if is_instance_valid(cam_act) and terrain.has_method("set_camera"):
+				terrain.set_camera(cam_act)
 		return true
 	terrain.data.load_directory(dir_terreno)
 	terrain.data.update_maps(3, true, true)

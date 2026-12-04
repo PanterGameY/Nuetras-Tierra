@@ -26,7 +26,7 @@ func _ready() -> void:
 	_modelo_visual = get_node_or_null("ModeloVoxel") as Node3D
 	_anim_player = find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if _anim_player:
-		for nombre_loop in ["Idle", "caminar", "Correr", "Agacharse", "CaminarAgachado", "GirarIzq", "GirarDer"]:
+		for nombre_loop in ["Idle", "caminar", "corriendo2", "Agacharse", "CaminarAgachado", "GirarIzq", "GirarDer"]:
 			if _anim_player.has_animation(nombre_loop):
 				var anim_res := _anim_player.get_animation(nombre_loop)
 				if anim_res:
@@ -64,7 +64,7 @@ func _physics_process(delta: float) -> void:
 		if absf(_vel_giro_suave) > 0.85 and vel_horiz < 0.45:
 			anim_deseada = "GirarIzq" if _vel_giro_suave > 0.0 else "GirarDer"
 		elif vel_horiz > 5.2:
-			anim_deseada = "Correr"
+			anim_deseada = "corriendo2"
 		elif vel_horiz > 0.35:
 			anim_deseada = "caminar"
 		else:

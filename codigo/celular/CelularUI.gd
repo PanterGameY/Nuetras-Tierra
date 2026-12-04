@@ -336,6 +336,8 @@ func _ready() -> void:
 	player = get_parent() as CharacterBody3D
 
 	music_player = AudioStreamPlayer.new()
+	if AudioServer.get_bus_index(&"Musica") >= 0:
+		music_player.bus = &"Musica"
 	add_child(music_player)
 
 	_font = load("res://recursos/fonts/Moderniz.otf") as FontFile
@@ -4449,6 +4451,20 @@ func _setup_app_settings(_parent: Control, categoria_activa: String = "") -> voi
 			inner.add_child(_make_settings_category_card(c["titulo"], func():
 				_setup_app_settings(_parent, c["id"])
 			))
+		var cfg_q := ConfigFile.new()
+		cfg_q.load("user://settings.cfg")
+		var traf_on := bool(cfg_q.get_value("juego", "trafico_activo", true))
+		inner.add_child(_make_settings_toggle("TRAFICO IA", traf_on, func(on: bool):
+			var sm := get_node_or_null("/root/SettingsManager")
+			if sm and sm.has_method("set_trafico_activo"):
+				sm.call("set_trafico_activo", on, true)
+			else:
+				var c := ConfigFile.new()
+				c.load("user://settings.cfg")
+				c.set_value("juego", "trafico_activo", on)
+				c.save("user://settings.cfg")
+			notificar("Tráfico " + ("activado" if on else "desactivado"), "exito")
+		))
 		return
 
 	var cfg := ConfigFile.new()

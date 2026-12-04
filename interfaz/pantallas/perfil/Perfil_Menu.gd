@@ -20,6 +20,7 @@ signal avatar_cambiada(nueva_ruta: String)
 @onready var label_rango: Label = $MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft/HBoxPerfil/VBoxDatosPpal/LabelRango
 @onready var btn_avatar: Button = $MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft/HBoxPerfil/VBoxDatosPpal/HBoxBotonesAccion/BtnAvatar
 @onready var btn_nick: Button = $MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft/HBoxPerfil/VBoxDatosPpal/HBoxBotonesAccion/BtnNick
+@onready var btn_vestier: Button = $MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft/HBoxPerfil/VBoxDatosPpal/HBoxBotonesAccion/BtnVestier
 @onready var label_nivel: Label = $MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft/VBoxProgreso/HBoxXpInfo/LabelNivel
 @onready var label_xp: Label = $MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft/VBoxProgreso/HBoxXpInfo/LabelXp
 @onready var progress_bar: ProgressBar = $MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft/VBoxProgreso/ProgressBar
@@ -87,6 +88,8 @@ func _conectar_senales() -> void:
 		
 	if btn_nick and not btn_nick.pressed.is_connected(_on_btn_nick_pressed):
 		btn_nick.pressed.connect(_on_btn_nick_pressed)
+	if btn_vestier and not btn_vestier.pressed.is_connected(_on_btn_vestier_pressed):
+		btn_vestier.pressed.connect(_on_btn_vestier_pressed)
 
 	# Conexión de botones de reclamo de logros
 	if btn_reclamar1 and not btn_reclamar1.pressed.is_connected(func(): _reclamar_logro("primer_viaje", 5000, 150, btn_reclamar1)):
@@ -144,7 +147,7 @@ void fragment() {
 		avatar_rect.material = mat
 
 	# Hover feedback suave para botones táctiles
-	var buttons = [btn_home, btn_cerrar_sesion, btn_nick, btn_avatar]
+	var buttons = [btn_home, btn_cerrar_sesion, btn_nick, btn_avatar, btn_vestier]
 	for btn in buttons:
 		if btn:
 			btn.mouse_entered.connect(func(): _tween_button_scale(btn, 1.05))
@@ -191,11 +194,14 @@ func _reformar_ui_movil() -> void:
 		if font_cuerpo:
 			label_rango.add_theme_font_override("font", font_cuerpo)
 	if btn_avatar:
-		btn_avatar.custom_minimum_size = Vector2(170, 50)
-		btn_avatar.add_theme_font_size_override("font_size", 16)
+		btn_avatar.custom_minimum_size = Vector2(115, 50)
+		btn_avatar.add_theme_font_size_override("font_size", 15)
 	if btn_nick:
-		btn_nick.custom_minimum_size = Vector2(170, 50)
-		btn_nick.add_theme_font_size_override("font_size", 16)
+		btn_nick.custom_minimum_size = Vector2(130, 50)
+		btn_nick.add_theme_font_size_override("font_size", 15)
+	if btn_vestier:
+		btn_vestier.custom_minimum_size = Vector2(145, 50)
+		btn_vestier.add_theme_font_size_override("font_size", 15)
 	if label_nivel:
 		label_nivel.add_theme_font_size_override("font_size", 20)
 	if label_xp:
@@ -665,6 +671,25 @@ func _guardar_nuevo_avatar(ruta: String) -> void:
 func _on_btn_nick_pressed() -> void:
 	_play_sfx()
 	_crear_modal_nick()
+
+func _on_btn_vestier_pressed() -> void:
+	_play_sfx()
+	var prev := get_node_or_null("ModalVestierLayer")
+	if prev:
+		prev.queue_free()
+	var layer := CanvasLayer.new()
+	layer.name = "ModalVestierLayer"
+	layer.layer = 100
+	add_child(layer)
+	var packed := load("res://interfaz/pantallas/perfil/Vestier_Modal.tscn") as PackedScene
+	if packed:
+		var modal := packed.instantiate()
+		layer.add_child(modal)
+		if modal.has_signal("vestier_cerrado"):
+			modal.vestier_cerrado.connect(func(_guardado: bool):
+				if is_instance_valid(layer):
+					layer.queue_free()
+			)
 
 func _crear_modal_nick() -> void:
 	# Eliminar modal previo si existe

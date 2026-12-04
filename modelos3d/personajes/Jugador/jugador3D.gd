@@ -19,7 +19,7 @@ const LERP_AGACHAR = 12.0
 const BLEND_LOCOMOCION = 0.25
 const BLEND_OTROS = 0.16
 const CAM_1P_OFFSET = Vector3(0, 1.65, 0.05)
-const CAM_1P_FORWARD = 0.22
+const CAM_1P_FORWARD = 0.34
 const YAW_1P_MAX = PI * 0.72
 const ZOOM_1P = 0.0
 const AUTO_CENTER_DELAY = 3.0
@@ -27,7 +27,7 @@ const AUTO_CENTER_LERP = 2.5
 
 const ANIM_IDLE = "Idle"
 const ANIM_CAMINAR = "caminar"
-const ANIM_CORRER = "Correr"
+const ANIM_CORRER = "corriendo2"
 const ANIM_SALTAR = "Saltar Corriendo"
 const ANIM_AGACHARSE = "Agacharse"
 const ANIM_CONDUCIR = "Conducir"
@@ -141,6 +141,9 @@ var _reproduciendo_agachado_reverso = false
 var _zona_camara_activa = false
 var _zoom_guardado = 3.5
 var _conduciendo = false
+var _entrando_vehiculo: bool = false
+var _fade_vehiculo_layer: CanvasLayer = null
+var _fade_vehiculo_rect: ColorRect = null
 var _recien_bajado_timer: float = 0.0
 var _recien_subido_timer: float = 0.0
 var _autosave_timer: float = 0.0
@@ -148,6 +151,7 @@ const AUTOSAVE_INTERVAL: float = 15.0
 var _vehiculo_actual: Node3D
 var _vehiculo_cerca: Node3D
 var _asiento_cache: Node3D
+var _volante_cache: Node3D
 var _ui_boton_interactuar: Button
 var _ui_joystick: Node
 var _pos_objetivo: Vector3 = Vector3.ZERO
@@ -198,10 +202,12 @@ func _ready():
 	floor_max_angle = deg_to_rad(65.0)
 	safe_margin = maxf(safe_margin, 0.03)
 	
-	for h in get_children():
-		if h is Node3D and not (h is SpringArm3D or h is CollisionShape3D):
-			_modelo = h
-			break
+	_modelo = get_node_or_null("Modelo")
+	if not _modelo:
+		for h in get_children():
+			if h is Node3D and not (h is SpringArm3D or h is CollisionShape3D or h is Camera3D or h is AudioStreamPlayer3D or h is RayCast3D or h is Marker3D):
+				_modelo = h
+				break
 	
 	_skeleton = _buscar_nodo_tipo(self, "Skeleton3D")
 	if _skeleton:
@@ -238,11 +244,16 @@ func _ready():
 	anim_player = _buscar_nodo_tipo(self, "AnimationPlayer")
 	if anim_player:
 		anim_player.playback_default_blend_time = BLEND_LOCOMOCION
-		for nombre_loop in [ANIM_IDLE, ANIM_CAMINAR, ANIM_CORRER, "CaminarAgachado", "GirarIzq", "GirarDer"]:
+		for nombre_loop in [ANIM_IDLE, ANIM_CAMINAR, ANIM_CORRER, "CaminarAgachado", "GirarIzq", "GirarDer", ANIM_CONDUCIR]:
 			if anim_player.has_animation(nombre_loop):
 				var anim_res := anim_player.get_animation(nombre_loop)
 				if anim_res:
 					anim_res.loop_mode = Animation.LOOP_LINEAR
+		for nombre_unica in ["Saltar", "Saltar Corriendo", "AbrirPuerta"]:
+			if anim_player.has_animation(nombre_unica):
+				var anim_u := anim_player.get_animation(nombre_unica)
+				if anim_u:
+					anim_u.loop_mode = Animation.LOOP_NONE
 		if anim_player.has_animation(ANIM_AGACHARSE):
 			var anim_agachar := anim_player.get_animation(ANIM_AGACHARSE)
 			if anim_agachar:
@@ -744,6 +755,8 @@ func _physics_process(delta: float) -> void:
 			if _recien_subido_timer <= 0.0 and (Input.is_action_just_pressed("ui_cancel") or Input.is_action_just_pressed("interactuar")):
 				_salir_del_vehiculo()
 		return
+	if _entrando_vehiculo:
+		return
 	
 	if _recien_bajado_timer > 0.0:
 		_recien_bajado_timer -= delta
@@ -915,11 +928,11 @@ func _anim_loco(idir, run, suelo):
 		return
 			
 	if not suelo:
-		# En el aire dejamos correr o caminar para que la transición sea fluida
-		if idir.length() > 0.1:
-			_reproducir_anim(ANIM_CORRER if run else ANIM_CAMINAR)
-		else:
-			_reproducir_anim(ANIM_IDLE)
+		var anim_salto := ANIM_SALTAR if (run or Vector2(velocity.x, velocity.z).length() > 1.2) else "Saltar"
+		var recien_salta := (_anim_actual != "Saltar" and _anim_actual != ANIM_SALTAR)
+		_reproducir_anim(anim_salto, 0.08, 1.05)
+		if recien_salta and anim_player and anim_player.has_animation(anim_salto) and velocity.y > 0.5:
+			anim_player.seek(0.34, true)
 	elif _agachado:
 		if idir.length() > 0.1:
 			_reproducir_anim("CaminarAgachado", BLEND_LOCOMOCION)
@@ -979,6 +992,8 @@ func _aplicar_camara(delta, idir, run):
 		if is_instance_valid(caja_agarrada) and not caja_agarrada.name.to_lower().contains("tableta"):
 			if _modelo and not _modelo.visible:
 				_modelo.show()
+		elif _modelo and _modelo.visible:
+			_modelo.hide()
 	else:
 		if _cabeza:
 			_cabeza.visible = true
@@ -1050,27 +1065,190 @@ func _set_primera_persona(v):
 		spring_arm.spring_length = _zoom_guardado if _zoom_guardado > 0.25 else zoom_default
 	if _vigneta_layer:
 		_vigneta_layer.hide()
+	if item_en_mano_ctrl:
+		item_en_mano_ctrl.visible = activar_1p and item_en_mano_ctrl.tiene_item_equipado()
+
+func alternar_primera_persona() -> bool:
+	_set_primera_persona(not _primera_persona)
+	return bool(_primera_persona)
 
 func _subir_al_vehiculo(v):
 	if not is_instance_valid(v):
 		return
-	if _conduciendo and _vehiculo_actual == v:
+	if _entrando_vehiculo or (_conduciendo and _vehiculo_actual == v):
+		return
+	_iniciar_secuencia_entrada_vehiculo(v)
+
+func _asegurar_overlay_fade_vehiculo() -> ColorRect:
+	if is_instance_valid(_fade_vehiculo_rect):
+		return _fade_vehiculo_rect
+	_fade_vehiculo_layer = CanvasLayer.new()
+	_fade_vehiculo_layer.name = "FadeEntradaVehiculoLayer"
+	_fade_vehiculo_layer.layer = 120
+	add_child(_fade_vehiculo_layer)
+	_fade_vehiculo_rect = ColorRect.new()
+	_fade_vehiculo_rect.name = "FadeRect"
+	_fade_vehiculo_rect.color = Color(0.0, 0.0, 0.0, 0.0)
+	_fade_vehiculo_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fade_vehiculo_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_fade_vehiculo_layer.add_child(_fade_vehiculo_rect)
+	return _fade_vehiculo_rect
+
+func _buscar_asiento_vehiculo(v: Node3D) -> Node3D:
+	if not is_instance_valid(v):
+		return null
+	if v.has_method("_find_seat_node"):
+		var s = v.call("_find_seat_node")
+		if s is Node3D and is_instance_valid(s) and not (s is MeshInstance3D):
+			return s as Node3D
+	for nombre in ["AsientoConductor", "Asiento Conductor", "Asiento"]:
+		var n := v.find_child(nombre, true, false)
+		if n is Node3D and not (n is MeshInstance3D):
+			return n as Node3D
+	for n in v.find_children("*asiento*", "", true, false):
+		if n is Marker3D:
+			return n as Node3D
+	return null
+
+func _buscar_volante_vehiculo(v: Node3D) -> Node3D:
+	if not is_instance_valid(v):
+		return null
+	for nombre in ["VolanteDragon", "Volante", "Volante_001"]:
+		var n := v.find_child(nombre, true, false)
+		if n is Node3D and n.visible:
+			return n as Node3D
+	for n in v.find_children("*Volante*", "", true, false):
+		if n is Node3D and n.visible and not n.name.to_lower().contains("base"):
+			return n as Node3D
+	return null
+
+func _calcular_puntos_entrada_vehiculo(v: Node3D) -> Dictionary:
+	var zona_entrada := v.find_child("ZonaEntrada", true, false) as Node3D
+	var asiento := _buscar_asiento_vehiculo(v)
+	var manija := v.find_child("Manija", true, false) as Node3D
+	if manija and asiento and manija.global_position.distance_to(asiento.global_position) > 1.8:
+		manija = null
+	if manija == null:
+		manija = v.find_child("door_lf_dummy", true, false) as Node3D
+		if manija and asiento and manija.global_position.distance_to(asiento.global_position) > 1.8:
+			manija = null
+
+	var punto_entrada: Vector3
+	var punto_manija: Vector3
+	if is_instance_valid(zona_entrada) and is_instance_valid(asiento):
+		punto_entrada = Vector3(zona_entrada.global_position.x, global_position.y, zona_entrada.global_position.z)
+		if is_instance_valid(manija):
+			punto_manija = manija.global_position
+		else:
+			var centro_puerta := Vector3(asiento.global_position.x, global_position.y + 0.98, asiento.global_position.z)
+			punto_manija = punto_entrada.lerp(centro_puerta, 0.55)
+	elif is_instance_valid(asiento):
+		var local_x := v.to_local(asiento.global_position).x
+		var signo := -1.0 if local_x <= 0.0 else 1.0
+		var lado_afuera := (v.global_transform.basis.x * signo)
+		lado_afuera.y = 0.0
+		lado_afuera = lado_afuera.normalized() if lado_afuera.length() > 0.05 else Vector3(signo, 0.0, 0.0)
+		punto_manija = manija.global_position if is_instance_valid(manija) else (asiento.global_position + lado_afuera * 0.62 + Vector3(0.0, 0.08, 0.0))
+		punto_entrada = Vector3(punto_manija.x, global_position.y, punto_manija.z) + lado_afuera * 0.52
+	else:
+		var lado_afuera := -v.global_transform.basis.x
+		lado_afuera.y = 0.0
+		lado_afuera = lado_afuera.normalized() if lado_afuera.length() > 0.05 else Vector3.LEFT
+		punto_manija = v.global_position + lado_afuera * 0.95 + Vector3(0.0, 1.0, 0.0)
+		punto_entrada = Vector3(v.global_position.x, global_position.y, v.global_position.z) + lado_afuera * 1.45
+
+	var dir_puerta := Vector3(punto_manija.x - punto_entrada.x, 0.0, punto_manija.z - punto_entrada.z)
+	var yaw_obj := rotation.y
+	if dir_puerta.length() > 0.01:
+		yaw_obj = atan2(-dir_puerta.x, -dir_puerta.z)
+	return {
+		"entrada": punto_entrada,
+		"manija": punto_manija,
+		"yaw": yaw_obj,
+	}
+
+func _iniciar_secuencia_entrada_vehiculo(v: Node3D) -> void:
+	_entrando_vehiculo = true
+	velocity = Vector3.ZERO
+	_vel_horizontal = Vector3.ZERO
+	if _agachado:
+		_set_agachado(false)
+	if item_en_mano_ctrl:
+		item_en_mano_ctrl.visible = false
+	if tienda_ui and tienda_ui.visible:
+		tienda_ui.cerrar_tienda(false)
+
+	var puntos := _calcular_puntos_entrada_vehiculo(v)
+	var punto_entrada: Vector3 = puntos["entrada"]
+	var yaw_obj: float = float(puntos["yaw"])
+	var rot_ini := rotation.y
+	var dist_puerta := Vector2(punto_entrada.x - global_position.x, punto_entrada.z - global_position.z).length()
+	var dur_acercar := clampf(dist_puerta / 2.2, 0.25, 0.60)
+
+	# Paso 1: Acomodarse suavemente al lado de la puerta mirando hacia la manija
+	_reproducir_anim(ANIM_CAMINAR if dist_puerta > 0.18 else ANIM_IDLE, 0.14)
+	var tw_pos := create_tween().set_parallel(true).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tw_pos.tween_property(self, "global_position", punto_entrada, dur_acercar)
+	tw_pos.tween_method(func(t: float):
+		rotation.y = lerp_angle(rot_ini, yaw_obj, t)
+	, 0.0, 1.0, dur_acercar)
+	await tw_pos.finished
+
+	if not is_instance_valid(v):
+		_entrando_vehiculo = false
+		return
+
+	# Paso 2: Animación expresiva de llevar la mano a la manija y abrir la puerta
+	if anim_player and anim_player.has_animation("AbrirPuerta"):
+		_reproducir_anim("AbrirPuerta", 0.12, 0.88)
+		await get_tree().create_timer(1.05).timeout
+	else:
+		_reproducir_anim(ANIM_IDLE, 0.12)
+		await get_tree().create_timer(0.35).timeout
+
+	# Paso 3: Pantalla negra leve y transición al modo vehículo
+	var fade_rect := _asegurar_overlay_fade_vehiculo()
+	fade_rect.visible = true
+	var tw_in := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw_in.tween_property(fade_rect, "color:a", 0.78, 0.25)
+	await tw_in.finished
+
+	_entrando_vehiculo = false
+	if is_instance_valid(v):
+		_completar_subida_vehiculo(v)
+
+	var tw_out := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	tw_out.tween_property(fade_rect, "color:a", 0.0, 0.28)
+	await tw_out.finished
+	if is_instance_valid(fade_rect):
+		fade_rect.visible = false
+
+func _completar_subida_vehiculo(v: Node3D) -> void:
+	if not is_instance_valid(v):
 		return
 	_recien_subido_timer = 0.35
 	_conduciendo = true
 	_vehiculo_actual = v
-	_asiento_cache = v.find_child("AsientoConductor", true, false)
+	_asiento_cache = _buscar_asiento_vehiculo(v)
+	_volante_cache = _buscar_volante_vehiculo(v)
 	velocity = Vector3.ZERO
 	if item_en_mano_ctrl:
 		item_en_mano_ctrl.visible = false
 	if tienda_ui and tienda_ui.visible:
 		tienda_ui.cerrar_tienda(false)
 	if _collision_shape: _collision_shape.disabled = true
-	
+
 	ocultar_interfaz_pie()
-	
-	if _modelo and ocultar_modelo_conduciendo: _modelo.hide()
-	_reproducir_anim(ANIM_CONDUCIR)
+
+	if _modelo:
+		if ocultar_modelo_conduciendo:
+			_modelo.hide()
+		else:
+			_modelo.show()
+	if _cabeza:
+		_cabeza.visible = not ocultar_modelo_conduciendo
+	_manterner_en_vehiculo(v)
+	_reproducir_anim(ANIM_CONDUCIR, 0.12)
 	if v.has_method("subir_jugador"): v.subir_jugador(self)
 
 func _salir_del_vehiculo():
@@ -1079,14 +1257,15 @@ func _salir_del_vehiculo():
 	_conduciendo = false
 	_vehiculo_actual = null
 	_asiento_cache = null
+	_volante_cache = null
 	_set_primera_persona(_primera_persona)
 	
 	mostrar_interfaz_pie()
 	var cam_activa: Camera3D = get_camara_activa()
 	if item_en_mano_ctrl:
-		item_en_mano_ctrl.visible = true
 		if is_instance_valid(cam_activa):
 			item_en_mano_ctrl.vincular_jugador(self, cam_activa)
+		item_en_mano_ctrl.visible = bool(_primera_persona) and item_en_mano_ctrl.tiene_item_equipado()
 			
 	var gestionado_por_gv: bool = has_meta("_bajando_de_vehiculo") and get_meta("_bajando_de_vehiculo") == true
 	if v.has_method("bajar_jugador") and not gestionado_por_gv:
@@ -1105,6 +1284,7 @@ func restaurar_camara_salida_vehiculo() -> void:
 	_conduciendo = false
 	_vehiculo_actual = null
 	_asiento_cache = null
+	_volante_cache = null
 	_set_primera_persona(_primera_persona)
 	var cam_activa: Camera3D = get_camara_activa()
 	if is_instance_valid(cam_activa):
@@ -1112,9 +1292,9 @@ func restaurar_camara_salida_vehiculo() -> void:
 		cam_activa.make_current()
 	mostrar_interfaz_pie()
 	if item_en_mano_ctrl:
-		item_en_mano_ctrl.visible = true
 		if is_instance_valid(cam_activa):
 			item_en_mano_ctrl.vincular_jugador(self, cam_activa)
+		item_en_mano_ctrl.visible = bool(_primera_persona) and item_en_mano_ctrl.tiene_item_equipado()
 
 func equipar_item_en_mano(item_id: String) -> void:
 	if not item_en_mano_ctrl:
@@ -1395,20 +1575,27 @@ func _on_animation_finished(n):
 		_reproducir_anim(ANIM_IDLE, 0.15)
 
 func _manterner_en_vehiculo(v):
-	if _asiento_cache:
+	if ocultar_modelo_conduciendo and _modelo and _modelo.visible:
+		_modelo.hide()
+	if is_instance_valid(_asiento_cache):
 		global_transform = _asiento_cache.global_transform
+		translate_object_local(asiento_offset_pos)
+		rotate_object_local(Vector3.UP, deg_to_rad(asiento_offset_rot.y))
+	elif is_instance_valid(_volante_cache) and is_instance_valid(v):
+		global_transform = v.global_transform
+		global_position = _volante_cache.global_position + v.global_transform.basis * Vector3(0.0, -0.60, 0.30)
 		translate_object_local(asiento_offset_pos)
 		rotate_object_local(Vector3.UP, deg_to_rad(asiento_offset_rot.y))
 	else:
 		global_position = v.global_position + Vector3.UP * 1.5
 
-func _reproducir_anim(n, b = BLEND_LOCOMOCION):
+func _reproducir_anim(n, b = BLEND_LOCOMOCION, speed: float = 1.0):
 	if not anim_player or _anim_lock:
 		return
 	if n == ANIM_IDLE:
 		if _anim_actual != ANIM_IDLE:
 			if anim_player.has_animation(ANIM_IDLE):
-				anim_player.play(ANIM_IDLE, b)
+				anim_player.play(ANIM_IDLE, b, speed)
 			else:
 				anim_player.stop()
 				if is_instance_valid(_skeleton):
@@ -1416,7 +1603,7 @@ func _reproducir_anim(n, b = BLEND_LOCOMOCION):
 			_anim_actual = ANIM_IDLE
 		return
 	if _anim_actual != n and anim_player.has_animation(n):
-		anim_player.play(n, b)
+		anim_player.play(n, b, speed)
 		_anim_actual = n
 
 func _get_idir():

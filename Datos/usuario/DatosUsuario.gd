@@ -3,6 +3,7 @@ extends Node
 # Variables globales para el juego
 signal nombre_usuario_cambiado(new_name: String)
 signal avatar_cambiada(new_texture)
+signal apariencia_cambiada(apariencia: Dictionary)
 
 func _ready() -> void:
 	var loaded = load_local()
@@ -78,6 +79,23 @@ var guardado_player_scene : String = ""
 var guardado_player_conduciendo : bool = false
 var guardado_player_vehiculo_nombre : String = ""
 var vehiculos_posiciones : Dictionary = {}
+var apariencia_jugador : Dictionary = {
+	"cabello": 12,
+	"color_cabello": "#C8CCD2",
+	"rostro": 0,
+	"tono_piel": "#FFFFFF",
+	"camisa": "Camisa_Urbana",
+	"pantalon": "Pantalon_Jean",
+	"zapatos": "Zapatilla",
+	"boxers": true,
+}
+
+func actualizar_apariencia_jugador(nueva: Dictionary, guardar: bool = true) -> void:
+	for k in nueva.keys():
+		apariencia_jugador[k] = nueva[k]
+	emit_signal("apariencia_cambiada", apariencia_jugador.duplicate(true))
+	if guardar:
+		save_local(true)
 
 
 
@@ -263,6 +281,7 @@ func _ejecutar_guardado_disco() -> bool:
 	cfg.set_value("usuario", "guardado_player_conduciendo", guardado_player_conduciendo)
 	cfg.set_value("usuario", "guardado_player_vehiculo_nombre", guardado_player_vehiculo_nombre)
 	cfg.set_value("usuario", "vehiculos_posiciones", vehiculos_posiciones)
+	cfg.set_value("usuario", "apariencia_jugador", apariencia_jugador)
 	var err: int = cfg.save(LOCAL_SAVE_PATH)
 	if err == OK:
 		print("[DatosUsuario] Guardado local en:", LOCAL_SAVE_PATH)
@@ -326,6 +345,10 @@ func load_local() -> bool:
 			guardado_player_conduciendo = bool(cfg.get_value("usuario", "guardado_player_conduciendo", false))
 			guardado_player_vehiculo_nombre = str(cfg.get_value("usuario", "guardado_player_vehiculo_nombre", ""))
 			vehiculos_posiciones = cfg.get_value("usuario", "vehiculos_posiciones", {})
+			var ap_raw = cfg.get_value("usuario", "apariencia_jugador", {})
+			if ap_raw is Dictionary and not ap_raw.is_empty():
+				for k in ap_raw.keys():
+					apariencia_jugador[k] = ap_raw[k]
 			if firebase_uid == "" and id_usuario != "" and not _is_public_user_id(id_usuario):
 				firebase_uid = id_usuario
 				id_usuario = ""

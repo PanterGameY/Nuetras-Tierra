@@ -163,7 +163,6 @@ func _inicializar_road_generator() -> void:
 	mat_under.roughness = 0.92
 	road_container.material_underside = mat_under
 	road_container.on_road_updated.connect(_on_road_container_updated)
-	carretera_actualizada.connect(_actualizar_segmentos_trocha)
 		
 	add_child(road_container)
 
@@ -1220,13 +1219,24 @@ func alternar_vista_alturas(activa: bool) -> void:
 func _actualizar_orientaciones_vecindario(rp_centro: RoadPoint) -> void:
 	if not is_instance_valid(rp_centro):
 		return
-	var candidatos: Array[RoadPoint] = [rp_centro]
-	for path in [rp_centro.prior_pt_init, rp_centro.next_pt_init]:
-		if not path.is_empty():
-			var n = rp_centro.get_node_or_null(path)
-			if is_instance_valid(n) and n is RoadPoint and not candidatos.has(n):
-				candidatos.append(n as RoadPoint)
-	_actualizar_orientaciones_lista(candidatos)
+	_actualizar_orientaciones_vecindario_lista([rp_centro])
+
+
+func _actualizar_orientaciones_vecindario_lista(rps_base: Array) -> void:
+	var candidatos: Array[RoadPoint] = []
+	for obj in rps_base:
+		var rp := obj as RoadPoint
+		if not is_instance_valid(rp):
+			continue
+		if not candidatos.has(rp):
+			candidatos.append(rp)
+		for path in [rp.prior_pt_init, rp.next_pt_init]:
+			if not path.is_empty():
+				var n = rp.get_node_or_null(path)
+				if is_instance_valid(n) and n is RoadPoint and not candidatos.has(n):
+					candidatos.append(n as RoadPoint)
+	if not candidatos.is_empty():
+		_actualizar_orientaciones_lista(candidatos)
 
 
 func _actualizar_orientaciones_y_curvaturas() -> void:
@@ -1373,7 +1383,7 @@ func _crear_nodo_road_point(pos_mundo: Vector3) -> RoadPoint:
 	_puntos_creados.append(rp)
 	return rp
 
-func conectar_dos_puntos(rp_a: RoadPoint, rp_b: RoadPoint) -> bool:
+func conectar_dos_puntos(rp_a: RoadPoint, rp_b: RoadPoint, actualizar_escena: bool = true) -> bool:
 	if not is_instance_valid(rp_a) or not is_instance_valid(rp_b):
 		return false
 	if rp_a == rp_b:
@@ -1400,15 +1410,17 @@ func conectar_dos_puntos(rp_a: RoadPoint, rp_b: RoadPoint) -> bool:
 			return false
 		var ok = rp_a.connect_roadpoint(dir_a, rp_b, dir_b)
 		if ok:
+			if not actualizar_escena:
+				return true
 			if road_container:
 				road_container.update_edges()
 			_actualizar_orientaciones_vecindario(rp_a)
 			_actualizar_orientaciones_vecindario(rp_b)
-			road_container.rebuild_segments(true)
+			road_container.rebuild_segments(false)
 			if auto_nivelar_al_trazar:
 				adaptar_terreno_en_tramo(obtener_segmentos_de_punto(rp_a))
 			else:
-				nivelar_terreno_bajo_carreteras()
+				nivelar_terreno_para_puntos([rp_a, rp_b])
 			carretera_actualizada.emit()
 			actualizar_seleccionadores_puntos()
 			return true
@@ -1690,37 +1702,42 @@ func crear_cruce_automatico_en_interseccion(p_origen: RoadPoint, pos_destino_mun
 	
 	# 6. Ramal hacia sp (-d1) y conectar
 	var b_sp = _crear_brazo_hacia(inter, sp.global_position, r_sp, tipo_sp, -d1)
-	conectar_dos_puntos(b_sp, sp)
+	conectar_dos_puntos(b_sp, sp, false)
 	
 	# 7. Ramal hacia ep (+d1) y conectar
 	var b_ep = _crear_brazo_hacia(inter, ep.global_position, r_ep, tipo_ep, d1)
-	conectar_dos_puntos(b_ep, ep)
+	conectar_dos_puntos(b_ep, ep, false)
 	
 	# 8. Ramal hacia p_origen (-d2) y conectar
 	var b_orig = _crear_brazo_hacia(inter, p_origen.global_position, r_orig, tipo_origen, -d2)
-	conectar_dos_puntos(b_orig, p_origen)
+	conectar_dos_puntos(b_orig, p_origen, false)
 	
 	# 9. Ramal 4 o terminación
 	var es_t = datos_cruce.get("es_cruce_t", false) and (punto_destino_existente == null)
 	var dist_a_dest_clic = pos_cruce.distance_to(pos_destino_mundo)
+	var puntos_afectados: Array = [sp, ep, p_origen, b_sp, b_ep, b_orig]
 	
 	if punto_destino_existente != null and is_instance_valid(punto_destino_existente):
 		var dist_a_dest_pt = pos_cruce.distance_to(punto_destino_existente.global_position)
 		var r_dest_pt = _calcular_radio_rama_seguro(dist_a_dest_pt, r_seguro, 0.45)
 		var tipo_dest = _obtener_tipo_via_de_punto(punto_destino_existente)
 		var b_dest = _crear_brazo_hacia(inter, punto_destino_existente.global_position, r_dest_pt, tipo_dest, d2)
-		conectar_dos_puntos(b_dest, punto_destino_existente)
+		conectar_dos_puntos(b_dest, punto_destino_existente, false)
+		puntos_afectados.append(b_dest)
+		puntos_afectados.append(punto_destino_existente)
 		_ultimo_road_point = punto_destino_existente
 	elif not es_t:
 		# Ramal saliente hacia adelante (+d2)
 		var b_dest = _crear_brazo_hacia(inter, pos_cruce + d2 * r_dest, r_dest, tipo_via_actual, d2)
+		puntos_afectados.append(b_dest)
 		
 		# Si el usuario hizo clic lo suficientemente lejos (más de r_seguro + 8m), crear el punto intermedio.
 		# Si hizo clic justo pasando el cruce (como suele ocurrir al cruzar vías), b_dest es el punto activo
 		# para seguir trazando fluidamente sin crear muñones de 2 metros.
 		if dist_a_dest_clic >= (r_dest + 8.0):
 			var rp_dest = _crear_nodo_road_point(_ajustar_altura_a_terreno(pos_destino_mundo))
-			conectar_dos_puntos(b_dest, rp_dest)
+			conectar_dos_puntos(b_dest, rp_dest, false)
+			puntos_afectados.append(rp_dest)
 			_ultimo_road_point = rp_dest
 			_historial_acciones.append(rp_dest)
 		else:
@@ -1729,9 +1746,9 @@ func crear_cruce_automatico_en_interseccion(p_origen: RoadPoint, pos_destino_mun
 	else:
 		_ultimo_road_point = null
 		
-	_actualizar_orientaciones_y_curvaturas()
-	road_container.rebuild_segments(true)
-	nivelar_terreno_bajo_carreteras()
+	_actualizar_orientaciones_vecindario_lista(puntos_afectados)
+	road_container.rebuild_segments(false)
+	nivelar_terreno_para_puntos(puntos_afectados)
 	carretera_actualizada.emit()
 	actualizar_seleccionadores_puntos()
 	return inter
@@ -1787,34 +1804,40 @@ func crear_cruce_t_en_punto_medio(rp_medio: RoadPoint, pos_destino_mundo: Vector
 	inter.global_position = pos_cruce
 
 	var b_sp := _crear_brazo_hacia(inter, sp.global_position, r_sp, tipo_sp, -d1)
-	conectar_dos_puntos(b_sp, sp)
+	conectar_dos_puntos(b_sp, sp, false)
 
 	var b_ep := _crear_brazo_hacia(inter, ep.global_position, r_ep, tipo_ep, d1)
-	conectar_dos_puntos(b_ep, ep)
+	conectar_dos_puntos(b_ep, ep, false)
+
+	var puntos_afectados: Array = [sp, ep, b_sp, b_ep]
 
 	if is_instance_valid(punto_destino_existente):
 		var dist_a_dest := pos_cruce.distance_to(punto_destino_existente.global_position)
 		var r_dest_pt := _calcular_radio_rama_seguro(dist_a_dest, r_seguro, 0.45)
 		var tipo_dest := _obtener_tipo_via_de_punto(punto_destino_existente)
 		var b_dest := _crear_brazo_hacia(inter, punto_destino_existente.global_position, r_dest_pt, tipo_dest, d2)
-		conectar_dos_puntos(b_dest, punto_destino_existente)
+		conectar_dos_puntos(b_dest, punto_destino_existente, false)
+		puntos_afectados.append(b_dest)
+		puntos_afectados.append(punto_destino_existente)
 		_ultimo_road_point = punto_destino_existente
 	else:
 		var dist_clic := pos_cruce.distance_to(pos_destino_mundo)
 		var r_brazo := _calcular_radio_rama_seguro(dist_clic, r_seguro, 0.28) if not crear_punto_final else _calcular_radio_rama_seguro(dist_clic, r_seguro, 0.45)
 		var b_dest := _crear_brazo_hacia(inter, pos_cruce + d2 * r_brazo, r_brazo, tipo_via_actual, d2)
+		puntos_afectados.append(b_dest)
 		if crear_punto_final and dist_clic >= (r_brazo + 8.0):
 			var rp_dest := _crear_nodo_road_point(_ajustar_altura_a_terreno(pos_destino_mundo))
-			conectar_dos_puntos(b_dest, rp_dest)
+			conectar_dos_puntos(b_dest, rp_dest, false)
+			puntos_afectados.append(rp_dest)
 			_ultimo_road_point = rp_dest
 			_historial_acciones.append(rp_dest)
 		else:
 			_ultimo_road_point = b_dest
 			_historial_acciones.append(b_dest)
 
-	_actualizar_orientaciones_y_curvaturas()
-	road_container.rebuild_segments(true)
-	nivelar_terreno_bajo_carreteras()
+	_actualizar_orientaciones_vecindario_lista(puntos_afectados)
+	road_container.rebuild_segments(false)
+	nivelar_terreno_para_puntos(puntos_afectados)
 	carretera_actualizada.emit()
 	actualizar_seleccionadores_puntos()
 	return inter
@@ -3613,18 +3636,33 @@ func _asegurar_recursos_trocha() -> void:
 						}
 				inst.free()
 
-func _on_road_container_updated(_updated_segments: Array) -> void:
+func _on_road_container_updated(updated_segments: Array) -> void:
 	if _actualizando_trochas:
 		return
-	_actualizar_segmentos_trocha()
+	_actualizar_segmentos_trocha(updated_segments)
 
-func _actualizar_segmentos_trocha() -> void:
+func _actualizar_segmentos_trocha(solo_elementos: Array = []) -> void:
 	if _actualizando_trochas or not road_container or not is_instance_valid(road_container):
 		return
 	_actualizando_trochas = true
 	_asegurar_recursos_trocha()
 
-	for obj in road_container.get_segments():
+	var filtrar: bool = not solo_elementos.is_empty()
+	var segs_a_procesar: Array = []
+	var inters_a_procesar: Array = []
+	if filtrar:
+		for elem in solo_elementos:
+			if not is_instance_valid(elem):
+				continue
+			if elem is RoadSegment:
+				segs_a_procesar.append(elem)
+			elif elem is RoadIntersection:
+				inters_a_procesar.append(elem)
+	else:
+		segs_a_procesar = road_container.get_segments()
+		inters_a_procesar = road_container.get_intersections()
+
+	for obj in segs_a_procesar:
 		var seg := obj as RoadSegment
 		if not is_instance_valid(seg):
 			continue
@@ -3657,7 +3695,7 @@ func _actualizar_segmentos_trocha() -> void:
 				seg.is_dirty = true
 				seg.check_rebuild()
 
-	for obj_i in road_container.get_intersections():
+	for obj_i in inters_a_procesar:
 		var inter := obj_i as RoadIntersection
 		if not is_instance_valid(inter) or not is_instance_valid(inter._mesh):
 			continue
@@ -3672,7 +3710,7 @@ func _actualizar_segmentos_trocha() -> void:
 			if inter._mesh.get_surface_override_material(0) == _mat_trocha_cruce:
 				inter._mesh.set_surface_override_material(0, road_container.material_resource)
 
-	for obj_f in road_container.get_segments():
+	for obj_f in segs_a_procesar:
 		var seg_f := obj_f as RoadSegment
 		if not is_instance_valid(seg_f):
 			continue
@@ -4297,12 +4335,23 @@ func _segmento_tiene_tunel(seg: RoadSegment) -> bool:
 	return false
 
 func nivelar_terreno_para_punto(rp: RoadPoint) -> void:
-	if not is_instance_valid(rp) or not controlador_terreno or not is_instance_valid(controlador_terreno):
+	if not is_instance_valid(rp):
+		return
+	nivelar_terreno_para_puntos([rp])
+
+func nivelar_terreno_para_puntos(puntos: Array) -> void:
+	if puntos.is_empty() or not controlador_terreno or not is_instance_valid(controlador_terreno):
 		return
 	var terrain = (controlador_terreno as ControladorTerreno).terrain
 	if not terrain or not is_instance_valid(terrain) or not terrain.data:
 		return
 	if not road_container or not is_instance_valid(road_container):
+		return
+	var puntos_set: Dictionary = {}
+	for obj in puntos:
+		if is_instance_valid(obj):
+			puntos_set[obj] = true
+	if puntos_set.is_empty():
 		return
 	var segs = road_container.get_segments()
 	if segs.is_empty():
@@ -4311,7 +4360,7 @@ func nivelar_terreno_para_punto(rp: RoadPoint) -> void:
 	for seg in segs:
 		if not is_instance_valid(seg) or not seg.curve:
 			continue
-		if seg.start_point != rp and seg.end_point != rp:
+		if not (puntos_set.has(seg.start_point) or puntos_set.has(seg.end_point)):
 			continue
 		var off_start := float(seg.start_point.get_meta("offset_y", 0.0)) if is_instance_valid(seg.start_point) else 0.0
 		var off_end := float(seg.end_point.get_meta("offset_y", 0.0)) if is_instance_valid(seg.end_point) else 0.0

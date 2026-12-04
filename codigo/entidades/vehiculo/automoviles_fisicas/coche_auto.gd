@@ -197,10 +197,16 @@ func subir_jugador(p_jugador: Node3D) -> void:
 	# Transición de control al abordar el vehículo
 	if activo:
 		return
+	if is_instance_valid(p_jugador) and p_jugador.has_method("_subir_al_vehiculo") and not bool(p_jugador.get("_conduciendo")):
+		if not bool(p_jugador.get("_entrando_vehiculo")):
+			p_jugador._subir_al_vehiculo(self)
+		return
 	activo = true
 	jugador_ref = p_jugador
-	if is_instance_valid(icono_entrada) and icono_entrada.has_method("ocultar"):
-		icono_entrada.ocultar()
+	if is_instance_valid(icono_entrada):
+		if icono_entrada.has_method("ocultar"):
+			icono_entrada.ocultar()
+		icono_entrada.visible = false
 	GestorVehiculos.subir_jugador_a_vehiculo(p_jugador, self)
 	
 	freeze = false

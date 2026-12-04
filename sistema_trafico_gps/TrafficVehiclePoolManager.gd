@@ -25,10 +25,21 @@ var network_manager: TrafficNetworkManager3D = null
 var _inactive_pool: Array[TrafficVehicleAgent3D] = []
 var _active_vehicles: Array[TrafficVehicleAgent3D] = []
 var _timer: float = 0.0
+var trafico_habilitado: bool = true
 
 func _ready() -> void:
 	if Engine.is_editor_hint():
 		return
+	var sm := get_node_or_null("/root/SettingsManager")
+	if sm and "trafico_activo" in sm:
+		trafico_habilitado = bool(sm.get("trafico_activo"))
+
+func aplicar_estado_trafico(activo: bool) -> void:
+	trafico_habilitado = activo
+	if not activo:
+		for v in _active_vehicles.duplicate():
+			if is_instance_valid(v):
+				recycle_vehicle(v)
 
 func initialize_pool(manager: TrafficNetworkManager3D) -> void:
 	network_manager = manager
@@ -57,7 +68,7 @@ func _clear_pool() -> void:
 	_inactive_pool.clear()
 
 func _process(delta: float) -> void:
-	if Engine.is_editor_hint() or not tracked_player or not network_manager:
+	if Engine.is_editor_hint() or not trafico_habilitado or not tracked_player or not network_manager:
 		return
 		
 	_timer += delta

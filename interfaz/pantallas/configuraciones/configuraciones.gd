@@ -70,6 +70,7 @@ var chk_ssao: CheckButton = null
 var chk_glow: CheckButton = null
 var chk_sdfgi: CheckButton = null
 var chk_modo_pc: CheckButton = null
+var chk_trafico_activo: CheckButton = null
 
 # --- DICCIONARIO DE SELECTORES PILL Y TOGGLES ---
 var pill_groups: Dictionary = {}
@@ -248,6 +249,16 @@ func _construir_dashboard_interactivo() -> void:
 			pagina_menu_categorias.add_child(_crear_card_categoria_tableta(cat["titulo"], func():
 				_switch_tab(cat["idx"])
 			))
+
+		if not chk_trafico_activo:
+			chk_trafico_activo = CheckButton.new()
+			chk_trafico_activo.button_pressed = true
+		pagina_menu_categorias.add_child(_crear_card_toggle_tableta("TRAFICO IA (RAPIDO)", chk_trafico_activo.button_pressed, func(on: bool):
+			chk_trafico_activo.button_pressed = on
+			var sm := get_node_or_null("/root/SettingsManager")
+			if sm and sm.has_method("set_trafico_activo"):
+				sm.call("set_trafico_activo", on, true)
+		, chk_trafico_activo))
 
 	# Boton "< REGRESAR" comodo en el lado izquierdo del footer para volver al menu de categorias
 	footer_info_node = find_child("FooterInfo", true, false) as Control
@@ -1784,6 +1795,8 @@ func _load_settings() -> void:
 		if lbl_suavizado_ped_val: lbl_suavizado_ped_val.text = "%.1f" % slider_suavizado_ped.value
 	if chk_modo_pc:
 		chk_modo_pc.button_pressed = bool(cfg.get_value("controles", "modo_pc", false))
+	if chk_trafico_activo:
+		chk_trafico_activo.button_pressed = bool(cfg.get_value("juego", "trafico_activo", true))
 
 	var opt_enabled = cfg.get_value("graficos", "city_optimizer_enabled", true)
 	if chk_city_opt:
@@ -1823,6 +1836,7 @@ func _apply_defaults() -> void:
 	if slider_retorno_vol: slider_retorno_vol.value = 3.5
 	if slider_suavizado_ped: slider_suavizado_ped.value = 3.5
 	if chk_modo_pc: chk_modo_pc.button_pressed = false
+	if chk_trafico_activo: chk_trafico_activo.button_pressed = true
 	
 	if chk_ssao: chk_ssao.button_pressed = false
 	if chk_glow: chk_glow.button_pressed = false
@@ -1869,6 +1883,7 @@ func _save_settings() -> void:
 	cfg.set_value("controles", "retorno_volante", slider_retorno_vol.value if slider_retorno_vol else 3.5)
 	cfg.set_value("controles", "suavizado_pedales", slider_suavizado_ped.value if slider_suavizado_ped else 3.5)
 	cfg.set_value("controles", "modo_pc", chk_modo_pc.button_pressed if chk_modo_pc else false)
+	cfg.set_value("juego", "trafico_activo", chk_trafico_activo.button_pressed if chk_trafico_activo else true)
 	
 	cfg.set_value("graficos", "city_optimizer_enabled", chk_city_opt.button_pressed if chk_city_opt else true)
 	cfg.set_value("graficos", "city_optimizer_dist", slider_city_dist.value if slider_city_dist else 200.0)
@@ -1974,10 +1989,20 @@ func _apply_settings() -> void:
 	_aplicar_calidad_cielo(opt_cielo.selected)
 
 func _set_bus_volume(bus_idx: int, linear: float) -> void:
-	if bus_idx >= AudioServer.get_bus_count():
+	var sm := get_node_or_null("/root/SettingsManager")
+	if sm and sm.has_method("_ensure_audio_buses"):
+		sm.call("_ensure_audio_buses")
+	if bus_idx < 0 or bus_idx >= AudioServer.get_bus_count():
 		return
 	var db := linear_to_db(linear) if linear > 0.001 else -80.0
+	AudioServer.set_bus_mute(bus_idx, linear <= 0.001)
 	AudioServer.set_bus_volume_db(bus_idx, db)
+
+func _guardar_audio_inmediato(clave: String, valor: int) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(SAVE_PATH)
+	cfg.set_value("audio", clave, valor)
+	cfg.save(SAVE_PATH)
 
 func _apply_controls_settings() -> void:
 	var cfg := ConfigFile.new()
@@ -2114,14 +2139,17 @@ func _on_render_changed(val: float) -> void:
 func _on_vol_changed(val: float) -> void:
 	lbl_vol.text = "%d%%" % int(val)
 	_set_bus_volume(0, val / 100.0)
+	_guardar_audio_inmediato("vol_general", int(val))
 
 func _on_musica_changed(val: float) -> void:
 	lbl_musica.text = "%d%%" % int(val)
 	_set_bus_volume(1, val / 100.0)
+	_guardar_audio_inmediato("musica", int(val))
 
 func _on_efectos_changed(val: float) -> void:
 	lbl_efectos.text = "%d%%" % int(val)
 	_set_bus_volume(2, val / 100.0)
+	_guardar_audio_inmediato("efectos", int(val))
 
 func _on_city_dist_changed(val: float) -> void:
 	if lbl_city_dist_val:

@@ -975,5 +975,7 @@ func _start_menu_music() -> void:
 	_audio_player_menu = AudioStreamPlayer.new()
 	_audio_player_menu.stream = stream
 	_audio_player_menu.volume_db = -6
+	if AudioServer.get_bus_index(&"Musica") >= 0:
+		_audio_player_menu.bus = &"Musica"
 	add_child(_audio_player_menu)
 	_audio_player_menu.play()

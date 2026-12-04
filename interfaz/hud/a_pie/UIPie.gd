@@ -48,6 +48,7 @@ var interactuar_button: Button = null
 var boton_correr: Button = null
 var btn_linterna: Button = null
 var btn_camara: Button = null
+var btn_vista_1p3p: Button = null
 var btn_silbato: Button = null
 var btn_asomar_izq: Button = null
 var btn_asomar_der: Button = null
@@ -77,11 +78,17 @@ func _ready() -> void:
 		boton_correr = controles.find_child("BotonCorrer", true, false) as Button
 		btn_linterna = controles.find_child("BtnLinterna", true, false) as Button
 		btn_camara = controles.find_child("BtnCamaraPie", true, false) as Button
+		btn_vista_1p3p = controles.find_child("BtnVista1P3P", true, false) as Button
 		btn_silbato = controles.find_child("BtnSilbato", true, false) as Button
 		btn_asomar_izq = controles.find_child("BtnAsomarIzq", true, false) as Button
 		btn_asomar_der = controles.find_child("BtnAsomarDer", true, false) as Button
 		barra_inclinacion = controles.find_child("BarraInclinacion", true, false) as HBoxContainer
 		dock_superior = controles.find_child("DockSuperior", true, false) as PanelContainer
+
+		# Evitar que Space/Enter (saltar) vuelva a activar el último botón tocado en el HUD
+		for b in controles.find_children("*", "Button", true, false):
+			if b is Button:
+				(b as Button).focus_mode = Control.FOCUS_NONE
 
 		if interactuar_button and not interactuar_button.pressed.is_connected(_on_interactuar_pressed):
 			interactuar_button.pressed.connect(_on_interactuar_pressed)
@@ -89,6 +96,8 @@ func _ready() -> void:
 			btn_linterna.pressed.connect(_on_linterna_pressed)
 		if btn_camara and not btn_camara.pressed.is_connected(_on_camara_fov_pressed):
 			btn_camara.pressed.connect(_on_camara_fov_pressed)
+		if btn_vista_1p3p and not btn_vista_1p3p.pressed.is_connected(_on_vista_1p3p_pressed):
+			btn_vista_1p3p.pressed.connect(_on_vista_1p3p_pressed)
 		if btn_silbato and not btn_silbato.pressed.is_connected(_on_silbato_pressed):
 			btn_silbato.pressed.connect(_on_silbato_pressed)
 		if boton_correr and not boton_correr.toggled.is_connected(_on_correr_toggled):
@@ -610,6 +619,8 @@ func _touch_over_action_buttons(pos: Vector2) -> bool:
 		return true
 	if btn_camara and btn_camara.get_global_rect().abs().has_point(pos):
 		return true
+	if btn_vista_1p3p and btn_vista_1p3p.get_global_rect().abs().has_point(pos):
+		return true
 	if btn_silbato and btn_silbato.get_global_rect().abs().has_point(pos):
 		return true
 	if btn_asomar_izq and btn_asomar_izq.get_global_rect().abs().has_point(pos):
@@ -675,6 +686,16 @@ func _on_camara_fov_pressed() -> void:
 		btn_camara.text = FOV_NOMBRES[_modo_fov_idx]
 	if jugador and jugador.has_method("ajustar_fov_suave"):
 		jugador.ajustar_fov_suave(FOV_MODOS[_modo_fov_idx])
+
+func _on_vista_1p3p_pressed() -> void:
+	_asegurar_jugador_ref()
+	if jugador and jugador.has_method("alternar_primera_persona"):
+		var es_1p: bool = bool(jugador.alternar_primera_persona())
+		if btn_vista_1p3p:
+			btn_vista_1p3p.text = "1P" if es_1p else "3P"
+			if btn_vista_1p3p.toggle_mode and btn_vista_1p3p.button_pressed != es_1p:
+				btn_vista_1p3p.set_pressed_no_signal(es_1p)
+			_pop_boton(btn_vista_1p3p)
 
 func _on_silbato_pressed() -> void:
 	_asegurar_jugador_ref()
