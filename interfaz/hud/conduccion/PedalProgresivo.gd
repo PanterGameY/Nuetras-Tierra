@@ -173,7 +173,9 @@ func _process(delta: float) -> void:
 	var iv = _get_iv()
 	if is_instance_valid(iv):
 		if nombre_pedal.to_lower().contains("aceler"):
-			iv.set_gas(presion_actual)
+			var crucero_on := iv.has_meta("crucero_activo") and bool(iv.get_meta("crucero_activo"))
+			if not crucero_on or presion_actual > 0.01:
+				iv.set_gas(presion_actual)
 		else:
 			iv.set_freno(presion_actual)
 

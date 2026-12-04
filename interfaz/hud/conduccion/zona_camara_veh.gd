@@ -36,7 +36,7 @@ var _ultimo_tiempo_drag: int = 0
 var _controles_vehiculo: Array[String] = [
 	"Acelerador", "Freno", "Volante",
 	"BotonFrenoMano", "BotonSalir", "BotonCamara", "BotonOcultarHUD",
-	"BtnDir_der", "BtnDir_izq", "BtnEmergencia", "BotonCentrar", "Bocina",
+	"BtnDir_der", "BtnDir_izq", "BtnEmergencia", "BtnModoCrucero", "Bocina",
 	"PanelMarchas", "BtnReversa", "BtnNeutro", "BtnDelante",
 	"MotorSwitch", "BtnEncender", "BtnFrenoMotor",
 	"BtnLuces", "BtnCrucero", "BtnLimpiabrisas", "BtnDesengancharCabina",

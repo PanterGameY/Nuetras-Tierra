@@ -65,6 +65,11 @@ var _crucero_activo: bool = false
 var _vel_crucero_kmh: float = 0.0
 var _luces_activas: bool = true
 var _emergencia_activa: bool = false
+var _dir_izq_activa: bool = false
+var _dir_der_activa: bool = false
+var _tween_dir_izq: Tween = null
+var _tween_dir_der: Tween = null
+var _tween_emergencia: Tween = null
 var _plumillas_activas: bool = false
 var _diferencial_activo: bool = false
 var _gps_visible: bool = true
@@ -95,7 +100,7 @@ var _tween_toast: Tween = null
 
 # Nuevo selector de marchas con 4 botones
 @onready var selector_marchas = find_child("PanelMarchas", true, false)
-@onready var boton_centrar    = find_child("BotonCentrar", true, false)
+@onready var boton_modo_crucero = find_child("BtnModoCrucero", true, false) as Button
 @onready var volante_control  = find_child("Volante", true, false)
 @onready var zona_direccion: Control = find_child("ZonaDireccion", true, false) as Control
 @onready var zona_pedales: Control   = find_child("ZonaPedales", true, false) as Control
@@ -195,9 +200,8 @@ func _ready() -> void:
 			boton_salir.pressed.connect(_on_boton_salir)
 	
 	# Conectar botón de centrar volante
-	if boton_centrar:
-		if not boton_centrar.pressed.is_connected(_on_centrar_volante):
-			boton_centrar.pressed.connect(_on_centrar_volante)
+	if boton_modo_crucero and not boton_modo_crucero.toggled.is_connected(_on_crucero_toggled):
+		boton_modo_crucero.toggled.connect(_on_crucero_toggled)
 	
 	# Conectar botones de direccionales
 	if boton_dir_izq:
@@ -394,6 +398,7 @@ func _process(_delta: float) -> void:
 	_actualizar_testigos_tablero()
 	# Actualizar color del botón de motor
 	_actualizar_color_botones()
+	_actualizar_animacion_direccionales()
 	# Velocímetro
 	_actualizar_velocimetro()
 	# RPM
@@ -780,9 +785,16 @@ func _on_direccional_izquierda() -> void:
 				_direccionales.call("desactivar_izquierda")
 			else:
 				_direccionales.call("activar_izquierda")
+		_dir_izq_activa = bool(_direccionales.get("parpadeando_izquierda")) if "parpadeando_izquierda" in _direccionales else (not _dir_izq_activa)
+		_dir_der_activa = bool(_direccionales.get("parpadeando_derecha")) if "parpadeando_derecha" in _direccionales else false
+	else:
+		_dir_izq_activa = not _dir_izq_activa
+		if _dir_izq_activa:
+			_dir_der_activa = false
 	if is_instance_valid(_get_iv()):
 		if _get_iv().has_method("set_direccional"):
 			_get_iv().set_direccional("izquierda")
+	_animar_toque_direccional(boton_dir_izq, -1)
 
 func _on_direccional_derecha() -> void:
 	_ensure_direccionales()
@@ -794,9 +806,81 @@ func _on_direccional_derecha() -> void:
 				_direccionales.call("desactivar_derecha")
 			else:
 				_direccionales.call("activar_derecha")
+		_dir_der_activa = bool(_direccionales.get("parpadeando_derecha")) if "parpadeando_derecha" in _direccionales else (not _dir_der_activa)
+		_dir_izq_activa = bool(_direccionales.get("parpadeando_izquierda")) if "parpadeando_izquierda" in _direccionales else false
+	else:
+		_dir_der_activa = not _dir_der_activa
+		if _dir_der_activa:
+			_dir_izq_activa = false
 	if is_instance_valid(_get_iv()):
 		if _get_iv().has_method("set_direccional"):
 			_get_iv().set_direccional("derecha")
+	_animar_toque_direccional(boton_dir_der, 1)
+
+func _animar_toque_direccional(btn: Button, dir_sign: int) -> void:
+	if not btn or not is_instance_valid(btn):
+		return
+	btn.pivot_offset = btn.size * 0.5
+	var tw: Tween = null
+	if btn == boton_dir_izq:
+		if _tween_dir_izq and _tween_dir_izq.is_valid():
+			_tween_dir_izq.kill()
+		tw = create_tween().set_parallel(true)
+		_tween_dir_izq = tw
+	elif btn == boton_dir_der:
+		if _tween_dir_der and _tween_dir_der.is_valid():
+			_tween_dir_der.kill()
+		tw = create_tween().set_parallel(true)
+		_tween_dir_der = tw
+	else:
+		if _tween_emergencia and _tween_emergencia.is_valid():
+			_tween_emergencia.kill()
+		tw = create_tween().set_parallel(true)
+		_tween_emergencia = tw
+	btn.scale = Vector2(0.86, 0.86)
+	btn.rotation = 0.0
+	var ang := float(dir_sign) * 0.11
+	tw.tween_property(btn, "scale", Vector2(1.22, 1.22), 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(btn, "rotation", ang, 0.10).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	var tw2 := tw.chain()
+	tw2.set_parallel(true)
+	tw2.tween_property(btn, "scale", Vector2.ONE, 0.20).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw2.tween_property(btn, "rotation", 0.0, 0.18).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+func _actualizar_animacion_direccionales() -> void:
+	if _direccionales and is_instance_valid(_direccionales):
+		if "parpadeando_izquierda" in _direccionales:
+			_dir_izq_activa = bool(_direccionales.get("parpadeando_izquierda"))
+		if "parpadeando_derecha" in _direccionales:
+			_dir_der_activa = bool(_direccionales.get("parpadeando_derecha"))
+	var pulso := smoothstep(0.25, 0.75, sin(float(Time.get_ticks_msec()) * 0.0085) * 0.5 + 0.5)
+	var fase_on := pulso > 0.45
+	if boton_dir_izq and is_instance_valid(boton_dir_izq):
+		boton_dir_izq.pivot_offset = boton_dir_izq.size * 0.5
+		var izq_on := _dir_izq_activa or _emergencia_activa
+		if boton_dir_izq.toggle_mode:
+			boton_dir_izq.set_pressed_no_signal(izq_on and fase_on)
+		boton_dir_izq.modulate = Color(0.60, 0.62, 0.66, 0.90).lerp(Color(1.80, 1.25, 0.35, 1.0), pulso) if izq_on else Color.WHITE
+		if not (_tween_dir_izq and _tween_dir_izq.is_valid()):
+			var s_i := lerpf(1.0, 1.14, pulso) if izq_on else 1.0
+			boton_dir_izq.scale = Vector2(s_i, s_i)
+	if boton_dir_der and is_instance_valid(boton_dir_der):
+		boton_dir_der.pivot_offset = boton_dir_der.size * 0.5
+		var der_on := _dir_der_activa or _emergencia_activa
+		if boton_dir_der.toggle_mode:
+			boton_dir_der.set_pressed_no_signal(der_on and fase_on)
+		boton_dir_der.modulate = Color(0.60, 0.62, 0.66, 0.90).lerp(Color(1.80, 1.25, 0.35, 1.0), pulso) if der_on else Color.WHITE
+		if not (_tween_dir_der and _tween_dir_der.is_valid()):
+			var s_d := lerpf(1.0, 1.14, pulso) if der_on else 1.0
+			boton_dir_der.scale = Vector2(s_d, s_d)
+	if boton_emergencia and is_instance_valid(boton_emergencia):
+		boton_emergencia.pivot_offset = boton_emergencia.size * 0.5
+		if boton_emergencia.toggle_mode:
+			boton_emergencia.set_pressed_no_signal(_emergencia_activa and fase_on)
+		boton_emergencia.modulate = Color(0.60, 0.62, 0.66, 0.90).lerp(Color(1.80, 0.42, 0.35, 1.0), pulso) if _emergencia_activa else Color.WHITE
+		if not (_tween_emergencia and _tween_emergencia.is_valid()):
+			var s_e := lerpf(1.0, 1.14, pulso) if _emergencia_activa else 1.0
+			boton_emergencia.scale = Vector2(s_e, s_e)
 
 func _on_bocina_down() -> void:
 	_ensure_bocina()
@@ -1052,21 +1136,33 @@ func _actualizar_testigos_tablero() -> void:
 		testigo_luces.add_theme_color_override("font_color", Color(0.90, 0.74, 0.36, 1.0) if _luces_activas else Color(0.42, 0.45, 0.48, 0.45))
 
 func _procesar_control_crucero(_delta: float) -> void:
-	if not _crucero_activo or not is_instance_valid(vehiculo) or not is_instance_valid(_get_iv()):
+	var iv = _get_iv()
+	if not _crucero_activo or not is_instance_valid(vehiculo) or not is_instance_valid(iv):
+		if is_instance_valid(iv):
+			iv.set_meta("crucero_activo", false)
 		return
-	if _get_iv().freno > 0.1 or _get_iv().freno_mano or not _motor_activo or _get_iv().marcha != "D":
+	if iv.freno > 0.1 or iv.freno_mano or not _motor_activo or iv.marcha != "D":
 		_crucero_activo = false
+		iv.set_meta("crucero_activo", false)
 		if boton_crucero:
 			boton_crucero.set_pressed_no_signal(false)
 			boton_crucero.text = "CRUCERO"
+		if boton_modo_crucero:
+			boton_modo_crucero.set_pressed_no_signal(false)
 		return
+	iv.set_meta("crucero_activo", true)
 	var vel_actual = vehiculo.linear_velocity.length() * 3.6
 	if vel_actual < _vel_crucero_kmh - 0.5:
-		var err = clampf((_vel_crucero_kmh - vel_actual) / 12.0, 0.25, 0.95)
-		_get_iv().set_gas(err)
+		var err = clampf((_vel_crucero_kmh - vel_actual) / 10.0, 0.22, 0.95)
+		iv.set_gas(err)
+	elif vel_actual <= _vel_crucero_kmh + 0.5:
+		iv.set_gas(0.12)
+	else:
+		iv.set_gas(0.0)
 
 func _on_emergencia_toggled(activo: bool) -> void:
 	_emergencia_activa = activo
+	_animar_toque_direccional(boton_emergencia, 0)
 	if vehiculo and "luces_emergencia" in vehiculo:
 		vehiculo.luces_emergencia = activo
 	_ensure_direccionales()
@@ -1117,19 +1213,55 @@ func _cerrar_menu_cabina() -> void:
 		_animar_menu()
 
 func _on_crucero_toggled(activo: bool) -> void:
-	if not vehiculo or not is_instance_valid(_get_iv()):
+	var iv = _get_iv()
+	if not vehiculo or not is_instance_valid(iv):
+		_crucero_activo = false
+		if is_instance_valid(iv):
+			iv.set_meta("crucero_activo", false)
+		if boton_crucero:
+			boton_crucero.set_pressed_no_signal(false)
+		if boton_modo_crucero:
+			boton_modo_crucero.set_pressed_no_signal(false)
 		return
 	var vel_actual = vehiculo.linear_velocity.length() * 3.6
-	if activo and vel_actual >= 15.0 and _get_iv().marcha == "D" and _motor_activo:
+	if activo and vel_actual >= 10.0 and iv.marcha == "D" and _motor_activo:
 		_crucero_activo = true
 		_vel_crucero_kmh = roundf(vel_actual)
+		iv.set_meta("crucero_activo", true)
 		if boton_crucero:
+			boton_crucero.set_pressed_no_signal(true)
 			boton_crucero.text = "CRZ: %d KM/H" % int(_vel_crucero_kmh)
+		if boton_modo_crucero:
+			boton_modo_crucero.set_pressed_no_signal(true)
+		if label_toast_hud:
+			label_toast_hud.text = "CRUCERO ACTIVADO: %d KM/H" % int(_vel_crucero_kmh)
+			label_toast_hud.visible = true
+			if _tween_toast and _tween_toast.is_valid():
+				_tween_toast.kill()
+			_tween_toast = create_tween()
+			_tween_toast.tween_property(label_toast_hud, "modulate:a", 1.0, 0.15)
+			_tween_toast.tween_interval(1.4)
+			_tween_toast.tween_property(label_toast_hud, "modulate:a", 0.0, 0.35)
+			_tween_toast.tween_callback(func(): label_toast_hud.visible = false)
 	else:
 		_crucero_activo = false
+		iv.set_meta("crucero_activo", false)
+		iv.set_gas(0.0)
 		if boton_crucero:
 			boton_crucero.set_pressed_no_signal(false)
 			boton_crucero.text = "CRUCERO"
+		if boton_modo_crucero:
+			boton_modo_crucero.set_pressed_no_signal(false)
+		if activo and label_toast_hud:
+			label_toast_hud.text = "CRUCERO: REQUIERE ≥ 10 KM/H EN DRIVE"
+			label_toast_hud.visible = true
+			if _tween_toast and _tween_toast.is_valid():
+				_tween_toast.kill()
+			_tween_toast = create_tween()
+			_tween_toast.tween_property(label_toast_hud, "modulate:a", 1.0, 0.15)
+			_tween_toast.tween_interval(1.6)
+			_tween_toast.tween_property(label_toast_hud, "modulate:a", 0.0, 0.35)
+			_tween_toast.tween_callback(func(): label_toast_hud.visible = false)
 
 func _on_plumillas_toggled(activo: bool) -> void:
 	_plumillas_activas = activo
