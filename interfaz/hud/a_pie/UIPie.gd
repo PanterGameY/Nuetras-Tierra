@@ -50,8 +50,6 @@ var btn_linterna: Button = null
 var btn_camara: Button = null
 var btn_vista_1p3p: Button = null
 var btn_silbato: Button = null
-var btn_asomar_izq: Button = null
-var btn_asomar_der: Button = null
 var barra_inclinacion: HBoxContainer = null
 var dock_superior: PanelContainer = null
 var _tw_entrada: Tween = null
@@ -80,8 +78,6 @@ func _ready() -> void:
 		btn_camara = controles.find_child("BtnCamaraPie", true, false) as Button
 		btn_vista_1p3p = controles.find_child("BtnVista1P3P", true, false) as Button
 		btn_silbato = controles.find_child("BtnSilbato", true, false) as Button
-		btn_asomar_izq = controles.find_child("BtnAsomarIzq", true, false) as Button
-		btn_asomar_der = controles.find_child("BtnAsomarDer", true, false) as Button
 		barra_inclinacion = controles.find_child("BarraInclinacion", true, false) as HBoxContainer
 		dock_superior = controles.find_child("DockSuperior", true, false) as PanelContainer
 
@@ -102,16 +98,6 @@ func _ready() -> void:
 			btn_silbato.pressed.connect(_on_silbato_pressed)
 		if boton_correr and not boton_correr.toggled.is_connected(_on_correr_toggled):
 			boton_correr.toggled.connect(_on_correr_toggled)
-		if btn_asomar_izq:
-			if not btn_asomar_izq.button_down.is_connected(_on_asomar_izq_down):
-				btn_asomar_izq.button_down.connect(_on_asomar_izq_down)
-			if not btn_asomar_izq.button_up.is_connected(_on_asomar_up):
-				btn_asomar_izq.button_up.connect(_on_asomar_up)
-		if btn_asomar_der:
-			if not btn_asomar_der.button_down.is_connected(_on_asomar_der_down):
-				btn_asomar_der.button_down.connect(_on_asomar_der_down)
-			if not btn_asomar_der.button_up.is_connected(_on_asomar_up):
-				btn_asomar_der.button_up.connect(_on_asomar_up)
 
 	# Exponer comportamiento por grupos para compatibilidad con cÃ³digo existente
 	add_to_group("joystick")
@@ -192,7 +178,6 @@ func _limpiar_estados_tactiles() -> void:
 	touch_index_agachar = -1
 	tension_actual = 0.0
 	_reset_joystick()
-	_on_asomar_up()
 
 func _actualizar_pivote(control: Control) -> void:
 	control.pivot_offset = control.size * 0.5
@@ -623,10 +608,6 @@ func _touch_over_action_buttons(pos: Vector2) -> bool:
 		return true
 	if btn_silbato and btn_silbato.get_global_rect().abs().has_point(pos):
 		return true
-	if btn_asomar_izq and btn_asomar_izq.get_global_rect().abs().has_point(pos):
-		return true
-	if btn_asomar_der and btn_asomar_der.get_global_rect().abs().has_point(pos):
-		return true
 	return false
 
 func _control_at_pos(node: Node, pos: Vector2) -> Control:
@@ -692,7 +673,7 @@ func _on_vista_1p3p_pressed() -> void:
 	if jugador and jugador.has_method("alternar_primera_persona"):
 		var es_1p: bool = bool(jugador.alternar_primera_persona())
 		if btn_vista_1p3p:
-			btn_vista_1p3p.text = "1P" if es_1p else "3P"
+			btn_vista_1p3p.text = ""
 			if btn_vista_1p3p.toggle_mode and btn_vista_1p3p.button_pressed != es_1p:
 				btn_vista_1p3p.set_pressed_no_signal(es_1p)
 			_pop_boton(btn_vista_1p3p)
@@ -709,18 +690,4 @@ func _on_correr_toggled(activo: bool) -> void:
 	if boton_correr:
 		_marcar_icono(boton_correr, activo)
 		_pop_boton(boton_correr)
-
-func _on_asomar_izq_down() -> void:
-	_marcar_icono(btn_asomar_izq, true)
-	Input.action_press("inclin-izq")
-
-func _on_asomar_der_down() -> void:
-	_marcar_icono(btn_asomar_der, true)
-	Input.action_press("inclin-der")
-
-func _on_asomar_up() -> void:
-	_marcar_icono(btn_asomar_izq, false)
-	_marcar_icono(btn_asomar_der, false)
-	Input.action_release("inclin-izq")
-	Input.action_release("inclin-der")
 

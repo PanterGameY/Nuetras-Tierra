@@ -134,69 +134,6 @@ void fragment() {
     final_color.rgb  += col_fuego * expand_ring;
     final_color.a    += expand_ring * 0.7;
 
-    // =====================================================
-    // 4. FLECHA QUE CRECE (en lugar de palanca)
-    // =====================================================
-    float altura   = mix(0.08, 0.30, tension);
-    float ancho_t  = mix(0.018, 0.038, tension);
-    float ancho_p  = mix(0.08,  0.18,  tension);
-    float origen_y = mix(0.15, 0.06, tension);
-
-    // Vibracion al maximo
-    float vib = step(0.95, tension) * sin(TIME * 45.0) * 0.008;
-
-    // Tallo
-    vec2  uv_t  = uv - vec2(0.5 + vib, 0.5 + origen_y);
-    float tallo = smoothstep(ancho_t, 0.0, abs(uv_t.x))
-                * smoothstep(0.0, -altura * 0.7, uv_t.y)
-                * smoothstep(-altura, -altura * 0.6, uv_t.y)
-                * base_mask;
-
-    // Punta
-    vec2  uv_p  = uv - vec2(0.5 + vib, 0.5 + origen_y - altura * 0.65);
-    float f_pi  = smoothstep(0.006, 0.0,  uv_p.x + uv_p.y * (ancho_p / 0.12) + ancho_p);
-    float f_pd  = smoothstep(0.006, 0.0, -uv_p.x + uv_p.y * (ancho_p / 0.12) + ancho_p);
-    float f_top = smoothstep(0.006, 0.0, uv_p.y + 0.12);
-    float punta_f = f_pi * f_pd * f_top * base_mask;
-
-    float flecha = clamp(tallo + punta_f, 0.0, 1.0);
-
-    // Color de la flecha igual al rim del joystick
-    float joy_lit   = 1.0 - length(uv - vec2(0.5 + vib, 0.5 + origen_y)) * 3.0;
-    vec3  col_flecha = mix(
-        mix(vec3(0.16, 0.17, 0.20), col_dorado, joy_lit * 0.5),
-        mix(col_energia, col_fuego, tension),
-        tension * 0.8
-    );
-    col_flecha = mix(col_flecha, col_frio * 0.6, inactivo * 0.7);
-    // Especular en la punta
-    float spec = smoothstep(0.02, 0.0, distance(uv, vec2(0.5 - 0.03, 0.5 + origen_y - altura * 0.9)));
-    col_flecha += col_blanco * spec * mix(0.3, 0.7, tension);
-
-    final_color.rgb = mix(final_color.rgb, col_flecha, flecha * mix(0.6, 0.95, en_suelo));
-    final_color.a   = max(final_color.a, flecha * mix(0.3, 0.92, en_suelo));
-
-    // Flechas fantasma (como partículas del joystick)
-    for (int k = 0; k < 2; k++) {
-        float off_k    = float(k + 1) * mix(0.06, 0.10, tension);
-        float alpha_k  = mix(0.0, 0.35, tension) / float(k + 1);
-        float alt_k    = altura * mix(0.55, 0.7, hash1(float(k)));
-        vec2  uv_tk    = uv - vec2(0.5 + vib, 0.5 + origen_y + off_k);
-        float t_k      = smoothstep(ancho_t * 0.6, 0.0, abs(uv_tk.x))
-                       * smoothstep(0.0, -alt_k * 0.7, uv_tk.y)
-                       * smoothstep(-alt_k, -alt_k * 0.6, uv_tk.y)
-                       * base_mask;
-        vec2  uv_pk    = uv - vec2(0.5 + vib, 0.5 + origen_y + off_k - alt_k * 0.65);
-        float ap_p     = ancho_p * 0.6;
-        float fk_pi    = smoothstep(0.005, 0.0,  uv_pk.x + uv_pk.y * (ap_p / 0.09) + ap_p);
-        float fk_pd    = smoothstep(0.005, 0.0, -uv_pk.x + uv_pk.y * (ap_p / 0.09) + ap_p);
-        float fk_top   = smoothstep(0.005, 0.0, uv_pk.y + 0.09);
-        float pk       = fk_pi * fk_pd * fk_top * base_mask;
-        float fk       = clamp(t_k + pk, 0.0, 1.0) * alpha_k * en_suelo;
-        final_color.rgb = mix(final_color.rgb, col_flecha * 0.7, fk);
-        final_color.a   = max(final_color.a, fk * 0.5);
-    }
-
     // Particulas de polvo/chispas al cargar
     for (int k = 0; k < 5; k++) {
         float seed  = float(k) * 1.618;
@@ -216,8 +153,8 @@ void fragment() {
     }
 
     // =====================================================
-    // 5. RECORTE FINAL
+    // 5. RECORTE FINAL (el icono SVG se dibuja encima)
     // =====================================================
-    final_color.a *= max(base_mask, flecha * 0.5);
+    final_color.a *= base_mask;
     COLOR = final_color;
 }

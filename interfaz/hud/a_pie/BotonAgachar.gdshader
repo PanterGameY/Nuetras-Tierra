@@ -117,56 +117,6 @@ void fragment() {
     final_color.rgb  += col_frio * expand_ring;
     final_color.a    += expand_ring * 0.7;
 
-    // =====================================================
-    // 4. FIGURA HUMANA (se agacha igual que la palanca del joystick)
-    // =====================================================
-    float altura_cuerpo = mix(0.18, 0.09, agachado);
-    float pos_y_base    = mix(0.05, 0.14, agachado);
-
-    // Cabeza
-    float cabeza_y = -pos_y_base - altura_cuerpo - 0.07;
-    vec2  pos_cabeza = center + vec2(0.0, cabeza_y);
-    float d_cabeza   = distance(uv, pos_cabeza);
-    float cabeza     = smoothstep(0.065, 0.045, d_cabeza) * base_mask;
-
-    // Iluminacion en cabeza igual que palanca
-    float c_angle = atan(uv.y - pos_cabeza.y, uv.x - pos_cabeza.x);
-    float c_lit   = cos(c_angle + radians(220.0)) * 0.5 + 0.5;
-    float c_depth = 1.0 - d_cabeza * 8.0;
-    float c_spec1 = smoothstep(0.025, 0.0, distance(uv, pos_cabeza + vec2(-0.03, -0.025)));
-    float c_spec2 = smoothstep(0.012, 0.0, distance(uv, pos_cabeza + vec2(-0.02, -0.018)));
-
-    vec3 col_figura = mix(vec3(0.16, 0.17, 0.20), col_blanco, c_lit * 0.45 + c_depth * 0.35);
-    col_figura      = mix(col_figura, col_figura + mix(col_dorado, col_frio, agachado) * 0.4, agachado * 0.65);
-    col_figura     += col_blanco * c_spec1 * mix(0.3, 0.5, agachado);
-    col_figura     += col_blanco * c_spec2 * mix(0.5, 0.7, agachado);
-
-    // Cuerpo
-    vec2  uv_c   = uv - (center + vec2(0.0, -pos_y_base - altura_cuerpo * 0.5));
-    float cuerpo = smoothstep(0.048, 0.030, abs(uv_c.x))
-                 * smoothstep(altura_cuerpo, altura_cuerpo - 0.015, abs(uv_c.y))
-                 * base_mask;
-
-    // Piernas con doblez
-    float ang_pierna = mix(0.0, 0.35, agachado);
-    vec2  uv_pi      = uv - (center + vec2(-0.05, pos_y_base));
-    float pierna_i   = smoothstep(0.020, 0.006, abs(uv_pi.x + uv_pi.y * ang_pierna))
-                     * smoothstep(0.0, -0.14, uv_pi.y + abs(uv_pi.x) * ang_pierna)
-                     * smoothstep(-0.16, -0.12, uv_pi.y)
-                     * base_mask;
-    vec2  uv_pd      = uv - (center + vec2(0.05, pos_y_base));
-    float pierna_d   = smoothstep(0.020, 0.006, abs(uv_pd.x - uv_pd.y * ang_pierna))
-                     * smoothstep(0.0, -0.14, uv_pd.y + abs(uv_pd.x) * ang_pierna)
-                     * smoothstep(-0.16, -0.12, uv_pd.y)
-                     * base_mask;
-
-    float figura = clamp(cabeza + cuerpo + pierna_i + pierna_d, 0.0, 1.0);
-    float fig_rim = smoothstep(0.065, 0.055, d_cabeza) - smoothstep(0.055, 0.045, d_cabeza);
-    col_figura   += mix(col_dorado, col_frio, agachado) * fig_rim * agachado * 0.8;
-
-    final_color.rgb = mix(final_color.rgb, col_figura, figura);
-    final_color.a   = max(final_color.a, figura * 0.92);
-
     // Particulas al agacharse (polvo)
     for (int k = 0; k < 4; k++) {
         float seed  = float(k) * 2.1;
@@ -185,8 +135,8 @@ void fragment() {
     }
 
     // =====================================================
-    // 5. RECORTE
+    // 5. RECORTE (el icono SVG se dibuja encima)
     // =====================================================
-    final_color.a *= max(base_mask, figura * 0.5);
+    final_color.a *= base_mask;
     COLOR = final_color;
 }

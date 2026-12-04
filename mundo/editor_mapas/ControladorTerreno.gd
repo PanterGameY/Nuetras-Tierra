@@ -361,6 +361,8 @@ func _inicializar_terreno() -> void:
 	
 	# Nota: En tiempo de ejecución (fuera del editor de Godot), operamos directamente
 	# sobre terrain.data para evitar errores de EditorUndoRedoManager (_store_undo).
+	if terrain.assets and terrain.assets.has_method("update_texture_list"):
+		terrain.assets.update_texture_list()
 	actualizar_parametros_pincel()
 
 
@@ -1443,8 +1445,11 @@ func cargar_terreno(dir_terreno: String) -> bool:
 		terrain.data.calc_height_range()
 		if is_inside_tree() and get_viewport():
 			var cam_act := get_viewport().get_camera_3d()
-			if is_instance_valid(cam_act) and terrain.has_method("set_camera"):
-				terrain.set_camera(cam_act)
+			if is_instance_valid(cam_act):
+				if terrain.has_method("set_camera"):
+					terrain.set_camera(cam_act)
+				if terrain.has_method("set_clipmap_target"):
+					terrain.set_clipmap_target(cam_act)
 		return true
 	terrain.data.load_directory(dir_terreno)
 	terrain.data.update_maps(3, true, true)
