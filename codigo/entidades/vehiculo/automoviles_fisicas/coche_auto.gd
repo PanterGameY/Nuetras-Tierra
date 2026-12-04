@@ -34,6 +34,14 @@ var icono_entrada: Node3D = null
 var luces_emergencia: bool = false
 var direccional_izquierda: bool = false
 var direccional_derecha: bool = false
+var angulo_direccion_red: float = 0.0
+
+func es_autoridad_local() -> bool:
+	if not multiplayer or not multiplayer.has_multiplayer_peer():
+		return true
+	if multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
+		return true
+	return is_multiplayer_authority()
 ## Estado de ignición propio de este vehículo (se conserva al bajar y volver a subir)
 var motor_encendido_vehiculo: bool = true
 var luz_stop_node: Node = null
@@ -103,6 +111,14 @@ func _ready() -> void:
 	angular_damp = 1.2
 	
 	# Desactivación inicial de procesamiento físico
+	if not es_autoridad_local():
+		freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+		freeze = true
+		can_sleep = false
+		_alternar_sistemas(false)
+		_activar_luces(activo)
+		return
+
 	_alternar_sistemas(false)
 	_activar_luces(false)
 	_conectar_deteccion()
@@ -161,6 +177,9 @@ func _aplicar_fisica_aire(delta: float, ruedas_suelo: int) -> void:
 		apply_torque(-global_transform.basis.x.normalized() * (torque_cabeceo_aire * factor_aire))
 
 func _physics_process(delta: float) -> void:
+	if not es_autoridad_local():
+		_activar_luces(activo)
+		return
 	var gv_seg = get_node_or_null("/root/GestorVehiculos")
 	if gv_seg and gv_seg.has_method("asegurar_vehiculo_sobre_mapa"):
 		_pos_segura_mapa = gv_seg.asegurar_vehiculo_sobre_mapa(self, _pos_segura_mapa)
@@ -367,7 +386,9 @@ func _conectar_deteccion() -> void:
 		_asegurar_icono_entrada(zona)
 
 func _on_body_entered(body: Node3D) -> void:
-	if body and body.is_in_group("jugador") and not activo:
+	if not es_autoridad_local():
+		return
+	if body and body.is_in_group("jugador") and (not multiplayer.has_multiplayer_peer() or body.is_multiplayer_authority()) and not activo:
 		jugador_cerca = true
 		jugador_ref = body
 		if is_instance_valid(icono_entrada) and icono_entrada.has_method("mostrar"):

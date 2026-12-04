@@ -137,6 +137,7 @@ func cargar_intersticial() -> void:
 	callback.on_ad_loaded = _al_cargar_intersticial
 	callback.on_ad_failed_to_load = func(error) -> void:
 		_cargando_intersticial = false
+		_mostrar_intersticial_pendiente = false
 		anuncio_fallido.emit("INTERSTICIAL", str(error.message))
 	InterstitialAdLoader.new().load(_id_intersticial(), AdRequest.new(), callback)
 
@@ -157,8 +158,10 @@ func _al_cargar_intersticial(ad) -> void:
 	_intersticial = ad
 	var contenido = FullScreenContentCallback.new()
 	contenido.on_ad_dismissed_full_screen_content = func() -> void:
+		_intersticial = null
 		intersticial_cerrado.emit()
 	contenido.on_ad_failed_to_show_full_screen_content = func(error) -> void:
+		_intersticial = null
 		anuncio_fallido.emit("INTERSTICIAL", str(error.message))
 	ad.full_screen_content_callback = contenido
 	intersticial_cargado.emit()
@@ -224,20 +227,112 @@ func _mostrar_recompensado() -> void:
 # Simulacion para PC / editor
 # ---------------------------------------------------------------------------
 
+var _overlay_simulado: CanvasLayer = null
+
 func _simular(formato: String) -> void:
 	simulacion_ejecutada.emit(formato)
-	await get_tree().create_timer(0.45).timeout
+	await get_tree().create_timer(0.3).timeout
 	if formato == "BANNER":
 		banner_cargado.emit()
 	elif formato == "INTERSTICIAL":
 		intersticial_cargado.emit()
-		await get_tree().create_timer(0.65).timeout
-		intersticial_cerrado.emit()
+		_mostrar_overlay_simulado("INTERSTICIAL", false)
 	elif formato == "RECOMPENSADO":
 		recompensado_cargado.emit()
-		await get_tree().create_timer(0.65).timeout
-		recompensa_obtenida.emit(RECOMPENSA_SIMULADA, "esmeraldas")
+		_mostrar_overlay_simulado("RECOMPENSADO", true)
+
+
+func _mostrar_overlay_simulado(formato: String, es_recompensado: bool) -> void:
+	if is_instance_valid(_overlay_simulado):
+		_overlay_simulado.queue_free()
+
+	var capa := CanvasLayer.new()
+	capa.layer = 128
+	_overlay_simulado = capa
+
+	var fondo := ColorRect.new()
+	fondo.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fondo.color = Color(0.03, 0.04, 0.05, 0.88)
+	fondo.mouse_filter = Control.MOUSE_FILTER_STOP
+	capa.add_child(fondo)
+
+	var centro := CenterContainer.new()
+	centro.set_anchors_preset(Control.PRESET_FULL_RECT)
+	capa.add_child(centro)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(640, 360)
+	var estilo_panel := StyleBoxFlat.new()
+	estilo_panel.bg_color = Color(0.06, 0.07, 0.08, 0.94)
+	estilo_panel.border_color = Color(0.88, 0.68, 0.28, 0.85)
+	estilo_panel.set_border_width_all(2)
+	estilo_panel.set_corner_radius_all(14)
+	estilo_panel.content_margin_left = 32
+	estilo_panel.content_margin_right = 32
+	estilo_panel.content_margin_top = 28
+	estilo_panel.content_margin_bottom = 28
+	estilo_panel.shadow_size = 10
+	estilo_panel.shadow_color = Color(0.0, 0.0, 0.0, 0.65)
+	panel.add_theme_stylebox_override("panel", estilo_panel)
+	centro.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 18)
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	panel.add_child(vbox)
+
+	var lbl_badge := Label.new()
+	lbl_badge.text = "GOOGLE ADMOB — ANUNCIO DE PRUEBA (SIMULACIÓN PC)"
+	lbl_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_badge.add_theme_font_size_override("font_size", 16)
+	lbl_badge.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
+	vbox.add_child(lbl_badge)
+
+	var lbl_titulo := Label.new()
+	lbl_titulo.text = "ANUNCIO " + formato
+	lbl_titulo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_titulo.add_theme_font_size_override("font_size", 32)
+	lbl_titulo.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 1.0))
+	vbox.add_child(lbl_titulo)
+
+	var lbl_desc := Label.new()
+	lbl_desc.text = "En Android/iOS aquí se muestra el anuncio real de prueba de Google.\nID Android: " + (_id_recompensado() if es_recompensado else _id_intersticial())
+	lbl_desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_desc.add_theme_font_size_override("font_size", 18)
+	lbl_desc.add_theme_color_override("font_color", Color(0.78, 0.81, 0.85, 0.88))
+	vbox.add_child(lbl_desc)
+
+	var btn_cerrar := Button.new()
+	btn_cerrar.text = "CERRAR ANUNCIO Y CONTINUAR"
+	btn_cerrar.custom_minimum_size = Vector2(340, 56)
+	btn_cerrar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	btn_cerrar.add_theme_font_size_override("font_size", 20)
+	var estilo_btn := StyleBoxFlat.new()
+	estilo_btn.bg_color = Color(0.78, 0.28, 0.26, 0.95)
+	estilo_btn.set_corner_radius_all(10)
+	estilo_btn.shadow_size = 5
+	btn_cerrar.add_theme_stylebox_override("normal", estilo_btn)
+	btn_cerrar.add_theme_stylebox_override("hover", estilo_btn)
+	btn_cerrar.add_theme_stylebox_override("pressed", estilo_btn)
+	btn_cerrar.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0))
+	btn_cerrar.pressed.connect(func() -> void:
+		if is_instance_valid(capa):
+			capa.queue_free()
+		_overlay_simulado = null
+		if es_recompensado:
+			recompensa_obtenida.emit(RECOMPENSA_SIMULADA, "esmeraldas")
 		intersticial_cerrado.emit()
+	)
+	vbox.add_child(btn_cerrar)
+
+	get_tree().root.add_child(capa)
+	panel.pivot_offset = panel.custom_minimum_size * 0.5
+	panel.scale = Vector2(0.92, 0.92)
+	panel.modulate.a = 0.0
+	var tw := panel.create_tween().set_parallel(true)
+	tw.tween_property(panel, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(panel, "modulate:a", 1.0, 0.25).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
 # ---------------------------------------------------------------------------

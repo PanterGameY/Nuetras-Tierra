@@ -94,6 +94,8 @@ func _ready() -> void:
 	_conectar_senales_ui()
 	_conectar_senales_prueba()
 	_configurar_entorno_iluminacion()
+	if GestorAnuncios and not GestorAnuncios.modo_simulado:
+		GestorAnuncios.cargar_intersticial()
 	controlador_agua = ControladorAgua.new()
 	controlador_agua.name = "ControladorAgua"
 	controlador_agua.controlador_terreno = controlador_terreno
@@ -2899,7 +2901,51 @@ func _process(delta: float) -> void:
 
 # ── TRANSICIÓN DE MODO PRUEBA (TEST DE CONDUCCIÓN / EXPLORACIÓN) ─────
 
+var _iniciando_prueba: bool = false
+
+func _mostrar_anuncio_prueba_mapa() -> void:
+	if not GestorAnuncios:
+		return
+	var terminado := [false]
+	var hubo_fallo := [false]
+	var msg_fallo := [""]
+	var on_cerrado := func() -> void:
+		terminado[0] = true
+	var on_fallido := func(formato: String, mensaje: String) -> void:
+		if formato == "INTERSTICIAL":
+			hubo_fallo[0] = true
+			msg_fallo[0] = mensaje
+			terminado[0] = true
+	GestorAnuncios.intersticial_cerrado.connect(on_cerrado)
+	GestorAnuncios.anuncio_fallido.connect(on_fallido)
+	if GestorAnuncios.modo_simulado and ui_editor:
+		ui_editor.mostrar_notificacion("Mostrando anuncio de prueba (simulación PC)...")
+	GestorAnuncios.mostrar_intersticial()
+	var tiempo := 0.0
+	var max_espera := 120.0 if GestorAnuncios.modo_simulado else 8.0
+	while not terminado[0] and tiempo < max_espera and is_inside_tree():
+		await get_tree().create_timer(0.1).timeout
+		tiempo += 0.1
+	if GestorAnuncios.intersticial_cerrado.is_connected(on_cerrado):
+		GestorAnuncios.intersticial_cerrado.disconnect(on_cerrado)
+	if GestorAnuncios.anuncio_fallido.is_connected(on_fallido):
+		GestorAnuncios.anuncio_fallido.disconnect(on_fallido)
+	if hubo_fallo[0] and ui_editor:
+		ui_editor.mostrar_notificacion("Anuncio no disponible: " + msg_fallo[0])
+
 func _on_iniciar_prueba() -> void:
+	if _iniciando_prueba:
+		return
+	_iniciando_prueba = true
+	var carga_ad: Node = null
+	if GestorAnuncios and not GestorAnuncios.modo_simulado:
+		carga_ad = UIEditorHelpers.crear_carga_sencilla(self, "CARGANDO ANUNCIO...")
+	await _mostrar_anuncio_prueba_mapa()
+	if carga_ad:
+		UIEditorHelpers.cerrar_carga_sencilla(carga_ad)
+	if not is_inside_tree():
+		_iniciando_prueba = false
+		return
 	var carga := UIEditorHelpers.crear_carga_sencilla(self, "PREPARANDO PRUEBA...")
 	await get_tree().process_frame
 	_validar_spawn_antes_de_jugar()
@@ -2964,11 +3010,15 @@ func _on_iniciar_prueba() -> void:
 				mp_mgr.name = "MultiplayerManager"
 				mp_mgr.set_script(mp_script)
 				add_child(mp_mgr)
+		_iniciando_prueba = false
 		return
 	modo_prueba.iniciar_prueba(self, spawn_xf, modo_sp)
 	_restaurar_rendimiento_juego_prueba()
+	_iniciando_prueba = false
 
 func _on_prueba_finalizada() -> void:
+	if GestorAnuncios and not GestorAnuncios.modo_simulado:
+		GestorAnuncios.cargar_intersticial()
 	# Restaurar el cielo ligero de alto rendimiento para el Editor de Mapas
 	if controlador_sol_luna and is_instance_valid(controlador_sol_luna.luz_sol):
 		controlador_sol_luna.energia_maxima_sol = 1.34

@@ -22,6 +22,7 @@ var _slots_ocupados: Dictionary = {} # peer_id (int) -> slot_index (0..4)
 var _peers_spawneados: Dictionary = {} # peer_id (int) -> bool
 var _vehiculos_peers: Dictionary = {} # peer_id (int) -> String (modelo_id)
 var _personalizacion_vehiculos: Dictionary = {} # peer_id (int) -> Dictionary
+var _apariencias_jugadores: Dictionary = {} # peer_id (int) -> Dictionary
 var _trailers_activos: Dictionary = {} # peer_id (int) -> Dictionary {ruta, pos, rot_y}
 
 const CATALOGO_VEHICULOS_MP := {
@@ -117,6 +118,10 @@ func _ready() -> void:
 		# Somos Cliente: iniciar ciclo de handshake robusto con el Host
 		_iniciar_handshake_cliente()
 
+	var du := get_node_or_null("/root/DatosUsuario")
+	if du and du.has_signal("apariencia_cambiada") and not du.apariencia_cambiada.is_connected(_on_apariencia_local_cambiada):
+		du.apariencia_cambiada.connect(_on_apariencia_local_cambiada)
+
 	_actualizar_hud_multijugador()
 
 func _configurar_contenedores(raiz: Node) -> void:
@@ -170,6 +175,50 @@ func _iniciar_handshake_cliente() -> void:
 
 	_timer_handshake_cliente.start()
 
+func _obtener_apariencia_local_dict() -> Dictionary:
+	var du := get_node_or_null("/root/DatosUsuario")
+	if du and "apariencia_jugador" in du and du.apariencia_jugador is Dictionary:
+		return (du.apariencia_jugador as Dictionary).duplicate(true)
+	return {}
+
+func _obtener_apariencia_local_json() -> String:
+	var d := _obtener_apariencia_local_dict()
+	return JSON.stringify(d) if not d.is_empty() else ""
+
+func _obtener_personalizacion_vehiculo_local_dict() -> Dictionary:
+	var du := get_node_or_null("/root/DatosUsuario")
+	if not du or not ("vehiculos_personalizados" in du):
+		return {}
+	var dicts = du.get("vehiculos_personalizados")
+	if not (dicts is Dictionary):
+		return {}
+	var id_veh := _obtener_vehiculo_local_id()
+	if dicts.has(id_veh) and dicts[id_veh] is Dictionary:
+		return (dicts[id_veh] as Dictionary).duplicate(true)
+	var aliases := {
+		"T800_A": ["T800_Alargada", "T800", "800_Modular"],
+		"T800_Alargada": ["T800_A", "T800", "800_Modular"],
+		"T800": ["T800_A", "T800_Alargada", "800_Modular"],
+		"800_Modular": ["T800_A", "T800_Alargada", "T800"],
+		"ToyotaHiace": ["Hiage"],
+		"Hiage": ["ToyotaHiace"]
+	}
+	for alt in aliases.get(id_veh, []):
+		if dicts.has(alt) and dicts[alt] is Dictionary:
+			return (dicts[alt] as Dictionary).duplicate(true)
+	return {}
+
+func _obtener_personalizacion_vehiculo_local_json() -> String:
+	var d := _obtener_personalizacion_vehiculo_local_dict()
+	return JSON.stringify(d) if not d.is_empty() else ""
+
+func _on_apariencia_local_cambiada(apariencia: Dictionary) -> void:
+	if not is_inside_tree() or not multiplayer or not multiplayer.has_multiplayer_peer():
+		return
+	var mi_id := multiplayer.get_unique_id()
+	_apariencias_jugadores[mi_id] = apariencia.duplicate(true)
+	sincronizar_apariencia_jugador_json.rpc(mi_id, JSON.stringify(apariencia))
+
 func _enviar_peer_listo() -> void:
 	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
 		return
@@ -179,8 +228,10 @@ func _enviar_peer_listo() -> void:
 	if red and red.has_method("registrar_nombre_jugador"):
 		red.registrar_nombre_jugador.rpc(mi_id, mi_nombre)
 	var mi_modelo := _obtener_vehiculo_local_id()
+	var ap_json := _obtener_apariencia_local_json()
+	var veh_json := _obtener_personalizacion_vehiculo_local_json()
 	print("[MultiplayerManager] Cliente (ID: %d) enviando peer_listo al Host (vehículo: %s)..." % [mi_id, mi_modelo])
-	peer_listo.rpc_id(1, mi_nombre, mi_modelo)
+	peer_listo.rpc_id(1, mi_nombre, mi_modelo, ap_json, veh_json)
 
 func _on_timer_handshake_timeout() -> void:
 	var mi_id = multiplayer.get_unique_id()
@@ -297,18 +348,31 @@ func _asignar_y_spawnear_peer(peer_id: int) -> void:
 
 	var coords = _obtener_posiciones_slot(slot)
 	var nombre = _obtener_nombre_jugador(peer_id)
-	if not _vehiculos_peers.has(peer_id) and peer_id == multiplayer.get_unique_id():
-		_vehiculos_peers[peer_id] = _obtener_vehiculo_local_id()
+	if peer_id == multiplayer.get_unique_id():
+		if not _vehiculos_peers.has(peer_id):
+			_vehiculos_peers[peer_id] = _obtener_vehiculo_local_id()
+		if not _apariencias_jugadores.has(peer_id):
+			var ap_local := _obtener_apariencia_local_dict()
+			if not ap_local.is_empty():
+				_apariencias_jugadores[peer_id] = ap_local
+		if not _personalizacion_vehiculos.has(peer_id):
+			var veh_local := _obtener_personalizacion_vehiculo_local_dict()
+			if not veh_local.is_empty():
+				_personalizacion_vehiculos[peer_id] = veh_local
 	var modelo_veh: String = str(_vehiculos_peers.get(peer_id, "T800_A"))
 	_peers_spawneados[peer_id] = true
 
 	print("[MultiplayerManager] Spawneando peer %d (%s, %s) en slot %d..." % [peer_id, nombre, modelo_veh, slot])
 	spawn_entidad.rpc("vehicle", peer_id, coords.vehicle_pos, nombre, modelo_veh)
 	spawn_entidad.rpc("player", peer_id, coords.player_pos, nombre, "")
+	if _apariencias_jugadores.has(peer_id):
+		sincronizar_apariencia_jugador_json.rpc(peer_id, JSON.stringify(_apariencias_jugadores[peer_id]))
+	if _personalizacion_vehiculos.has(peer_id):
+		sincronizar_personalizacion_vehiculo_json.rpc(peer_id, JSON.stringify(_personalizacion_vehiculos[peer_id]))
 	_actualizar_hud_multijugador()
 
 @rpc("any_peer", "call_remote", "reliable")
-func peer_listo(nombre_cliente: String = "", modelo_vehiculo: String = "") -> void:
+func peer_listo(nombre_cliente: String = "", modelo_vehiculo: String = "", apariencia_json: String = "", personalizacion_veh_json: String = "") -> void:
 	if not multiplayer.is_server():
 		return
 	var peer_id = multiplayer.get_remote_sender_id()
@@ -316,6 +380,14 @@ func peer_listo(nombre_cliente: String = "", modelo_vehiculo: String = "") -> vo
 		return
 	if modelo_vehiculo.strip_edges() != "":
 		_vehiculos_peers[peer_id] = modelo_vehiculo.strip_edges()
+	if apariencia_json.strip_edges() != "":
+		var ap_parsed = JSON.parse_string(apariencia_json)
+		if ap_parsed is Dictionary and not ap_parsed.is_empty():
+			_apariencias_jugadores[peer_id] = ap_parsed
+	if personalizacion_veh_json.strip_edges() != "":
+		var pv_parsed = JSON.parse_string(personalizacion_veh_json)
+		if pv_parsed is Dictionary and not pv_parsed.is_empty():
+			_personalizacion_vehiculos[peer_id] = pv_parsed
 
 	print("[MultiplayerManager] Host recibió peer_listo de peer: ", peer_id, " (", nombre_cliente, ")")
 
@@ -338,31 +410,24 @@ func peer_listo(nombre_cliente: String = "", modelo_vehiculo: String = "") -> vo
 
 	# 2. Enviar al nuevo cliente todas las entidades que ya existen en el juego
 	for existing_peer in _peers_spawneados.keys():
-		if int(existing_peer) == peer_id:
+		var ep := int(existing_peer)
+		if ep == peer_id:
 			continue
-		var p_node = _buscar_entidad("Jugador_" + str(existing_peer))
-		var v_node = _buscar_entidad("Vehiculo_" + str(existing_peer))
-		var p_nombre = _obtener_nombre_jugador(int(existing_peer))
+		var p_node = _buscar_entidad("Jugador_" + str(ep))
+		var v_node = _buscar_entidad("Vehiculo_" + str(ep))
+		var p_nombre = _obtener_nombre_jugador(ep)
 		if v_node:
-			spawn_entidad.rpc_id(peer_id, "vehicle", int(existing_peer), v_node.global_position, p_nombre, str(_vehiculos_peers.get(int(existing_peer), "T800_A")))
+			spawn_entidad.rpc_id(peer_id, "vehicle", ep, v_node.global_position, p_nombre, str(_vehiculos_peers.get(ep, "T800_A")))
 		if p_node:
-			spawn_entidad.rpc_id(peer_id, "player", int(existing_peer), p_node.global_position, p_nombre, "")
-		if _personalizacion_vehiculos.has(int(existing_peer)):
-			var pdata: Dictionary = _personalizacion_vehiculos[int(existing_peer)]
-			sincronizar_personalizacion_vehiculo.rpc_id(
-				peer_id,
-				int(existing_peer),
-				str(pdata.get("color_hex", "ffffff")),
-				float(pdata.get("metallic", 0.3)),
-				float(pdata.get("roughness", 0.35)),
-				bool(pdata.get("neon_on", false)),
-				str(pdata.get("neon_hex", "0066ff")),
-				float(pdata.get("neon_intensity", 1.2))
-			)
-		var t_node = _buscar_entidad("Trailer_" + str(existing_peer))
-		if t_node and _trailers_activos.has(int(existing_peer)):
-			var td: Dictionary = _trailers_activos[int(existing_peer)]
-			spawn_trailer_red.rpc_id(peer_id, int(existing_peer), str(td.get("ruta", "")), t_node.global_position, t_node.rotation.y)
+			spawn_entidad.rpc_id(peer_id, "player", ep, p_node.global_position, p_nombre, "")
+		if _apariencias_jugadores.has(ep):
+			sincronizar_apariencia_jugador_json.rpc_id(peer_id, ep, JSON.stringify(_apariencias_jugadores[ep]))
+		if _personalizacion_vehiculos.has(ep):
+			sincronizar_personalizacion_vehiculo_json.rpc_id(peer_id, ep, JSON.stringify(_personalizacion_vehiculos[ep]))
+		var t_node = _buscar_entidad("Trailer_" + str(ep))
+		if t_node and _trailers_activos.has(ep):
+			var td: Dictionary = _trailers_activos[ep]
+			spawn_trailer_red.rpc_id(peer_id, ep, str(td.get("ruta", "")), t_node.global_position, t_node.rotation.y)
 
 	# 3. Spawnear al nuevo cliente en todos los peers
 	_asignar_y_spawnear_peer(peer_id)
@@ -418,6 +483,11 @@ func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: Str
 			_activar_camara_y_terreno(player)
 			_estabilizar_entidad_en_suelo(player, pos_segura, 0.28)
 			_activar_camara_deferred.call_deferred(player)
+			var ap_json := _obtener_apariencia_local_json()
+			if ap_json != "" and multiplayer.has_multiplayer_peer():
+				sincronizar_apariencia_jugador_json.rpc(peer_id, ap_json)
+		elif _apariencias_jugadores.has(peer_id) and player.has_method("aplicar_apariencia_remota"):
+			player.call_deferred("aplicar_apariencia_remota", _apariencias_jugadores[peer_id])
 
 	elif type == "vehicle":
 		var node_name = "Vehiculo_" + str(peer_id)
@@ -463,16 +533,7 @@ func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: Str
 			_estabilizar_entidad_en_suelo(vehicle, pos_veh_segura, 0.38)
 
 		if _personalizacion_vehiculos.has(peer_id):
-			var pdata: Dictionary = _personalizacion_vehiculos[peer_id]
-			sincronizar_personalizacion_vehiculo(
-				peer_id,
-				str(pdata.get("color_hex", "ffffff")),
-				float(pdata.get("metallic", 0.3)),
-				float(pdata.get("roughness", 0.35)),
-				bool(pdata.get("neon_on", false)),
-				str(pdata.get("neon_hex", "0066ff")),
-				float(pdata.get("neon_intensity", 1.2))
-			)
+			_aplicar_personalizacion_vehiculo_deferred.call_deferred(peer_id, _personalizacion_vehiculos[peer_id])
 		elif peer_id == multiplayer.get_unique_id():
 			_enviar_personalizacion_guardada_deferred.call_deferred(peer_id)
 
@@ -511,6 +572,10 @@ func _crear_capsula_jugador_remoto(_peer_id: int) -> CharacterBody3D:
 		# Igual que Modelo en Jugador.tscn (Transform3D -1..): Blender -Y exporta a +Z en glTF,
 		# mientras jugador3D.gd orienta el movimiento hacia -Z (atan2(-dir.x, -dir.z)).
 		modelo.rotation.y = PI
+		var script_cabello := load("res://modelos3d/personajes/Jugador/SelectorCabello.gd")
+		if script_cabello:
+			modelo.set_script(script_cabello)
+			modelo.set("es_remoto", true)
 		cuerpo.add_child(modelo)
 	else:
 		var malla := MeshInstance3D.new()
@@ -613,6 +678,7 @@ func despawn_entidades_peer(peer_id: int) -> void:
 	if trailer:
 		trailer.queue_free()
 	_personalizacion_vehiculos.erase(peer_id)
+	_apariencias_jugadores.erase(peer_id)
 	_trailers_activos.erase(peer_id)
 	_actualizar_hud_multijugador()
 
@@ -632,40 +698,27 @@ func _enviar_personalizacion_guardada_deferred(peer_id: int) -> void:
 		if cust and cust.has_method("cargar_personalizacion"):
 			cust.cargar_personalizacion()
 
-	var du = get_node_or_null("/root/DatosUsuario")
-	if not du or not ("vehiculos_personalizados" in du):
+	var d := _obtener_personalizacion_vehiculo_local_dict()
+	if d.is_empty():
 		return
-	var id_veh := _obtener_vehiculo_local_id()
-	var dicts = du.get("vehiculos_personalizados")
-	if not (dicts is Dictionary) or not dicts.has(id_veh):
-		return
-	var d: Dictionary = dicts[id_veh]
-	var cols: Array = d.get("colores_slots", [])
-	var mets: Array = d.get("metallic_slots", [])
-	var roughs: Array = d.get("roughness_slots", [])
-	var c_hex := str(cols[0]) if cols.size() > 0 else "ffffff"
-	var met := float(mets[0]) if mets.size() > 0 else 0.3
-	var rough := float(roughs[0]) if roughs.size() > 0 else 0.35
-	var n_on := bool(d.get("neon_enabled", false))
-	var n_hex := str(d.get("neon_color", "0066ff"))
-	var n_int := float(d.get("neon_intensity", 1.2))
+	var json_str := JSON.stringify(d)
 	if is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer():
-		sincronizar_personalizacion_vehiculo.rpc(peer_id, c_hex, met, rough, n_on, n_hex, n_int)
+		sincronizar_personalizacion_vehiculo_json.rpc(peer_id, json_str)
 	else:
-		sincronizar_personalizacion_vehiculo(peer_id, c_hex, met, rough, n_on, n_hex, n_int)
+		sincronizar_personalizacion_vehiculo_json(peer_id, json_str)
 
-@rpc("any_peer", "call_local", "reliable")
-func sincronizar_personalizacion_vehiculo(peer_id: int, color_hex: String, metallic: float, roughness: float, neon_on: bool, neon_hex: String, neon_intensity: float) -> void:
-	_personalizacion_vehiculos[peer_id] = {
-		"color_hex": color_hex,
-		"metallic": metallic,
-		"roughness": roughness,
-		"neon_on": neon_on,
-		"neon_hex": neon_hex,
-		"neon_intensity": neon_intensity
-	}
+func _aplicar_personalizacion_vehiculo_deferred(peer_id: int, pdata: Dictionary) -> void:
+	await get_tree().process_frame
+	if not is_inside_tree():
+		return
+	await get_tree().process_frame
+	if not is_inside_tree():
+		return
+	_aplicar_personalizacion_vehiculo_en_nodo(peer_id, pdata)
+
+func _aplicar_personalizacion_vehiculo_en_nodo(peer_id: int, pdata: Dictionary) -> void:
 	var veh := _buscar_entidad("Vehiculo_" + str(peer_id))
-	if not veh:
+	if not veh or pdata.is_empty():
 		return
 	var comp := veh.find_child("CustomizerComponent", true, false) as CustomizerComponent
 	if not comp:
@@ -673,10 +726,55 @@ func sincronizar_personalizacion_vehiculo(peer_id: int, color_hex: String, metal
 		comp.name = "CustomizerComponent"
 		veh.add_child(comp)
 		comp.detectar_materiales_personalizables()
-	if comp.materiales_detectados.is_empty():
-		comp.detectar_materiales_personalizables()
-	comp.aplicar_pintura(Color.html(color_hex), metallic, roughness, 0.5)
-	comp.aplicar_neon(neon_on, Color.html(neon_hex), neon_intensity)
+		comp.detectar_meshes_personalizables()
+	if comp.has_method("aplicar_personalizacion_dict") and (pdata.has("colores_slots") or pdata.has("meshes_colores") or pdata.has("bomper_delantero") or pdata.has("plate_text")):
+		comp.aplicar_personalizacion_dict(pdata)
+	else:
+		if comp.materiales_detectados.is_empty():
+			comp.detectar_materiales_personalizables()
+		comp.aplicar_pintura(Color.html(str(pdata.get("color_hex", "ffffff"))), float(pdata.get("metallic", 0.3)), float(pdata.get("roughness", 0.35)), 0.5)
+		comp.aplicar_neon(bool(pdata.get("neon_on", false)), Color.html(str(pdata.get("neon_hex", "0066ff"))), float(pdata.get("neon_intensity", 1.2)))
+
+@rpc("any_peer", "call_local", "reliable")
+func sincronizar_personalizacion_vehiculo_json(peer_id: int, personalizacion_json: String) -> void:
+	if personalizacion_json.strip_edges() == "":
+		return
+	var parsed = JSON.parse_string(personalizacion_json)
+	if not (parsed is Dictionary) or parsed.is_empty():
+		return
+	_personalizacion_vehiculos[peer_id] = parsed
+	_aplicar_personalizacion_vehiculo_deferred(peer_id, parsed)
+
+@rpc("any_peer", "call_local", "reliable")
+func sincronizar_personalizacion_vehiculo(peer_id: int, color_hex: String, metallic: float, roughness: float, neon_on: bool, neon_hex: String, neon_intensity: float) -> void:
+	var pdata := {
+		"color_hex": color_hex,
+		"metallic": metallic,
+		"roughness": roughness,
+		"neon_on": neon_on,
+		"neon_hex": neon_hex,
+		"neon_intensity": neon_intensity
+	}
+	_personalizacion_vehiculos[peer_id] = pdata
+	_aplicar_personalizacion_vehiculo_en_nodo(peer_id, pdata)
+
+@rpc("any_peer", "call_local", "reliable")
+func sincronizar_apariencia_jugador_json(peer_id: int, apariencia_json: String) -> void:
+	if apariencia_json.strip_edges() == "":
+		return
+	var parsed = JSON.parse_string(apariencia_json)
+	if not (parsed is Dictionary) or parsed.is_empty():
+		return
+	_apariencias_jugadores[peer_id] = parsed
+	var player := _buscar_entidad("Jugador_" + str(peer_id))
+	if not player:
+		return
+	if player.has_method("aplicar_apariencia_remota"):
+		player.call("aplicar_apariencia_remota", parsed)
+	else:
+		var selector := player.find_child("Modelo", true, false)
+		if selector and selector.has_method("aplicar_apariencia"):
+			selector.call("aplicar_apariencia", parsed)
 
 @rpc("any_peer", "call_local", "reliable")
 func solicitar_spawn_trailer(peer_id: int, ruta_trailer: String = "") -> void:
@@ -786,6 +884,7 @@ func _crear_hud_multijugador(raiz: Node) -> void:
 
 	var panel = PanelContainer.new()
 	panel.name = "BadgeSala"
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.anchor_left = 0.5
 	panel.anchor_right = 0.5
 	panel.anchor_top = 0.0
@@ -833,9 +932,13 @@ func _actualizar_hud_multijugador() -> void:
 		rol = "VPS 24/7"
 	var conectados = 1 + multiplayer.get_peers().size() if multiplayer.has_multiplayer_peer() else 1
 	conectados = clampi(conectados, 1, MAX_JUGADORES)
-	var ip_str = net.get_ip_address() if net and net.has_method("get_ip_address") else "127.0.0.1"
-	var port_str = str(net.current_port) if net and "current_port" in net else "10567"
-	_lbl_estado_sala.text = "● %s (%s:%s) | JUGADORES: %d/%d" % [rol, ip_str, port_str, conectados, MAX_JUGADORES]
+	var room_code = str(net.current_room_code) if net and "current_room_code" in net and str(net.current_room_code) != "" else ""
+	if room_code != "":
+		_lbl_estado_sala.text = "● %s • SALA %s | JUGADORES: %d/%d" % [rol, room_code, conectados, MAX_JUGADORES]
+	else:
+		var ip_str = net.get_ip_address() if net and net.has_method("get_ip_address") else "127.0.0.1"
+		var port_str = str(net.current_port) if net and "current_port" in net else "10567"
+		_lbl_estado_sala.text = "● %s (%s:%s) | JUGADORES: %d/%d" % [rol, ip_str, port_str, conectados, MAX_JUGADORES]
 
 @rpc("any_peer", "call_local", "reliable")
 func notificar_conexion_jugador(peer_id: int, nombre: String = "") -> void:
@@ -874,17 +977,19 @@ func _mostrar_notificacion(texto: String) -> void:
 	style.content_margin_bottom = 10
 
 	var panel = PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_theme_stylebox_override("panel", style)
 	panel.add_child(label)
 	canvas.add_child(panel)
 	if get_parent():
 		get_parent().add_child.call_deferred(canvas)
 
-	panel.anchors_preset = Control.PRESET_CENTER_TOP
+	panel.anchor_left = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_top = 0.0
+	panel.anchor_bottom = 0.0
+	panel.offset_top = 72.0
 	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.set_deferred("position", Vector2(
-		(get_viewport().get_visible_rect().size.x - panel.size.x) / 2.0, 50
-	))
 
 	var tw = create_tween()
 	tw.tween_interval(3.5)

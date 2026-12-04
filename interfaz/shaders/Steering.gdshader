@@ -5,6 +5,7 @@ shader_type canvas_item;
 // haciendo que todo el interior negro sea 100% transparente.
 
 uniform float rotacion : hint_range(-6.28318, 6.28318) = 0.0;
+uniform bool  usar_color_original = false;
 uniform vec4  borde_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float borde_grosor : hint_range(1.0, 8.0) = 3.0;
 uniform float borde_brillo : hint_range(1.0, 3.0) = 1.35;
@@ -35,6 +36,10 @@ void fragment() {
 	// 2. Prevenir repetición o estiramiento en los bordes al rotar
 	if (rot_uv.x <= 0.004 || rot_uv.x >= 0.996 || rot_uv.y <= 0.004 || rot_uv.y >= 0.996) {
 		COLOR = vec4(0.0);
+	} else if (usar_color_original) {
+		vec4 tex_col = texture(TEXTURE, rot_uv);
+		tex_col.a *= COLOR.a * target_alpha;
+		COLOR = tex_col;
 	} else {
 		// Vector de desplazamiento uniforme en píxeles
 		vec2 px = TEXTURE_PIXEL_SIZE * borde_grosor;

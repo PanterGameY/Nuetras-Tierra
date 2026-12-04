@@ -2160,6 +2160,10 @@ func _on_volante_changed(val: float) -> void:
 	if lbl_volante_val:
 		lbl_volante_val.text = "%d%%" % int(val)
 	_apply_volante_sensitivity(float(val) / 100.0)
+	var cfg := ConfigFile.new()
+	cfg.load(SAVE_PATH)
+	cfg.set_value("controles", "sensibilidad_volante", int(val))
+	cfg.save(SAVE_PATH)
 
 func _on_suavizado_dir_changed(val: float) -> void:
 	if lbl_suavizado_dir_val:

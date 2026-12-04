@@ -95,6 +95,7 @@ func _ready() -> void:
 			fondo_3d.gui_input.connect(_on_fondo_gui_input)
 
 	_estilizar_controles()
+	_actualizar_label_version()
 	_aplicar_avatar_circular()
 	_conectar_botones()
 	_actualizar_datos_usuario()
@@ -120,6 +121,38 @@ func _ready() -> void:
 	if sb and sb.has_signal("perfil_cargado") and not sb.perfil_cargado.is_connected(_on_perfil_nube_cargado):
 		sb.perfil_cargado.connect(_on_perfil_nube_cargado)
 	_iniciar_presencia_ligera()
+
+func _actualizar_label_version() -> void:
+	var lbl_beta := get_node_or_null("TopBar/VBoxLogotipo/HBoxBeta/BetaPill/LabelBeta") as Label
+	if not lbl_beta:
+		return
+	var ver := _obtener_version_exportacion()
+	if not ver.is_empty():
+		lbl_beta.text = "ALPHA " + ver
+
+
+func _obtener_version_exportacion() -> String:
+	if FileAccess.file_exists("res://version_export.txt"):
+		var f := FileAccess.open("res://version_export.txt", FileAccess.READ)
+		if f:
+			var txt := f.get_as_text().strip_edges()
+			if not txt.is_empty():
+				return txt
+
+	var cfg := ConfigFile.new()
+	if cfg.load("res://export_presets.cfg") == OK:
+		for sec in cfg.get_sections():
+			if sec.ends_with(".options"):
+				continue
+			var opt_sec := sec + ".options"
+			if not cfg.has_section(opt_sec):
+				continue
+			var v := str(cfg.get_value(opt_sec, "version/name", "")).strip_edges()
+			if not v.is_empty():
+				return v
+
+	return str(ProjectSettings.get_setting("application/config/version", "")).strip_edges()
+
 
 func _on_perfil_nube_cargado(_perfil: Dictionary) -> void:
 	_cargar_vehiculo_seleccionado_en_fondo()

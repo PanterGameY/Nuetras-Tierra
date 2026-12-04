@@ -125,6 +125,7 @@ var _impulso_cambio: float = 0.0
 var luces_emergencia: bool     = false
 var direccional_izquierda: bool = false
 var direccional_derecha: bool   = false
+var angulo_direccion_red: float = 0.0
 
 @export_group("Icono Entrada Diegético")
 ## Offset manual para calibrar la posición 3D del botón de entrada (ej: Vector3(0, 0.2, 0))
@@ -1049,7 +1050,9 @@ func _conectar_deteccion() -> void:
 		_asegurar_icono_entrada(zona)
 
 func _on_body_entered(body: Node3D) -> void:
-	if body and body.is_in_group("jugador") and not activo:
+	if multiplayer and multiplayer.has_multiplayer_peer() and not is_multiplayer_authority():
+		return
+	if body and body.is_in_group("jugador") and (not multiplayer or not multiplayer.has_multiplayer_peer() or body.is_multiplayer_authority()) and not activo:
 		jugador_cerca = true
 		jugador_ref   = body
 		if is_instance_valid(icono_entrada) and icono_entrada.has_method("mostrar"):

@@ -83,6 +83,8 @@ var _blend_target_cam: Camera3D = null
 var _blend_from_fov: float = 0.0
 var _blend_to_fov: float = 0.0
 var _vehicle_radius: float = 3.0
+var _pivote_local_escena: Vector3 = Vector3.ZERO
+var _tiene_pivote_escena: bool = false
 
 func _start_camera_blend(from_cam: Camera3D, to_cam: Camera3D, duration: float) -> void:
 	if not from_cam or not to_cam:
@@ -184,12 +186,23 @@ func _crear_camaras_codigo() -> void:
 			radius = max(maxd, 1.0)
 	_vehicle_radius = radius
 
+	_tiene_pivote_escena = false
+	var spring_escena: Node3D = find_child("SpringArm3D", true, false) as Node3D
+	if not spring_escena:
+		spring_escena = find_child("BrazoCamara", true, false) as Node3D
+	if spring_escena and vehicle and is_instance_valid(vehicle):
+		_pivote_local_escena = vehicle.global_transform.affine_inverse() * spring_escena.global_position
+		_tiene_pivote_escena = true
+
 	# ---- 0. CÁMARA LIBRE (ORBITAL 360° INTERACTIVA) — PRIMERA CÁMARA ----
 	cam_externa_brazo = Node3D.new()
 	cam_externa_brazo.name = "BrazoCamara_Dinamico"
 	cam_externa_brazo.set_as_top_level(true)
 	add_child(cam_externa_brazo)
-	cam_externa_brazo.global_position = pivot + Vector3(0.0, radius * 0.25, 0.0)
+	if _tiene_pivote_escena and vehicle:
+		cam_externa_brazo.global_position = vehicle.global_transform * _pivote_local_escena
+	else:
+		cam_externa_brazo.global_position = pivot + Vector3(0.0, radius * 0.25, 0.0)
 
 	cam_externa_spring = SpringArm3D.new()
 	cam_externa_spring.name = "SpringArm_Dinamico"
@@ -566,7 +579,7 @@ func _physics_process(delta: float) -> void:
 
 	# 1. Seguimiento del Brazo Externo (Cámara Libre - Índice 0)
 	if cam_externa_brazo:
-		var target_pos: Vector3 = vehicle.global_transform.origin
+		var target_pos: Vector3 = (vehicle.global_transform * _pivote_local_escena) if _tiene_pivote_escena else vehicle.global_transform.origin
 
 		# Si hay tráiler acoplado, desplazar el pivote suavemente hacia el centro del convoy
 		# para que tanto el cabezote como el remolque queden perfectamente encuadrados al rotar
@@ -576,7 +589,8 @@ func _physics_process(delta: float) -> void:
 
 		var up_offset: float = _vehicle_radius if _vehicle_radius > 0.0 else 1.0
 		var altura_extra: float = 0.8 if _extra_distancia_remolque > 0.0 else 0.0
-		cam_externa_brazo.global_position = target_pos + Vector3(0.0, max(up_offset * 0.25, 0.5) + altura_extra, 0.0)
+		var y_base: float = 0.0 if _tiene_pivote_escena else max(up_offset * 0.25, 0.5)
+		cam_externa_brazo.global_position = target_pos + Vector3(0.0, y_base + altura_extra, 0.0)
 
 		# Auto-centrado opcional (por defecto desactivado para dar control 100% libre)
 		if auto_centrado_libre:

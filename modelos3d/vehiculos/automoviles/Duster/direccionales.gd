@@ -124,6 +124,18 @@ func desactivar_direccionales() -> void:
     modo_estrobos = false
     _set_all_lights(false)
 
+func set_emergencia(activo: bool) -> void:
+    if activo:
+        activar_direccionales()
+    else:
+        desactivar_direccionales()
+
+func toggle_emergencia() -> void:
+    if parpadeando_izquierda and parpadeando_derecha:
+        desactivar_direccionales()
+    else:
+        activar_direccionales()
+
 # Modo estrobos: parpadeo rápido continuo para ambas
 func activar_estrobos() -> void:
     if not conductor_presente:

@@ -14,6 +14,7 @@ const TEXTURAS_ROSTRO := [
 	preload("res://modelos3d/personajes/Jugador/Face_Var_4.png"),
 ]
 
+var es_remoto: bool = false
 var _rostro_tex_original: Texture2D = null
 
 var _apariencia_actual: Dictionary = {
@@ -43,7 +44,7 @@ func _asegurar_apariencia() -> void:
 func _ready() -> void:
 	_asegurar_apariencia()
 	_aplicar_cull_disabled_cabellos()
-	if not Engine.is_editor_hint() and has_node("/root/DatosUsuario"):
+	if not Engine.is_editor_hint() and not es_remoto and has_node("/root/DatosUsuario"):
 		var du := get_node("/root/DatosUsuario")
 		if "apariencia_jugador" in du and du.apariencia_jugador is Dictionary:
 			_apariencia_actual = du.apariencia_jugador.duplicate(true)

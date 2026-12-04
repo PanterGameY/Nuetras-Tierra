@@ -149,11 +149,6 @@ func liberar_direccion_tactil() -> void:
 	_dir_target = direccion
 
 func set_marcha_enum(nueva: Marcha) -> void:
-	# Verificación de seguridad antes de aplicar
-	if (marcha_actual == Marcha.DRIVE and nueva == Marcha.REVERSA) or (marcha_actual == Marcha.REVERSA and nueva == Marcha.DRIVE):
-		if velocidad_actual_kmh > velocidad_segura_cambio:
-			return # Bloqueado por velocidad
-	
 	if nueva != marcha_actual:
 		_gas_target = 0.0
 		_gas_teclado = 0.0

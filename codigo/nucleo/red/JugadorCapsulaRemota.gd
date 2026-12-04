@@ -19,12 +19,15 @@ var _modelo_visual: Node3D = null
 var _anim_reproduciendo: String = ""
 var _vel_giro_suave: float = 0.0
 var _inclinacion_giro: float = 0.0
+var _apariencia_pendiente: Dictionary = {}
 
 func _ready() -> void:
 	_pos_objetivo = global_position
 	_rot_y_objetivo = rotation.y
 	_modelo_visual = get_node_or_null("ModeloVoxel") as Node3D
 	_anim_player = find_child("AnimationPlayer", true, false) as AnimationPlayer
+	if not _apariencia_pendiente.is_empty():
+		aplicar_apariencia_remota(_apariencia_pendiente)
 	if _anim_player:
 		for nombre_loop in ["Idle", "caminar", "corriendo2", "Agacharse", "CaminarAgachado", "GirarIzq", "GirarDer"]:
 			if _anim_player.has_animation(nombre_loop):
@@ -98,3 +101,14 @@ func actualizar_transform_remoto(pos: Vector3, rot_y: float, vel: Vector3, anim:
 		_anim_actual = anim
 		_conduciendo = cond
 		_tiene_objetivo = true
+
+func aplicar_apariencia_remota(apariencia: Dictionary) -> void:
+	if apariencia.is_empty():
+		return
+	_apariencia_pendiente = apariencia.duplicate(true)
+	var modelo := get_node_or_null("ModeloVoxel") as Node3D
+	if not is_instance_valid(modelo):
+		return
+	if modelo.has_method("aplicar_apariencia"):
+		modelo.set("es_remoto", true)
+		modelo.call("aplicar_apariencia", _apariencia_pendiente)

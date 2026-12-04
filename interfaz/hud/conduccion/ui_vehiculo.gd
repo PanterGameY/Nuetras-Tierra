@@ -848,38 +848,56 @@ func _animar_toque_direccional(btn: Button, dir_sign: int) -> void:
 	tw2.tween_property(btn, "rotation", 0.0, 0.18).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 func _actualizar_animacion_direccionales() -> void:
+	var fase_izq := false
+	var fase_der := false
 	if _direccionales and is_instance_valid(_direccionales):
 		if "parpadeando_izquierda" in _direccionales:
 			_dir_izq_activa = bool(_direccionales.get("parpadeando_izquierda"))
 		if "parpadeando_derecha" in _direccionales:
 			_dir_der_activa = bool(_direccionales.get("parpadeando_derecha"))
-	var pulso := smoothstep(0.25, 0.75, sin(float(Time.get_ticks_msec()) * 0.0085) * 0.5 + 0.5)
-	var fase_on := pulso > 0.45
+		_emergencia_activa = _dir_izq_activa and _dir_der_activa
+		if "estado_izquierda" in _direccionales:
+			fase_izq = bool(_direccionales.get("estado_izquierda"))
+		else:
+			fase_izq = _dir_izq_activa
+		if "estado_derecha" in _direccionales:
+			fase_der = bool(_direccionales.get("estado_derecha"))
+		else:
+			fase_der = _dir_der_activa
+	else:
+		var fallback_on := fmod(float(Time.get_ticks_msec()) * 0.001, 1.0) < 0.5
+		fase_izq = (_dir_izq_activa or _emergencia_activa) and fallback_on
+		fase_der = (_dir_der_activa or _emergencia_activa) and fallback_on
+
+	var izq_on := _dir_izq_activa or _emergencia_activa
+	var der_on := _dir_der_activa or _emergencia_activa
+	var pulso_izq := 1.0 if (izq_on and fase_izq) else 0.0
+	var pulso_der := 1.0 if (der_on and fase_der) else 0.0
+	var pulso_emer := 1.0 if (_emergencia_activa and (fase_izq or fase_der)) else 0.0
+
 	if boton_dir_izq and is_instance_valid(boton_dir_izq):
 		boton_dir_izq.pivot_offset = boton_dir_izq.size * 0.5
-		var izq_on := _dir_izq_activa or _emergencia_activa
 		if boton_dir_izq.toggle_mode:
-			boton_dir_izq.set_pressed_no_signal(izq_on and fase_on)
-		boton_dir_izq.modulate = Color(0.60, 0.62, 0.66, 0.90).lerp(Color(1.80, 1.25, 0.35, 1.0), pulso) if izq_on else Color.WHITE
+			boton_dir_izq.set_pressed_no_signal(izq_on)
+		boton_dir_izq.modulate = Color(0.60, 0.62, 0.66, 0.90).lerp(Color(1.80, 1.25, 0.35, 1.0), pulso_izq) if izq_on else Color.WHITE
 		if not (_tween_dir_izq and _tween_dir_izq.is_valid()):
-			var s_i := lerpf(1.0, 1.14, pulso) if izq_on else 1.0
+			var s_i := lerpf(1.0, 1.14, pulso_izq) if izq_on else 1.0
 			boton_dir_izq.scale = Vector2(s_i, s_i)
 	if boton_dir_der and is_instance_valid(boton_dir_der):
 		boton_dir_der.pivot_offset = boton_dir_der.size * 0.5
-		var der_on := _dir_der_activa or _emergencia_activa
 		if boton_dir_der.toggle_mode:
-			boton_dir_der.set_pressed_no_signal(der_on and fase_on)
-		boton_dir_der.modulate = Color(0.60, 0.62, 0.66, 0.90).lerp(Color(1.80, 1.25, 0.35, 1.0), pulso) if der_on else Color.WHITE
+			boton_dir_der.set_pressed_no_signal(der_on)
+		boton_dir_der.modulate = Color(0.60, 0.62, 0.66, 0.90).lerp(Color(1.80, 1.25, 0.35, 1.0), pulso_der) if der_on else Color.WHITE
 		if not (_tween_dir_der and _tween_dir_der.is_valid()):
-			var s_d := lerpf(1.0, 1.14, pulso) if der_on else 1.0
+			var s_d := lerpf(1.0, 1.14, pulso_der) if der_on else 1.0
 			boton_dir_der.scale = Vector2(s_d, s_d)
 	if boton_emergencia and is_instance_valid(boton_emergencia):
 		boton_emergencia.pivot_offset = boton_emergencia.size * 0.5
 		if boton_emergencia.toggle_mode:
-			boton_emergencia.set_pressed_no_signal(_emergencia_activa and fase_on)
-		boton_emergencia.modulate = Color(0.60, 0.62, 0.66, 0.90).lerp(Color(1.80, 0.42, 0.35, 1.0), pulso) if _emergencia_activa else Color.WHITE
+			boton_emergencia.set_pressed_no_signal(_emergencia_activa)
+		boton_emergencia.modulate = Color(0.60, 0.62, 0.66, 0.90).lerp(Color(1.80, 0.42, 0.35, 1.0), pulso_emer) if _emergencia_activa else Color.WHITE
 		if not (_tween_emergencia and _tween_emergencia.is_valid()):
-			var s_e := lerpf(1.0, 1.14, pulso) if _emergencia_activa else 1.0
+			var s_e := lerpf(1.0, 1.14, pulso_emer) if _emergencia_activa else 1.0
 			boton_emergencia.scale = Vector2(s_e, s_e)
 
 func _on_bocina_down() -> void:

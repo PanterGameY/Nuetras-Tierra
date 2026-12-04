@@ -4,11 +4,11 @@ extends TextureRect
 signal rotacion_cambiada(valor: float)
 
 @export_group("Configuración Visual")
-@export var sensibilidad: float = 0.72
+@export var sensibilidad: float = 1.25
 @export var velocidad_retorno: float = 4.0
 @export var vueltas_totales: float = 1.5
 @export var retorno_automatico: bool = true
-@export var zona_muerta_centro: float = 24.0
+@export var zona_muerta_centro: float = 12.0
 
 @export_group("Opacidad Dinámica")
 @export_range(0.0, 1.0) var opacidad_reposo: float = 0.82
@@ -58,6 +58,11 @@ func _get_canvas_layer() -> CanvasLayer:
 	return null
 
 func _a_local(pos_global: Vector2) -> Vector2:
+	# Usar el transform del padre (PanelVolante, sin rotación) para evitar
+	# bucle de retroalimentación cuando Volante.rotation cambia al girar.
+	var padre := get_parent() as Control
+	if padre:
+		return padre.get_global_transform_with_canvas().affine_inverse() * pos_global
 	return get_global_transform_with_canvas().affine_inverse() * pos_global
 
 func _usar_solo_screen_touch(event: InputEvent) -> bool:
@@ -146,16 +151,17 @@ func _input(event: InputEvent) -> void:
 func _procesar_giro_circular(pos_local: Vector2) -> void:
 	var centro = size / 2.0
 	var dist = pos_local.distance_to(centro)
-	# Ignorar jitter microscópico exactamente en el punto cero
-	if dist < 6.0:
+	# Ignorar jitter cerca del centro para evitar saltos de 180 grados al cruzarlo
+	if dist < 10.0:
 		return
 
 	var angulo_nuevo = _obtener_angulo(pos_local)
 	var delta_rad = wrapf(angulo_nuevo - angulo_anterior, -PI, PI)
+	# Evitar latigazos si el dedo cruza rápidamente por encima del centro
+	delta_rad = clampf(delta_rad, -0.45, 0.45)
 
 	# Relación de giro circular proporcional al arco recorrido:
-	# Un giro angular completo de 2*PI en radianes equivale a (1.0 / vueltas_totales) de giro.
-	# La sensibilidad escala la rapidez con que responde la mano al trazo circular.
+	# Con sensibilidad 1.0 el volante sigue 1:1 el dedo; >1.0 facilita llegar al tope con el pulgar.
 	var cambio = (delta_rad / (PI * vueltas_totales)) * sensibilidad
 	rotacion_actual = clampf(rotacion_actual + cambio, -1.0, 1.0)
 	angulo_anterior = angulo_nuevo
@@ -170,8 +176,8 @@ func _soltar_volante() -> void:
 func _zona_valida(local_pos: Vector2) -> bool:
 	var centro = size / 2.0
 	var dist = local_pos.distance_to(centro)
-	# Permitir interacción en todo el disco del volante con margen cómodo para pulgar móvil
-	var radio_max = max(size.x, size.y) * 0.60
+	# Permitir interacción en todo el disco del volante con margen amplio para pulgar móvil
+	var radio_max = max(size.x, size.y) * 0.72
 	return dist > zona_muerta_centro and dist <= radio_max
 
 func _obtener_angulo(pos: Vector2) -> float:
@@ -204,9 +210,12 @@ func _process(delta: float) -> void:
 	self_modulate.a = lerpf(self_modulate.a, target_alpha, delta * velocidad_fade)
 
 func _actualizar_visual_y_fisica() -> void:
+	pivot_offset = size * 0.5
+	var rotacion_rad := rotacion_actual * PI * vueltas_totales
 	if material is ShaderMaterial:
-		var rotacion_shader = rotacion_actual * PI * vueltas_totales
-		material.set_shader_parameter("rotacion", rotacion_shader)
+		material.set_shader_parameter("rotacion", rotacion_rad)
+	else:
+		rotation = rotacion_rad
 
 	if not _actualizando_desde_iv:
 		var iv = _get_iv()

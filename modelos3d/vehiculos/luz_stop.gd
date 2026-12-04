@@ -32,6 +32,7 @@ var _mallas_listas: bool = false
 
 func _ready() -> void:
 	_hacer_materiales_unicos()
+	_encendidas = true
 	_aplicar(false)
 
 
@@ -71,8 +72,9 @@ func _aplicar(encendido: bool) -> void:
 		var nodo: Light3D = get_node_or_null(path) as Light3D
 		if nodo == null:
 			continue
-		nodo.visible = true
-		nodo.light_energy = energia_encendida if encendido else energia_apagada
+		var energia: float = energia_encendida if encendido else energia_apagada
+		nodo.light_energy = energia
+		nodo.visible = encendido or energia_apagada > 0.0
 
 	if not _mallas_listas:
 		_hacer_materiales_unicos()
@@ -86,6 +88,8 @@ func _aplicar(encendido: bool) -> void:
 			continue
 		mat.emission_enabled = true
 		mat.emission_energy_multiplier = emision_encendida if encendido else emision_apagada
+		if mat.blend_mode == BaseMaterial3D.BLEND_MODE_ADD or mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA:
+			mat.albedo_color.a = 0.92 if encendido else 0.0
 
 
 func set_conductor_presente(presente: bool) -> void:

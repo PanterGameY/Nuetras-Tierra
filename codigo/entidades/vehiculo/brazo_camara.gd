@@ -14,11 +14,10 @@ var _remolque_rids_excluidos: Array[RID] = []
 var _base_spring_length: float = 8.0
 var _extra_length_trailer: float = 0.0
 var _check_timer: float = 0.0
+var _offset_local: Vector3 = Vector3.ZERO
+var _tiene_offset_local: bool = false
 
 func _ready() -> void:
-	# Configurar como top_level para independizar rotaciones de la física del coche
-	set_as_top_level(true)
-	
 	yaw = rotation_degrees.y
 	pitch = rotation_degrees.x
 	
@@ -30,6 +29,14 @@ func _ready() -> void:
 			var parent_parent = parent.get_parent()
 			if parent_parent:
 				objetivo = parent_parent
+
+	if objetivo and is_instance_valid(objetivo):
+		var ref_pos: Vector3 = spring_arm.global_position if spring_arm else global_position
+		_offset_local = objetivo.global_transform.affine_inverse() * ref_pos
+		_tiene_offset_local = true
+
+	# Configurar como top_level para independizar rotaciones de la física del coche
+	set_as_top_level(true)
 
 	if spring_arm:
 		_base_spring_length = spring_arm.spring_length
@@ -50,7 +57,7 @@ func _physics_process(delta: float) -> void:
 	var tiene_remolque := _remolque_actual != null and is_instance_valid(_remolque_actual)
 	_factor_remolque = lerpf(_factor_remolque, 0.25 if tiene_remolque else 0.0, clampf(2.2 * delta, 0.0, 1.0))
 
-	var target_pos: Vector3 = objetivo.global_position
+	var target_pos: Vector3 = (objetivo.global_transform * _offset_local) if _tiene_offset_local else objetivo.global_position
 	if tiene_remolque and _factor_remolque > 0.001:
 		target_pos = target_pos.lerp(_remolque_actual.global_position, _factor_remolque)
 

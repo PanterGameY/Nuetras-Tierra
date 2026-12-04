@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <!-- Aro exterior continuo -->
+  <circle cx="256" cy="256" r="225" stroke="#DCE3EC" stroke-opacity="0.90" stroke-width="3"/>
+
+  <!-- Aro interior dividido en arcos limpios (sin cruzar los radios) -->
+  <path d="M444.3 224A191 191 0 0 0 67.7 224" stroke="#DCE3EC" stroke-opacity="0.70" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M67.7 288A191 191 0 0 0 192.1 436" stroke="#DCE3EC" stroke-opacity="0.70" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M228 444.9A191 191 0 0 0 284 444.9" stroke="#DCE3EC" stroke-opacity="0.70" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M319.9 436A191 191 0 0 0 444.3 288" stroke="#DCE3EC" stroke-opacity="0.70" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- Marca técnica superior a las 12 en punto -->
+  <path d="M249 32H263L261 64H251Z" fill="#E0AD47" fill-opacity="0.92"/>
+
+  <!-- Radios horizontales (unidos exactamente al aro interior y al núcleo) -->
+  <path d="M67.7 224L180 228" stroke="#DCE3EC" stroke-opacity="0.78" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M67.7 288L189 286" stroke="#DCE3EC" stroke-opacity="0.78" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M444.3 224L332 228" stroke="#DCE3EC" stroke-opacity="0.78" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M444.3 288L323 286" stroke="#DCE3EC" stroke-opacity="0.78" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- Brazo inferior en V hueco (unido exactamente al aro interior y al núcleo) -->
+  <path d="M192.1 436L215 322" stroke="#DCE3EC" stroke-opacity="0.78" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M228 444.9L244 326" stroke="#DCE3EC" stroke-opacity="0.70" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M319.9 436L297 322" stroke="#DCE3EC" stroke-opacity="0.78" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M284 444.9L268 326" stroke="#DCE3EC" stroke-opacity="0.70" stroke-width="2.4" stroke-linecap="round"/>
+
+  <!-- Módulos multifunción dentro de los brazos -->
+  <rect x="108" y="242" width="46" height="30" rx="6" stroke="#DCE3EC" stroke-opacity="0.45" stroke-width="1.8"/>
+  <path d="M117 253H127M117 261H127" stroke="#DCE3EC" stroke-opacity="0.68" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="141" cy="257" r="4" stroke="#E0AD47" stroke-opacity="0.90" stroke-width="1.8"/>
+
+  <rect x="358" y="242" width="46" height="30" rx="6" stroke="#DCE3EC" stroke-opacity="0.45" stroke-width="1.8"/>
+  <path d="M385 253H395M385 261H395" stroke="#DCE3EC" stroke-opacity="0.68" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="371" cy="257" r="4" stroke="#E0AD47" stroke-opacity="0.90" stroke-width="1.8"/>
+
+  <!-- Núcleo central (Airbag / Claxon) limpio -->
+  <path d="M206 198H306C322 198 334 210 334 226L322 292C318 312 302 324 282 326H230C210 324 194 312 190 292L178 226C178 210 190 198 206 198Z" stroke="#DCE3EC" stroke-opacity="0.88" stroke-width="2.8" stroke-linejoin="round"/>
+  <path d="M214 210H298C308 210 318 218 318 228L308 284C305 298 293 308 278 310H234C219 308 207 298 204 284L194 228C194 218 204 210 214 210Z" stroke="#DCE3EC" stroke-opacity="0.28" stroke-width="1.5"/>
+
+  <!-- Emblema minimalista del claxon -->
+  <circle cx="256" cy="258" r="24" stroke="#E0AD47" stroke-opacity="0.90" stroke-width="2.4"/>
+  <path d="M242 263L256 247L270 263" stroke="#DCE3EC" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M247 268H265" stroke="#E0AD47" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

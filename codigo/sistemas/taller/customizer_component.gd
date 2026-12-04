@@ -131,7 +131,16 @@ func _ready() -> void:
 	aplicar_tanque(tanque_id)
 	aplicar_escalera(escalera_id)
 	aplicar_filtro_aire(filtro_aire_id)
-	cargar_personalizacion()
+	var parent := get_parent()
+	var es_vehiculo_remoto := (
+		parent != null
+		and multiplayer != null
+		and multiplayer.has_multiplayer_peer()
+		and multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_DISCONNECTED
+		and not parent.is_multiplayer_authority()
+	)
+	if not es_vehiculo_remoto:
+		cargar_personalizacion()
 
 func detectar_materiales_personalizables() -> void:
 	materiales_detectados.clear()
@@ -430,74 +439,159 @@ func _leer_color_material(mat: Material) -> Dictionary:
 		}
 	return {}
 
+func exportar_personalizacion_dict() -> Dictionary:
+	var col_hex_list = []
+	var met_list = []
+	var rough_list = []
+	var spec_list = []
+	for mat in materiales_detectados:
+		var info := _leer_color_material(mat)
+		if not info.is_empty():
+			col_hex_list.append((info["color"] as Color).to_html())
+			met_list.append(info["metallic"])
+			rough_list.append(info["roughness"])
+			spec_list.append(info["specular"])
+
+	if meshes_detectados.is_empty():
+		detectar_meshes_personalizables()
+	var meshes_colores := {}
+	for mesh in meshes_detectados:
+		if not is_instance_valid(mesh):
+			continue
+		for entry in obtener_materiales_de_mesh(mesh):
+			var s_idx: int = int(entry["surface_idx"])
+			var mat: Material = entry["material"]
+			var info := _leer_color_material(mat)
+			if not info.is_empty():
+				var key := String(mesh.name) + ":" + str(s_idx)
+				meshes_colores[key] = {
+					"color": (info["color"] as Color).to_html(),
+					"metallic": info["metallic"],
+					"roughness": info["roughness"],
+					"specular": info["specular"],
+					"cromado": bool(info.get("cromado", false))
+				}
+
+	return {
+		"colores_slots": col_hex_list,
+		"metallic_slots": met_list,
+		"roughness_slots": rough_list,
+		"specular_slots": spec_list,
+		"meshes_colores": meshes_colores,
+		"glass_color": glass_color_actual.to_html(),
+		"glass_opacity": glass_opacity_actual,
+		"rims_color": rims_color_actual.to_html(),
+		"rims_metallic": rims_metallic_actual,
+		"rims_roughness": rims_roughness_actual,
+		"modelo_rines": modelo_rines,
+		"wheel_offset": wheel_offset_actual,
+		"wheel_camber": wheel_camber_actual,
+		"skin": skin_actual_path,
+		"neon_enabled": neon_enabled_actual,
+		"neon_color": neon_color_actual.to_html(),
+		"neon_intensity": neon_intensity_actual,
+		"plate_text": plate_text_actual,
+		"plate_city": plate_city_actual,
+		"plate_is_public": plate_is_public_actual,
+		"bomper_delantero": bomper_delantero_id,
+		"bomper_trasero": bomper_trasero_id,
+		"exosto": exosto_id,
+		"parrilla_delantera": parrilla_delantera_id,
+		"tanque": tanque_id,
+		"escalera": escalera_id,
+		"filtro_aire": filtro_aire_id
+	}
+
 func guardar_personalizacion() -> void:
 	var du := get_node_or_null("/root/DatosUsuario")
 	if du:
 		var parent_name = _obtener_clave_vehiculo()
 		if not "vehiculos_personalizados" in du:
 			du.set("vehiculos_personalizados", {})
-		var col_hex_list = []
-		var met_list = []
-		var rough_list = []
-		var spec_list = []
-		for mat in materiales_detectados:
-			var info := _leer_color_material(mat)
-			if not info.is_empty():
-				col_hex_list.append((info["color"] as Color).to_html())
-				met_list.append(info["metallic"])
-				rough_list.append(info["roughness"])
-				spec_list.append(info["specular"])
-
-		# Guardar también personalización por malla/superficie para cambios individuales
-		if meshes_detectados.is_empty():
-			detectar_meshes_personalizables()
-		var meshes_colores := {}
-		for mesh in meshes_detectados:
-			if not is_instance_valid(mesh):
-				continue
-			for entry in obtener_materiales_de_mesh(mesh):
-				var s_idx: int = int(entry["surface_idx"])
-				var mat: Material = entry["material"]
-				var info := _leer_color_material(mat)
-				if not info.is_empty():
-					var key := String(mesh.name) + ":" + str(s_idx)
-					meshes_colores[key] = {
-						"color": (info["color"] as Color).to_html(),
-						"metallic": info["metallic"],
-						"roughness": info["roughness"],
-						"specular": info["specular"],
-						"cromado": bool(info.get("cromado", false))
-					}
-
-		var dict = {
-			"colores_slots": col_hex_list,
-			"metallic_slots": met_list,
-			"roughness_slots": rough_list,
-			"specular_slots": spec_list,
-			"meshes_colores": meshes_colores,
-			"wheel_offset": wheel_offset_actual,
-			"wheel_camber": wheel_camber_actual,
-			"skin": skin_actual_path,
-			"neon_enabled": neon_enabled_actual,
-			"neon_color": neon_color_actual.to_html(),
-			"neon_intensity": neon_intensity_actual,
-			"plate_text": plate_text_actual,
-			"plate_city": plate_city_actual,
-			"plate_is_public": plate_is_public_actual,
-			"bomper_delantero": bomper_delantero_id,
-			"bomper_trasero": bomper_trasero_id,
-			"exosto": exosto_id,
-			"parrilla_delantera": parrilla_delantera_id,
-			"tanque": tanque_id,
-			"escalera": escalera_id,
-			"filtro_aire": filtro_aire_id
-		}
+		var dict := exportar_personalizacion_dict()
 		du.get("vehiculos_personalizados")[parent_name] = dict
 		du.save_local(true)
 		var sb := get_node_or_null("/root/SupabaseManager")
 		if sb and sb.has_method("esta_autenticado") and sb.esta_autenticado() and sb.has_method("guardar_perfil"):
 			sb.guardar_perfil({"vehiculos_personalizados": du.get("vehiculos_personalizados")})
 		print("CustomizerComponent: Personalización guardada para ", parent_name)
+
+func _buscar_dict_personalizacion(dicts: Dictionary, clave: String) -> Dictionary:
+	if dicts.has(clave) and dicts[clave] is Dictionary:
+		return dicts[clave]
+	var aliases := {
+		"T800_A": ["T800_Alargada", "T800", "800_Modular"],
+		"T800_Alargada": ["T800_A", "T800", "800_Modular"],
+		"T800": ["T800_A", "T800_Alargada", "800_Modular"],
+		"800_Modular": ["T800_A", "T800_Alargada", "T800"],
+		"ToyotaHiace": ["Hiage"],
+		"Hiage": ["ToyotaHiace"]
+	}
+	for alt in aliases.get(clave, []):
+		if dicts.has(alt) and dicts[alt] is Dictionary:
+			return dicts[alt]
+	return {}
+
+func aplicar_personalizacion_dict(data: Dictionary) -> void:
+	if data.is_empty():
+		return
+	if materiales_detectados.is_empty():
+		detectar_materiales_personalizables()
+	var col_list = data.get("colores_slots", [])
+	var met_list = data.get("metallic_slots", [])
+	var rough_list = data.get("roughness_slots", [])
+	var spec_list = data.get("specular_slots", [])
+	for i in range(min(col_list.size(), materiales_detectados.size())):
+		var col = Color.html(str(col_list[i]))
+		var met = float(met_list[i]) if i < met_list.size() else 0.0
+		var rough = float(rough_list[i]) if i < rough_list.size() else 0.5
+		var spec = float(spec_list[i]) if i < spec_list.size() else 0.5
+		aplicar_color_slot(i, col, met, rough, spec)
+	var meshes_colores: Dictionary = data.get("meshes_colores", {})
+	if not meshes_colores.is_empty():
+		if meshes_detectados.is_empty():
+			detectar_meshes_personalizables()
+		for mesh in meshes_detectados:
+			if not is_instance_valid(mesh):
+				continue
+			for entry in obtener_materiales_de_mesh(mesh):
+				var s_idx: int = int(entry["surface_idx"])
+				var key := String(mesh.name) + ":" + str(s_idx)
+				if meshes_colores.has(key):
+					var mc: Dictionary = meshes_colores[key]
+					if bool(mc.get("cromado", false)):
+						aplicar_cromado_a_mesh_material(mesh, s_idx)
+					aplicar_color_a_mesh_material(
+						mesh,
+						s_idx,
+						Color.html(str(mc.get("color", "ffffff"))),
+						float(mc.get("metallic", 0.0)),
+						float(mc.get("roughness", 0.5)),
+						float(mc.get("specular", 0.5))
+					)
+	if data.has("glass_color") or data.has("glass_opacity"):
+		aplicar_vidrios(Color.html(str(data.get("glass_color", "000000"))), float(data.get("glass_opacity", 0.0)))
+	if data.has("rims_color") or data.has("rims_metallic") or data.has("rims_roughness"):
+		aplicar_color_rines(
+			Color.html(str(data.get("rims_color", "ffffff"))),
+			float(data.get("rims_metallic", 0.8)),
+			float(data.get("rims_roughness", 0.2))
+		)
+	if data.has("modelo_rines"):
+		aplicar_rines(str(data.get("modelo_rines", "original")))
+	aplicar_offset_ruedas(float(data.get("wheel_offset", 0.0)))
+	aplicar_camber_ruedas(float(data.get("wheel_camber", 0.0)))
+	aplicar_neon(bool(data.get("neon_enabled", false)), Color.html(str(data.get("neon_color", "0000ff"))), float(data.get("neon_intensity", 1.0)))
+	aplicar_placa(str(data.get("plate_text", "ABC 123")), str(data.get("plate_city", "BOGOTÁ")), bool(data.get("plate_is_public", false)))
+	aplicar_bomper_delantero(str(data.get("bomper_delantero", "original")))
+	aplicar_bomper_trasero(str(data.get("bomper_trasero", "original")))
+	aplicar_exosto(str(data.get("exosto", "original")))
+	aplicar_parrilla_delantera(str(data.get("parrilla_delantera", "original")))
+	aplicar_tanque(str(data.get("tanque", "original")))
+	aplicar_escalera(str(data.get("escalera", "original")))
+	aplicar_filtro_aire(str(data.get("filtro_aire", "original")))
+	if data.has("skin") and str(data["skin"]) != "":
+		aplicar_skin(str(data["skin"]))
 
 func cargar_personalizacion() -> void:
 	if materiales_detectados.is_empty():
@@ -506,53 +600,10 @@ func cargar_personalizacion() -> void:
 	if du and "vehiculos_personalizados" in du:
 		var parent_name = _obtener_clave_vehiculo()
 		var dicts = du.get("vehiculos_personalizados")
-		if dicts and dicts.has(parent_name):
-			var data = dicts[parent_name]
-			var col_list = data.get("colores_slots", [])
-			var met_list = data.get("metallic_slots", [])
-			var rough_list = data.get("roughness_slots", [])
-			var spec_list = data.get("specular_slots", [])
-			for i in range(min(col_list.size(), materiales_detectados.size())):
-				var col = Color.html(col_list[i])
-				var met = float(met_list[i]) if i < met_list.size() else 0.0
-				var rough = float(rough_list[i]) if i < rough_list.size() else 0.5
-				var spec = float(spec_list[i]) if i < spec_list.size() else 0.5
-				aplicar_color_slot(i, col, met, rough, spec)
-			var meshes_colores: Dictionary = data.get("meshes_colores", {})
-			if not meshes_colores.is_empty():
-				if meshes_detectados.is_empty():
-					detectar_meshes_personalizables()
-				for mesh in meshes_detectados:
-					if not is_instance_valid(mesh):
-						continue
-					for entry in obtener_materiales_de_mesh(mesh):
-						var s_idx: int = int(entry["surface_idx"])
-						var key := String(mesh.name) + ":" + str(s_idx)
-						if meshes_colores.has(key):
-							var mc: Dictionary = meshes_colores[key]
-							if bool(mc.get("cromado", false)):
-								aplicar_cromado_a_mesh_material(mesh, s_idx)
-							aplicar_color_a_mesh_material(
-								mesh,
-								s_idx,
-								Color.html(str(mc.get("color", "ffffff"))),
-								float(mc.get("metallic", 0.0)),
-								float(mc.get("roughness", 0.5)),
-								float(mc.get("specular", 0.5))
-							)
-			aplicar_offset_ruedas(float(data.get("wheel_offset", 0.0)))
-			aplicar_camber_ruedas(float(data.get("wheel_camber", 0.0)))
-			aplicar_neon(bool(data.get("neon_enabled", false)), Color.html(data.get("neon_color", "0000ff")), float(data.get("neon_intensity", 1.0)))
-			aplicar_placa(str(data.get("plate_text", "ABC 123")), str(data.get("plate_city", "BOGOTÁ")), bool(data.get("plate_is_public", false)))
-			aplicar_bomper_delantero(str(data.get("bomper_delantero", "original")))
-			aplicar_bomper_trasero(str(data.get("bomper_trasero", "original")))
-			aplicar_exosto(str(data.get("exosto", "original")))
-			aplicar_parrilla_delantera(str(data.get("parrilla_delantera", "original")))
-			aplicar_tanque(str(data.get("tanque", "original")))
-			aplicar_escalera(str(data.get("escalera", "original")))
-			aplicar_filtro_aire(str(data.get("filtro_aire", "original")))
-			if data.has("skin") and data["skin"] != "":
-				aplicar_skin(data["skin"])
+		if dicts is Dictionary:
+			var data := _buscar_dict_personalizacion(dicts, parent_name)
+			if not data.is_empty():
+				aplicar_personalizacion_dict(data)
 
 func crear_snapshot() -> Dictionary:
 	var slots: Array = []
