@@ -62,6 +62,7 @@ var salida_offset_lateral: float = 1.6
 
 func _ready() -> void:
 	add_to_group("vehiculo")
+	collision_mask |= 4 # Colisión física con tráfico IA (capa 3)
 	if get_node_or_null("SistemaDanoColision") == null:
 		var dano_scr: Script = preload("res://codigo/entidades/vehiculo/SistemaDanoColision.gd")
 		var dano_nodo: Node = dano_scr.new()

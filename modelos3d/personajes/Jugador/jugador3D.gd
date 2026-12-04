@@ -302,6 +302,7 @@ func _ready():
 	# Evitar que el jugador absorba velocidades de cuerpos cinemáticos (tráfico) y salga despedido
 	platform_on_leave = CharacterBody3D.PLATFORM_ON_LEAVE_DO_NOTHING
 	platform_floor_layers = 1
+	collision_mask |= 4 # Detectar tráfico IA (capa 3) sin pisarlo como plataforma
 	
 	_pos_objetivo = global_position
 	_rot_y_objetivo = rotation.y

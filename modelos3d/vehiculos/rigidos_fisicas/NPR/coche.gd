@@ -241,6 +241,7 @@ func _ready() -> void:
 		return
 
 	add_to_group("vehiculo")
+	collision_mask |= 4 # Colisión física con tráfico IA (capa 3)
 
 	_pos_objetivo = global_position
 	_rot_objetivo = global_rotation

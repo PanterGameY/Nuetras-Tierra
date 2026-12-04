@@ -105,6 +105,7 @@ var salida_offset_lateral: float = 2.2 # Más ancho debido al cabezote
 
 func _ready() -> void:
 	add_to_group("vehiculo")
+	collision_mask |= 4 # Colisión física con tráfico IA (capa 3)
 	if get_node_or_null("SistemaDanoColision") == null:
 		var dano_scr: Script = preload("res://codigo/entidades/vehiculo/SistemaDanoColision.gd")
 		var dano_nodo: Node = dano_scr.new()
@@ -220,6 +221,7 @@ func _aplicar_fisica_aire(delta: float, ruedas_suelo: int) -> void:
 		apply_torque(-global_transform.basis.x.normalized() * (torque_cabeceo_aire_pesado * factor_aire))
 
 func _physics_process(delta: float) -> void:
+	_sincronizar_colision_capo()
 	_actualizar_plumillas(delta)
 	_actualizar_punto_capo()
 	_actualizar_punto_motor()
@@ -723,17 +725,42 @@ func _actualizar_plumillas(delta: float) -> void:
 var _capo_pivot: Node3D = null
 var _capo_anim: AnimationPlayer = null
 var _capo_abierto: bool = false
+var _col_capo: CollisionShape3D = null
+var _col_capo_en_pivot_xf: Transform3D = Transform3D.IDENTITY
+var _tiene_col_capo_sync: bool = false
 var _sprite_capo: Sprite3D = null
 var _label_capo: Label3D = null
 var _canvas_capo: CanvasLayer = null
 var _btn_capo: Button = null
 
 
+func _obtener_transform_relativo_capo() -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var cur: Node = _capo_pivot
+	while is_instance_valid(cur) and cur != self:
+		if cur is Node3D:
+			xf = (cur as Node3D).transform * xf
+		cur = cur.get_parent()
+	return xf
+
+
+func _sincronizar_colision_capo() -> void:
+	if not _tiene_col_capo_sync or not is_instance_valid(_col_capo) or not is_instance_valid(_capo_pivot):
+		return
+	var nuevo_xf := _obtener_transform_relativo_capo() * _col_capo_en_pivot_xf
+	if not _col_capo.transform.is_equal_approx(nuevo_xf):
+		_col_capo.transform = nuevo_xf
+
+
 func _inicializar_capo() -> void:
 	_capo_pivot = find_child("Capo_Pivot", true, false) as Node3D
 	_capo_anim = find_child("AnimationPlayer", true, false) as AnimationPlayer
+	_col_capo = get_node_or_null("Collision_Capo") as CollisionShape3D
 	if not is_instance_valid(_capo_pivot):
 		return
+	if is_instance_valid(_col_capo):
+		_col_capo_en_pivot_xf = _obtener_transform_relativo_capo().affine_inverse() * _col_capo.transform
+		_tiene_col_capo_sync = true
 
 	_sprite_capo = Sprite3D.new()
 	_sprite_capo.name = "Punto3DCapo"
