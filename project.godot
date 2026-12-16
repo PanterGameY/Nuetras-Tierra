@@ -24,11 +24,9 @@ MenuSystem="*res://interfaz/sistema/MenuSystem.gd"
 Firebase="*uid://1tu2hgwphuxb"
 SettingsManager="*res://codigo/nucleo/sistema/SettingsManager.gd"
 FpScontador="*res://codigo/nucleo/sistema/FPScontador.gd"
-Network="*res://codigo/nucleo/red/Network.gd"
 PlayersManager="*res://codigo/nucleo/red/PlayersManager.gd"
 GestorVehiculos="*res://codigo/entidades/vehiculo/GestorVehiculos.gd"
 GestorAnuncios="*res://codigo/sistemas/anuncios/GestorAnuncios.gd"
-ChatManager="*res://codigo/nucleo/red/ChatManager.gd"
 AntiCheat="*res://anticheat/AntiCheat.gd"
 
 [display]
@@ -282,5 +280,6 @@ renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
 lights_and_shadows/directional_shadow/size=1024
 occlusion_culling/use_occlusion_culling=true
+mesh_lod/lod_change/threshold_pixels=2.0
 rendering_device/driver/fallback_to_opengl3=true
 viewport/scaling_3d/mode=0

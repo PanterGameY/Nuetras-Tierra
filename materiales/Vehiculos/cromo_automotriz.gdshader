@@ -38,6 +38,17 @@ uniform bool activar_reflejo_entorno = true;
 uniform sampler2D env_map : source_color, filter_linear_mipmap, repeat_enable;
 uniform float intensidad_reflejo : hint_range(0.0, 1.5, 0.05) = 0.85;
 
+group_uniforms Horneado_Raytracing_Falso;
+uniform bool activar_raytrace_falso = false;
+uniform sampler2D raytrace_bake_tex : filter_linear_mipmap, repeat_disable;
+uniform vec3 bake_dir_weights = vec3(0.34, 0.33, 0.33);
+uniform vec3 bake_sun_local = vec3(0.0, 0.72, -0.70);
+uniform float bake_shadow_strength : hint_range(0.0, 1.0) = 0.78;
+uniform float bake_ao_strength : hint_range(0.0, 1.0) = 0.85;
+uniform float bake_gi_strength : hint_range(0.0, 1.0) = 0.25;
+uniform vec3 bake_sky_color : source_color = vec3(0.55, 0.72, 0.95);
+uniform vec3 bake_ground_color : source_color = vec3(0.18, 0.15, 0.12);
+
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -99,4 +110,20 @@ void fragment() {
 	METALLIC = met_final;
 	ROUGHNESS = rough_final;
 	SPECULAR = especular;
+
+	if (activar_raytrace_falso) {
+		vec4 bake = texture(raytrace_bake_tex, UV2);
+		float dir_shadow = dot(bake.rgb, bake_dir_weights);
+		float ao_bake = bake.a;
+
+		float shadow_factor = mix(1.0, dir_shadow, bake_shadow_strength);
+		float ao_factor = mix(1.0, ao_bake, bake_ao_strength);
+		float total_occ = shadow_factor * ao_factor;
+
+		ALBEDO *= mix(0.20, 1.0, total_occ);
+		EMISSION *= mix(0.15, 1.0, total_occ);
+		SPECULAR *= mix(0.20, 1.0, total_occ);
+		AO = ao_factor;
+		AO_LIGHT_AFFECT = 0.85;
+	}
 }

@@ -71,6 +71,18 @@ uniform mat4 mesh_to_vehicle = mat4(1.0);
 uniform vec3 vehicle_bounds_min = vec3(-1.0, 0.0, -2.0);
 uniform vec3 vehicle_bounds_size = vec3(2.0, 1.6, 4.0);
 
+// --- Sombreado Tipo Raytracing Falso (Horneado Multi-Ángulo en UV2) ---
+group_uniforms Horneado_Raytracing_Falso;
+uniform bool activar_raytrace_falso = false;
+uniform sampler2D raytrace_bake_tex : filter_linear_mipmap, repeat_disable;
+uniform vec3 bake_dir_weights = vec3(0.34, 0.33, 0.33);
+uniform vec3 bake_sun_local = vec3(0.0, 0.72, -0.70);
+uniform float bake_shadow_strength : hint_range(0.0, 1.0) = 0.78;
+uniform float bake_ao_strength : hint_range(0.0, 1.0) = 0.85;
+uniform float bake_gi_strength : hint_range(0.0, 1.0) = 0.28;
+uniform vec3 bake_sky_color : source_color = vec3(0.55, 0.72, 0.95);
+uniform vec3 bake_ground_color : source_color = vec3(0.18, 0.15, 0.12);
+
 varying float v_height;
 varying vec3 v_world_pos;
 varying vec3 v_local_pos;
@@ -257,4 +269,26 @@ void fragment() {
 	// Clearcoat automotriz de alta gama
 	CLEARCOAT = clearcoat * (1.0 - mud_mask) * (1.0 - dust_mask * 0.8);
 	CLEARCOAT_ROUGHNESS = mix(clearcoat_roughness_val, 0.5, dust_mask);
+
+	// 8. Sombreado tipo raytracing falso (sombras multi-ángulo + AO + GI hemisférica)
+	if (activar_raytrace_falso) {
+		vec4 bake = texture(raytrace_bake_tex, UV2);
+		float dir_shadow = dot(bake.rgb, bake_dir_weights);
+		float ao_bake = bake.a;
+
+		float shadow_factor = mix(1.0, dir_shadow, bake_shadow_strength);
+		float ao_factor = mix(1.0, ao_bake, bake_ao_strength);
+		float total_occ = shadow_factor * ao_factor;
+
+		vec3 norm_w = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+		float hemi = clamp(norm_w.y * 0.5 + 0.5, 0.0, 1.0);
+		vec3 gi_col = mix(bake_ground_color, bake_sky_color, hemi);
+
+		ALBEDO = ALBEDO * mix(0.14, 1.0, total_occ) + wet_darkened * gi_col * bake_gi_strength * ao_factor;
+		EMISSION *= mix(0.12, 1.0, total_occ);
+		SPECULAR *= mix(0.16, 1.0, total_occ);
+		CLEARCOAT *= mix(0.18, 1.0, total_occ);
+		AO = ao_factor;
+		AO_LIGHT_AFFECT = 0.85;
+	}
 }

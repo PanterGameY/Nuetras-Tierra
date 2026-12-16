@@ -15,6 +15,8 @@ const MAT_NEGRO := "res://materiales/negro.tres"
 const MAT_PLASTICO_NEGRO := "res://modelos3d/vehiculos/materiales/basicos/plastico_negro.tres"
 const MAT_CRISTAL := "res://modelos3d/vehiculos/materiales/cristal.tres"
 const MAT_RADIADOR := "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/radiador_t800.tres"
+const SHADER_PBR_HORNEADO := "res://shaders/vehiculos/vehiculo_pbr_horneado.gdshader"
+const TEX_RAYTRACE_BAKE := "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/textures/T800_raytrace_bake.png"
 
 const TEX_DIR := "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/textures/"
 const TEX_DETALI := TEX_DIR + "detali.png"
@@ -40,6 +42,9 @@ var _espejos_activos: bool = false
 var _palanca_pivot: Node3D = null
 var _palanca_rot_base: Vector3 = Vector3.ZERO
 var _palanca_tilt_actual: Vector2 = Vector2.ZERO
+var _sombra_suelo: MeshInstance3D = null
+var _timer_sombras: float = 0.0
+var _ultimo_estado_sombras: int = -1
 
 
 func _ready() -> void:
@@ -52,6 +57,7 @@ func _ready() -> void:
 			_palanca_rot_base = _palanca_pivot.rotation
 	if not Engine.is_editor_hint():
 		_aplicar_material_radiador()
+		call_deferred("_activar_raytrace_en_vehiculo")
 		call_deferred("_conectar_ruedas_a_fisicas")
 		call_deferred("_reconectar_enganche")
 
@@ -59,9 +65,25 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if Engine.is_editor_hint() or not is_instance_valid(_coche):
 		return
+	_timer_sombras += delta
+	if _timer_sombras >= 0.5:
+		_timer_sombras = 0.0
+		_actualizar_visibilidad_sombra_suelo()
 	var activo_actual := bool(_coche.get("activo")) if "activo" in _coche else false
 	_actualizar_estado_espejos(activo_actual)
 	_actualizar_animacion_palanca(delta, activo_actual)
+
+
+func _actualizar_visibilidad_sombra_suelo() -> void:
+	if not is_instance_valid(_sombra_suelo) and is_instance_valid(_coche):
+		_sombra_suelo = _coche.find_child("SombraContactoSuelo", true, false) as MeshInstance3D
+	if not is_instance_valid(_sombra_suelo):
+		return
+	var sm := get_node_or_null("/root/SettingsManager")
+	var nivel := int(sm.get("current_sombras")) if sm else 1
+	if nivel != _ultimo_estado_sombras:
+		_ultimo_estado_sombras = nivel
+		_sombra_suelo.visible = (nivel > 0)
 
 
 func _aplicar_material_radiador() -> void:
@@ -93,6 +115,115 @@ func _buscar_vehiculo_raiz() -> RigidBody3D:
 			return n as RigidBody3D
 		n = n.get_parent()
 	return null
+
+
+func _activar_raytrace_en_vehiculo() -> void:
+	if not is_instance_valid(_coche):
+		_coche = _buscar_vehiculo_raiz()
+	if not is_instance_valid(_coche):
+		return
+	if not ResourceLoader.exists(TEX_RAYTRACE_BAKE) or not ResourceLoader.exists(SHADER_PBR_HORNEADO):
+		return
+
+	var bake_tex := load(TEX_RAYTRACE_BAKE) as Texture2D
+	var pbr_shader := load(SHADER_PBR_HORNEADO) as Shader
+	if not bake_tex or not pbr_shader:
+		return
+
+	var cache: Dictionary = {}
+	_convertir_materiales_recursivo(_coche, bake_tex, pbr_shader, cache)
+	_actualizar_visibilidad_sombra_suelo()
+
+	var ilum := _coche.find_child("IluminacionFalsaVehiculo", true, false)
+	if ilum:
+		if ilum.has_method("set_baked_shadow_texture"):
+			ilum.set_baked_shadow_texture(bake_tex)
+		if ilum.has_method("refresh_materials"):
+			ilum.refresh_materials()
+
+
+func _convertir_material_horneado(mat: Material, bake_tex: Texture2D, pbr_shader: Shader, cache: Dictionary, es_interior: bool = false) -> Material:
+	if not mat:
+		return mat
+	var key := str(mat.get_instance_id()) + ("_int" if es_interior else "_ext")
+	if cache.has(key):
+		return cache[key]
+
+	if mat is ShaderMaterial:
+		var sm := mat as ShaderMaterial
+		if sm.shader and sm.shader.resource_path.ends_with("sombra_suelo_horneada.gdshader"):
+			cache[key] = mat
+			return mat
+		var dup := sm.duplicate() as ShaderMaterial
+		dup.set_shader_parameter("raytrace_bake_tex", bake_tex)
+		dup.set_shader_parameter("activar_raytrace_falso", true)
+		cache[key] = dup
+		return dup
+
+	if mat is StandardMaterial3D:
+		var std := mat as StandardMaterial3D
+		if std.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or std.blend_mode != BaseMaterial3D.BLEND_MODE_MIX or std.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
+			cache[key] = mat
+			return mat
+		var nmat := ShaderMaterial.new()
+		nmat.shader = pbr_shader
+		nmat.set_shader_parameter("albedo_color", std.albedo_color)
+		if std.albedo_texture:
+			nmat.set_shader_parameter("usar_albedo_tex", true)
+			nmat.set_shader_parameter("albedo_tex", std.albedo_texture)
+		else:
+			nmat.set_shader_parameter("usar_albedo_tex", false)
+		nmat.set_shader_parameter("metallic", std.metallic)
+		nmat.set_shader_parameter("roughness", std.roughness)
+		nmat.set_shader_parameter("specular", std.metallic_specular)
+		nmat.set_shader_parameter("bake_ao_floor", 0.48 if es_interior else 0.15)
+		if std.emission_enabled:
+			nmat.set_shader_parameter("emission_enabled", true)
+			nmat.set_shader_parameter("emission_color", std.emission)
+			nmat.set_shader_parameter("emission_energy", std.emission_energy_multiplier)
+		nmat.set_shader_parameter("raytrace_bake_tex", bake_tex)
+		nmat.set_shader_parameter("activar_raytrace_falso", true)
+		cache[key] = nmat
+		return nmat
+
+	cache[key] = mat
+	return mat
+
+
+func _convertir_materiales_recursivo(nodo: Node, bake_tex: Texture2D, pbr_shader: Shader, cache: Dictionary) -> void:
+	if nodo is MeshInstance3D:
+		var mi := nodo as MeshInstance3D
+		if mi.name == "SombraContactoSuelo":
+			return
+		var nm := mi.name.to_lower()
+		var es_exterior := (
+			"capo" in nm or "puerta" in nm or "cabina" in nm or "chasis" in nm
+			or "parachoque" in nm or "guardabarro" in nm or "guarbarro" in nm
+			or "tanque" in nm or "escape" in nm or "accesorio" in nm
+			or "parasol" in nm or "espejo" in nm or "rejilla" in nm
+			or "rueda" in nm or "llanta" in nm or "rin" in nm or "plane_002" in nm
+			or "logo" in nm or "kt800" in nm or "soporte_cables" in nm
+			or "parrilla_trasera" in nm or "cube_002" in nm or "cylinder" in nm
+			or "mangueras" in nm or "rack_mangueras" in nm
+		)
+		var es_interior := (
+			"interior" in nm or "asientos" in nm or "fondo_panel" in nm
+			or "tableta" in nm or "palanca" in nm or "pomo" in nm
+			or "radio" in nm or "aguja" in nm or "negroz_ref" in nm
+		)
+		if not es_exterior and not es_interior:
+			return
+		if mi.material_override:
+			mi.material_override = _convertir_material_horneado(mi.material_override, bake_tex, pbr_shader, cache, es_interior)
+		elif mi.mesh:
+			for s in range(mi.mesh.get_surface_count()):
+				var cur := mi.get_surface_override_material(s)
+				if not cur:
+					cur = mi.mesh.surface_get_material(s)
+				if cur:
+					mi.set_surface_override_material(s, _convertir_material_horneado(cur, bake_tex, pbr_shader, cache, es_interior))
+	for c in nodo.get_children():
+		_convertir_materiales_recursivo(c, bake_tex, pbr_shader, cache)
 
 
 func _crear_mat_tex(ruta: String, color: Color = Color.WHITE, rough: float = 0.5, metal: float = 0.0, doble_cara: bool = false) -> StandardMaterial3D:
