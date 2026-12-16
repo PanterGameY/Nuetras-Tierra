@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- Ciclorruta -->
+  <rect x="10" y="8" width="44" height="48" rx="3" fill="#ffffff" fill-opacity="0.14" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Bicicleta -->
+  <circle cx="22" cy="43" r="6" stroke="#ffffff" stroke-width="2.4"/>
+  <circle cx="42" cy="43" r="6" stroke="#ffffff" stroke-width="2.4"/>
+  <path d="M22 43 L30 30 L38 43 L42 43 M30 30 L38 30 M30 30 L28 25 M33 25 H37 M38 43 L40 25 M40 25 H43" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

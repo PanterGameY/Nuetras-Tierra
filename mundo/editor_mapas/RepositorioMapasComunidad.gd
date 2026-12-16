@@ -288,6 +288,14 @@ func subir_mapa(ruta_ntmap: String, categoria: String, descripcion: String, port
 func mapa_ya_descargado(id_mapa: String) -> bool:
 	return FileAccess.file_exists(_ruta_local_comunidad(id_mapa))
 
+func mapa_ya_comprado(id_mapa: String) -> bool:
+	if FileAccess.file_exists(_ruta_local_comunidad(id_mapa)):
+		return true
+	var du = get_node_or_null("/root/DatosUsuario")
+	if du and "mapas_comprados" in du and (du.mapas_comprados is Array):
+		return id_mapa in du.mapas_comprados
+	return false
+
 func ruta_mapa_descargado(id_mapa: String) -> String:
 	return _ruta_local_comunidad(id_mapa)
 
@@ -302,14 +310,16 @@ func descargar_y_preparar_async(item: Dictionary, callback: Callable) -> void:
 		callback.call(preparar_mapa_para_jugar(item))
 		return
 
-	# Verificar saldo antes de descargar
+	# Verificar saldo antes de descargar (si no ha sido comprado previamente en la cuenta)
+	var ya_comprado := mapa_ya_comprado(id_mapa)
 	var du = get_node_or_null("/root/DatosUsuario")
-	if not du or not ("esmeraldas" in du):
-		callback.call({"exito": false, "mensaje": "No se pudo verificar tu saldo de esmeraldas."})
-		return
-	if int(du.esmeraldas) < PRECIO_DESCARGA_ESMERALDAS:
-		callback.call({"exito": false, "mensaje": "Necesitas %d esmeraldas para descargar este mapa (tienes %d)." % [PRECIO_DESCARGA_ESMERALDAS, int(du.esmeraldas)]})
-		return
+	if not ya_comprado:
+		if not du or not ("esmeraldas" in du):
+			callback.call({"exito": false, "mensaje": "No se pudo verificar tu saldo de esmeraldas."})
+			return
+		if int(du.esmeraldas) < PRECIO_DESCARGA_ESMERALDAS:
+			callback.call({"exito": false, "mensaje": "Necesitas %d esmeraldas para descargar este mapa (tienes %d)." % [PRECIO_DESCARGA_ESMERALDAS, int(du.esmeraldas)]})
+			return
 
 	# Si el item ya trae el payload completo, preparar de inmediato
 	if not str(item.get("ntmap_b64", "")).is_empty() or not str(item.get("datos_json", "")).is_empty():
@@ -371,19 +381,26 @@ func preparar_mapa_para_jugar(item: Dictionary) -> Dictionary:
 
 	var ruta_dest := _ruta_local_comunidad(id_mapa)
 	var ya_en_biblioteca := FileAccess.file_exists(ruta_dest)
+	var ya_comprado := mapa_ya_comprado(id_mapa)
 
-	if not ya_en_biblioteca:
-		var du = get_node_or_null("/root/DatosUsuario")
+	var du = get_node_or_null("/root/DatosUsuario")
+	if not ya_comprado:
 		if not du or not ("esmeraldas" in du):
 			return {"exito": false, "mensaje": "No se pudo verificar tu saldo de esmeraldas."}
 		if int(du.esmeraldas) < PRECIO_DESCARGA_ESMERALDAS:
 			return {"exito": false, "mensaje": "Necesitas %d esmeraldas para descargar este mapa (tienes %d)." % [PRECIO_DESCARGA_ESMERALDAS, int(du.esmeraldas)]}
 		du.esmeraldas = int(du.esmeraldas) - PRECIO_DESCARGA_ESMERALDAS
-		if du.has_method("save_local"):
-			du.save_local()
-		var sm := get_node_or_null("/root/SupabaseManager")
-		if sm and sm.has_method("guardar_perfil") and "access_token" in sm and not str(sm.access_token).is_empty():
-			sm.guardar_perfil({"esmeraldas": int(du.esmeraldas)})
+
+	if du and "mapas_comprados" in du and (du.mapas_comprados is Array) and not (id_mapa in du.mapas_comprados):
+		du.mapas_comprados.append(id_mapa)
+	if du and du.has_method("save_local"):
+		du.save_local()
+	var sm := get_node_or_null("/root/SupabaseManager")
+	if not ya_comprado and sm and sm.has_method("guardar_perfil") and "access_token" in sm and not str(sm.access_token).is_empty():
+		var campos_sync: Dictionary = {"esmeraldas": int(du.esmeraldas)}
+		if du and "mapas_comprados" in du:
+			campos_sync["mapas_comprados"] = du.mapas_comprados
+		sm.guardar_perfil(campos_sync)
 
 	var ntmap_b64 := str(item.get("ntmap_b64", ""))
 	var raw_json := str(item.get("datos_json", ""))

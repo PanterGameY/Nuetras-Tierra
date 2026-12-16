@@ -142,7 +142,21 @@ func cargar_intersticial() -> void:
 	InterstitialAdLoader.new().load(_id_intersticial(), AdRequest.new(), callback)
 
 
+func _verificar_anticheat_anuncios(formato: String) -> bool:
+	if not has_node("/root/AntiCheat"):
+		return true
+	var ac := get_node("/root/AntiCheat")
+	if ac and ac.has_method("verificar_anuncios_disponibles"):
+		var res: Dictionary = ac.verificar_anuncios_disponibles()
+		if not res.get("ok", true):
+			anuncio_fallido.emit(formato, str(res.get("motivo", "Anuncios bloqueados por VPN o bloqueador.")))
+			return false
+	return true
+
+
 func mostrar_intersticial() -> void:
+	if not _verificar_anticheat_anuncios("INTERSTICIAL"):
+		return
 	if modo_simulado:
 		_simular("INTERSTICIAL")
 		return
@@ -190,6 +204,8 @@ func cargar_recompensado() -> void:
 
 
 func mostrar_recompensado() -> void:
+	if not _verificar_anticheat_anuncios("RECOMPENSADO"):
+		return
 	if modo_simulado:
 		_simular("RECOMPENSADO")
 		return
@@ -216,9 +232,20 @@ func _al_cargar_recompensado(ad) -> void:
 
 
 func _mostrar_recompensado() -> void:
+	if has_node("/root/AntiCheat"):
+		var ac := get_node("/root/AntiCheat")
+		if ac and ac.network_ads:
+			ac.network_ads.registrar_inicio_anuncio_recompensado()
 	if _reward_listener == null:
 		_reward_listener = OnUserEarnedRewardListener.new()
 		_reward_listener.on_user_earned_reward = func(item) -> void:
+			if has_node("/root/AntiCheat"):
+				var ac := get_node("/root/AntiCheat")
+				if ac and ac.has_method("validar_recompensa_anuncio"):
+					var val: Dictionary = ac.validar_recompensa_anuncio(false)
+					if not val.get("ok", true):
+						anuncio_fallido.emit("RECOMPENSADO", "Recompensa rechazada por AntiCheat: %s" % str(val.get("motivo", "")))
+						return
 			recompensa_obtenida.emit(int(item.amount), str(item.type))
 	_recompensado.show(_reward_listener)
 

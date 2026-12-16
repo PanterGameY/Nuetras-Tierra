@@ -191,6 +191,11 @@ func _cargar_ultimo_vehiculo() -> void:
 		vehiculo_activo.freeze = true
 
 	vehiculo_dentro = vehiculo_activo
+	_apagar_luces_vehiculo_taller(vehiculo_activo)
+	_desactivar_logica_vehiculo_garaje(vehiculo_activo)
+
+	if not ("T800" in id_vehiculo_actual or "Hiage" in id_vehiculo_actual or "Hiace" in id_vehiculo_actual):
+		call_deferred("_posicionar_vehiculo_en_piso", vehiculo_activo)
 
 	# Asegurar que el vehículo tenga CustomizerComponent
 	_vincular_customizer()
@@ -212,6 +217,7 @@ func _vincular_customizer() -> void:
 			print("[GarajeBodega] CustomizerComponent añadido al vehículo.")
 
 	if customizer_component and customizer_component.has_method("cargar_personalizacion"):
+		customizer_component.process_mode = Node.PROCESS_MODE_ALWAYS
 		customizer_component.cargar_personalizacion()
 
 func cambiar_vehiculo(nombre_nuevo: String) -> void:
@@ -252,6 +258,10 @@ func cambiar_vehiculo(nombre_nuevo: String) -> void:
 		return
 
 	vehiculo_dentro = vehiculo_activo
+	_apagar_luces_vehiculo_taller(vehiculo_activo)
+	_desactivar_logica_vehiculo_garaje(vehiculo_activo)
+	if not ("T800" in id_vehiculo_actual or "Hiage" in id_vehiculo_actual or "Hiace" in id_vehiculo_actual):
+		call_deferred("_posicionar_vehiculo_en_piso", vehiculo_activo)
 	_vincular_customizer()
 
 	# Guardar preferencia en DatosUsuario
@@ -312,6 +322,38 @@ func _crear_camara_orbital() -> void:
 	camera_pivot.rotation.x = current_pitch
 
 	dynamic_camera.make_current()
+	_luz_vinilos_camara = SpotLight3D.new()
+	_luz_vinilos_camara.name = "LuzEstudioVinilos"
+	_luz_vinilos_camara.light_color = Color(1.0, 0.99, 0.96, 1.0)
+	_luz_vinilos_camara.light_energy = 2.0
+	_luz_vinilos_camara.spot_range = 18.0
+	_luz_vinilos_camara.spot_angle = 68.0
+	_luz_vinilos_camara.shadow_enabled = false
+	_luz_vinilos_camara.visible = false
+	dynamic_camera.add_child(_luz_vinilos_camara)
+
+
+var _luz_vinilos_camara: SpotLight3D = null
+
+
+func set_iluminacion_vinilos(activa: bool) -> void:
+	if is_instance_valid(_luz_vinilos_camara):
+		_luz_vinilos_camara.visible = activa
+		_luz_vinilos_camara.light_energy = 2.0 if activa else 0.0
+
+
+func _apagar_luces_vehiculo_taller(vehiculo: Node3D) -> void:
+	if not is_instance_valid(vehiculo):
+		return
+	for n in vehiculo.find_children("*", "Light3D", true, false):
+		var l := n as Light3D
+		if l and not ("Neon" in l.name):
+			l.visible = false
+			l.light_energy = 0.0
+	for n in vehiculo.get_children():
+		if "Luces" in n.name:
+			n.set_process(false)
+			n.set_physics_process(false)
 
 func _crear_zona_tactil() -> void:
 	var zona = Control.new()
@@ -325,6 +367,8 @@ signal camara_movida(rel)
 signal camara_pan(rel)
 signal camara_pinch(delta_dist)
 signal tap(pos)
+signal drag_inicio(pos)
+signal drag_fin()
 
 var toques = {}
 var start_pos = {}
@@ -338,6 +382,7 @@ func _gui_input(event: InputEvent) -> void:
 				toques[-1] = event.position
 				start_pos[-1] = event.position
 				is_touching = true
+				emit_signal("drag_inicio", event.position)
 			else:
 				var s = start_pos.get(-1, null)
 				if s != null and s.distance_to(event.position) < 8.0:
@@ -345,6 +390,7 @@ func _gui_input(event: InputEvent) -> void:
 				toques.erase(-1)
 				start_pos.erase(-1)
 				is_touching = false
+				emit_signal("drag_fin")
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			if event.pressed:
 				toques[-2] = event.position
@@ -377,6 +423,8 @@ func _gui_input(event: InputEvent) -> void:
 			toques[event.index] = event.position
 			start_pos[event.index] = event.position
 			is_touching = true
+			if toques.size() == 1:
+				emit_signal("drag_inicio", event.position)
 		else:
 			var s = start_pos.get(event.index, null)
 			if s != null and s.distance_to(event.position) < 16.0:
@@ -387,6 +435,7 @@ func _gui_input(event: InputEvent) -> void:
 				last_dist = -1.0
 			if toques.is_empty():
 				is_touching = false
+				emit_signal("drag_fin")
 
 	elif event is InputEventScreenDrag:
 		if toques.has(event.index):
@@ -407,17 +456,44 @@ func _gui_input(event: InputEvent) -> void:
 	zona.connect("camara_pan", Callable(self, "_on_camara_pan"))
 	zona.connect("camara_pinch", Callable(self, "_on_camara_pinch"))
 	zona.connect("tap", Callable(self, "_on_tap"))
+	zona.connect("drag_inicio", Callable(self, "_on_drag_inicio"))
+	zona.connect("drag_fin", Callable(self, "_on_drag_fin"))
 
 	ui_canvas_layer.add_child(zona)
 	ui_canvas_layer.move_child(zona, 0)
 
+var _arrastrando_gizmo_vinilo: bool = false
+var _pos_gizmo_drag: Vector2 = Vector2.ZERO
+
+func _on_drag_inicio(pos: Vector2) -> void:
+	_arrastrando_gizmo_vinilo = false
+	_pos_gizmo_drag = pos
+	if not is_instance_valid(customizer_component) or not is_instance_valid(dynamic_camera):
+		return
+	if customizer_component.has_method("seleccionar_eje_gizmo_desde_pantalla"):
+		_arrastrando_gizmo_vinilo = bool(customizer_component.call("seleccionar_eje_gizmo_desde_pantalla", dynamic_camera, pos))
+	elif customizer_component.has_method("obtener_gizmo_vinilo"):
+		var gizmo: Node3D = customizer_component.call("obtener_gizmo_vinilo")
+		if is_instance_valid(gizmo) and gizmo.visible and not dynamic_camera.is_position_behind(gizmo.global_position):
+			var sp := dynamic_camera.unproject_position(gizmo.global_position)
+			if pos.distance_to(sp) <= 165.0:
+				_arrastrando_gizmo_vinilo = true
+
+func _on_drag_fin() -> void:
+	_arrastrando_gizmo_vinilo = false
+
 func _on_camara_movida(relative: Vector2) -> void:
+	_pos_gizmo_drag += relative
+	if _arrastrando_gizmo_vinilo and is_instance_valid(customizer_component) and is_instance_valid(dynamic_camera):
+		if customizer_component.has_method("mover_vinilo_desde_pantalla"):
+			customizer_component.call("mover_vinilo_desde_pantalla", dynamic_camera, relative, _pos_gizmo_drag)
+		return
 	target_yaw -= relative.x * camera_sensitivity
 	target_pitch -= relative.y * camera_sensitivity
 	target_pitch = clamp(target_pitch, -60.0, 20.0)
 
 func _on_camara_pan(relative: Vector2) -> void:
-	if not dynamic_camera:
+	if _arrastrando_gizmo_vinilo or not dynamic_camera:
 		return
 	var cam_basis = dynamic_camera.global_transform.basis
 	var pan_speed := 0.006
@@ -425,10 +501,12 @@ func _on_camara_pan(relative: Vector2) -> void:
 	target_pivot_pos += pan_offset
 
 func _on_camara_pinch(delta_dist: float) -> void:
-	target_distance = clamp(target_distance - delta_dist * 0.06, 2.0, 20.0)
+	if _arrastrando_gizmo_vinilo:
+		return
+	target_distance = clamp(target_distance - delta_dist * 0.06, 0.85, 20.0)
 
 func _on_tap(pos: Vector2) -> void:
-	if not selection_mode or not dynamic_camera:
+	if _arrastrando_gizmo_vinilo or not selection_mode or not dynamic_camera:
 		return
 	var from = dynamic_camera.project_ray_origin(pos)
 	var to = from + dynamic_camera.project_ray_normal(pos) * 1000.0
@@ -566,6 +644,41 @@ func salir_al_menu_principal() -> void:
 func set_selection_mode(enabled: bool) -> void:
 	selection_mode = enabled
 
+func _desactivar_logica_vehiculo_garaje(vehiculo: Node) -> void:
+	if not is_instance_valid(vehiculo):
+		return
+	vehiculo.process_mode = Node.PROCESS_MODE_DISABLED
+	for n in vehiculo.find_children("*", "", true, false):
+		if n is Camera3D:
+			n.current = false
+		elif n is Light3D:
+			n.visible = false
+		elif n is AudioStreamPlayer3D or n is AudioStreamPlayer:
+			n.stop()
+
+
+func _posicionar_vehiculo_en_piso(vehiculo: Node3D) -> void:
+	if not is_instance_valid(vehiculo):
+		return
+	var min_y: float = INF
+	var cola: Array[Node] = [vehiculo]
+	while not cola.is_empty():
+		var n: Node = cola.pop_back()
+		if n is MeshInstance3D and n.mesh and n.name != "NeonUnderglowPlane" and n.is_visible_in_tree():
+			var mi := n as MeshInstance3D
+			var aabb: AABB = mi.global_transform * mi.mesh.get_aabb()
+			min_y = minf(min_y, aabb.position.y)
+		for h in n.get_children():
+			cola.append(h)
+	if min_y < INF:
+		vehiculo.global_position.y += (0.105 - min_y)
+		_ajustar_camara_segun_vehiculo(id_vehiculo_actual)
+
+
+func _es_vehiculo_compacto() -> bool:
+	return id_vehiculo_actual in ["Mespark", "Duster", "Pardo"]
+
+
 func enfocar_carroceria() -> void:
 	if not vehiculo_dentro: return
 	var cfg = AJUSTES_CAMARA.get(id_vehiculo_actual, {"dist": 9.0, "altura": 1.5})
@@ -576,6 +689,12 @@ func enfocar_carroceria() -> void:
 
 func enfocar_rines() -> void:
 	if not vehiculo_dentro: return
+	if _es_vehiculo_compacto():
+		target_pivot_pos = vehiculo_dentro.global_position + Vector3(-0.75, 0.32, 1.25)
+		target_distance = 2.4
+		target_yaw = -75.0
+		target_pitch = -8.0
+		return
 	target_pivot_pos = vehiculo_dentro.global_position + Vector3(-1.2, 0.4, 1.6)
 	target_distance = 3.6
 	target_yaw = -82.0
@@ -583,6 +702,12 @@ func enfocar_rines() -> void:
 
 func enfocar_placas() -> void:
 	if not vehiculo_dentro: return
+	if _es_vehiculo_compacto():
+		target_pivot_pos = vehiculo_dentro.global_position + Vector3(0.0, 0.45, 1.85)
+		target_distance = 2.0
+		target_yaw = 0.0
+		target_pitch = -10.0
+		return
 	target_pivot_pos = vehiculo_dentro.global_position + Vector3(0.0, 0.8, 3.2)
 	target_distance = 2.8
 	target_yaw = 0.0
@@ -590,6 +715,12 @@ func enfocar_placas() -> void:
 
 func enfocar_neon() -> void:
 	if not vehiculo_dentro: return
+	if _es_vehiculo_compacto():
+		target_pivot_pos = vehiculo_dentro.global_position + Vector3(0, 0.15, 0)
+		target_distance = 5.2
+		target_yaw = -35.0
+		target_pitch = -28.0
+		return
 	target_pivot_pos = vehiculo_dentro.global_position + Vector3(0, 0.2, 0)
 	target_distance = 8.5
 	target_yaw = -35.0
@@ -597,6 +728,12 @@ func enfocar_neon() -> void:
 
 func enfocar_frontal() -> void:
 	if not vehiculo_dentro: return
+	if _es_vehiculo_compacto():
+		target_pivot_pos = vehiculo_dentro.global_position + Vector3(0, 0.75, 1.5)
+		target_distance = 2.8
+		target_yaw = 0.0
+		target_pitch = -10.0
+		return
 	target_pivot_pos = vehiculo_dentro.global_position + Vector3(0, 1.2, 2.5)
 	target_distance = 4.5
 	target_yaw = 0.0
@@ -604,6 +741,12 @@ func enfocar_frontal() -> void:
 
 func enfocar_trasera() -> void:
 	if not vehiculo_dentro: return
+	if _es_vehiculo_compacto():
+		target_pivot_pos = vehiculo_dentro.global_position + Vector3(0, 0.75, -1.5)
+		target_distance = 2.8
+		target_yaw = 180.0
+		target_pitch = -10.0
+		return
 	target_pivot_pos = vehiculo_dentro.global_position + Vector3(0, 1.2, -2.5)
 	target_distance = 4.5
 	target_yaw = 180.0
@@ -611,6 +754,12 @@ func enfocar_trasera() -> void:
 
 func enfocar_lateral() -> void:
 	if not vehiculo_dentro: return
+	if _es_vehiculo_compacto():
+		target_pivot_pos = vehiculo_dentro.global_position + Vector3(0, 0.75, 0)
+		target_distance = 4.2
+		target_yaw = 90.0
+		target_pitch = -8.0
+		return
 	target_pivot_pos = vehiculo_dentro.global_position + Vector3(0, 1.2, 0)
 	target_distance = 6.0
 	target_yaw = 90.0
@@ -618,6 +767,12 @@ func enfocar_lateral() -> void:
 
 func enfocar_motor() -> void:
 	if not vehiculo_dentro: return
+	if _es_vehiculo_compacto():
+		target_pivot_pos = vehiculo_dentro.global_position + Vector3(0, 0.75, 1.1)
+		target_distance = 2.2
+		target_yaw = -30.0
+		target_pitch = -25.0
+		return
 	target_pivot_pos = vehiculo_dentro.global_position + Vector3(0, 1.2, 1.5)
 	target_distance = 3.0
 	target_yaw = -30.0
@@ -625,6 +780,12 @@ func enfocar_motor() -> void:
 
 func enfocar_interior() -> void:
 	if not vehiculo_dentro: return
+	if _es_vehiculo_compacto():
+		target_pivot_pos = vehiculo_dentro.global_position + Vector3(-0.32, 1.05, 0.1)
+		target_distance = 1.4
+		target_yaw = 0.0
+		target_pitch = -5.0
+		return
 	target_pivot_pos = vehiculo_dentro.global_position + Vector3(-0.4, 1.6, 0.2)
 	target_distance = 2.0
 	target_yaw = 0.0

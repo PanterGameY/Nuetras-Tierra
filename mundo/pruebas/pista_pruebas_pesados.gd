@@ -7,7 +7,8 @@
 extends Node3D
 
 @onready var world_env: WorldEnvironment = $WorldEnvironment
-@onready var camion_actual: RigidBody3D = $T800_Alargada
+@onready var camion_actual: RigidBody3D = get_node_or_null("T800_Alargada")
+@onready var mespark: RigidBody3D = get_node_or_null("Mespark")
 @onready var jugador: CharacterBody3D = get_node_or_null("Brayan") if has_node("Brayan") else get_node_or_null("Jugador2")
 
 # Remolques de prueba
@@ -347,6 +348,11 @@ func toggle_menu(abrir: bool) -> void:
 
 
 func _obtener_vehiculo_activo() -> RigidBody3D:
+	for v in get_tree().get_nodes_in_group("vehiculo"):
+		if v is RigidBody3D and is_instance_valid(v) and v.get("activo") == true:
+			return v
+	if is_instance_valid(mespark):
+		return mespark
 	if is_instance_valid(camion_actual):
 		return camion_actual
 	return null

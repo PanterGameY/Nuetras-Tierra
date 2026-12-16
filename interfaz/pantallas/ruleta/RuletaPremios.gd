@@ -11,6 +11,7 @@ const RUTA_FUENTE_BOLD := "res://recursos/fonts/creato_display/CreatoDisplay-Bol
 const RUTA_ICONO_ESMERALDA := "res://recursos/botones/Esmeralda.png"
 const RUTA_ICONO_DINERO := "res://recursos/botones/money.png"
 const RUTA_ICONO_PASE := "res://recursos/botones/PaseMapa.png"
+const RUTA_ICONO_TARJETA_GRACIAS := "res://recursos/tarjetas/Tarjeta_Gracias.jpg"
 const ARCHIVO_ESTADO_RULETA := "user://ruleta_estado.cfg"
 
 const COSTO_GIRO_DINERO := 25000.0
@@ -35,6 +36,7 @@ const PREMIOS: Array[Dictionary] = [
 	{"id": "pase_1", "tipo": "pase_mapa", "cantidad": 1, "titulo": "1 PASE", "sub": "Pase de Mapa", "peso": 7, "color": Color(0.17, 0.12, 0.05, 1.0), "aura": Color(1.0, 0.82, 0.35, 1.0)},
 	{"id": "dinero_100k", "tipo": "dinero", "cantidad": 100000, "titulo": "$ 100.000", "sub": "Efectivo", "peso": 6, "color": Color(0.12, 0.11, 0.20, 1.0), "aura": Color(0.62, 0.72, 1.0, 1.0)},
 	{"id": "esm_12", "tipo": "esmeraldas", "cantidad": 12, "titulo": "+12", "sub": "Esmeraldas", "peso": 4, "color": Color(0.07, 0.19, 0.14, 1.0), "aura": Color(0.38, 1.0, 0.68, 1.0)},
+	{"id": "tarjeta_gracias", "tipo": "tarjeta", "tarjeta_id": "tarjeta_gracias", "tarjeta_url": "res://recursos/tarjetas/Tarjeta_Gracias.jpg", "titulo": "TARJETA", "sub": "Gracias", "peso": 4, "color": Color(0.16, 0.10, 0.18, 1.0), "aura": Color(0.95, 0.62, 0.28, 1.0)},
 	{"id": "esm_25", "tipo": "esmeraldas", "cantidad": 25, "titulo": "+25", "sub": "Jackpot", "peso": 1, "color": Color(0.22, 0.15, 0.04, 1.0), "aura": Color(1.0, 0.88, 0.42, 1.0)}
 ]
 
@@ -44,6 +46,7 @@ var _fuente_bold: Font = null
 var _tex_esmeralda: Texture2D = null
 var _tex_dinero: Texture2D = null
 var _tex_pase: Texture2D = null
+var _tex_tarjeta_gracias: Texture2D = null
 
 var _barra_divisas: BarraDivisas = null
 var _lbl_pases: Label = null
@@ -78,6 +81,7 @@ class RuletaDisco extends Control:
 	var tex_esmeralda: Texture2D = null
 	var tex_dinero: Texture2D = null
 	var tex_pase: Texture2D = null
+	var tex_tarjeta: Texture2D = null
 	var fuente_titulo: Font = null
 	var fuente_bold: Font = null
 	var angulo_rad: float = 0.0
@@ -151,6 +155,7 @@ class RuletaDisco extends Control:
 					"esmeraldas": tex = tex_esmeralda
 					"dinero": tex = tex_dinero
 					"pase_mapa": tex = tex_pase
+					"tarjeta": tex = tex_tarjeta
 				if tex:
 					var pos_ico := centro + dir * (radio * 0.66)
 					var tam_ico := clampf(radio * 0.22, 48.0, 74.0)
@@ -279,6 +284,8 @@ func _cargar_recursos() -> void:
 		_tex_dinero = load(RUTA_ICONO_DINERO) as Texture2D
 	if ResourceLoader.exists(RUTA_ICONO_PASE):
 		_tex_pase = load(RUTA_ICONO_PASE) as Texture2D
+	if ResourceLoader.exists(RUTA_ICONO_TARJETA_GRACIAS):
+		_tex_tarjeta_gracias = load(RUTA_ICONO_TARJETA_GRACIAS) as Texture2D
 
 
 func _cargar_estado_ruleta() -> void:
@@ -454,6 +461,7 @@ func _construir_ui() -> void:
 	disco.tex_esmeralda = _tex_esmeralda
 	disco.tex_dinero = _tex_dinero
 	disco.tex_pase = _tex_pase
+	disco.tex_tarjeta = _tex_tarjeta_gracias
 	disco.fuente_titulo = _fuente_titulo
 	disco.fuente_bold = _fuente_bold
 	disco.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -580,6 +588,7 @@ func _crear_fila_premio(p: Dictionary) -> PanelContainer:
 		"esmeraldas": tex = _tex_esmeralda
 		"dinero": tex = _tex_dinero
 		"pase_mapa": tex = _tex_pase
+		"tarjeta": tex = _tex_tarjeta_gracias
 	if tex:
 		var ico := TextureRect.new()
 		ico.texture = tex
@@ -822,6 +831,18 @@ func _otorgar_premio(premio: Dictionary) -> void:
 			"pase_mapa":
 				if "pases_mapa" in du:
 					du.pases_mapa = int(du.pases_mapa) + cant
+			"tarjeta":
+				var t_id := str(premio.get("tarjeta_id", ""))
+				var t_url := str(premio.get("tarjeta_url", ""))
+				if t_id != "":
+					var cfg_c := ConfigFile.new()
+					cfg_c.load("user://tienda_compras.cfg")
+					cfg_c.set_value("compras", t_id, true)
+					cfg_c.save("user://tienda_compras.cfg")
+					if "tarjeta_id" in du:
+						du.tarjeta_id = t_id
+					if "tarjeta_url" in du:
+						du.tarjeta_url = t_url
 		if du.has_method("save_local"):
 			du.save_local()
 		var sm := get_node_or_null("/root/SupabaseManager")
@@ -882,6 +903,7 @@ func _mostrar_celebracion_premio(premio: Dictionary) -> void:
 		"esmeraldas": tr.texture = _tex_esmeralda
 		"dinero": tr.texture = _tex_dinero
 		"pase_mapa": tr.texture = _tex_pase
+		"tarjeta": tr.texture = _tex_tarjeta_gracias
 	vb.add_child(tr)
 
 	var lbl_val := Label.new()

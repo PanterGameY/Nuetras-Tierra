@@ -85,6 +85,35 @@ func aplicar_estado_trafico(activo: bool) -> void:
 		if not all_paths.is_empty():
 			call_deferred("_iniciar_pool_trafico")
 
+func aplicar_densidad_trafico(densidad: int) -> void:
+	var d := clampi(densidad, 0, 3)
+	if d <= 0:
+		aplicar_estado_trafico(false)
+		return
+	var nuevo_max := 8
+	match d:
+		1:
+			nuevo_max = 4
+			spawn_radius = 150.0
+			despawn_radius = 210.0
+		2:
+			nuevo_max = 8
+			spawn_radius = 190.0
+			despawn_radius = 260.0
+		3:
+			nuevo_max = 12
+			spawn_radius = 240.0
+			despawn_radius = 320.0
+	var sm := get_node_or_null("/root/SettingsManager")
+	if sm and bool(sm.get("modo_bajo_ram")):
+		nuevo_max = mini(nuevo_max, 4)
+	if max_ai_vehicles != nuevo_max:
+		max_ai_vehicles = nuevo_max
+		if trafico_habilitado and not _pool_vehiculos.is_empty():
+			_limpiar_pool_trafico()
+			if not all_paths.is_empty():
+				call_deferred("_iniciar_pool_trafico")
+
 
 func _limpiar_pool_trafico() -> void:
 	for v in _pool_vehiculos:
@@ -226,12 +255,12 @@ func _iniciar_pool_trafico() -> void:
 				caminos_cercanos.append(p)
 
 	var flota_total := max_ai_vehicles
-	if OS.get_name() in ["Android", "iOS"]:
-		flota_total = mini(flota_total, 10)
-	elif sm:
-		var cfg_cal := ConfigFile.new()
-		if cfg_cal.load("user://settings.cfg") == OK and int(cfg_cal.get_value("graficos", "calidad", 1)) == 0:
-			flota_total = mini(flota_total, 10)
+	if sm and sm.has_method("obtener_max_vehiculos_trafico"):
+		flota_total = int(sm.call("obtener_max_vehiculos_trafico"))
+		if flota_total <= 0:
+			return
+	elif OS.get_name() in ["Android", "iOS"]:
+		flota_total = mini(flota_total, 8)
 
 	for i in range(flota_total):
 		# Elegir camino: alternar entre caminos cercanos al jugador y red general

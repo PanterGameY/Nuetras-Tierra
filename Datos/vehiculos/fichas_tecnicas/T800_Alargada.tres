@@ -1,6 +1,6 @@
 [gd_resource type="Resource" script_class="VehiculoConfig" format=3 uid="uid://c6j70c3efwokm"]
 
-[ext_resource type="Script" uid="uid://dekr81s4g4f7m" path="res://codigo/entidades/vehiculo/motor/vehiculo_config.gd" id="1_vc"]
+[ext_resource type="Script" path="res://codigo/entidades/vehiculo/motor/vehiculo_config.gd" id="1_vc"]
 [ext_resource type="Resource" uid="uid://juk3tu5c3dhf" path="res://Datos/vehiculos/fichas_tecnicas/T800_Motor.tres" id="3_tm"]
 
 [resource]

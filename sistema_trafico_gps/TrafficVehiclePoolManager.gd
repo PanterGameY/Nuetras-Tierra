@@ -30,9 +30,15 @@ var trafico_habilitado: bool = true
 func _ready() -> void:
 	if Engine.is_editor_hint():
 		return
+	if OS.get_name() in ["Android", "iOS"] or OS.has_feature("mobile"):
+		max_active_vehicles = mini(max_active_vehicles, 8)
+		pool_size = mini(pool_size, 14)
 	var sm := get_node_or_null("/root/SettingsManager")
-	if sm and "trafico_activo" in sm:
-		trafico_habilitado = bool(sm.get("trafico_activo"))
+	if sm:
+		if "trafico_activo" in sm:
+			trafico_habilitado = bool(sm.get("trafico_activo"))
+		if "trafico_densidad" in sm:
+			aplicar_densidad_trafico(int(sm.get("trafico_densidad")))
 
 func aplicar_estado_trafico(activo: bool) -> void:
 	trafico_habilitado = activo
@@ -40,11 +46,44 @@ func aplicar_estado_trafico(activo: bool) -> void:
 		for v in _active_vehicles.duplicate():
 			if is_instance_valid(v):
 				recycle_vehicle(v)
+	elif network_manager and _inactive_pool.is_empty() and _active_vehicles.is_empty():
+		initialize_pool(network_manager)
+
+func aplicar_densidad_trafico(densidad: int) -> void:
+	var d := clampi(densidad, 0, 3)
+	if d <= 0:
+		max_active_vehicles = 0
+		aplicar_estado_trafico(false)
+		return
+	match d:
+		1:
+			max_active_vehicles = 4
+			spawn_radius = 150.0
+			despawn_radius = 190.0
+		2:
+			max_active_vehicles = 8
+			spawn_radius = 180.0
+			despawn_radius = 220.0
+		3:
+			max_active_vehicles = 12
+			spawn_radius = 200.0
+			despawn_radius = 240.0
+	var sm := get_node_or_null("/root/SettingsManager")
+	if sm and bool(sm.get("modo_bajo_ram")):
+		max_active_vehicles = mini(max_active_vehicles, 4)
+	while _active_vehicles.size() > max_active_vehicles:
+		var v = _active_vehicles.back()
+		if is_instance_valid(v):
+			recycle_vehicle(v)
+		else:
+			_active_vehicles.pop_back()
 
 func initialize_pool(manager: TrafficNetworkManager3D) -> void:
 	network_manager = manager
 	_clear_pool()
 	
+	if not trafico_habilitado or max_active_vehicles <= 0:
+		return
 	if vehicle_scenes.is_empty():
 		push_warning("[TrafficVehiclePoolManager] No hay vehicle_scenes configuradas en el Pool.")
 		return
@@ -53,9 +92,19 @@ func initialize_pool(manager: TrafficNetworkManager3D) -> void:
 		var scene = vehicle_scenes.pick_random()
 		var inst = scene.instantiate()
 		if inst is TrafficVehicleAgent3D:
+			_optimizar_vehiculo_pool(inst)
 			add_child(inst)
 			_deactivate_vehicle(inst)
 			_inactive_pool.append(inst)
+
+func _optimizar_vehiculo_pool(inst: Node) -> void:
+	if not (OS.get_name() in ["Android", "iOS"] or OS.has_feature("mobile")):
+		return
+	for mesh in inst.find_children("*", "MeshInstance3D", true, false):
+		var mi := mesh as MeshInstance3D
+		if mi and mi.visibility_range_end <= 0.0:
+			mi.visibility_range_end = despawn_radius
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 
 func _clear_pool() -> void:
 	for v in _active_vehicles:

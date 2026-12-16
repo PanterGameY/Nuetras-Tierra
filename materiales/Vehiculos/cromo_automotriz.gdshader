@@ -81,7 +81,8 @@ void fragment() {
 		vec3 view_dir_w = normalize((INV_VIEW_MATRIX * vec4(-v, 0.0)).xyz);
 		vec3 norm_w = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 		vec3 refl_w = reflect(view_dir_w, norm_w);
-		float u_env = fract(atan(refl_w.z, refl_w.x) / 6.2831853 + 0.5);
+		float safe_x = (abs(refl_w.x) < 0.0001 && abs(refl_w.z) < 0.0001) ? 0.0001 : refl_w.x;
+		float u_env = fract(atan(refl_w.z, safe_x) / 6.2831853 + 0.5);
 		float v_env = 0.5 - asin(clamp(refl_w.y, -1.0, 1.0)) / 3.14159265;
 		vec3 env_col = textureLod(env_map, vec2(u_env, v_env), micro_rugosidad * 3.0).rgb;
 		float refl_wgt = clamp(intensidad_reflejo, 0.0, 1.2);

@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://ws15rf5k7bbi"
-path="res://.godot/imported/motor.png-155e16634b469dbded3d47bc2ade1eab.ctex"
+path.s3tc="res://.godot/imported/motor.png-155e16634b469dbded3d47bc2ade1eab.s3tc.ctex"
+path.etc2="res://.godot/imported/motor.png-155e16634b469dbded3d47bc2ade1eab.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://modelos3d/vehiculos/tractomulas/cabezotes/T680/motor.png"
-dest_files=["res://.godot/imported/motor.png-155e16634b469dbded3d47bc2ade1eab.ctex"]
+dest_files=["res://.godot/imported/motor.png-155e16634b469dbded3d47bc2ade1eab.s3tc.ctex", "res://.godot/imported/motor.png-155e16634b469dbded3d47bc2ade1eab.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -23,7 +25,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=false
+mipmaps/generate=true
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""

@@ -116,6 +116,8 @@ static func reconstruir_casa(root: Node3D, config_raw: Dictionary) -> void:
 	var top_w: float = ancho
 	var top_d: float = fondo
 	var top_z_off: float = 0.0
+	var puerta_x_p0: float = 0.0
+	var z_frente_p0: float = fondo * 0.5
 
 	for p in range(pisos):
 		var w_piso: float = ancho
@@ -182,6 +184,8 @@ static func reconstruir_casa(root: Node3D, config_raw: Dictionary) -> void:
 
 			# Puerta principal (+Z)
 			var z_frente: float = z_off + d_piso * 0.5
+			puerta_x_p0 = puerta_x
+			z_frente_p0 = z_frente
 			_colocar_abertura_puerta(st_fachada, st_puertas, Vector3(puerta_x, y_actual, z_frente), puerta_w, puerta_h, int(cfg["tipo_puerta"]), col_puerta, col_mold)
 
 			# Escaleras de entrada si hay zócalo
@@ -328,8 +332,45 @@ static func reconstruir_casa(root: Node3D, config_raw: Dictionary) -> void:
 	# 6. MÓDULOS DETALLADOS DE BLENDER (.GLB) Y REPETICIÓN DE CONJUNTO
 	_poblar_modulos_blender(root, cfg, mesh, mats, y_actual, h_techo, top_w, top_d, top_z_off, n_modulos)
 
-	# 7. ACTUALIZAR COLISIONES FÍSICAS
-	_actualizar_colisiones(root, ancho_total, y_actual + h_techo * 0.5, fondo)
+	# 7. ACTUALIZAR COLISIONES FÍSICAS, OCLUSOR 3D Y MARCADORES DE ENTREGA EN PUERTA
+	var alto_col := y_actual + h_techo * 0.5
+	_actualizar_colisiones(root, ancho_total, alto_col, fondo)
+	_actualizar_oclusor(root, ancho_total, y_actual, fondo)
+	_actualizar_marcadores_puerta(root, puerta_x_p0, z_frente_p0, ancho, n_modulos)
+
+static func _actualizar_marcadores_puerta(root: Node3D, puerta_x: float, z_frente: float, ancho_modulo: float, n_modulos: int) -> void:
+	var cont := root.get_node_or_null("MarcadoresPuerta") as Node3D
+	if cont:
+		for h in cont.get_children():
+			h.queue_free()
+	else:
+		cont = Node3D.new()
+		cont.name = "MarcadoresPuerta"
+		root.add_child(cont)
+
+	var x_ini: float = -ancho_modulo * float(n_modulos - 1) * 0.5 if n_modulos > 1 else 0.0
+	for i in range(n_modulos):
+		var marker := DestinoMensajero.new()
+		marker.name = "DestinoPuerta_%d" % i
+		marker.position = Vector3(x_ini + float(i) * ancho_modulo + puerta_x, 0.0, z_frente + 1.25)
+		cont.add_child(marker)
+
+
+static func _actualizar_oclusor(root: Node3D, ancho: float, alto_cuerpo: float, fondo: float) -> void:
+	var occ := root.get_node_or_null("OclusorCasa") as OccluderInstance3D
+	if ancho < 4.0 or alto_cuerpo < 2.8 or fondo < 4.0:
+		if occ:
+			occ.queue_free()
+		return
+	if not occ:
+		occ = OccluderInstance3D.new()
+		occ.name = "OclusorCasa"
+		root.add_child(occ)
+	var box := BoxOccluder3D.new()
+	# Margen interno (86-88%) para evitar oclusión errónea en bordes o suelo
+	box.size = Vector3(ancho * 0.88, alto_cuerpo * 0.86, fondo * 0.88)
+	occ.occluder = box
+	occ.position = Vector3(0.0, alto_cuerpo * 0.43, 0.0)
 
 
 static func _actualizar_colisiones(root: Node3D, ancho: float, alto_total: float, fondo: float) -> void:

@@ -1,0 +1,13 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/textures/radiador_panal.png" id="1_rad"]
+
+[resource]
+resource_name = "Mat_Radiador_T800"
+cull_mode = 2
+albedo_color = Color(0.86, 0.88, 0.91, 1)
+albedo_texture = ExtResource("1_rad")
+metallic = 0.25
+roughness = 0.42
+uv1_scale = Vector3(8, 8, 8)
+uv1_triplanar = true

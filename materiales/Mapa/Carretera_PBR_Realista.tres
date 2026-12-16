@@ -1,0 +1,27 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://shaders/carretera_pbr.gdshader" id="1_shader"]
+[ext_resource type="Texture2D" path="res://addons/road-generator/resources/road_texture@2x.png" id="2_carriles"]
+[ext_resource type="Texture2D" path="res://mundo/editor_mapas/modelos/texturas/asfalto_pbr_albedo.png" id="3_albedo"]
+[ext_resource type="Texture2D" path="res://mundo/editor_mapas/modelos/texturas/asfalto_pbr_normal.png" id="4_normal"]
+[ext_resource type="Texture2D" path="res://mundo/editor_mapas/modelos/texturas/asfalto_pbr_roughness.png" id="5_rough"]
+
+[resource]
+shader = ExtResource("1_shader")
+shader_parameter/tex_carriles = ExtResource("2_carriles")
+shader_parameter/tex_asfalto_albedo = ExtResource("3_albedo")
+shader_parameter/tex_asfalto_normal = ExtResource("4_normal")
+shader_parameter/tex_asfalto_roughness = ExtResource("5_rough")
+shader_parameter/escala_asfalto = 0.42
+shader_parameter/tinte_asfalto = Color(0.96, 0.97, 1, 1)
+shader_parameter/aclarado_asfalto = 0.04
+shader_parameter/contraste_asfalto = 1.04
+shader_parameter/intensidad_normal = 1.35
+shader_parameter/rugosidad_base = 0.88
+shader_parameter/intensidad_desgaste_rodadura = 0.1
+shader_parameter/intensidad_macro_variacion = 0.08
+shader_parameter/intensidad_parches = 0.14
+shader_parameter/desgaste_pintura = 0.14
+shader_parameter/rugosidad_pintura = 0.48
+shader_parameter/brillo_pintura = 1.06
+shader_parameter/humedad = 0.0

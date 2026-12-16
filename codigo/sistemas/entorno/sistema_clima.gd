@@ -60,6 +60,7 @@ var _temporizador_clima_auto: float = 0.0
 var _mat_cielo: ShaderMaterial = null
 var _mat_cromo_cache: ShaderMaterial = null
 var _mat_carroceria_cache: ShaderMaterial = null
+var _mat_carretera_cache: ShaderMaterial = null
 
 
 func _init() -> void:
@@ -281,6 +282,10 @@ func _aplicar_valores_a_escena() -> void:
 		_mat_carroceria_cache = load("res://modelos3d/vehiculos/materiales/carroceria.tres") as ShaderMaterial
 	if _mat_carroceria_cache:
 		_mat_carroceria_cache.set_shader_parameter("nivel_lluvia", lluvia_fac)
+	if not _mat_carretera_cache and ResourceLoader.has_cached("res://materiales/Mapa/Carretera_PBR_Realista.tres"):
+		_mat_carretera_cache = load("res://materiales/Mapa/Carretera_PBR_Realista.tres") as ShaderMaterial
+	if _mat_carretera_cache:
+		_mat_carretera_cache.set_shader_parameter("humedad", lluvia_fac)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

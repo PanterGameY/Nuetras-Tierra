@@ -52,7 +52,7 @@ var phone_scale: float     = 1.0
 			phone_frame.modulate.a = 1.0 if val else 0.0
 			_actualizar_posicion_tableta()
 
-@export_enum("home", "waze", "bank", "fletes", "music", "garage", "jobs", "missions", "soporte", "settings") var vista_previa_app: String = "home":
+@export_enum("home", "waze", "bank", "fletes", "music", "garage", "jobs", "missions", "soporte", "settings", "drone", "gallery") var vista_previa_app: String = "home":
 	set(val):
 		vista_previa_app = val
 		current_app = val
@@ -164,6 +164,9 @@ var app_container_jobs: Control
 var app_container_fletes: Control = null
 var app_container_missions: Control = null
 var app_container_support: Control = null
+var app_container_drone: Control = null
+var app_container_gallery: Control = null
+var _active_drone: Node = null
 var _soporte_unread_count: int = 0
 var _home_soporte_badge: Control = null
 var _hud_open_button_badge: Control = null
@@ -183,6 +186,7 @@ var _gps_heading: float = 0.0
 # NUEVO: Referencias para trazar la ruta sobre el minimapa 3D
 var ruta_activa_3d: PackedVector3Array = PackedVector3Array()
 var linea_gps_2d: Line2D = null
+var _linea_gps_borde_2d: Line2D = null
 var dest_marker_2d: Panel = null
 var player_dot_2d: Panel = null  # Marcador 2D de posicion del jugador en el GPS
 var _red_vial_container: Control = null # Contenedor para dibujo de carriles Path3D de la ciudad
@@ -889,6 +893,30 @@ func _setup_ui() -> void:
 		app_container_fletes.visible = false
 		screen_content.add_child(app_container_fletes)
 
+	var dron_script = load("res://interfaz/celular/aplicaciones/DronAppUI.gd")
+	if dron_script:
+		app_container_drone = dron_script.new()
+		app_container_drone.name = "AppDrone"
+		app_container_drone.visible = false
+		app_container_drone.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		screen_content.add_child(app_container_drone)
+		app_container_drone.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		if app_container_drone.has_signal("volver_pressed"):
+			app_container_drone.connect("volver_pressed", func(): _switch_app("home"))
+		if app_container_drone.has_signal("despegar_solicitado"):
+			app_container_drone.connect("despegar_solicitado", _lanzar_dron_desde_tableta)
+
+	var galeria_script = load("res://interfaz/celular/aplicaciones/GaleriaAppUI.gd")
+	if galeria_script:
+		app_container_gallery = galeria_script.new()
+		app_container_gallery.name = "AppGallery"
+		app_container_gallery.visible = false
+		app_container_gallery.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		screen_content.add_child(app_container_gallery)
+		app_container_gallery.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		if app_container_gallery.has_signal("volver_pressed"):
+			app_container_gallery.connect("volver_pressed", func(): _switch_app("home"))
+
 	_setup_app_home(screen_content)
 	_setup_app_waze(screen_content)
 	_setup_app_settings(screen_content)
@@ -928,7 +956,7 @@ func _configure_nav_bar(bar: HBoxContainer) -> void:
 	var home_btn = _make_nav_btn("⌂   INICIO", "home", C_ORANGE)
 	bar.add_child(home_btn)
 
-func _make_nav_btn(text_label: String, app: String, accent_color: Color) -> Button:
+func _make_nav_btn(text_label: String, app: String, _accent_color: Color) -> Button:
 	var btn = Button.new()
 	btn.text = text_label
 	btn.custom_minimum_size = Vector2(360, 74)
@@ -1167,7 +1195,7 @@ func _actualizar_estilo_hud_boton(abierto: bool) -> void:
 	
 	_actualizar_notificaciones_soporte()
 
-func _on_mensaje_soporte_recibido(autor: String, mensaje: String) -> void:
+func _on_mensaje_soporte_recibido(autor: String, _mensaje: String) -> void:
 	if not is_open or current_app != "soporte":
 		_soporte_unread_count += 1
 		_actualizar_notificaciones_soporte()
@@ -1291,7 +1319,18 @@ func _setup_app_home(_parent: Control) -> void:
 	var sep = root.get_node_or_null("Sep") as Control
 	if sep: sep.custom_minimum_size = Vector2(0, 12)
 	
-	var grid = root.get_node_or_null("GridMargin/Grid") as GridContainer
+	var grid_margin = root.get_node_or_null("GridMargin") as MarginContainer
+	var grid = root.find_child("Grid", true, false) as GridContainer
+	if grid_margin and grid and grid.get_parent() == grid_margin:
+		var grid_scroll = ScrollContainer.new()
+		grid_scroll.name = "GridScroll"
+		grid_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		grid_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		grid_margin.remove_child(grid)
+		grid_margin.add_child(grid_scroll)
+		grid_scroll.add_child(grid)
+		grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if grid:
 		grid.columns = home_grid_columns
 		grid.add_theme_constant_override("h_separation", home_grid_h_separation)
@@ -1311,6 +1350,8 @@ func _setup_app_home(_parent: Control) -> void:
 		["🎯",                                        "Misiones",  Color(1.0, 0.78, 0.10),  func(): _switch_app("missions")],
 		["🔧",                                        "Garage",    C_ORANGE,                func(): _switch_app("garage")],
 		["res://recursos/iconos app/app_musica.png",  "Musica",    C_ACCENT2,               func(): _switch_app("music")],
+		["res://recursos/iconos app/app_dron.svg",    "Dron Cine", C_AMBER,                 func(): _switch_app("drone")],
+		["res://recursos/iconos app/app_galeria.svg", "Galeria",   C_GREEN,                 func(): _switch_app("gallery")],
 		["🎧",                                        "Soporte",   Color(1.0, 0.45, 0.0),   func(): _switch_app("soporte")],
 		["res://recursos/iconos app/app_ajustes.png", "Ajustes",   Color(0.30, 0.32, 0.40), func(): _switch_app("settings")],
 		["🏠",                                        "Al Spawn",  C_GREEN,                  func(): _volver_al_spawn_rapido()],
@@ -1322,7 +1363,7 @@ func _save_game() -> void:
 	if player and player.has_method("guardar_progreso_conductor"):
 		player.guardar_progreso_conductor()
 
-func _create_app_icon(icon: String, title: String, color: Color, action: Callable) -> Button:
+func _create_app_icon(icon: String, title: String, _color: Color, action: Callable) -> Button:
 	var btn = Button.new()
 	btn.flat = true
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1450,8 +1491,9 @@ func _setup_app_waze(_parent: Control) -> void:
 	vp_container.gui_input.connect(_on_minimap_gui_input)
 
 	minimap_viewport = SubViewport.new()
-	minimap_viewport.size    = Vector2i(500, 780)
-	minimap_viewport.msaa_3d = Viewport.MSAA_2X
+	var es_movil_map := OS.has_feature("mobile") or OS.get_name() in ["Android", "iOS"]
+	minimap_viewport.size    = Vector2i(320, 500) if es_movil_map else Vector2i(500, 780)
+	minimap_viewport.msaa_3d = Viewport.MSAA_DISABLED if es_movil_map else Viewport.MSAA_2X
 	minimap_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	vp_container.add_child(minimap_viewport)
 
@@ -1471,9 +1513,18 @@ func _setup_app_waze(_parent: Control) -> void:
 	app_container_waze.add_child(_red_vial_container)
 	_red_vial_lines.clear()
 
+	_linea_gps_borde_2d = Line2D.new()
+	_linea_gps_borde_2d.width = 16.0
+	_linea_gps_borde_2d.default_color = Color(0.05, 0.08, 0.14, 0.88)
+	_linea_gps_borde_2d.joint_mode = Line2D.LINE_JOINT_ROUND
+	_linea_gps_borde_2d.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	_linea_gps_borde_2d.end_cap_mode = Line2D.LINE_CAP_ROUND
+	_linea_gps_borde_2d.antialiased = true
+	app_container_waze.add_child(_linea_gps_borde_2d)
+
 	linea_gps_2d = Line2D.new()
-	linea_gps_2d.width = 10.0
-	linea_gps_2d.default_color = Color(0.20, 0.60, 1.00, 0.85) # Azul Waze brillante
+	linea_gps_2d.width = 9.0
+	linea_gps_2d.default_color = Color(0.22, 0.72, 1.0, 0.98)
 	linea_gps_2d.joint_mode = Line2D.LINE_JOINT_ROUND
 	linea_gps_2d.begin_cap_mode = Line2D.LINE_CAP_ROUND
 	linea_gps_2d.end_cap_mode = Line2D.LINE_CAP_ROUND
@@ -1843,11 +1894,16 @@ func _setup_app_waze(_parent: Control) -> void:
 
 func trazar_ruta_mapa(ruta_3d: PackedVector3Array) -> void:
 	ruta_activa_3d = ruta_3d
+	if _linea_gps_borde_2d:
+		_linea_gps_borde_2d.visible = true
 	if linea_gps_2d:
 		linea_gps_2d.visible = true
 
 func limpiar_ruta_mapa() -> void:
 	ruta_activa_3d.clear()
+	if _linea_gps_borde_2d:
+		_linea_gps_borde_2d.clear_points()
+		_linea_gps_borde_2d.visible = false
 	if linea_gps_2d:
 		linea_gps_2d.clear_points()
 		linea_gps_2d.visible = false
@@ -1923,6 +1979,8 @@ func _on_minimap_gui_input(event: InputEvent) -> void:
 		var factor = minimap_camera.size / minimap_viewport.size.x
 		minimap_camera.global_position.x -= event.relative.x * factor
 		minimap_camera.global_position.z -= event.relative.y * factor
+		if is_instance_valid(minimap_viewport):
+			minimap_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 func _show_search_dropdown() -> void:
 	search_dropdown_container.visible = true
@@ -2077,7 +2135,6 @@ var nequi_loan_state: Dictionary = {
 }
 var _plazo_seleccionado_dias: int = 10
 var _recordatorio_nequi_timer: float = 0.0
-var _recordatorio_mostrado_sesion: bool = false
 var _bank_score_label: Label = null
 var _bank_cupo_label: Label = null
 var _bank_mora_label: Label = null
@@ -4512,6 +4569,21 @@ func _setup_app_settings(_parent: Control, categoria_activa: String = "") -> voi
 			inner.add_child(_make_settings_toggle("OCLUSION AMBIENTAL (SSAO)", bool(cfg.get_value("graficos", "ssao_enabled", false)), func(on: bool):
 				aplicar_setting.call("graficos", "ssao_enabled", on)
 			))
+			inner.add_child(_make_settings_toggle("DESENFOQUE LEJANO (DOF)", bool(cfg.get_value("graficos", "dof_far_enabled", false)), func(on: bool):
+				aplicar_setting.call("graficos", "dof_far_enabled", on)
+			))
+			inner.add_child(_make_settings_chip_card("FOLLAJE / VEGETACION", ["OFF", "BAJO", "MEDIO", "ALTO"], int(cfg.get_value("graficos", "follaje_calidad", 2)), func(idx: int):
+				aplicar_setting.call("graficos", "follaje_calidad", idx)
+			))
+			inner.add_child(_make_settings_toggle("LUCES DE MAPA (FAROLAS)", bool(cfg.get_value("graficos", "luces_mapa", true)), func(on: bool):
+				aplicar_setting.call("graficos", "luces_mapa", on)
+			))
+			inner.add_child(_make_settings_toggle("OCLUSION CULLING 3D", bool(cfg.get_value("graficos", "occlusion_culling", true)), func(on: bool):
+				aplicar_setting.call("graficos", "occlusion_culling", on)
+			))
+			inner.add_child(_make_settings_toggle("MODO BAJO CONSUMO RAM (4 GB)", bool(cfg.get_value("graficos", "modo_bajo_ram", false)), func(on: bool):
+				aplicar_setting.call("graficos", "modo_bajo_ram", on)
+			))
 
 		"audio":
 			inner.add_child(_make_settings_slider("VOLUMEN GENERAL", 0.0, 100.0, 5.0, float(cfg.get_value("audio", "vol_general", 100)), "%", func(v: float):
@@ -4658,6 +4730,16 @@ func _setup_app_settings(_parent: Control, categoria_activa: String = "") -> voi
 			))
 
 		"partida":
+			inner.add_child(_make_settings_button("CHAT GLOBAL Y PRIVADO", func():
+				var ms = get_node_or_null("/root/MenuSystem")
+				if ms and ms.has_method("abrir_chat"):
+					ms.abrir_chat()
+			))
+			inner.add_child(_make_settings_button("COMUNIDAD Y AMIGOS", func():
+				var ms = get_node_or_null("/root/MenuSystem")
+				if ms and ms.has_method("abrir_comunidad"):
+					ms.abrir_comunidad()
+			))
 			inner.add_child(_make_settings_button("GUARDAR PARTIDA", func():
 				var datos = get_node_or_null("/root/DatosUsuario")
 				if datos and datos.has_method("save_local"):
@@ -4984,7 +5066,7 @@ func _make_settings_button(text_: String, action: Callable) -> Control:
 # ═════════════════════════════════════════════════════════════════════════════
 #  UTILIDADES
 # ═════════════════════════════════════════════════════════════════════════════
-func _make_app_header(title: String, accent: Color, back_text: String, back_action: Callable) -> Control:
+func _make_app_header(title: String, _accent: Color, back_text: String, back_action: Callable) -> Control:
 	var hdr = MarginContainer.new()
 	hdr.custom_minimum_size = Vector2(0, 62)
 	hdr.add_theme_constant_override("margin_left",  14)
@@ -5165,6 +5247,12 @@ func _show_app_splash(app_name: String) -> void:
 		"settings":
 			app_icon = "res://recursos/iconos app/app_ajustes.png"
 			app_label = "AJUSTES"
+		"drone":
+			app_icon = "res://recursos/iconos app/app_dron.svg"
+			app_label = "DRON AEREO CINE"
+		"gallery":
+			app_icon = "res://recursos/iconos app/app_galeria.svg"
+			app_label = "GALERIA AEREA"
 			
 	if app_title: app_title.text = app_label
 	
@@ -5206,6 +5294,14 @@ func _update_app_visibility() -> void:
 	if app_container_support:
 		app_container_support.visible = tablet_activa and (current_app == "soporte")
 		app_container_support.mouse_filter = Control.MOUSE_FILTER_STOP if app_container_support.visible else Control.MOUSE_FILTER_IGNORE
+	if app_container_drone:
+		app_container_drone.visible = tablet_activa and (current_app == "drone")
+		app_container_drone.mouse_filter = Control.MOUSE_FILTER_STOP if app_container_drone.visible else Control.MOUSE_FILTER_IGNORE
+	if app_container_gallery:
+		app_container_gallery.visible = tablet_activa and (current_app == "gallery")
+		app_container_gallery.mouse_filter = Control.MOUSE_FILTER_STOP if app_container_gallery.visible else Control.MOUSE_FILTER_IGNORE
+		if app_container_gallery.visible and app_container_gallery.has_method("actualizar_galeria"):
+			app_container_gallery.call("actualizar_galeria")
 
 	if is_instance_valid(phone_frame):
 		phone_frame.visible = tablet_activa and (current_app != "missions")
@@ -5220,7 +5316,7 @@ func _update_app_visibility() -> void:
 func _actualizar_minimap_viewport_state() -> void:
 	if is_instance_valid(minimap_viewport):
 		if is_open and current_app == "waze":
-			minimap_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+			minimap_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 		else:
 			minimap_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
@@ -5283,6 +5379,12 @@ func close_phone() -> void:
 	if is_instance_valid(app_container_support):
 		app_container_support.visible = false
 		app_container_support.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if is_instance_valid(app_container_drone):
+		app_container_drone.visible = false
+		app_container_drone.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if is_instance_valid(app_container_gallery):
+		app_container_gallery.visible = false
+		app_container_gallery.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if is_instance_valid(splash_screen):
 		splash_screen.visible = false
 		splash_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -5303,6 +5405,33 @@ func close_phone() -> void:
 		)
 	_actualizar_estilo_hud_boton(false)
 	_actualizar_posicion_boton_cargador()
+
+func _lanzar_dron_desde_tableta(config: Dictionary) -> void:
+	if is_instance_valid(_active_drone):
+		return
+	var dron_script = load("res://codigo/sistemas/dron/DronControlador.gd")
+	if not dron_script:
+		push_warning("[CelularUI] No se encontro DronControlador.gd")
+		return
+	close_phone()
+	get_tree().paused = false
+	var dron = dron_script.new()
+	dron.name = "DronAereoActivo"
+	if dron.has_method("inicializar"):
+		dron.call("inicializar", player, self, config)
+	var parent_3d: Node = get_tree().current_scene if get_tree().current_scene else get_tree().root
+	parent_3d.add_child(dron)
+	_active_drone = dron
+	if dron.has_signal("dron_aterrizado"):
+		dron.connect("dron_aterrizado", func(media_nueva: bool):
+			_active_drone = null
+			get_tree().paused = false
+			if is_instance_valid(open_button):
+				open_button.visible = true
+			if media_nueva and is_instance_valid(app_container_gallery):
+				if app_container_gallery.has_method("actualizar_galeria"):
+					app_container_gallery.call("actualizar_galeria")
+		)
 
 func _actualizar_posicion_tableta() -> void:
 	if not is_instance_valid(phone_frame):
@@ -5436,20 +5565,33 @@ func _process(delta: float) -> void:
 		if player.get("_conduciendo") == true and player.get("_vehiculo_actual") != null:
 			target_node = player.get("_vehiculo_actual")
 			
-		var vel = target_node.velocity if "velocity" in target_node else (target_node.linear_velocity if "linear_velocity" in target_node else Vector3.ZERO)
-		if vel.length_squared() > 1.0:
-			var target_heading = atan2(vel.x, vel.z) + PI
-			var diff = fmod(target_heading - _gps_heading + PI, TAU) - PI
-			_gps_heading += diff * delta * 2.5 
-		
-		var offset_distance := 35.0
-		var offset_height := 18.0   
-		var offset_dir = Vector3(sin(_gps_heading), 0, cos(_gps_heading))
-		
-		var target_pos = target_node.global_position + (offset_dir * offset_distance) + Vector3(0, offset_height, 0)
-		minimap_camera.global_position = minimap_camera.global_position.lerp(target_pos, delta * 12.0)
+		var fwd_dir: Vector3 = -(target_node as Node3D).global_transform.basis.z
+		fwd_dir.y = 0.0
+		if fwd_dir.length_squared() < 0.001:
+			fwd_dir = Vector3.FORWARD
+		else:
+			fwd_dir = fwd_dir.normalized()
 
-		var look_target = target_node.global_position - (offset_dir * 10.0)
+		var vel = target_node.velocity if "velocity" in target_node else (target_node.linear_velocity if "linear_velocity" in target_node else Vector3.ZERO)
+		var vel_xz: Vector3 = Vector3(float(vel.x), 0.0, float(vel.z))
+		var dir_referencia: Vector3 = fwd_dir
+		if vel_xz.length_squared() > 4.0 and vel_xz.dot(fwd_dir) > 0.25:
+			dir_referencia = vel_xz.normalized()
+
+		# Camara detras del vehiculo mirando hacia adelante, con zona muerta para no girar bruscamente en medios giros
+		var target_heading: float = atan2(-dir_referencia.x, -dir_referencia.z)
+		var diff := wrapf(target_heading - _gps_heading, -PI, PI)
+		if absf(diff) > deg_to_rad(12.0):
+			_gps_heading = wrapf(_gps_heading + diff * clampf(delta * 1.5, 0.0, 1.0), -PI, PI)
+		
+		var offset_distance := 28.0
+		var offset_height := 24.0
+		var offset_dir := Vector3(sin(_gps_heading), 0.0, cos(_gps_heading))
+		
+		var target_pos = target_node.global_position + (offset_dir * offset_distance) + Vector3(0.0, offset_height, 0.0)
+		minimap_camera.global_position = minimap_camera.global_position.lerp(target_pos, clampf(delta * 10.0, 0.0, 1.0))
+
+		var look_target = target_node.global_position - (offset_dir * 14.0)
 		minimap_camera.look_at(look_target, Vector3.UP)
 
 	# Comprobar llegada al destino final del GPS (Throttling a 4 Hz)
@@ -5468,6 +5610,8 @@ func _process(delta: float) -> void:
 					gps_line.set("active", false)
 					if is_instance_valid(search_line_edit):
 						search_line_edit.text = "Llegaste a tu destino"
+					if is_instance_valid(_linea_gps_borde_2d):
+						_linea_gps_borde_2d.clear_points()
 					if is_instance_valid(linea_gps_2d):
 						linea_gps_2d.clear_points()
 					if is_instance_valid(dest_marker_2d):
@@ -5490,10 +5634,20 @@ func _process(delta: float) -> void:
 					
 			if not ruta_actual.is_empty():
 				for i in range(ruta_actual.size()):
-					var p3d = ruta_actual[i]
-					if not minimap_camera.is_position_behind(p3d):
-						var p2d = minimap_camera.unproject_position(p3d)
-						linea_gps_2d.add_point(p2d)
+					var p_a: Vector3 = ruta_actual[i]
+					if i < ruta_actual.size() - 1:
+						var p_b: Vector3 = ruta_actual[i + 1]
+						var seg_len := p_a.distance_to(p_b)
+						var pasos := maxi(1, int(ceil(seg_len / 8.0)))
+						for s in range(pasos):
+							var pt := p_a.lerp(p_b, float(s) / float(pasos))
+							if not minimap_camera.is_position_behind(pt):
+								linea_gps_2d.add_point(minimap_camera.unproject_position(pt))
+					else:
+						if not minimap_camera.is_position_behind(p_a):
+							linea_gps_2d.add_point(minimap_camera.unproject_position(p_a))
+				if is_instance_valid(_linea_gps_borde_2d):
+					_linea_gps_borde_2d.points = linea_gps_2d.points
 				
 				if is_instance_valid(dest_marker_2d):
 					var final_dest = ruta_actual[ruta_actual.size() - 1]
@@ -5577,10 +5731,12 @@ func _configurar_carreteras_minimapa() -> void:
 			_duplicar_carretera_para_minimapa(mesh, mat_gris)
 			duplicados_count += 1
 			
-	# 2. Si no se encontró nada bajo el nodo GPS, buscamos nodos que contengan "carretera" en su nombre
+	# 2. Si no se encontró nada bajo el nodo GPS, buscamos nodos que contengan "carretera" o RoadSegment en su nombre/tipo
 	if duplicados_count == 0:
 		var carreteras: Array[Node] = []
 		_buscar_nodos_por_nombre_flexible(root_scene, "carretera", carreteras)
+		for rc in root_scene.find_children("*", "RoadContainer", true, false):
+			carreteras.append(rc)
 		for nodo_carretera in carreteras:
 			_duplicar_carretera_para_minimapa(nodo_carretera, mat_gris)
 

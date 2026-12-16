@@ -4,6 +4,7 @@ extends Control
 ## Diseñado para consumir mínimos recursos: sin WebSocket permanente ni _process() activo.
 
 const FONT := preload("res://recursos/fonts/Moderniz.otf")
+const SCRIPT_CHAT_MODAL := preload("res://interfaz/pantallas/menu_principal/ChatModal.gd")
 const DISCORD_ICON_PATH := "res://recursos/redes sociales/Discord.png"
 const GOOGLE_ICON_PATH := "res://interfaz/pantallas/menu_principal/imagenes/Google__G__logo.svg.webp"
 const DISCORD_INVITE_URL := "https://discord.com/invite/8xqXfR54EW"
@@ -36,15 +37,31 @@ var _lbl_lista_titulo: Label = null
 var _lbl_estado: Label = null
 var _btn_actualizar: Button = null
 var _btn_cerrar: Button = null
+var _btn_chat_global: Button = null
+var _btn_tab_conectados: Button = null
+var _btn_tab_amigos: Button = null
+var _btn_tab_bandeja: Button = null
+var _input_buscar: LineEdit = null
+var _btn_buscar: Button = null
+var _btn_limpiar_busq: Button = null
 var _lista_vbox: VBoxContainer = null
 var _perfil_local_slot: VBoxContainer = null
 var _http_server: HTTPRequest = null
+var _chat_modal: Control = null
 
 var _tex_discord: Texture2D = null
 var _tex_google: Texture2D = null
+var _tex_add_friend: Texture2D = null
 
 var _jugadores_supabase: Array = []
 var _jugadores_servidor: Array = []
+var _amigos: Array = []
+var _solicitudes_recibidas: Array = []
+var _solicitudes_enviadas: Array = []
+var _resultados_busqueda: Array = []
+var _tab_actual: String = "conectados"
+var _busqueda_activa: bool = false
+var _buscando_remoto: bool = false
 var _avatar_cache: Dictionary = {} # url -> Texture2D
 var _avatares_descargando: Dictionary = {} # url -> Array[Dictionary{rect, inicial}]
 var _material_circular: ShaderMaterial = null
@@ -61,12 +78,29 @@ func _ready() -> void:
 
 	_tex_discord = _cargar_textura(DISCORD_ICON_PATH)
 	_tex_google = _cargar_textura(GOOGLE_ICON_PATH)
+	_tex_add_friend = _crear_icono_agregar_amigo()
 
 	_construir_ui()
 
 	var sb := get_node_or_null("/root/SupabaseManager")
-	if sb and sb.has_signal("comunidad_actualizada") and not sb.comunidad_actualizada.is_connected(_on_supabase_comunidad):
-		sb.comunidad_actualizada.connect(_on_supabase_comunidad)
+	if sb:
+		if sb.has_signal("comunidad_actualizada") and not sb.comunidad_actualizada.is_connected(_on_supabase_comunidad):
+			sb.comunidad_actualizada.connect(_on_supabase_comunidad)
+		if sb.has_signal("amigos_actualizados") and not sb.amigos_actualizados.is_connected(_on_amigos_actualizados):
+			sb.amigos_actualizados.connect(_on_amigos_actualizados)
+		if sb.has_signal("busqueda_jugadores_completada") and not sb.busqueda_jugadores_completada.is_connected(_on_busqueda_completada):
+			sb.busqueda_jugadores_completada.connect(_on_busqueda_completada)
+		if sb.has_signal("solicitud_amistad_resultado") and not sb.solicitud_amistad_resultado.is_connected(_on_solicitud_resultado):
+			sb.solicitud_amistad_resultado.connect(_on_solicitud_resultado)
+		if sb.has_signal("solicitud_respondida") and not sb.solicitud_respondida.is_connected(_on_solicitud_respondida):
+			sb.solicitud_respondida.connect(_on_solicitud_respondida)
+
+	var cm := get_node_or_null("/root/ChatManager")
+	if cm:
+		if cm.has_signal("presencia_ws_actualizada") and not cm.presencia_ws_actualizada.is_connected(_on_chat_presencia_actualizada):
+			cm.presencia_ws_actualizada.connect(_on_chat_presencia_actualizada)
+		if cm.has_signal("solicitud_amistad_en_vivo") and not cm.solicitud_amistad_en_vivo.is_connected(_on_solicitud_en_vivo):
+			cm.solicitud_amistad_en_vivo.connect(_on_solicitud_en_vivo)
 
 
 func _cargar_textura(ruta: String) -> Texture2D:
@@ -95,6 +129,13 @@ func abrir() -> void:
 
 	_renderizar_lista()
 	actualizar_conectados(true)
+	var sb := get_node_or_null("/root/SupabaseManager")
+	if sb and sb.has_method("obtener_amigos_y_solicitudes"):
+		sb.obtener_amigos_y_solicitudes()
+	var cm := get_node_or_null("/root/ChatManager")
+	if cm:
+		cm.conectar_chat()
+		cm.consultar_online()
 
 
 func cerrar() -> void:
@@ -377,6 +418,54 @@ func _renderizar_lista() -> void:
 		var sufijo := "CONDUCTOR ACTIVO" if jugadores.size() == 1 else "CONDUCTORES ACTIVOS"
 		_lbl_contador.text = "%d %s" % [jugadores.size(), sufijo]
 
+	_actualizar_contadores_tabs(jugadores.size())
+
+	if _busqueda_activa:
+		var q := _input_buscar.text.strip_edges().to_lower() if _input_buscar else ""
+		var filtrados := _filtrar_busqueda(jugadores, q)
+		if _lbl_lista_titulo:
+			_lbl_lista_titulo.text = "RESULTADOS DE BUSQUEDA (%d)" % filtrados.size()
+		if filtrados.is_empty():
+			_lista_vbox.add_child(_crear_estado_vacio("NO SE ENCONTRARON CONDUCTORES", "Verifica el nombre o ID completo del jugador."))
+			return
+		for j in filtrados:
+			_lista_vbox.add_child(_crear_tarjeta_jugador(j))
+		return
+
+	if _tab_actual == "amigos":
+		if _lbl_lista_titulo:
+			_lbl_lista_titulo.text = "TUS AMIGOS (%d)" % _amigos.size()
+		if _amigos.is_empty():
+			_lista_vbox.add_child(_crear_estado_vacio("AUN NO TIENES AMIGOS", "Busca un conductor por nombre o ID para enviarle solicitud."))
+			return
+		for a in _amigos:
+			var entry: Dictionary = a.duplicate()
+			entry["es_local"] = false
+			entry["status"] = "En linea" if _esta_online_id(str(a.get("id", "")), jugadores) else "Desconectado"
+			_lista_vbox.add_child(_crear_tarjeta_jugador(entry))
+		return
+
+	if _tab_actual == "bandeja":
+		var total_bandeja := _solicitudes_recibidas.size() + _solicitudes_enviadas.size()
+		if _lbl_lista_titulo:
+			_lbl_lista_titulo.text = "BANDEJA DE SOLICITUDES (%d)" % total_bandeja
+		if total_bandeja == 0:
+			_lista_vbox.add_child(_crear_estado_vacio("BANDEJA VACIA", "Aquí aparecerán las solicitudes de amistad recibidas."))
+			return
+		for r in _solicitudes_recibidas:
+			var entry: Dictionary = r.duplicate()
+			entry["es_local"] = false
+			entry["modo_bandeja"] = "recibida"
+			entry["status"] = "Quiere agregarte como amigo"
+			_lista_vbox.add_child(_crear_tarjeta_jugador(entry))
+		for s in _solicitudes_enviadas:
+			var entry_s: Dictionary = s.duplicate()
+			entry_s["es_local"] = false
+			entry_s["modo_bandeja"] = "enviada"
+			entry_s["status"] = "Solicitud enviada pendiente"
+			_lista_vbox.add_child(_crear_tarjeta_jugador(entry_s))
+		return
+
 	if _lbl_lista_titulo:
 		_lbl_lista_titulo.text = "CONDUCTORES CONECTADOS (%d)" % jugadores.size()
 
@@ -445,8 +534,19 @@ func _actualizar_perfil_local_sidebar(j: Dictionary) -> void:
 		lbl_sin.add_theme_color_override("font_color", C_TEXT_MUTED)
 		badges_hb.add_child(lbl_sin)
 
+	var mi_id := str(j.get("id", "")).strip_edges()
+	if not mi_id.is_empty() and mi_id != "local":
+		var btn_id := _crear_boton_cockpit("COPIAR MI ID: %s..." % mi_id.substr(0, 8), C_AMBER, 0, 44, 16, false, null, false)
+		btn_id.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn_id.pressed.connect(func() -> void:
+			DisplayServer.clipboard_set(mi_id)
+			if _lbl_estado:
+				_lbl_estado.text = "TU ID FUE COPIADO AL PORTAPAPELES"
+		)
+		_perfil_local_slot.add_child(btn_id)
 
-func _crear_estado_vacio() -> PanelContainer:
+
+func _crear_estado_vacio(titulo: String = "NO HAY CONDUCTORES EN ESTE FILTRO", subtitulo: String = "Cambia a TODOS para ver a todos los conductores conectados.") -> PanelContainer:
 	var card := PanelContainer.new()
 	card.custom_minimum_size = Vector2(0, 140)
 	var sb := _crear_estilo(C_BG_CARD, C_BORDER_SUBTLE, 14, 1, 4)
@@ -462,7 +562,7 @@ func _crear_estado_vacio() -> PanelContainer:
 	card.add_child(vb)
 
 	var lbl := Label.new()
-	lbl.text = "NO HAY CONDUCTORES EN ESTE FILTRO"
+	lbl.text = titulo
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.add_theme_font_override("font", FONT)
 	lbl.add_theme_font_size_override("font_size", 28)
@@ -470,7 +570,7 @@ func _crear_estado_vacio() -> PanelContainer:
 	vb.add_child(lbl)
 
 	var lbl_sub := Label.new()
-	lbl_sub.text = "Cambia a TODOS para ver a todos los conductores conectados."
+	lbl_sub.text = subtitulo
 	lbl_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_sub.add_theme_font_override("font", FONT)
 	lbl_sub.add_theme_font_size_override("font_size", 20)
@@ -710,6 +810,9 @@ func _crear_tarjeta_jugador(j: Dictionary) -> PanelContainer:
 	lbl_nivel.add_theme_color_override("font_color", color_rango.lightened(0.2))
 	pill_nivel.add_child(lbl_nivel)
 
+	if not es_local:
+		_agregar_acciones_sociales_tarjeta(hbox, j)
+
 	return card
 
 
@@ -882,10 +985,20 @@ func _construir_ui() -> void:
 	_lbl_contador.add_theme_color_override("font_color", C_ONLINE)
 	pill_count.add_child(_lbl_contador)
 
+	# Botón Chat Global
+	_btn_chat_global = _crear_boton_cockpit("CHAT", C_ONLINE, 165, 68, 24, true, null, false)
+	_btn_chat_global.pressed.connect(func() -> void:
+		_abrir_chat_modal()
+	)
+	header.add_child(_btn_chat_global)
+
 	# Botón Actualizar
-	_btn_actualizar = _crear_boton_cockpit("ACTUALIZAR", C_AMBER, 240, 68, 24, true, null, false)
+	_btn_actualizar = _crear_boton_cockpit("ACTUALIZAR", C_AMBER, 220, 68, 22, true, null, false)
 	_btn_actualizar.pressed.connect(func() -> void:
 		actualizar_conectados(false)
+		var sb := get_node_or_null("/root/SupabaseManager")
+		if sb and sb.has_method("obtener_amigos_y_solicitudes"):
+			sb.obtener_amigos_y_solicitudes()
 	)
 	header.add_child(_btn_actualizar)
 
@@ -1046,6 +1159,79 @@ func _construir_panel_jugadores(parent: HBoxContainer) -> void:
 	right_vbox.add_theme_constant_override("separation", 12)
 	parent.add_child(right_vbox)
 
+	# Pestañas: Conectados / Amigos / Bandeja
+	var tabs_row := HBoxContainer.new()
+	tabs_row.add_theme_constant_override("separation", 10)
+	right_vbox.add_child(tabs_row)
+
+	_btn_tab_conectados = _crear_boton_cockpit("CONECTADOS", C_AMBER, 0, 52, 20, true, null, false)
+	_btn_tab_conectados.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_tab_conectados.pressed.connect(func() -> void:
+		_tab_actual = "conectados"
+		_busqueda_activa = false
+		_renderizar_lista()
+	)
+	tabs_row.add_child(_btn_tab_conectados)
+
+	_btn_tab_amigos = _crear_boton_cockpit("AMIGOS (0)", C_ONLINE, 0, 52, 20, false, null, false)
+	_btn_tab_amigos.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_tab_amigos.pressed.connect(func() -> void:
+		_tab_actual = "amigos"
+		_busqueda_activa = false
+		_renderizar_lista()
+	)
+	tabs_row.add_child(_btn_tab_amigos)
+
+	_btn_tab_bandeja = _crear_boton_cockpit("BANDEJA (0)", C_DISCORD_LIGHT, 0, 52, 20, false, null, false)
+	_btn_tab_bandeja.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_tab_bandeja.pressed.connect(func() -> void:
+		_tab_actual = "bandeja"
+		_busqueda_activa = false
+		_renderizar_lista()
+	)
+	tabs_row.add_child(_btn_tab_bandeja)
+
+	# Barra de búsqueda por nombre o ID
+	var search_row := HBoxContainer.new()
+	search_row.add_theme_constant_override("separation", 10)
+	right_vbox.add_child(search_row)
+
+	_input_buscar = LineEdit.new()
+	_input_buscar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_input_buscar.custom_minimum_size = Vector2(0, 52)
+	_input_buscar.placeholder_text = "Buscar conductor por nombre o ID..."
+	_input_buscar.add_theme_font_override("font", FONT)
+	_input_buscar.add_theme_font_size_override("font_size", 20)
+	_input_buscar.add_theme_color_override("font_color", C_TEXT_MAIN)
+	_input_buscar.add_theme_color_override("font_placeholder_color", C_TEXT_MUTED)
+	var sb_in := _crear_estilo(Color(0.05, 0.06, 0.08, 0.92), C_BORDER_FROST, 10, 1, 0)
+	sb_in.content_margin_left = 14.0
+	sb_in.content_margin_right = 14.0
+	_input_buscar.add_theme_stylebox_override("normal", sb_in)
+	var sb_in_f := _crear_estilo(Color(0.07, 0.08, 0.10, 0.96), C_AMBER, 10, 1, 0)
+	sb_in_f.content_margin_left = 14.0
+	sb_in_f.content_margin_right = 14.0
+	_input_buscar.add_theme_stylebox_override("focus", sb_in_f)
+	_input_buscar.text_submitted.connect(func(_t: String) -> void:
+		_ejecutar_busqueda()
+	)
+	search_row.add_child(_input_buscar)
+
+	_btn_buscar = _crear_boton_cockpit("BUSCAR", C_AMBER, 145, 52, 20, true, null, false)
+	_btn_buscar.pressed.connect(_ejecutar_busqueda)
+	search_row.add_child(_btn_buscar)
+
+	_btn_limpiar_busq = _crear_boton_cockpit("LIMPIAR", C_CRIMSON, 130, 52, 18, false, null, false)
+	_btn_limpiar_busq.visible = false
+	_btn_limpiar_busq.pressed.connect(func() -> void:
+		_input_buscar.text = ""
+		_busqueda_activa = false
+		_resultados_busqueda.clear()
+		_btn_limpiar_busq.visible = false
+		_renderizar_lista()
+	)
+	search_row.add_child(_btn_limpiar_busq)
+
 	var list_header := HBoxContainer.new()
 	list_header.add_theme_constant_override("separation", 10)
 	right_vbox.add_child(list_header)
@@ -1054,7 +1240,7 @@ func _construir_panel_jugadores(parent: HBoxContainer) -> void:
 	_lbl_lista_titulo.text = "CONDUCTORES CONECTADOS"
 	_lbl_lista_titulo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_lista_titulo.add_theme_font_override("font", FONT)
-	_lbl_lista_titulo.add_theme_font_size_override("font_size", 24)
+	_lbl_lista_titulo.add_theme_font_size_override("font_size", 22)
 	_lbl_lista_titulo.add_theme_color_override("font_color", C_TEXT_MAIN)
 	list_header.add_child(_lbl_lista_titulo)
 
@@ -1229,3 +1415,295 @@ func _crear_estilo(fondo: Color, borde: Color, radio: int, grosor: int = 1, somb
 	sb.shadow_size = sombra
 	sb.shadow_offset = Vector2(0, 3)
 	return sb
+
+
+# ── Amigos, Búsqueda, Bandeja y Chat ─────────────────────────────────────────
+
+func _actualizar_contadores_tabs(num_conectados: int) -> void:
+	if _btn_tab_conectados:
+		_btn_tab_conectados.text = "CONECTADOS (%d)" % num_conectados
+	if _btn_tab_amigos:
+		_btn_tab_amigos.text = "AMIGOS (%d)" % _amigos.size()
+	if _btn_tab_bandeja:
+		var pend := _solicitudes_recibidas.size()
+		_btn_tab_bandeja.text = "BANDEJA (%d)" % pend if pend > 0 else "BANDEJA"
+
+
+func _esta_online_id(uid: String, jugadores_combinados: Array[Dictionary]) -> bool:
+	if uid.is_empty():
+		return false
+	var cm := get_node_or_null("/root/ChatManager")
+	if cm and cm.esta_usuario_online(uid):
+		return true
+	for j in jugadores_combinados:
+		if str(j.get("id", "")) == uid:
+			return true
+	return false
+
+
+func _es_amigo_id(uid: String) -> bool:
+	for a in _amigos:
+		if str(a.get("id", "")) == uid:
+			return true
+	return false
+
+
+func _tiene_solicitud_enviada(uid: String) -> bool:
+	for s in _solicitudes_enviadas:
+		if str(s.get("id", "")) == uid:
+			return true
+	return false
+
+
+func _buscar_solicitud_recibida(uid: String) -> Dictionary:
+	for r in _solicitudes_recibidas:
+		if str(r.get("id", "")) == uid:
+			return r
+	return {}
+
+
+func _buscar_registro_amigo(uid: String) -> String:
+	for a in _amigos:
+		if str(a.get("id", "")) == uid:
+			return str(a.get("registro_id", ""))
+	return ""
+
+
+func _agregar_acciones_sociales_tarjeta(hbox: HBoxContainer, j: Dictionary) -> void:
+	var uid := str(j.get("id", "")).strip_edges()
+	var nombre := str(j.get("nombre", "Conductor")).strip_edges()
+	var modo_bandeja := str(j.get("modo_bandeja", ""))
+	var sb := get_node_or_null("/root/SupabaseManager")
+
+	if modo_bandeja == "recibida":
+		var reg_id := str(j.get("registro_id", ""))
+		var btn_aceptar := _crear_boton_cockpit("ACEPTAR", C_ONLINE, 130, 52, 18, true, null, false)
+		btn_aceptar.pressed.connect(func() -> void:
+			if sb:
+				btn_aceptar.disabled = true
+				sb.aceptar_solicitud_amistad(reg_id, uid)
+		)
+		hbox.add_child(btn_aceptar)
+
+		var btn_rech := _crear_boton_cockpit("RECHAZAR", C_CRIMSON, 130, 52, 18, false, null, false)
+		btn_rech.pressed.connect(func() -> void:
+			if sb:
+				btn_rech.disabled = true
+				sb.rechazar_o_eliminar_amistad(reg_id, uid)
+		)
+		hbox.add_child(btn_rech)
+		return
+
+	if modo_bandeja == "enviada":
+		var reg_id_s := str(j.get("registro_id", ""))
+		var btn_cancel := _crear_boton_cockpit("CANCELAR", C_CRIMSON, 140, 52, 17, false, null, false)
+		btn_cancel.pressed.connect(func() -> void:
+			if sb:
+				btn_cancel.disabled = true
+				sb.rechazar_o_eliminar_amistad(reg_id_s, uid)
+		)
+		hbox.add_child(btn_cancel)
+		return
+
+	if _es_amigo_id(uid):
+		var cm := get_node_or_null("/root/ChatManager")
+		var online: bool = cm.esta_usuario_online(uid) if cm else false
+		if online:
+			var btn_chat := _crear_boton_cockpit("CHAT", C_ONLINE, 120, 52, 19, true, null, false)
+			btn_chat.pressed.connect(func() -> void:
+				_abrir_chat_modal(uid, nombre)
+			)
+			hbox.add_child(btn_chat)
+		else:
+			var lbl_off := Label.new()
+			lbl_off.text = "OFFLINE"
+			lbl_off.add_theme_font_override("font", FONT)
+			lbl_off.add_theme_font_size_override("font_size", 17)
+			lbl_off.add_theme_color_override("font_color", C_TEXT_MUTED)
+			hbox.add_child(lbl_off)
+
+		var reg_id_a := _buscar_registro_amigo(uid)
+		if not reg_id_a.is_empty():
+			var btn_del := _crear_boton_cockpit("X", C_CRIMSON, 52, 52, 18, false, null, false)
+			btn_del.tooltip_text = "Eliminar amigo"
+			btn_del.pressed.connect(func() -> void:
+				if sb:
+					btn_del.disabled = true
+					sb.rechazar_o_eliminar_amistad(reg_id_a, uid)
+			)
+			hbox.add_child(btn_del)
+		return
+
+	var rec := _buscar_solicitud_recibida(uid)
+	if not rec.is_empty():
+		var btn_ac := _crear_boton_cockpit("ACEPTAR", C_ONLINE, 130, 52, 18, true, null, false)
+		btn_ac.pressed.connect(func() -> void:
+			if sb:
+				btn_ac.disabled = true
+				sb.aceptar_solicitud_amistad(str(rec.get("registro_id", "")), uid)
+		)
+		hbox.add_child(btn_ac)
+		return
+
+	if _tiene_solicitud_enviada(uid):
+		var lbl_pend := Label.new()
+		lbl_pend.text = "PENDIENTE"
+		lbl_pend.add_theme_font_override("font", FONT)
+		lbl_pend.add_theme_font_size_override("font_size", 17)
+		lbl_pend.add_theme_color_override("font_color", C_AMBER)
+		hbox.add_child(lbl_pend)
+		return
+
+	if uid.length() == 36 and sb and sb.esta_autenticado():
+		var btn_add := _crear_boton_cockpit("AGREGAR", C_AMBER, 165, 52, 18, true, _tex_add_friend, true)
+		btn_add.tooltip_text = "Enviar solicitud de amistad"
+		btn_add.pressed.connect(func() -> void:
+			btn_add.disabled = true
+			btn_add.text = "ENVIADO"
+			sb.enviar_solicitud_amistad(uid)
+		)
+		hbox.add_child(btn_add)
+
+
+func _ejecutar_busqueda() -> void:
+	if not _input_buscar:
+		return
+	var q := _input_buscar.text.strip_edges()
+	if q.is_empty():
+		_busqueda_activa = false
+		if _btn_limpiar_busq:
+			_btn_limpiar_busq.visible = false
+		_renderizar_lista()
+		return
+
+	_busqueda_activa = true
+	if _btn_limpiar_busq:
+		_btn_limpiar_busq.visible = true
+	_resultados_busqueda.clear()
+	_renderizar_lista()
+
+	var sb := get_node_or_null("/root/SupabaseManager")
+	if sb and sb.has_method("buscar_jugadores"):
+		_buscando_remoto = true
+		if _lbl_estado:
+			_lbl_estado.text = "BUSCANDO CONDUCTOR: %s..." % q.to_upper()
+		sb.buscar_jugadores(q)
+
+
+func _filtrar_busqueda(jugadores_online: Array[Dictionary], q_lower: String) -> Array[Dictionary]:
+	var mapa: Dictionary = {}
+	var lista: Array[Dictionary] = []
+
+	for j in jugadores_online:
+		var nom := str(j.get("nombre", "")).to_lower()
+		var uid := str(j.get("id", "")).to_lower()
+		if nom.contains(q_lower) or uid.contains(q_lower):
+			var cl := _clave_jugador(uid, nom)
+			mapa[cl] = j
+			lista.append(j)
+
+	for item in _resultados_busqueda:
+		if not (item is Dictionary):
+			continue
+		var uid_r := str(item.get("id", ""))
+		var nom_r := str(item.get("nombre", "Conductor")).strip_edges()
+		if nom_r.is_empty():
+			nom_r = "Conductor"
+		var cl_r := _clave_jugador(uid_r, nom_r)
+		if mapa.has(cl_r):
+			continue
+		var es_loc: bool = (_datos_jugador_local().get("id", "") == uid_r)
+		var entry := {
+			"id": uid_r,
+			"nombre": nom_r,
+			"nivel": int(item.get("nivel", 0)),
+			"discord": str(item.get("discord_usuario", "")).strip_edges(),
+			"provider": _normalizar_proveedor(str(item.get("proveedor", ""))),
+			"avatar_url": str(item.get("avatar_url", "")).strip_edges(),
+			"status": "En linea" if _esta_online_id(uid_r, jugadores_online) else "Registrado",
+			"es_local": es_loc
+		}
+		mapa[cl_r] = entry
+		lista.append(entry)
+
+	return lista
+
+
+func _on_busqueda_completada(resultados: Array, ok: bool) -> void:
+	_buscando_remoto = false
+	if ok:
+		_resultados_busqueda = resultados
+	if _lbl_estado:
+		_lbl_estado.text = "BUSQUEDA COMPLETADA (%d ENCONTRADOS)" % _resultados_busqueda.size() if ok else "ERROR AL BUSCAR CONDUCTORES"
+	if _busqueda_activa:
+		_renderizar_lista()
+
+
+func _on_amigos_actualizados(amigos: Array, recibidas: Array, enviadas: Array, ok: bool) -> void:
+	if not ok:
+		return
+	_amigos = amigos
+	_solicitudes_recibidas = recibidas
+	_solicitudes_enviadas = enviadas
+	if visible:
+		_renderizar_lista()
+
+
+func _on_solicitud_resultado(ok: bool, mensaje: String, amigo_id: String) -> void:
+	if _lbl_estado:
+		_lbl_estado.text = mensaje.to_upper()
+	if ok:
+		var cm := get_node_or_null("/root/ChatManager")
+		if cm:
+			cm.notificar_solicitud_amistad(amigo_id)
+
+
+func _on_solicitud_respondida(ok: bool, accion: String, _amigo_id: String) -> void:
+	if _lbl_estado:
+		if ok:
+			_lbl_estado.text = "SOLICITUD ACEPTADA" if accion == "aceptar" else "AMISTAD ACTUALIZADA"
+		else:
+			_lbl_estado.text = "NO SE PUDO COMPLETAR LA ACCION"
+
+
+func _on_chat_presencia_actualizada() -> void:
+	if visible:
+		_renderizar_lista()
+
+
+func _on_solicitud_en_vivo(_from_id: String, from_name: String) -> void:
+	if _lbl_estado:
+		_lbl_estado.text = "NUEVA SOLICITUD DE AMISTAD DE %s" % from_name.to_upper()
+
+
+func _abrir_chat_modal(friend_id: String = "", friend_name: String = "") -> void:
+	if not is_instance_valid(_chat_modal):
+		_chat_modal = Control.new()
+		_chat_modal.name = "ChatModal"
+		_chat_modal.set_script(SCRIPT_CHAT_MODAL)
+		add_child(_chat_modal)
+	if not friend_id.is_empty():
+		_chat_modal.abrir_chat_privado(friend_id, friend_name)
+	else:
+		_chat_modal.abrir()
+
+
+func _crear_icono_agregar_amigo() -> Texture2D:
+	var img := Image.create_empty(28, 28, false, Image.FORMAT_RGBA8)
+	var col := Color(1.0, 0.85, 0.45, 1.0)
+	# Cabeza del usuario (centro x=10, y=8, r=4)
+	for y in range(28):
+		for x in range(28):
+			var dx := x - 10.0
+			var dy := y - 8.0
+			if dx * dx + dy * dy <= 16.0:
+				img.set_pixel(x, y, col)
+			# Hombros / cuerpo
+			var bx := (x - 10.0) / 7.5
+			var by := (y - 22.0) / 6.5
+			if y >= 15 and y <= 24 and (bx * bx + by * by <= 1.0):
+				img.set_pixel(x, y, col)
+			# Signo '+' a la derecha (centro x=22, y=10)
+			if (abs(x - 22) <= 1 and y >= 6 and y <= 14) or (abs(y - 10) <= 1 and x >= 18 and x <= 26):
+				img.set_pixel(x, y, Color.WHITE)
+	return ImageTexture.create_from_image(img)

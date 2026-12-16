@@ -6,22 +6,22 @@ extends RayCast3D
 @export var radio_rueda: float = 0.38
 @export var rigidez_muelle: float = 26000.0
 @export var amortiguacion: float = 2200.0
-@export var extra_largo_rayo: float = 0.18
+@export var extra_largo_rayo: float = 0.04
 @export var coeficiente_geometria: float = 0.05 # Anti-dive
 
 @export_group("Neumático")
 @export var agarre_longitudinal: float = 9.0
-@export var agarre_lateral: float = 14.0
+@export var agarre_lateral: float = 16.0
 @export var grip_multiplier: float = 1.15
 @export var resistencia_rodadura: float = 12.0
-@export var respuesta_lateral: float = 550.0
+@export var respuesta_lateral: float = 1350.0
 @export var respuesta_longitudinal_reposo: float = 1200.0
 @export var umbral_vel_reposo: float = 0.2
 
 @export_group("Dirección")
-@export var angulo_giro_max: float = 38.0
-@export var velocidad_giro_volante: float = 140.0
-@export var torque_asistencia_direccion: float = 8500.0
+@export var angulo_giro_max: float = 35.0
+@export var velocidad_giro_volante: float = 90.0
+@export var torque_asistencia_direccion: float = 1200.0
 @export var es_inversion_giro: bool = false
 
 var coche: RigidBody3D = null
@@ -41,11 +41,13 @@ var angulo_rodado_visual: float = 0.0
 var rotacion_visual_base: Quaternion = Quaternion.IDENTITY
 var _primer_frame: bool = true
 
-# API de compatibilidad
+# API de compatibilidad y personalizacion
 var es_tractriz: bool = true
 var es_directriz: bool = true
 var es_freno_mano: bool = false
 var angulo_direccion: float = 0.0
+var camber_deg: float = 0.0
+var _offset_lateral: float = 0.0
 
 func _ready() -> void:
 	var p = get_parent()
@@ -67,21 +69,39 @@ func _ready() -> void:
 		rotacion_visual_base = rueda_visual.quaternion
 
 func _physics_process(delta: float) -> void:
-	if Engine.is_editor_hint() or not coche:
+	if Engine.is_editor_hint() or not coche or coche.freeze:
 		if rueda_visual:
-			rueda_visual.position = Vector3.DOWN * largo_reposo
+			rueda_visual.position = Vector3(_offset_lateral, -largo_reposo, 0.0)
+			rueda_visual.quaternion = rotacion_visual_base * Quaternion(Vector3.FORWARD, deg_to_rad(-camber_deg))
 		return
 
 	force_raycast_update()
 
-	# Obtener ángulo del volante Ackermann (Invertido para alinear física y visual de la Duster)
+	# Dirección Ackermann con dureza dinámica por velocidad (acorde a T800)
 	var iv = get_node_or_null("/root/InputVehiculo")
 	var dir_sign = 1.0 if es_inversion_giro else -1.0
-	var steer_input = iv.get("direccion") * dir_sign if iv and coche.activo else 0.0
-	
-	var angulo_obj = steer_input * deg_to_rad(angulo_giro_max)
-	_angulo_actual = move_toward(_angulo_actual, angulo_obj, delta * deg_to_rad(velocidad_giro_volante))
+	var steer_input: float = float(iv.get("direccion")) * dir_sign if (iv and coche.activo and iv.get("direccion") != null) else 0.0
+	var vel_kmh: float = coche.linear_velocity.length() * 3.6
+	var dureza_giro: float = clampf(velocidad_giro_volante * (1.0 - (vel_kmh / 160.0)), 34.0, velocidad_giro_volante)
+	var factor_limite_giro: float = clampf(1.0 - (maxf(vel_kmh - 15.0, 0.0) / 95.0) * 0.78, 0.22, 1.0)
+	var angulo_base_rad: float = absf(steer_input) * deg_to_rad(angulo_giro_max) * factor_limite_giro
+	var angulo_obj: float = 0.0
+	if angulo_base_rad > 0.001:
+		var batalla_auto: float = 2.48
+		var trocha_auto: float = 1.35
+		var radio_giro: float = batalla_auto / tan(angulo_base_rad)
+		var es_derecha: bool = position.x > 0.0
+		var es_interna: bool = (steer_input < 0.0 and es_derecha) or (steer_input > 0.0 and not es_derecha)
+		if es_interna:
+			angulo_obj = atan(batalla_auto / maxf(radio_giro - (trocha_auto / 2.0), 0.5))
+		else:
+			angulo_obj = atan(batalla_auto / maxf(radio_giro + (trocha_auto / 2.0), 0.5))
+		angulo_obj *= signf(steer_input)
+	var vel_actual_giro: float = velocidad_giro_volante if absf(steer_input) < 0.01 else dureza_giro
+	_angulo_actual = move_toward(_angulo_actual, angulo_obj, delta * deg_to_rad(vel_actual_giro))
 	angulo_direccion = _angulo_actual
+	if "angulo_direccion_red" in coche:
+		coche.angulo_direccion_red = _angulo_actual
 
 	if is_colliding():
 		var col_point = get_collision_point()
@@ -99,23 +119,28 @@ func _physics_process(delta: float) -> void:
 		var factor_peso = maxf(coche.mass / 1400.0, 1.0)
 		var comp_ratio = clampf(compresion / maxf(largo_reposo, 0.05), 0.0, 1.35)
 		var comp_efectiva = minf(compresion, largo_reposo * 1.15)
-		var f_muelle = comp_efectiva * (rigidez_muelle * factor_peso) * (1.0 + (0.95 if vel_vertical <= 0.0 else 0.35) * pow(comp_ratio, 2.0))
+		var t_comp: float = clampf((-vel_vertical + 0.15) / 0.30, 0.0, 1.0)
+		var f_muelle = comp_efectiva * (rigidez_muelle * factor_peso) * (1.0 + lerpf(0.35, 0.95, t_comp) * pow(comp_ratio, 2.0))
+		# Tope progresivo (bump stop) para evitar que la carrocería toque el suelo al caer de saltos
+		if comp_ratio > 0.70:
+			var exceso: float = comp_ratio - 0.70
+			f_muelle += pow(exceso, 2.0) * (rigidez_muelle * factor_peso) * 16.0
 		var mult_amort = 1.0
 		if vel_vertical < 0.0: # Comprimiendo
-			mult_amort = 1.0 + clampf((comp_ratio - 0.45) * 2.5, 0.0, 2.5) + clampf((-vel_vertical - 1.5) * 0.40, 0.0, 2.5)
-		else: # Rebote: mayor retención para no rebotar al caer
-			mult_amort = 2.0 + clampf(comp_ratio * 0.9, 0.0, 1.2)
+			mult_amort = 1.55 + clampf((comp_ratio - 0.45) * 3.0, 0.0, 3.0) + clampf((-vel_vertical - 1.0) * 0.45, 0.0, 2.5)
+		else: # Rebote: sobreamortiguado para absorber resaltos en un solo movimiento sin rebotes
+			mult_amort = 2.45
 		var f_amort = -vel_vertical * (amortiguacion * factor_peso * mult_amort)
 		var f_susp_base = f_muelle + f_amort
 		
-		# Anti-geometría
+		# Anti-geometría acotada para no amplificar baches
 		var car_basis = coche.global_transform.basis.orthonormalized()
 		var vel_local = car_basis.inverse() * coche.linear_velocity
 		var accel_coche = (vel_local.z - aceleracion_longitudinal_coche) / delta if delta > 0.0 else 0.0
 		aceleracion_longitudinal_coche = vel_local.z
 		
-		var f_anti_geom = -accel_coche * coche.mass * coeficiente_geometria
-		var f_normal_max = (coche.mass * 9.82) * (1.80 if vel_vertical <= 0.0 else 0.42)
+		var f_anti_geom = clampf(-accel_coche * coche.mass * coeficiente_geometria, -coche.mass * 1.5, coche.mass * 1.5)
+		var f_normal_max = (coche.mass * 9.82) * lerpf(1.35, 4.50, t_comp)
 		var f_normal_total = clampf(f_susp_base + f_anti_geom, 0.0, f_normal_max)
 		fuerza_normal_anterior = f_normal_total
 
@@ -123,13 +148,21 @@ func _physics_process(delta: float) -> void:
 		_aplicar_fuerzas_contacto(col_point, col_normal, f_normal_total, delta)
 		
 		if rueda_visual:
-			rueda_visual.position.y = -profundidad + radio_rueda
+			var target_y: float = clampf(-profundidad + radio_rueda, -largo_reposo, -largo_reposo * 0.12)
+			if _primer_frame:
+				rueda_visual.position.y = target_y
+			else:
+				rueda_visual.position.y = lerp(rueda_visual.position.y, target_y, clampf(delta * 22.0, 0.0, 1.0))
 	else:
 		compresion_anterior = 0.0
 		aceleracion_longitudinal_coche = 0.0
 		if rueda_visual:
-			rueda_visual.position.y = -largo_reposo
+			if _primer_frame:
+				rueda_visual.position.y = -largo_reposo
+			else:
+				rueda_visual.position.y = lerp(rueda_visual.position.y, -largo_reposo, clampf(delta * 14.0, 0.0, 1.0))
 
+	_primer_frame = false
 	_actualizar_visual(delta)
 
 func _aplicar_fuerzas_contacto(col_point: Vector3, col_normal: Vector3, f_normal: float, delta: float) -> void:
@@ -201,23 +234,24 @@ func _aplicar_fuerzas_contacto(col_point: Vector3, col_normal: Vector3, f_normal
 
 	fuerza_total_rueda += dir_adelante * fuerza_traccion
 
-	# 2. FRICCIÓN LATERAL (Cálculo T800 con reducción dinámica de agarre por frenado)
-	var fn_lateral = maxf(f_normal, 1200.0)
+	# 2. FRICCIÓN LATERAL (Acotada para evitar tirones bruscos al aterrizar de saltos/resaltos)
+	var fn_lateral: float = clampf(f_normal, 0.0, coche.mass * 3.8)
 	var agarre_lat_efectivo = agarre_lateral
 	
-	# Si se aplica freno fuerte a velocidad, se reduce el agarre lateral para permitir el derrape
-	if freno_total > 1500.0 and absf(vel_forward) > 5.0:
-		agarre_lat_efectivo *= 0.35
+	# Reducción moderada de agarre lateral bajo frenado fuerte (sin perder el control)
+	if freno_total > 1800.0 and absf(vel_forward) > 5.0:
+		agarre_lat_efectivo *= 0.82
 		
 	var fuerza_lateral = -vel_lateral * respuesta_lateral * (fn_lateral / 1000.0)
-	var limite_lateral = fn_lateral * agarre_lat_efectivo * grip_multiplier
+	var limite_lateral: float = minf(fn_lateral * agarre_lat_efectivo * grip_multiplier, coche.mass * 14.0)
 	fuerza_lateral = clampf(fuerza_lateral, -limite_lateral, limite_lateral)
 	fuerza_total_rueda += dir_lateral * fuerza_lateral
 
-	# 3. ASISTENCIA DE GIRO POR TORQUE (Cálculo T800)
-	if absf(_angulo_actual) > 0.01 and absf(vel_forward) > 0.5:
-		var factor_velocidad = minf(absf(vel_forward) / 10.0, 1.0)
-		var torque_dir = _angulo_actual * torque_asistencia_direccion * factor_velocidad * (f_normal / 10000.0)
+	# 3. ASISTENCIA DE GIRO SUAVE A BAJA/MEDIA VELOCIDAD (sin picos al caer de saltos)
+	if absf(_angulo_actual) > 0.01 and absf(vel_forward) > 0.5 and f_normal > 200.0:
+		var factor_velocidad = minf(absf(vel_forward) / 8.0, 1.0) * lerpf(1.0, 0.12, clampf((absf(vel_forward) - 8.0) / 16.0, 0.0, 1.0))
+		var factor_carga: float = clampf(f_normal / 4000.0, 0.0, 1.1)
+		var torque_dir = _angulo_actual * torque_asistencia_direccion * factor_velocidad * factor_carga
 		# Invertimos el signo para que el torque gire el chasis a la derecha con input positivo
 		coche.apply_torque(-dir_up_rueda * torque_dir)
 
@@ -243,7 +277,34 @@ func _actualizar_visual(delta: float) -> void:
 	
 	var q_rodado: Quaternion = Quaternion(Vector3.RIGHT, angulo_rodado_visual)
 
-	rueda_visual.quaternion = q_direccion * rotacion_visual_base * q_rodado
+	var q_camber: Quaternion = Quaternion(Vector3.FORWARD, deg_to_rad(-camber_deg))
+	rueda_visual.quaternion = q_direccion * q_camber * rotacion_visual_base * q_rodado
+
+
+func aplicar_offset(val: float) -> void:
+	_offset_lateral = val
+	if rueda_visual:
+		rueda_visual.position.x = _offset_lateral
+
+
+func aplicar_color_rin(color: Color, metallic: float, roughness: float) -> void:
+	if not rueda_visual:
+		return
+	for h in rueda_visual.get_children():
+		if h is MeshInstance3D:
+			var nm: String = h.name.to_lower()
+			if nm == "wheel" or "tire" in nm or "caucho" in nm:
+				continue
+			if nm == "wheel_004" or "rin" in nm or "rim" in nm or h.material_override != null:
+				var mat: Material = h.material_override
+				if not mat and h.mesh and h.mesh.get_surface_count() > 0:
+					mat = h.get_active_material(0)
+				if mat is StandardMaterial3D:
+					var dup := mat.duplicate() as StandardMaterial3D
+					dup.albedo_color = color
+					dup.metallic = metallic
+					dup.roughness = roughness
+					h.material_override = dup
 
 func get_resultant_force() -> Vector3:
 	return _resultant_force

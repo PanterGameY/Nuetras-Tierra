@@ -40,7 +40,7 @@ var _sky_mat_editor: ProceduralSkyMaterial = null
 var _categoria_activa: String = "terreno"
 var _subherramienta_activa: String = "elevar"
 var _puntero_presionado: bool = false
-var _modo_camara_movil: String = "" # "" = Pincel/Herramienta por defecto (Joystick y Zona Rotar mueven la cámara)
+var _modo_camara_movil: String = "seleccionar" # "seleccionar" por defecto al entrar; "" = Pincel/Herramienta
 var _puntos_rio_temp: Array[Vector3] = []
 var _pos_puntero_pantalla: Vector2 = Vector2.ZERO
 var _pos_impacto_terreno: Vector3 = Vector3.ZERO
@@ -267,9 +267,10 @@ func _configurar_entorno_iluminacion() -> void:
 	
 	var sky_res := Sky.new()
 	sky_res.sky_material = sky_mat
-	sky_res.radiance_size = Sky.RADIANCE_SIZE_128
-	sky_res.process_mode = Sky.PROCESS_MODE_AUTOMATIC
+	sky_res.radiance_size = Sky.RADIANCE_SIZE_64
+	sky_res.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	env_p.sky = sky_res
+	env_p.set_meta("sky_shader_mat", sky_mat)
 	env_p.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env_p.ambient_light_sky_contribution = 0.82
 	env_p.ambient_light_energy = 0.55
@@ -447,6 +448,13 @@ func _conectar_senales_ui() -> void:
 				controlador_carreteras.cambiar_tipo_via_segmentos(controlador_equipamiento.tramo_segmentos, nuevo_tipo)
 				ui_editor.mostrar_panel_equipamiento_vias(controlador_equipamiento.obtener_datos_tramo_seleccionado())
 				ui_editor.mostrar_notificacion("Tipo de vía actualizado en el tramo.")
+		)
+	if ui_editor.has_signal("superficie_via_seleccionada"):
+		ui_editor.superficie_via_seleccionada.connect(func(sup: int):
+			if controlador_carreteras:
+				controlador_carreteras.superficie_via_actual = sup
+				var nombres := {0: "Asfalto", 3: "Adoquín", 4: "Recebo", 6: "Arena", 7: "Cemento", 8: "Tierra", 9: "Cintas (Placa Huella)"}
+				ui_editor.mostrar_notificacion("Superficie de vía: %s" % str(nombres.get(sup, "Personalizada")))
 		)
 	if ui_editor.has_signal("tramo_estilo_cambiado"):
 		ui_editor.tramo_estilo_cambiado.connect(func(sup: int, dem: int):
@@ -796,7 +804,11 @@ func _conectar_senales_ui() -> void:
 		if activo:
 			ui_editor.mostrar_notificacion("Toca el terreno para mover el objeto a esa posición.")
 	)
+	ui_editor.objeto_conectar_carretera_solicitado.connect(_conectar_objeto_a_carretera_cercana)
 	ui_editor.objeto_edicion_cerrada.connect(func():
+		if controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado):
+			if str(controlador_objetos.objeto_seleccionado.get_meta("id_modelo", "")) == "fabrica_mensajeria":
+				_adaptar_terreno_bajo_fabrica(controlador_objetos.objeto_seleccionado)
 		controlador_objetos.deseleccionar_objeto()
 		ui_editor.ocultar_panel_edicion_objeto()
 		_modo_mover_objeto = false
@@ -820,6 +832,9 @@ func _conectar_senales_ui() -> void:
 			controlador_terreno.finalizar_trazo()
 		_actualizar_visibilidad_cursores()
 		if modo == "":
+			if controlador_carreteras and is_instance_valid(controlador_carreteras.punto_carretera_seleccionado):
+				controlador_carreteras.deseleccionar_punto_carretera()
+				ui_editor.ocultar_panel_edicion_punto_via()
 			ui_editor.mostrar_notificacion("🖌️ Modo Pincel / Edición activo")
 		elif modo == "seleccionar":
 			ui_editor.mostrar_notificacion("🎯 Modo Seleccionar activo (toca cualquier objeto)")
@@ -1103,12 +1118,16 @@ func _conectar_senales_ui() -> void:
 		if controlador_carreteras:
 			var ny := controlador_carreteras.cambiar_elevacion_paso(delta_m)
 			controlador_carreteras.alternar_vista_alturas(absf(ny) > 0.5)
+			if _categoria_activa == "vias" and (_impacto_valido or controlador_carreteras.preview_fija_activa):
+				controlador_carreteras.actualizar_cursor_via(_pos_impacto_terreno, true)
 			ui_editor.mostrar_notificacion("Elevación de vía: %+.1f m" % ny)
 	)
 	ui_editor.via_elevacion_reset_solicitada.connect(func():
 		if controlador_carreteras:
 			controlador_carreteras.resetear_elevacion()
 			controlador_carreteras.alternar_vista_alturas(false)
+			if _categoria_activa == "vias" and (_impacto_valido or controlador_carreteras.preview_fija_activa):
+				controlador_carreteras.actualizar_cursor_via(_pos_impacto_terreno, true)
 			ui_editor.mostrar_notificacion("Elevación de vía restablecida a 0.0 m (a ras de suelo)")
 	)
 	ui_editor.via_mejorar_alternado.connect(func(act: bool):
@@ -1304,6 +1323,10 @@ func _on_seguir_carretera_desde_punto() -> void:
 		return
 	var sub_via: String = "calle_2"
 	match controlador_carreteras.tipo_via_actual:
+		ControladorCarreteras.TipoVia.CALLE_1_CARRIL:
+			sub_via = "calle_1"
+		ControladorCarreteras.TipoVia.CALLE_3_VIAS:
+			sub_via = "calle_3"
 		ControladorCarreteras.TipoVia.AVENIDA_4_VIAS:
 			sub_via = "avenida_4"
 		ControladorCarreteras.TipoVia.AUTOPISTA_6_VIAS:
@@ -1359,12 +1382,16 @@ func _on_categoria_cambiada(cat: String) -> void:
 	_categoria_activa = cat
 	if cat != "ciudad" and cat != "vegetacion":
 		controlador_objetos.deseleccionar_objeto()
+		controlador_objetos.limpiar_preview_pendiente()
 		ui_editor.ocultar_panel_edicion_objeto()
 		ui_editor.ocultar_panel_variaciones_garaje()
 		_arrastrando_objeto = null
 		_modo_mover_objeto = false
 	if controlador_carreteras:
-		controlador_carreteras.establecer_visibilidad_manejadores_curva(cat == "vias")
+		if cat != "vias":
+			controlador_carreteras.limpiar_preview_demolicion()
+		var mostrar_puntos_vias := (_modo_camara_movil == "seleccionar") or (cat == "vias" and _subherramienta_activa in ["conectar_vias", "equipamiento_vias", "demoler"])
+		controlador_carreteras.establecer_visibilidad_manejadores_curva(mostrar_puntos_vias)
 	if cat != "vias":
 		controlador_carreteras.deseleccionar_todo()
 		if controlador_carreteras.modo_conectar_activo:
@@ -1397,6 +1424,8 @@ func _on_categoria_cambiada(cat: String) -> void:
 func _on_subherramienta_seleccionada(id_herramienta: String) -> void:
 	_subherramienta_activa = id_herramienta
 	
+	if (_categoria_activa != "vias" or id_herramienta != "demoler") and controlador_carreteras:
+		controlador_carreteras.limpiar_preview_demolicion()
 	if id_herramienta != "equipamiento_vias" and controlador_equipamiento and not controlador_equipamiento.tramo_segmentos.is_empty():
 		controlador_equipamiento.limpiar_seleccion_tramo()
 		ui_editor.ocultar_panel_equipamiento_vias()
@@ -1408,8 +1437,11 @@ func _on_subherramienta_seleccionada(id_herramienta: String) -> void:
 			if id_herramienta == "demoler":
 				controlador_objetos.modo_demolicion = true
 				controlador_objetos.deseleccionar_objeto()
-			elif id_herramienta in ["res", "com", "inst", "hist", "ind", "auto_casas", "zonificar"]:
+				controlador_objetos.limpiar_preview_pendiente()
+			elif id_herramienta in ["res", "com", "inst", "hist", "ind", "zonas", "auto_casas", "zonificar"]:
 				controlador_objetos.modo_demolicion = false
+				if id_herramienta in ["auto_casas", "zonificar"]:
+					controlador_objetos.limpiar_preview_pendiente()
 			else:
 				controlador_objetos.seleccionar_objeto(id_herramienta)
 				if id_herramienta in ["garaje_camiones", "garaje_doble", "garaje_terminal", "garaje_moderno"]:
@@ -1458,6 +1490,11 @@ func _on_subherramienta_seleccionada(id_herramienta: String) -> void:
 					controlador_carreteras.tipo_via_actual = ControladorCarreteras.TipoVia.CALLE_1_CARRIL
 					ui_editor.actualizar_boton_modo_conectar(false)
 					ui_editor.mostrar_notificacion("Calle 1 Carril seleccionada.")
+				"calle_3":
+					controlador_carreteras.desactivar_modo_conexion()
+					controlador_carreteras.tipo_via_actual = ControladorCarreteras.TipoVia.CALLE_3_VIAS
+					ui_editor.actualizar_boton_modo_conectar(false)
+					ui_editor.mostrar_notificacion("Calle 3 Carriles seleccionada.")
 				"nacional":
 					controlador_carreteras.desactivar_modo_conexion()
 					controlador_carreteras.tipo_via_actual = ControladorCarreteras.TipoVia.CARRETERA_NACIONAL
@@ -1506,8 +1543,22 @@ func _on_subherramienta_seleccionada(id_herramienta: String) -> void:
 					ui_editor.actualizar_boton_modo_conectar(false)
 					ui_editor.mostrar_panel_equipamiento_vias({"paso": 0})
 					ui_editor.mostrar_notificacion("Modo Aceras y Bermas: Toca el punto donde INICIA el tramo.")
-		"ciudad", "vegetacion":
+				"demoler":
+					controlador_carreteras.desactivar_modo_conexion()
+					controlador_carreteras.finalizar_tramo_actual()
+					controlador_carreteras.actualizar_cursor_via(Vector3.ZERO, false)
+					ui_editor.actualizar_boton_modo_conectar(false)
+		"ciudad":
 			controlador_objetos.seleccionar_objeto(id_herramienta)
+		"vegetacion":
+			if id_herramienta == "follaje":
+				controlador_objetos.modo_demolicion = false
+				controlador_objetos.modo_pincel_dispersion = false
+				controlador_objetos.deseleccionar_objeto()
+				if controlador_terreno:
+					controlador_terreno.establecer_follaje_pintura(ui_editor._follaje_pintura_activo if ui_editor else "follaje_cesped_fino")
+			else:
+				controlador_objetos.seleccionar_objeto(id_herramienta)
 		"spawn":
 			match id_herramienta:
 				"spawn_vehiculo": controlador_spawn.establecer_modo("vehiculo")
@@ -1550,15 +1601,21 @@ func _on_rotar_objeto_solicitado() -> void:
 		controlador_objetos.rotar_objeto(45.0)
 		ui_editor.mostrar_notificacion("Objeto rotado 45°")
 
+func _es_herramienta_follaje() -> bool:
+	return _categoria_activa == "vegetacion" and _subherramienta_activa == "follaje"
+
 func _actualizar_visibilidad_cursores() -> void:
 	var modo_pincel: bool = (_modo_camara_movil == "")
-	var en_terreno = modo_pincel and (_categoria_activa == "terreno") and (_subherramienta_activa != "lotes")
-	var en_vias = modo_pincel and (_categoria_activa == "vias")
-	var en_objetos = modo_pincel and (_categoria_activa in ["ciudad", "vegetacion"])
+	var en_follaje: bool = _es_herramienta_follaje()
+	var en_terreno = modo_pincel and ((_categoria_activa == "terreno" and _subherramienta_activa != "lotes") or en_follaje)
+	var en_vias = modo_pincel and (_categoria_activa == "vias") and (_subherramienta_activa != "demoler")
+	var en_objetos = modo_pincel and (_categoria_activa in ["ciudad", "vegetacion"]) and not en_follaje
 	var en_spawn = modo_pincel and (_categoria_activa == "spawn")
 	
 	controlador_terreno.actualizar_cursor(_pos_impacto_terreno, _impacto_valido and en_terreno)
 	controlador_carreteras.actualizar_cursor_via(_pos_impacto_terreno, _impacto_valido and en_vias)
+	var mostrar_puntos_via: bool = (_modo_camara_movil == "seleccionar") or (_categoria_activa == "vias" and _subherramienta_activa in ["conectar_vias", "equipamiento_vias", "demoler"])
+	controlador_carreteras.establecer_visibilidad_manejadores_curva(mostrar_puntos_via)
 	controlador_objetos.modo_auto_casas = modo_pincel and (_categoria_activa == "ciudad" and _subherramienta_activa == "auto_casas")
 	controlador_objetos.actualizar_cursor_objeto(_pos_impacto_terreno, _impacto_valido and en_objetos)
 	if controlador_zonificacion:
@@ -1679,11 +1736,16 @@ func _unhandled_input(event: InputEvent) -> void:
 						controlador_carreteras.fijar_preview_en_posicion(_pos_impacto_terreno)
 				elif _categoria_activa == "trafico" and _impacto_valido:
 					_ejecutar_accion_colocar()
-				elif _categoria_activa == "ciudad" and _subherramienta_activa == "auto_casas":
-					_ejecutar_accion_colocar()
+				elif _categoria_activa == "ciudad" and _impacto_valido and _subherramienta_activa != "zonificar":
+					if controlador_objetos.modo_mover_objeto_libre and is_instance_valid(controlador_objetos.objeto_seleccionado):
+						controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
+					elif _subherramienta_activa == "auto_casas" or controlador_objetos.modo_demolicion:
+						_ejecutar_accion_colocar()
+					else:
+						controlador_objetos.fijar_preview_pendiente(_pos_impacto_terreno)
 				elif _categoria_activa == "terreno" and _subherramienta_activa == "lotes":
 					_manejar_click_lote(event.position)
-				elif _categoria_activa == "terreno" and _impacto_valido:
+				elif (_categoria_activa == "terreno" or _es_herramienta_follaje()) and _impacto_valido:
 					controlador_terreno.comenzar_trazo(_pos_impacto_terreno)
 			
 	elif event is InputEventScreenDrag:
@@ -1701,7 +1763,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				_objeto_fue_arrastrado = true
 				_aplicar_arrastre_objeto()
 		elif _rotando_punto_carretera_lado != 0:
-			controlador_carreteras.rotar_punto_por_arrastre(_rotando_punto_carretera_lado, _pos_impacto_terreno, true)
+			var pos_rot_t := _pos_impacto_terreno
+			var rp_rot_t := controlador_carreteras._obtener_rp_curvas_activo() if controlador_carreteras else null
+			if camara_editor and is_instance_valid(rp_rot_t):
+				var r_o := camara_editor.proyectar_rayo_origen(event.position)
+				var r_d := camara_editor.proyectar_rayo_direccion(event.position).normalized()
+				if absf(r_d.y) > 0.01:
+					var t_pl := (rp_rot_t.global_position.y - r_o.y) / r_d.y
+					if t_pl > 0.0:
+						pos_rot_t = r_o + r_d * t_pl
+			controlador_carreteras.rotar_punto_por_arrastre(_rotando_punto_carretera_lado, pos_rot_t, true)
 		elif _arrastrando_punto_carretera and is_instance_valid(controlador_carreteras.punto_carretera_seleccionado):
 			if event.position.distance_to(_pos_toque_pantalla_anterior) > 5.0 or _punto_carretera_fue_arrastrado:
 				_punto_carretera_fue_arrastrado = true
@@ -1722,12 +1793,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _pos_impacto_terreno.distance_squared_to(_ultima_pos_mejorar_via) > 4.0:
 				_ultima_pos_mejorar_via = _pos_impacto_terreno
 				controlador_carreteras.mejorar_segmento_en_posicion(_pos_impacto_terreno, controlador_carreteras.tipo_via_actual)
-		elif _categoria_activa == "terreno" and _puntero_presionado and _impacto_valido:
+		elif (_categoria_activa == "terreno" or _es_herramienta_follaje()) and _puntero_presionado and _impacto_valido:
 			controlador_terreno.aplicar_trazo(_pos_impacto_terreno, camara_editor.angulo_yaw)
 		elif _categoria_activa == "ciudad" and _subherramienta_activa == "zonificar" and _puntero_presionado and _impacto_valido and controlador_zonificacion:
 			controlador_zonificacion.pintar_en_posicion(_pos_impacto_terreno)
 		elif _categoria_activa in ["ciudad", "vegetacion"] and controlador_objetos.modo_demolicion and _puntero_presionado and _impacto_valido:
 			controlador_objetos.demoler_en_radio(_pos_impacto_terreno, 6.0)
+		elif controlador_objetos and controlador_objetos.modo_mover_objeto_libre and is_instance_valid(controlador_objetos.objeto_seleccionado) and _puntero_presionado and _impacto_valido:
+			controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
+		elif _categoria_activa == "ciudad" and _puntero_presionado and _impacto_valido and not controlador_objetos.modo_demolicion and not (_subherramienta_activa in ["auto_casas", "zonificar"]) and not is_instance_valid(controlador_objetos.objeto_seleccionado):
+			controlador_objetos.fijar_preview_pendiente(_pos_impacto_terreno)
 		elif _arrastrando_camara:
 			if _toque_via_pendiente and event.position.distance_squared_to(_inicio_toque_via) > 196.0:
 				_camara_arrastrada_via = true
@@ -1774,13 +1849,18 @@ func _unhandled_input(event: InputEvent) -> void:
 							_inicio_toque_via = event.position
 							_camara_arrastrada_via = false
 							controlador_carreteras.fijar_preview_en_posicion(_pos_impacto_terreno)
-					elif _categoria_activa == "ciudad" and _subherramienta_activa == "auto_casas":
-						_ejecutar_accion_colocar()
+					elif _categoria_activa == "ciudad" and _impacto_valido and _subherramienta_activa != "zonificar":
+						if controlador_objetos.modo_mover_objeto_libre and is_instance_valid(controlador_objetos.objeto_seleccionado):
+							controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
+						elif _subherramienta_activa == "auto_casas" or controlador_objetos.modo_demolicion:
+							_ejecutar_accion_colocar()
+						else:
+							controlador_objetos.fijar_preview_pendiente(_pos_impacto_terreno)
 					elif _categoria_activa == "trafico" and _impacto_valido:
 						_ejecutar_accion_colocar()
 					elif _categoria_activa == "terreno" and _subherramienta_activa == "lotes":
 						_manejar_click_lote(event.position)
-					elif _categoria_activa == "terreno" and _impacto_valido:
+					elif (_categoria_activa == "terreno" or _es_herramienta_follaje()) and _impacto_valido:
 						controlador_terreno.comenzar_trazo(_pos_impacto_terreno)
 				
 	elif event is InputEventMouseMotion:
@@ -1801,7 +1881,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				_objeto_fue_arrastrado = true
 				_aplicar_arrastre_objeto()
 		elif _rotando_punto_carretera_lado != 0:
-			controlador_carreteras.rotar_punto_por_arrastre(_rotando_punto_carretera_lado, _pos_impacto_terreno, true)
+			var pos_rot_t := _pos_impacto_terreno
+			var rp_rot_t := controlador_carreteras._obtener_rp_curvas_activo() if controlador_carreteras else null
+			if camara_editor and is_instance_valid(rp_rot_t):
+				var r_o := camara_editor.proyectar_rayo_origen(event.position)
+				var r_d := camara_editor.proyectar_rayo_direccion(event.position).normalized()
+				if absf(r_d.y) > 0.01:
+					var t_pl := (rp_rot_t.global_position.y - r_o.y) / r_d.y
+					if t_pl > 0.0:
+						pos_rot_t = r_o + r_d * t_pl
+			controlador_carreteras.rotar_punto_por_arrastre(_rotando_punto_carretera_lado, pos_rot_t, true)
 		elif _arrastrando_punto_carretera and is_instance_valid(controlador_carreteras.punto_carretera_seleccionado):
 			if event.position.distance_to(_pos_toque_pantalla_anterior) > 5.0 or _punto_carretera_fue_arrastrado:
 				_punto_carretera_fue_arrastrado = true
@@ -1822,12 +1911,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _pos_impacto_terreno.distance_squared_to(_ultima_pos_mejorar_via) > 4.0:
 				_ultima_pos_mejorar_via = _pos_impacto_terreno
 				controlador_carreteras.mejorar_segmento_en_posicion(_pos_impacto_terreno, controlador_carreteras.tipo_via_actual)
-		elif _categoria_activa == "terreno" and _impacto_valido:
+		elif (_categoria_activa == "terreno" or _es_herramienta_follaje()) and _impacto_valido:
 			controlador_terreno.aplicar_trazo(_pos_impacto_terreno, camara_editor.angulo_yaw)
 		elif _categoria_activa == "ciudad" and _subherramienta_activa == "zonificar" and _impacto_valido and controlador_zonificacion:
 			controlador_zonificacion.pintar_en_posicion(_pos_impacto_terreno)
 		elif _categoria_activa in ["ciudad", "vegetacion"] and controlador_objetos.modo_demolicion and _impacto_valido:
 			controlador_objetos.demoler_en_radio(_pos_impacto_terreno, 6.0)
+		elif controlador_objetos and controlador_objetos.modo_mover_objeto_libre and is_instance_valid(controlador_objetos.objeto_seleccionado) and _impacto_valido:
+			controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
+		elif _categoria_activa == "ciudad" and _impacto_valido and not controlador_objetos.modo_demolicion and not (_subherramienta_activa in ["auto_casas", "zonificar"]) and not is_instance_valid(controlador_objetos.objeto_seleccionado):
+			controlador_objetos.fijar_preview_pendiente(_pos_impacto_terreno)
 		elif _arrastrando_camara:
 			if _toque_via_pendiente and event.position.distance_squared_to(_inicio_toque_via) > 196.0:
 				_camara_arrastrada_via = true
@@ -1897,7 +1990,8 @@ func _finalizar_interaccion_puntero() -> void:
 		_camara_arrastrada_via = false
 		if ejecutar_tap and controlador_carreteras:
 			if _subherramienta_activa in ["cruce_4", "cruce_t", "equipamiento_vias", "modificar_vias", "dividir", "demoler"] or controlador_objetos.modo_demolicion:
-				controlador_carreteras.actualizar_cursor_via(_pos_impacto_terreno, true)
+				if _subherramienta_activa != "demoler":
+					controlador_carreteras.actualizar_cursor_via(_pos_impacto_terreno, true)
 				_ejecutar_accion_colocar()
 			else:
 				# Fijar o mover el punto de previsualización; se confirma con el botón "Colocar Punto de Vía"
@@ -1922,6 +2016,8 @@ func _finalizar_interaccion_puntero() -> void:
 		if n_auto_z > 0:
 			_marcar_cambios_sin_guardar()
 			ui_editor.mostrar_notificacion("🏠 %d casas construidas en los cuadros pintados" % n_auto_z)
+	if controlador_objetos and controlador_objetos.modo_mover_objeto_libre and _arrastrando_objeto:
+		_marcar_cambios_sin_guardar()
 	if _arrastrando_objeto:
 		if _objeto_fue_arrastrado and is_instance_valid(_arrastrando_objeto):
 			var obj_mov := _arrastrando_objeto
@@ -2067,18 +2163,85 @@ func _manejar_toque_en_modo_trafico() -> void:
 	if res_tr.has("mensaje"):
 		ui_editor.mostrar_notificacion(str(res_tr["mensaje"]))
 
+func _procesar_accion_boton_objeto_3d() -> bool:
+	if not controlador_objetos or not camara_editor:
+		return false
+	var accion := controlador_objetos.procesar_clic_botones_3d(_pos_puntero_pantalla, camara_editor.obtener_camara())
+	if accion.is_empty():
+		return false
+	match accion:
+		"aceptar":
+			var pos_col := controlador_objetos.pos_preview_pendiente
+			if controlador_objetos.preview_superpuesta or controlador_objetos.hay_superposicion_en_posicion(pos_col, controlador_objetos._preview_fantasma):
+				ui_editor.mostrar_notificacion("⚠ No se puede colocar aquí: se superpone con otro elemento.")
+				return true
+			controlador_objetos.limpiar_preview_pendiente()
+			var obj = controlador_objetos.colocar_objeto(pos_col)
+			if obj:
+				UIEditorHelpers.registrar_objeto_reciente(str(controlador_objetos.id_objeto_seleccionado))
+				_registrar_objeto_colocado_undo(obj, "Colocar objeto")
+				ui_editor.mostrar_notificacion("✓ Construcción colocada")
+		"cancelar":
+			controlador_objetos.limpiar_preview_pendiente()
+			ui_editor.mostrar_notificacion("Colocación cancelada.")
+		"reemplazar":
+			if controlador_objetos.reemplazar_objeto_seleccionado_automatico():
+				_marcar_cambios_sin_guardar()
+				ui_editor.mostrar_notificacion("↻ Casa reemplazada automáticamente")
+		"demoler":
+			var antes_dem = _capturar_estado_categoria("objetos")
+			if controlador_objetos.eliminar_objeto_seleccionado():
+				_registrar_diff_categoria("Demoler construcción", "objetos", antes_dem, _capturar_estado_categoria("objetos"))
+				ui_editor.mostrar_notificacion("🗑 Construcción demolida")
+		"mover":
+			controlador_objetos.modo_mover_objeto_libre = not controlador_objetos.modo_mover_objeto_libre
+			controlador_objetos.establecer_visibilidad_gizmo_flechas(controlador_objetos.modo_mover_objeto_libre)
+			if controlador_objetos.modo_mover_objeto_libre:
+				ui_editor.mostrar_notificacion("✥ Mover activado: arrastra sobre el mapa o usa las flechas (pulsa Mover otra vez para fijar)")
+			else:
+				_marcar_cambios_sin_guardar()
+				ui_editor.mostrar_notificacion("✓ Posición fijada")
+	return true
+
 func _seleccionar_cualquier_objeto_en_escena() -> bool:
+	if _procesar_accion_boton_objeto_3d():
+		return true
 	if not camara_editor:
 		return false
 	var ray_orig := camara_editor.proyectar_rayo_origen(_pos_puntero_pantalla)
 	var ray_dir := camara_editor.proyectar_rayo_direccion(_pos_puntero_pantalla).normalized()
 	var pos_ref: Vector3 = _pos_impacto_terreno if _impacto_valido else (ray_orig + ray_dir * 35.0)
 
-	# 0. Gizmo del objeto ya seleccionado
-	if controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado):
+	# 0. Gizmo del objeto o punto de vía ya seleccionado (solo si el modo mover está activo)
+	if controlador_objetos and controlador_objetos.modo_mover_objeto_libre and is_instance_valid(controlador_objetos.objeto_seleccionado):
 		var eje_flecha := controlador_objetos.detectar_flecha_gizmo_por_rayo(ray_orig, ray_dir)
 		if eje_flecha != Vector3.ZERO:
 			_iniciar_arrastre_objeto(controlador_objetos.objeto_seleccionado, eje_flecha)
+			return true
+
+	if controlador_carreteras:
+		if _categoria_activa == "vias" and _subherramienta_activa == "demoler" and camara_editor:
+			var res_btn_dem := controlador_carreteras.procesar_clic_boton_demoler_3d(_pos_puntero_pantalla, camara_editor.obtener_camara())
+			if bool(res_btn_dem.get("consumido", false)):
+				_guardar_snapshot_vias()
+				var res_conf := controlador_carreteras.confirmar_demolicion_tramo()
+				if bool(res_conf.get("ok", false)):
+					_marcar_cambios_sin_guardar()
+					ui_editor.mostrar_notificacion("🗑 " + str(res_conf.get("mensaje", "Tramo demolido.")))
+				else:
+					ui_editor.mostrar_notificacion(str(res_conf.get("mensaje", "No se pudo demoler el tramo.")))
+				return true
+		var res_tr := controlador_carreteras.procesar_clic_etiqueta_transicion_por_rayo(ray_orig, ray_dir)
+		if bool(res_tr.get("consumido", false)):
+			if not str(res_tr.get("mensaje", "")).is_empty():
+				ui_editor.mostrar_notificacion(str(res_tr["mensaje"]))
+			if bool(res_tr.get("cambio", false)):
+				_marcar_cambios_sin_guardar()
+			return true
+		var lado_rot_sel := controlador_carreteras.detectar_manejador_rotacion_punto_por_rayo(ray_orig, ray_dir)
+		if lado_rot_sel != 0:
+			_snap_vias_arrastre = _capturar_snap_vias_dict()
+			_rotando_punto_carretera_lado = lado_rot_sel
 			return true
 
 	# 1. Raycast físico 3D directo sobre cualquier colisionador de escena (edificios, talleres, casas, árboles, vías)
@@ -2092,7 +2255,8 @@ func _seleccionar_cualquier_objeto_en_escena() -> bool:
 			while is_instance_valid(cur) and cur != self:
 				if controlador_objetos and cur in controlador_objetos._objetos_en_escena:
 					if cur == controlador_objetos.objeto_seleccionado:
-						_iniciar_arrastre_objeto(controlador_objetos.objeto_seleccionado, Vector3.ZERO)
+						if controlador_objetos.modo_mover_objeto_libre:
+							_iniciar_arrastre_objeto(controlador_objetos.objeto_seleccionado, Vector3.ZERO)
 						return true
 					var datos_f = controlador_objetos.seleccionar_objeto_en_escena(cur as Node3D)
 					ui_editor.mostrar_panel_edicion_objeto(datos_f)
@@ -2125,7 +2289,8 @@ func _seleccionar_cualquier_objeto_en_escena() -> bool:
 		var obj_cercano = controlador_objetos.buscar_objeto_por_rayo(ray_orig, ray_dir, pos_ref, 7.5)
 		if obj_cercano != null:
 			if obj_cercano == controlador_objetos.objeto_seleccionado:
-				_iniciar_arrastre_objeto(controlador_objetos.objeto_seleccionado, Vector3.ZERO)
+				if controlador_objetos.modo_mover_objeto_libre:
+					_iniciar_arrastre_objeto(controlador_objetos.objeto_seleccionado, Vector3.ZERO)
 				return true
 			var datos = controlador_objetos.seleccionar_objeto_en_escena(obj_cercano)
 			ui_editor.mostrar_panel_edicion_objeto(datos)
@@ -2273,6 +2438,8 @@ func _seleccionar_vias_en_posicion_actual() -> bool:
 	return false
 
 func _verificar_seleccion_en_click() -> bool:
+	if _procesar_accion_boton_objeto_3d():
+		return true
 	if _categoria_activa == "vias" and _subherramienta_activa == "equipamiento_vias":
 		if _impacto_valido:
 			var seg_directo = controlador_carreteras.buscar_segmento_por_posicion(_pos_impacto_terreno, 10.0)
@@ -2357,17 +2524,20 @@ func _verificar_seleccion_en_click() -> bool:
 			return true
 
 	if _categoria_activa == "vias":
+		if _subherramienta_activa == "demoler" and camara_editor:
+			var res_btn_dem := controlador_carreteras.procesar_clic_boton_demoler_3d(_pos_puntero_pantalla, camara_editor.obtener_camara())
+			if bool(res_btn_dem.get("consumido", false)):
+				_guardar_snapshot_vias()
+				var res_conf := controlador_carreteras.confirmar_demolicion_tramo()
+				if bool(res_conf.get("ok", false)):
+					_marcar_cambios_sin_guardar()
+					ui_editor.mostrar_notificacion("🗑 " + str(res_conf.get("mensaje", "Tramo demolido.")))
+				else:
+					ui_editor.mostrar_notificacion(str(res_conf.get("mensaje", "No se pudo demoler el tramo.")))
+				return true
 		if controlador_carreteras.modo_conectar_activo or _subherramienta_activa == "demoler" or controlador_objetos.modo_demolicion:
 			return false
 
-		if not (_subherramienta_activa in ["cruce_4", "cruce_t", "conectar_vias", "equipamiento_vias"]):
-			var lado_rot := controlador_carreteras.detectar_manejador_rotacion_punto(_pos_impacto_terreno)
-			if lado_rot != 0:
-				_snap_vias_arrastre = _capturar_snap_vias_dict()
-				_rotando_punto_carretera_lado = lado_rot
-				return true
-			
-			
 		# 1. Si ya hay un cruce seleccionado, procesar herramientas de Conectores / Prioridad o clic en ramales
 		if is_instance_valid(controlador_carreteras.cruce_seleccionado):
 			if _manejar_herramienta_cruce_activa():
@@ -2384,16 +2554,11 @@ func _verificar_seleccion_en_click() -> bool:
 					ui_editor.mostrar_notificacion("Salida (%s) seleccionada para editar carriles." % etq)
 					return true
 
-		# 2. Si no hay trazo activo, priorizar selección del cruce cuando se toca sobre la intersección
-		if controlador_carreteras._ultimo_road_point == null and not (_subherramienta_activa in ["cruce_4", "cruce_t", "conectar_vias", "equipamiento_vias"]):
-			if _intentar_seleccionar_cruce_en_pos(true):
-				return true
-
-		# 3. Permitir seleccionar y arrastrar cualquier punto de vía existente al tocarlo directamente:
+		# 2. En modo Pincel, si hay un trazo activo y toca otro extremo libre, preparar unión:
 		if not (_subherramienta_activa in ["cruce_4", "cruce_t", "conectar_vias", "equipamiento_vias"]):
-			var rp_cercano = controlador_carreteras.buscar_punto_carretera_cercano(_pos_impacto_terreno, 6.0)
-			if rp_cercano != null:
-				if is_instance_valid(controlador_carreteras._ultimo_road_point) and rp_cercano != controlador_carreteras._ultimo_road_point:
+			if is_instance_valid(controlador_carreteras._ultimo_road_point):
+				var rp_cercano = controlador_carreteras.buscar_punto_carretera_cercano(_pos_impacto_terreno, 6.0)
+				if rp_cercano != null and rp_cercano != controlador_carreteras._ultimo_road_point:
 					if controlador_carreteras.fijar_destino_union(rp_cercano):
 						ui_editor.mostrar_boton_conectar_via(true)
 						ui_editor.mostrar_notificacion("Vista previa lista. Pulsa 'Conectar' para unir los puntos.")
@@ -2401,24 +2566,9 @@ func _verificar_seleccion_en_click() -> bool:
 						ui_editor.mostrar_boton_conectar_via(false)
 						ui_editor.mostrar_notificacion("Ese punto ya tiene 2 conexiones. Toca un extremo libre.")
 					return true
-				controlador_carreteras.seleccionar_punto_carretera(rp_cercano)
-				_snap_vias_arrastre = _capturar_snap_vias_dict()
-				_arrastrando_punto_carretera = true
-				_punto_carretera_fue_arrastrado = false
-				var dp = controlador_carreteras.obtener_datos_punto_seleccionado()
-				ui_editor.mostrar_panel_edicion_punto_via(dp)
-				ui_editor.mostrar_notificacion("Punto de vía seleccionado. Usa ↕ ALTURA o arrástralo.")
-				return true
 			elif is_instance_valid(controlador_carreteras.punto_destino_union):
 				controlador_carreteras.punto_destino_union = null
 				ui_editor.mostrar_boton_conectar_via(false)
-			elif is_instance_valid(controlador_carreteras.punto_carretera_seleccionado):
-				var pos_sel = controlador_carreteras.punto_carretera_seleccionado.global_position
-				var dist_2d = Vector2(_pos_impacto_terreno.x, _pos_impacto_terreno.z).distance_to(Vector2(pos_sel.x, pos_sel.z))
-				if dist_2d <= 6.5:
-					_arrastrando_punto_carretera = true
-					_punto_carretera_fue_arrastrado = false
-					return true
 
 		# 4. Respaldo: seleccionar cualquier cruce tocando fuera de punto o deseleccionar si tocó vacío
 		if controlador_carreteras._ultimo_road_point == null and not (_subherramienta_activa in ["cruce_4", "cruce_t"]):
@@ -2440,15 +2590,16 @@ func _verificar_seleccion_en_click() -> bool:
 
 		# Si ya hay un objeto seleccionado, bloquear cambio accidental hasta pulsar "Listo"
 		if is_instance_valid(controlador_objetos.objeto_seleccionado):
-			var eje_flecha := controlador_objetos.detectar_flecha_gizmo_por_rayo(ray_orig, ray_dir)
-			if eje_flecha != Vector3.ZERO:
-				_iniciar_arrastre_objeto(controlador_objetos.objeto_seleccionado, eje_flecha)
-				return true
+			if controlador_objetos.modo_mover_objeto_libre:
+				var eje_flecha := controlador_objetos.detectar_flecha_gizmo_por_rayo(ray_orig, ray_dir)
+				if eje_flecha != Vector3.ZERO:
+					_iniciar_arrastre_objeto(controlador_objetos.objeto_seleccionado, eje_flecha)
+					return true
 
-			var obj_mismo = controlador_objetos.buscar_objeto_por_rayo(ray_orig, ray_dir, _pos_impacto_terreno, 6.5)
-			if obj_mismo == controlador_objetos.objeto_seleccionado or _modo_mover_objeto:
-				_iniciar_arrastre_objeto(controlador_objetos.objeto_seleccionado, Vector3.ZERO)
-				return true
+				var obj_mismo = controlador_objetos.buscar_objeto_por_rayo(ray_orig, ray_dir, _pos_impacto_terreno, 6.5)
+				if obj_mismo == controlador_objetos.objeto_seleccionado or _modo_mover_objeto:
+					_iniciar_arrastre_objeto(controlador_objetos.objeto_seleccionado, Vector3.ZERO)
+					return true
 
 			return false
 
@@ -2545,7 +2696,12 @@ func _ejecutar_accion_colocar() -> void:
 					controlador_carreteras.sincronizar_huecos_colision_tuneles()
 				ui_editor.mostrar_notificacion("Terreno modificado")
 		"vegetacion":
-			if controlador_objetos.modo_demolicion:
+			if _subherramienta_activa == "follaje" and controlador_terreno:
+				controlador_terreno.comenzar_trazo(_pos_impacto_terreno)
+				controlador_terreno.aplicar_trazo(_pos_impacto_terreno, camara_editor.angulo_yaw)
+				controlador_terreno.finalizar_trazo()
+				ui_editor.mostrar_notificacion("Follaje 3D aplicado")
+			elif controlador_objetos.modo_demolicion:
 				var antes_veg = _capturar_estado_categoria("objetos")
 				if controlador_objetos.demoler_en_posicion(_pos_impacto_terreno):
 					_registrar_diff_categoria("Demoler vegetación", "objetos", antes_veg, _capturar_estado_categoria("objetos"))
@@ -2559,10 +2715,17 @@ func _ejecutar_accion_colocar() -> void:
 					_registrar_diff_categoria("Dispersar vegetación", "vegetacion_multimesh", antes_disp, _capturar_estado_categoria("vegetacion_multimesh"))
 				ui_editor.mostrar_notificacion("Dispersados %d árboles con MultiMesh en el terreno." % cant)
 			else:
-				var obj = controlador_objetos.colocar_objeto(_pos_impacto_terreno)
+				var pos_col := controlador_objetos.pos_preview_pendiente if controlador_objetos.preview_pendiente_activa else _pos_impacto_terreno
+				if controlador_objetos.hay_superposicion_en_posicion(pos_col, controlador_objetos._preview_fantasma):
+					ui_editor.mostrar_notificacion("⚠ No se puede colocar aquí: se superpone con otro elemento.")
+					return
+				controlador_objetos.limpiar_preview_pendiente()
+				var obj = controlador_objetos.colocar_objeto(pos_col)
 				if obj:
 					_registrar_objeto_colocado_undo(obj, "Colocar vegetación")
 					var nombre_item = controlador_objetos.id_objeto_seleccionado.replace("_", " ").capitalize()
+					if str(controlador_objetos.id_objeto_seleccionado) == "fabrica_mensajeria":
+						_adaptar_terreno_bajo_fabrica(obj)
 					ui_editor.mostrar_notificacion("¡%s colocado exitosamente!" % nombre_item)
 					if controlador_objetos.id_objeto_seleccionado in ["garaje_camiones", "garaje_doble", "garaje_terminal", "garaje_moderno"]:
 						set_meta("ultimo_garaje_colocado", obj)
@@ -2685,11 +2848,18 @@ func _ejecutar_accion_colocar() -> void:
 				else:
 					ui_editor.mostrar_notificacion("No se encontró ningún elemento en ese punto")
 			else:
-				var obj = controlador_objetos.colocar_objeto(_pos_impacto_terreno)
+				var pos_col := controlador_objetos.pos_preview_pendiente if controlador_objetos.preview_pendiente_activa else _pos_impacto_terreno
+				if controlador_objetos.hay_superposicion_en_posicion(pos_col, controlador_objetos._preview_fantasma):
+					ui_editor.mostrar_notificacion("⚠ No se puede colocar aquí: se superpone con otro elemento.")
+					return
+				controlador_objetos.limpiar_preview_pendiente()
+				var obj = controlador_objetos.colocar_objeto(pos_col)
 				if obj:
 					UIEditorHelpers.registrar_objeto_reciente(str(controlador_objetos.id_objeto_seleccionado))
 					_registrar_objeto_colocado_undo(obj, "Colocar objeto")
 					var nombre_item = controlador_objetos.id_objeto_seleccionado.replace("_", " ").capitalize()
+					if str(controlador_objetos.id_objeto_seleccionado) == "fabrica_mensajeria":
+						_adaptar_terreno_bajo_fabrica(obj)
 					ui_editor.mostrar_notificacion("¡%s colocado exitosamente!" % nombre_item)
 					if controlador_objetos.id_objeto_seleccionado in ["garaje_camiones", "garaje_doble", "garaje_terminal", "garaje_moderno"]:
 						set_meta("ultimo_garaje_colocado", obj)
@@ -2697,7 +2867,13 @@ func _ejecutar_accion_colocar() -> void:
 		"trafico":
 			_manejar_toque_en_modo_trafico()
 		"vias":
-			if _subherramienta_activa == "demoler" or controlador_objetos.modo_demolicion:
+			if _subherramienta_activa == "demoler":
+				var res_sel := controlador_carreteras.procesar_clic_demoler_tramo(_pos_impacto_terreno)
+				var msg_sel := str(res_sel.get("mensaje", ""))
+				if not msg_sel.is_empty():
+					ui_editor.mostrar_notificacion(msg_sel)
+				return
+			if controlador_objetos.modo_demolicion:
 				_guardar_snapshot_vias()
 				var res_dem := controlador_carreteras.demoler_en_posicion(_pos_impacto_terreno, 10.0)
 				if bool(res_dem.get("ok", false)):
@@ -2856,16 +3032,58 @@ func _aplicar_config_rendimiento_editor() -> void:
 			_env_editor.volumetric_fog_enabled = false
 		world_env_editor.environment = _env_editor if (ligero or not _env_prueba) else _env_prueba
 
+func _proteger_vias_contra_oclusion() -> void:
+	var contenedores: Array = []
+	if controlador_carreteras and "road_container" in controlador_carreteras and is_instance_valid(controlador_carreteras.road_container):
+		contenedores.append(controlador_carreteras.road_container)
+	if is_instance_valid(controlador_concreto):
+		contenedores.append(controlador_concreto)
+	if is_instance_valid(controlador_estacionamientos):
+		contenedores.append(controlador_estacionamientos)
+	for root_c in contenedores:
+		for m in (root_c as Node).find_children("*", "GeometryInstance3D", true, false):
+			var gi := m as GeometryInstance3D
+			if gi:
+				gi.ignore_occlusion_culling = true
+
 func _restaurar_rendimiento_juego_prueba() -> void:
+	_proteger_vias_contra_oclusion()
 	var sm := get_node_or_null("/root/SettingsManager")
 	if sm and sm.has_method("apply_all_settings"):
 		sm.apply_all_settings()
+		if sm.has_method("obtener_distancia_render_efectiva"):
+			var dist_ef: float = sm.call("obtener_distancia_render_efectiva", _distancia_renderizado)
+			if controlador_objetos and controlador_objetos.has_method("aplicar_distancia_visibilidad"):
+				controlador_objetos.aplicar_distancia_visibilidad(dist_ef)
+			if controlador_terreno and controlador_terreno.has_method("aplicar_calidad_terreno"):
+				controlador_terreno.aplicar_calidad_terreno(int(sm.get("current_calidad")), int(sm.get("follaje_calidad")), dist_ef)
+		aplicar_calidad_cielo_prueba(int(sm.get("current_cielo_calidad")))
 		return
 	var vp := get_viewport()
 	if vp:
 		vp.scaling_3d_scale = 1.0
 		vp.msaa_3d = Viewport.MSAA_2X
 	Engine.max_fps = 0
+
+func aplicar_calidad_cielo_prueba(cielo_calidad: int) -> void:
+	if not _env_prueba:
+		return
+	var sky_res := _env_prueba.sky
+	if sky_res:
+		var shader_mat := _env_prueba.get_meta("sky_shader_mat", null) as ShaderMaterial
+		if cielo_calidad <= 0 and _sky_mat_editor:
+			sky_res.sky_material = _sky_mat_editor
+			sky_res.radiance_size = Sky.RADIANCE_SIZE_64
+			sky_res.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+			_env_prueba.adjustment_enabled = false
+			_env_prueba.fog_aerial_perspective = 0.0
+		else:
+			if shader_mat:
+				sky_res.sky_material = shader_mat
+			sky_res.radiance_size = Sky.RADIANCE_SIZE_64 if cielo_calidad == 1 else Sky.RADIANCE_SIZE_128
+			sky_res.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+			_env_prueba.adjustment_enabled = (cielo_calidad >= 2)
+			_env_prueba.fog_aerial_perspective = 0.25 if cielo_calidad == 1 else 0.55
 
 func _aplicar_distancia_renderizado(dist: float) -> void:
 	var d := clampf(dist, 250.0, 1500.0)
@@ -2888,6 +3106,8 @@ func _aplicar_distancia_renderizado(dist: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if controlador_objetos and camara_editor:
+		controlador_objetos.actualizar_posiciones_botones_3d(camara_editor.obtener_camara())
 	if not modo_prueba.en_prueba and not _en_modo_multijugador:
 		_accum_telemetria += delta
 		if _accum_telemetria >= 0.25:
@@ -3002,6 +3222,8 @@ func _on_iniciar_prueba() -> void:
 		_restaurar_rendimiento_juego_prueba()
 		if controlador_objetos and controlador_objetos.has_method("aplicar_distancia_visibilidad"):
 			controlador_objetos.aplicar_distancia_visibilidad(380.0)
+		if controlador_terreno and "terrain" in controlador_terreno and is_instance_valid(controlador_terreno.terrain):
+			controlador_terreno.terrain.free_editor_textures = true
 		Engine.set_meta("nt_mp_spawn_pos", spawn_xf.origin)
 		if get_node_or_null("MultiplayerManager") == null:
 			var mp_script := load("res://codigo/nucleo/red/MultiplayerManager.gd")
@@ -3053,7 +3275,8 @@ func _on_prueba_finalizada() -> void:
 	if is_instance_valid(controlador_estacionamientos):
 		controlador_estacionamientos.establecer_visibilidad_manejadores(_categoria_activa == "parqueo")
 	if is_instance_valid(controlador_carreteras):
-		controlador_carreteras.establecer_visibilidad_manejadores_curva(_categoria_activa == "vias")
+		var mostrar_puntos_vias := (_modo_camara_movil == "seleccionar") or (_categoria_activa == "vias" and _subherramienta_activa in ["conectar_vias", "equipamiento_vias", "demoler"])
+		controlador_carreteras.establecer_visibilidad_manejadores_curva(mostrar_puntos_vias)
 	if is_instance_valid(controlador_trafico):
 		controlador_trafico.establecer_modo_trafico_visible(_categoria_activa == "trafico")
 	_actualizar_visibilidad_cursores()
@@ -3180,11 +3403,6 @@ func guardar_mapa() -> void:
 	if file:
 		file.store_string(JSON.stringify(datos))
 		file.close()
-		# Guardar copia compatible .json
-		var f_json = FileAccess.open(dir_mapas + "/mapa_guardado.json", FileAccess.WRITE)
-		if f_json:
-			f_json.store_string(JSON.stringify(datos, "  "))
-			f_json.close()
 		_cambios_sin_guardar = false
 		if ui_editor and ui_editor.has_method("actualizar_estado_guardado"):
 			ui_editor.actualizar_estado_guardado(false)
@@ -3273,6 +3491,261 @@ func _notification(what: int) -> void:
 
 func _marcar_cambios_sin_guardar() -> void:
 	_cambios_sin_guardar = true
+
+
+func _conectar_objeto_a_carretera_cercana() -> void:
+	if not controlador_objetos or not is_instance_valid(controlador_objetos.objeto_seleccionado):
+		ui_editor.mostrar_notificacion("Selecciona primero la Fábrica de Mensajería.")
+		return
+	if not controlador_carreteras or not controlador_carreteras.road_container or not is_instance_valid(controlador_carreteras.road_container):
+		ui_editor.mostrar_notificacion("No hay carreteras en el mapa para conectar.")
+		return
+
+	var obj: Node3D = controlador_objetos.objeto_seleccionado
+	var pt_cen := obj.get_node_or_null("PuntoConexionCarretera") as Node3D
+	var pt_izq := obj.get_node_or_null("PuntoConexionIzq") as Node3D
+	var pt_der := obj.get_node_or_null("PuntoConexionDer") as Node3D
+	if not pt_cen:
+		ui_editor.mostrar_notificacion("Este objeto no tiene punto de conexión vial.")
+		return
+
+	var p_ent: Vector3 = pt_cen.global_position
+	var p_izq_w: Vector3 = pt_izq.global_position if pt_izq else (p_ent - obj.global_transform.basis.x * 6.0)
+	var p_der_w: Vector3 = pt_der.global_position if pt_der else (p_ent + obj.global_transform.basis.x * 6.0)
+
+	var mejor_pt := Vector3.ZERO
+	var mejor_dist := 260.0
+	var mejor_ancho := 8.8
+	var encontro := false
+	for seg_obj in controlador_carreteras.road_container.get_segments():
+		var seg := seg_obj as Node3D
+		if not is_instance_valid(seg):
+			continue
+		var curva: Curve3D = seg.get("curve") as Curve3D
+		if not curva:
+			continue
+		var local_p: Vector3 = seg.to_local(p_ent) if seg.is_inside_tree() else (p_ent - seg.position)
+		var closest_local: Vector3 = curva.get_closest_point(local_p)
+		var closest_world: Vector3 = seg.to_global(closest_local) if seg.is_inside_tree() else (seg.position + closest_local)
+		var d := p_ent.distance_to(closest_world)
+		if d < mejor_dist:
+			mejor_dist = d
+			mejor_pt = closest_world
+			if controlador_carreteras.has_method("_obtener_ancho_via_punto") and seg.get("start_point") != null:
+				mejor_ancho = float(controlador_carreteras._obtener_ancho_via_punto(seg.get("start_point")))
+			encontro = true
+
+	if not encontro:
+		ui_editor.mostrar_notificacion("No se encontró ninguna carretera cercana (máx. 260 m).")
+		return
+
+	var prev := obj.get_node_or_null("ConexionCarretera")
+	if prev:
+		prev.queue_free()
+
+	var cont := Node3D.new()
+	cont.name = "ConexionCarretera"
+	obj.add_child(cont)
+
+	# Construir rampa asfaltada acampanada en espacio local de obj
+	var p0_c := obj.to_local(p_ent)
+	var p0_l := obj.to_local(p_izq_w)
+	var p0_r := obj.to_local(p_der_w)
+	var p_via_l := obj.to_local(mejor_pt)
+
+	var dir_tot := Vector3(p_via_l.x - p0_c.x, 0.0, p_via_l.z - p0_c.z)
+	if dir_tot.length() < 0.6:
+		ui_editor.mostrar_notificacion("✓ La salida ya está pegada a la carretera.")
+		return
+
+	var dir_xz := dir_tot.normalized()
+	var recorte := maxf(0.0, mejor_ancho * 0.5 - 0.35)
+	var dist_util := maxf(1.2, dir_tot.length() - recorte)
+	var p_dest := p0_c + dir_xz * dist_util
+	p_dest.y = p_via_l.y + 0.03
+
+	var right := Vector3.UP.cross(dir_xz).normalized()
+	var hw_base := maxf(5.5, p0_l.distance_to(p0_r) * 0.50)
+	var flare := minf(3.6, dist_util * 0.38)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segs := 6
+	var pts_l: Array[Vector3] = []
+	var pts_r: Array[Vector3] = []
+	for i in range(segs + 1):
+		var t := float(i) / float(segs)
+		var c_t := p0_c.lerp(p_dest, t)
+		var hw_t := hw_base + flare * (t * t)
+		pts_l.append(c_t - right * hw_t)
+		pts_r.append(c_t + right * hw_t)
+
+	for i in range(segs):
+		var a0 := pts_l[i]; var b0 := pts_r[i]
+		var a1 := pts_l[i + 1]; var b1 := pts_r[i + 1]
+		var v0 := float(i) * (dist_util / float(segs)) / 4.0
+		var v1 := float(i + 1) * (dist_util / float(segs)) / 4.0
+		st.set_normal(Vector3.UP)
+		st.set_uv(Vector2(0.0, v0)); st.add_vertex(a0)
+		st.set_uv(Vector2(3.0, v0)); st.add_vertex(b0)
+		st.set_uv(Vector2(3.0, v1)); st.add_vertex(b1)
+		st.set_uv(Vector2(0.0, v0)); st.add_vertex(a0)
+		st.set_uv(Vector2(3.0, v1)); st.add_vertex(b1)
+		st.set_uv(Vector2(0.0, v1)); st.add_vertex(a1)
+
+	var mesh_via := st.commit()
+	var mi := MeshInstance3D.new()
+	mi.name = "MallaConexionAsfalto"
+	mi.mesh = mesh_via
+	var mat := StandardMaterial3D.new()
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if ResourceLoader.exists("res://mundo/editor_mapas/modelos/texturas/asfalto_pbr_albedo.png"):
+		mat.albedo_texture = load("res://mundo/editor_mapas/modelos/texturas/asfalto_pbr_albedo.png")
+	if ResourceLoader.exists("res://mundo/editor_mapas/modelos/texturas/asfalto_pbr_normal.png"):
+		mat.normal_enabled = true
+		mat.normal_texture = load("res://mundo/editor_mapas/modelos/texturas/asfalto_pbr_normal.png")
+	if ResourceLoader.exists("res://mundo/editor_mapas/modelos/texturas/asfalto_pbr_roughness.png"):
+		mat.roughness_texture = load("res://mundo/editor_mapas/modelos/texturas/asfalto_pbr_roughness.png")
+	mi.material_override = mat
+	cont.add_child(mi)
+
+	var sb := StaticBody3D.new()
+	sb.name = "ColisionConexionAsfalto"
+	var cs := CollisionShape3D.new()
+	cs.shape = mesh_via.create_trimesh_shape()
+	sb.add_child(cs)
+	cont.add_child(sb)
+
+	_adaptar_terreno_bajo_fabrica(obj)
+	_adaptar_terreno_conexion_via(p_ent, obj.to_global(p_dest), hw_base, hw_base + flare)
+	_marcar_cambios_sin_guardar()
+	ui_editor.mostrar_notificacion("✓ Conectado a la carretera más cercana (%.1f m)" % mejor_dist)
+
+
+func _adaptar_terreno_bajo_fabrica(obj: Node3D) -> void:
+	if not is_instance_valid(obj) or not controlador_terreno or not controlador_terreno.terrain or not controlador_terreno.terrain.data:
+		return
+	var terrain = controlador_terreno.terrain
+	var t_data = terrain.data
+	var y_base := obj.global_position.y - 0.25
+
+	var esquinas_local: Array[Vector3] = [
+		Vector3(-13.5, 0.0, -10.2),
+		Vector3(16.5, 0.0, -10.2),
+		Vector3(16.5, 0.0, 23.6),
+		Vector3(-13.5, 0.0, 23.6),
+	]
+	var poly := PackedVector2Array()
+	var min_x := INF; var max_x := -INF
+	var min_z := INF; var max_z := -INF
+	for el: Vector3 in esquinas_local:
+		var ew: Vector3 = obj.to_global(el)
+		poly.append(Vector2(ew.x, ew.z))
+		min_x = minf(min_x, ew.x); max_x = maxf(max_x, ew.x)
+		min_z = minf(min_z, ew.z); max_z = maxf(max_z, ew.z)
+
+	var vs: float = terrain.vertex_spacing if terrain.vertex_spacing > 0.0 else 1.0
+	var margin := 1.5
+	var falloff := 5.0
+	var pad := margin + falloff + vs * 2.0
+	var min_xz := Vector3(min_x - pad, 0.0, min_z - pad).snapped(Vector3(vs, 0.0, vs))
+	var max_xz := Vector3(max_x + pad, 0.0, max_z + pad).snapped(Vector3(vs, 0.0, vs)) + Vector3(vs, 0.0, vs)
+
+	var modificado := false
+	var x := min_xz.x
+	while x <= max_xz.x:
+		var z := min_xz.z
+		while z <= max_xz.z:
+			var wp := Vector3(x, 0.0, z)
+			if t_data.has_regionp(wp):
+				var curr_h: float = t_data.get_height(wp)
+				if not is_nan(curr_h):
+					var p2 := Vector2(x, z)
+					var dentro := Geometry2D.is_point_in_polygon(p2, poly)
+					var dist := 0.0
+					if not dentro:
+						dist = INF
+						for i in range(poly.size()):
+							var q := Geometry2D.get_closest_point_to_segment(p2, poly[i], poly[(i + 1) % poly.size()])
+							dist = minf(dist, p2.distance_to(q))
+					if dist <= margin:
+						if absf(curr_h - y_base) > 0.015:
+							t_data.set_height(wp, y_base)
+							modificado = true
+					elif dist <= margin + falloff:
+						var t := (dist - margin) / falloff
+						var factor := t * t * (3.0 - 2.0 * t)
+						var desired := lerpf(y_base, curr_h, factor)
+						if absf(curr_h - desired) > 0.015:
+							t_data.set_height(wp, desired)
+							modificado = true
+			z += vs
+		x += vs
+
+	if modificado:
+		t_data.update_maps(3)
+		t_data.calc_height_range()
+		if controlador_terreno.has_signal("terreno_modificado"):
+			controlador_terreno.terreno_modificado.emit()
+
+
+func _adaptar_terreno_conexion_via(p_ini: Vector3, p_fin: Vector3, hw_ini: float, hw_fin: float) -> void:
+	if not controlador_terreno or not controlador_terreno.terrain or not controlador_terreno.terrain.data:
+		return
+	var terrain = controlador_terreno.terrain
+	var t_data = terrain.data
+	var vs: float = terrain.vertex_spacing if terrain.vertex_spacing > 0.0 else 1.0
+
+	var p2_ini := Vector2(p_ini.x, p_ini.z)
+	var p2_fin := Vector2(p_fin.x, p_fin.z)
+	var seg_vec := p2_fin - p2_ini
+	var seg_len_sq := seg_vec.length_squared()
+	if seg_len_sq < 0.01:
+		return
+
+	var falloff := 3.5
+	var pad := maxf(hw_ini, hw_fin) + falloff + vs * 2.0
+	var min_x := minf(p2_ini.x, p2_fin.x) - pad
+	var max_x := maxf(p2_ini.x, p2_fin.x) + pad
+	var min_z := minf(p2_ini.y, p2_fin.y) - pad
+	var max_z := maxf(p2_ini.y, p2_fin.y) + pad
+	var min_xz := Vector3(min_x, 0.0, min_z).snapped(Vector3(vs, 0.0, vs))
+	var max_xz := Vector3(max_x, 0.0, max_z).snapped(Vector3(vs, 0.0, vs)) + Vector3(vs, 0.0, vs)
+
+	var modificado := false
+	var x := min_xz.x
+	while x <= max_xz.x:
+		var z := min_xz.z
+		while z <= max_xz.z:
+			var wp := Vector3(x, 0.0, z)
+			if t_data.has_regionp(wp):
+				var curr_h: float = t_data.get_height(wp)
+				if not is_nan(curr_h):
+					var p2 := Vector2(x, z)
+					var t_proj := clampf((p2 - p2_ini).dot(seg_vec) / seg_len_sq, 0.0, 1.0)
+					var q := p2_ini + seg_vec * t_proj
+					var dist_eje := p2.distance_to(q)
+					var hw_t := lerpf(hw_ini, hw_fin, t_proj * t_proj) + 0.5
+					var h_target := lerpf(p_ini.y - 0.25, p_fin.y - 0.14, t_proj)
+					if dist_eje <= hw_t:
+						if absf(curr_h - h_target) > 0.015:
+							t_data.set_height(wp, h_target)
+							modificado = true
+					elif dist_eje <= hw_t + falloff:
+						var f := (dist_eje - hw_t) / falloff
+						var s := f * f * (3.0 - 2.0 * f)
+						var desired := lerpf(h_target, curr_h, s)
+						if absf(curr_h - desired) > 0.015:
+							t_data.set_height(wp, desired)
+							modificado = true
+			z += vs
+		x += vs
+
+	if modificado:
+		t_data.update_maps(3)
+		t_data.calc_height_range()
+		if controlador_terreno.has_signal("terreno_modificado"):
+			controlador_terreno.terreno_modificado.emit()
 	if ui_editor and ui_editor.has_method("actualizar_estado_guardado"):
 		ui_editor.actualizar_estado_guardado(true)
 

@@ -28,6 +28,8 @@ Network="*res://codigo/nucleo/red/Network.gd"
 PlayersManager="*res://codigo/nucleo/red/PlayersManager.gd"
 GestorVehiculos="*res://codigo/entidades/vehiculo/GestorVehiculos.gd"
 GestorAnuncios="*res://codigo/sistemas/anuncios/GestorAnuncios.gd"
+ChatManager="*res://codigo/nucleo/red/ChatManager.gd"
+AntiCheat="*res://anticheat/AntiCheat.gd"
 
 [display]
 
@@ -270,6 +272,7 @@ locale/translations=PackedStringArray("res://addons/admob/gdscript/sample/transl
 
 [physics]
 
+common/max_physics_steps_per_frame=4
 3d/physics_engine="Jolt Physics"
 
 [rendering]

@@ -115,10 +115,10 @@ func bajar_jugador_de_vehiculo(jugador: Node3D, vehiculo: Node3D, posicion_salid
 	if anim_player and is_instance_valid(anim_player) and anim_player.has_animation("Idle"):
 		anim_player.play("Idle")
 
-	# 9. Restaurar cámara activa al jugador
+	# 9. Restaurar cámara activa al jugador (si el dron no está activo)
 	if jugador.has_method("restaurar_camara_salida_vehiculo"):
 		jugador.restaurar_camara_salida_vehiculo()
-	else:
+	elif not Engine.get_meta("dron_camara_activa", false):
 		var cam = jugador.find_child("Camera3D", true, false)
 		if cam and cam is Camera3D:
 			cam.make_current()

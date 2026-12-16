@@ -360,8 +360,9 @@ func generate_lane_segments(_debug: bool = false) -> bool:
 		assert( end_point.alignment == RoadPoint.Alignment.GEOMETRIC )
 		end_lane_offset = len(end_point.lanes) / 2.0
 
-	var start_offset = (start_lane_offset - 0.5) * start_point.lane_width
-	var end_offset = (end_lane_offset - 0.5) * end_point.lane_width
+	# El sesgo lateral del punto desplaza los carriles en el mismo sentido que la geometría.
+	var start_offset = (start_lane_offset - 0.5) * start_point.lane_width - start_point.lane_bias
+	var end_offset = (end_lane_offset - 0.5) * end_point.lane_width - end_point.lane_bias
 
 	# Tracker used during the loop, to sum offset to apply.
 	var lanes_added := 0
@@ -1162,6 +1163,16 @@ class GeoLoopInfo:
 			nf_loop[nf] = segment.curve.sample_baked(offset[nf] * clength)
 			nf_basis[nf] = segment._normal_for_offset(segment.curve, offset[nf])
 			nf_top[nf] = segment._top_side_normal_for_offset_eased(segment.curve, offset[nf])
+			# Sesgo lateral opcional: desplaza toda la sección (carriles, hombros y
+			# bordillos) para que las ampliaciones/reducciones de carril ocurran por
+			# un solo lado de la vía.
+			var bias_nf: float = lerp(
+					segment.start_point.lane_bias,
+					segment.end_point.lane_bias,
+					offset_ease
+			)
+			if not is_zero_approx(bias_nf):
+				nf_loop[nf] += nf_basis[nf] * bias_nf
 			nf_thickness[nf] = lerp(segment.start_point.get_thickness(), segment.end_point.get_thickness(), offset_ease)
 
 			# Calculate lane widths

@@ -14,6 +14,7 @@ const MAT_CROMADO := "res://shaders/cromado_realista.tres"
 const MAT_NEGRO := "res://materiales/negro.tres"
 const MAT_PLASTICO_NEGRO := "res://modelos3d/vehiculos/materiales/basicos/plastico_negro.tres"
 const MAT_CRISTAL := "res://modelos3d/vehiculos/materiales/cristal.tres"
+const MAT_RADIADOR := "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/radiador_t800.tres"
 
 const TEX_DIR := "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/textures/"
 const TEX_DETALI := TEX_DIR + "detali.png"
@@ -50,6 +51,7 @@ func _ready() -> void:
 		if _palanca_pivot:
 			_palanca_rot_base = _palanca_pivot.rotation
 	if not Engine.is_editor_hint():
+		_aplicar_material_radiador()
 		call_deferred("_conectar_ruedas_a_fisicas")
 		call_deferred("_reconectar_enganche")
 
@@ -60,6 +62,28 @@ func _process(delta: float) -> void:
 	var activo_actual := bool(_coche.get("activo")) if "activo" in _coche else false
 	_actualizar_estado_espejos(activo_actual)
 	_actualizar_animacion_palanca(delta, activo_actual)
+
+
+func _aplicar_material_radiador() -> void:
+	if not is_instance_valid(_coche) or not ResourceLoader.exists(MAT_RADIADOR):
+		return
+	var mat_rad := load(MAT_RADIADOR) as Material
+	if not mat_rad:
+		return
+	var rejilla := _coche.find_child("Rejilla_radiador", true, false) as MeshInstance3D
+	if rejilla and rejilla.mesh and rejilla.mesh.get_surface_count() > 0:
+		rejilla.material_override = null
+		rejilla.set_surface_override_material(0, mat_rad)
+		var mat_cromo: Material = load(MAT_CROMO) if ResourceLoader.exists(MAT_CROMO) else null
+		if mat_cromo:
+			for si in range(1, rejilla.mesh.get_surface_count()):
+				rejilla.set_surface_override_material(si, mat_cromo)
+	var motor_mesh := _coche.find_child("Motor_Diesel_T800", true, false) as MeshInstance3D
+	if motor_mesh and motor_mesh.mesh:
+		for si in range(motor_mesh.mesh.get_surface_count()):
+			var sm := motor_mesh.mesh.surface_get_material(si)
+			if sm and "radiador" in sm.resource_name.to_lower():
+				motor_mesh.set_surface_override_material(si, mat_rad)
 
 
 func _buscar_vehiculo_raiz() -> RigidBody3D:
@@ -140,7 +164,7 @@ func _aplicar_materiales_y_texturas() -> void:
 		"Plane_002": mat_carroceria,
 		"parachoques_delantero": mat_cromo,
 		"parachoques_trasero": mat_cromo,
-		"Rejilla_radiador": mat_cromo,
+		"Rejilla_radiador": null,
 		"Logo": mat_cromo,
 		"Parasol": mat_cromo,
 		"Parasol_lateral": mat_cromo,

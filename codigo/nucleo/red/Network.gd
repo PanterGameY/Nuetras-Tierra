@@ -23,7 +23,7 @@ enum ModoRed {
 	VPS_DEDICADO_24_7    # Reservado
 }
 
-const MAX_JUGADORES_SALA: int = 5
+const MAX_JUGADORES_SALA: int = 6
 const DEFAULT_PORT: int = 10567
 const MULTIJUGADOR_SCENE: String = "res://mundo/principal/PrincipalMultijugador.tscn"
 const ICE_SERVERS := [
@@ -318,7 +318,12 @@ func _procesar_mensaje_ws(raw: String) -> void:
 
 		"peer_connected":
 			var remote_id := int(data.get("peer_id", 0))
+			var remote_name := String(data.get("name", "")).strip_edges()
 			if remote_id > 0:
+				if remote_name != "":
+					nombres_jugadores[remote_id] = remote_name
+					_sincronizar_con_red_manager()
+					lista_jugadores_actualizada.emit(nombres_jugadores)
 				_crear_peer_rtc(remote_id, false)
 
 		"peer_disconnected":
@@ -332,6 +337,10 @@ func _procesar_mensaje_ws(raw: String) -> void:
 			_pending_candidates.erase(remote_id)
 			if webrtc_peer and webrtc_peer.has_peer(remote_id):
 				webrtc_peer.remove_peer(remote_id)
+			if remote_id > 1 and nombres_jugadores.has(remote_id):
+				nombres_jugadores.erase(remote_id)
+				_sincronizar_con_red_manager()
+				lista_jugadores_actualizada.emit(nombres_jugadores)
 
 		"players_updated":
 			_aplicar_diccionario_jugadores(data.get("players", {}))
@@ -444,13 +453,15 @@ func _on_peer_connected(id: int) -> void:
 
 func _on_peer_disconnected(id: int) -> void:
 	print("[Network/WebRTC] Peer P2P desconectado: ", id)
-	if nombres_jugadores.has(id):
+	# En el lobby, el servidor de señalización (players_updated / peer_disconnected) es la fuente de verdad
+	# para evitar que un fallo/reinicio temporal de WebRTC borre a los jugadores en la pantalla del Host.
+	if partida_en_curso and id != 1 and nombres_jugadores.has(id):
 		nombres_jugadores.erase(id)
-	var pm = get_node_or_null("/root/PlayersManager")
-	if pm and pm.has_method("eliminar_jugador"):
-		pm.eliminar_jugador(id)
-	_sincronizar_con_red_manager()
-	lista_jugadores_actualizada.emit(nombres_jugadores)
+		var pm = get_node_or_null("/root/PlayersManager")
+		if pm and pm.has_method("eliminar_jugador"):
+			pm.eliminar_jugador(id)
+		_sincronizar_con_red_manager()
+		lista_jugadores_actualizada.emit(nombres_jugadores)
 
 func _on_connected_to_server() -> void:
 	var mi_id := multiplayer.get_unique_id()
@@ -475,8 +486,9 @@ func _rpc_registrar_jugador_en_host(peer_id: int, nombre: String) -> void:
 	var remitente := multiplayer.get_remote_sender_id()
 	var id_real := remitente if remitente > 0 else peer_id
 	var nombre_limpio := nombre.strip_edges()
-	if nombre_limpio == "":
-		nombre_limpio = "CONDUCTOR #" + str(id_real)
+	var existente := String(nombres_jugadores.get(id_real, "")).strip_edges()
+	if nombre_limpio == "" or nombre_limpio == "Jugador" or nombre_limpio == "Conductor":
+		nombre_limpio = existente if existente != "" else "Jugador"
 	nombres_jugadores[id_real] = nombre_limpio
 
 	var pm = get_node_or_null("/root/PlayersManager")
@@ -494,9 +506,13 @@ func _rpc_sincronizar_lista_jugadores(diccionario_nombres: Dictionary, nombre_sa
 	max_players_actual = clampi(cupo_max, 2, MAX_JUGADORES_SALA)
 
 func _aplicar_diccionario_jugadores(diccionario_raw: Dictionary) -> void:
+	if diccionario_raw.is_empty() and current_room_code != "":
+		return
 	nombres_jugadores.clear()
 	for k in diccionario_raw.keys():
 		nombres_jugadores[int(k)] = String(diccionario_raw[k])
+	if is_host and not nombres_jugadores.has(1):
+		nombres_jugadores[1] = _obtener_nombre_local()
 
 	var pm = get_node_or_null("/root/PlayersManager")
 	if pm:
@@ -574,9 +590,25 @@ func _resolver_ruta_mapa_local(map_path: String, map_name: String) -> String:
 					return full
 				var f := FileAccess.open(full, FileAccess.READ)
 				if f:
-					var parsed = JSON.parse_string(f.get_as_text())
-					if typeof(parsed) == TYPE_DICTIONARY and String(parsed.get("nombre", "")).strip_edges().to_lower() == objetivo:
-						return full
+					var cabecera := f.get_buffer(4)
+					var txt := ""
+					if cabecera == "GCPF".to_utf8_buffer():
+						f.close()
+						var fc := FileAccess.open_compressed(full, FileAccess.READ, FileAccess.COMPRESSION_GZIP)
+						if not fc:
+							fc = FileAccess.open_compressed(full, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+						if fc:
+							txt = fc.get_as_text()
+							fc.close()
+					else:
+						f.seek(0)
+						txt = f.get_as_text()
+						f.close()
+					var txt_trim := txt.strip_edges()
+					if txt_trim.begins_with("{"):
+						var parsed = JSON.parse_string(txt_trim)
+						if typeof(parsed) == TYPE_DICTIONARY and String(parsed.get("nombre", "")).strip_edges().to_lower() == objetivo:
+							return full
 			fname = dir.get_next()
 		dir.list_dir_end()
 	return map_path

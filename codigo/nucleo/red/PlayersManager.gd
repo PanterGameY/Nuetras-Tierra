@@ -6,7 +6,7 @@ extends Node
 
 signal lista_jugadores_cambiada(jugadores: Dictionary)
 
-const MAX_JUGADORES_PARTIDA: int = 5
+const MAX_JUGADORES_PARTIDA: int = 6
 
 var player_name: String = "Conductor"
 var jugadores_conectados: Dictionary = {} # peer_id (int) -> { "nombre": String, "slot": int, "es_host": bool }
@@ -43,12 +43,25 @@ func limpiar() -> void:
 	lista_jugadores_cambiada.emit(jugadores_conectados)
 
 func obtener_nombre(peer_id: int) -> String:
+	if is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer() and peer_id == multiplayer.get_unique_id():
+		var local := obtener_nombre_local().strip_edges()
+		if local != "" and local != "Conductor":
+			return local
+	var net = get_node_or_null("/root/Network")
+	if net and "nombres_jugadores" in net and net.nombres_jugadores.has(peer_id):
+		var nom_net := String(net.nombres_jugadores[peer_id]).strip_edges()
+		if nom_net != "" and not nom_net.begins_with("JUGADOR "):
+			return nom_net
 	if jugadores_conectados.has(peer_id):
-		return String(jugadores_conectados[peer_id].get("nombre", "JUGADOR " + str(peer_id)))
+		var nom_pm := String(jugadores_conectados[peer_id].get("nombre", "")).strip_edges()
+		if nom_pm != "" and not nom_pm.begins_with("JUGADOR "):
+			return nom_pm
 	var red = get_node_or_null("/root/RedManager")
 	if red and "nombres_jugadores" in red and red.nombres_jugadores.has(peer_id):
-		return String(red.nombres_jugadores[peer_id])
-	return "JUGADOR " + str(peer_id)
+		var nom_red := String(red.nombres_jugadores[peer_id]).strip_edges()
+		if nom_red != "":
+			return nom_red
+	return "Jugador"
 
 func obtener_slot(peer_id: int) -> int:
 	if jugadores_conectados.has(peer_id):

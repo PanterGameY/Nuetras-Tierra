@@ -587,7 +587,7 @@ func _es_jugador_o_camion_jugador(obj: Object) -> bool:
 	if not is_instance_valid(obj) or not (obj is Node):
 		return false
 	var n := obj as Node
-	return (n is CharacterBody3D) or n.is_in_group("jugador") or n.is_in_group("player") or n.is_in_group("remolque") or n.is_in_group("trailers") or (n.is_in_group("Vehiculo") and not (n is VehiculoTraficoIA))
+	return (n is CharacterBody3D) or n.is_in_group("jugador") or n.is_in_group("player") or n.is_in_group("remolque") or n.is_in_group("trailers") or ((n.is_in_group("Vehiculo") or n.is_in_group("vehiculo") or n.is_in_group("vehiculo_jugador")) and not (n is VehiculoTraficoIA))
 
 
 func _on_impacto_colision(body: Node) -> void:
@@ -1486,7 +1486,7 @@ func _es_obstaculo_valido(col: Object) -> bool:
 	# Frenar por vehículos, jugadores, peatones o tráfico
 	if col is RigidBody3D or col is CharacterBody3D or col is VehiculoTraficoIA:
 		return true
-	if col is Node and (col.is_in_group("Vehiculo") or col.is_in_group("jugador") or col.is_in_group("player") or col.is_in_group("trafico") or col.is_in_group("remolque") or col.is_in_group("trailers")):
+	if col is Node and (col.is_in_group("Vehiculo") or col.is_in_group("vehiculo") or col.is_in_group("vehiculo_jugador") or col.is_in_group("jugador") or col.is_in_group("player") or col.is_in_group("trafico") or col.is_in_group("remolque") or col.is_in_group("trailers")):
 		return true
 	return false
 

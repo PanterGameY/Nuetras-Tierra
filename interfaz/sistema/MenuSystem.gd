@@ -4,7 +4,12 @@ extends Node
 # Gestor Global de Menús y Sistema de Pausa mediante la Tableta/Celular (Nuestra Tierra 2.0)
 
 const MENU_SCENE = "res://interfaz/pantallas/menu_principal/MainMenuModerno.tscn"
+const SCRIPT_CHAT_MODAL = preload("res://interfaz/pantallas/menu_principal/ChatModal.gd")
+const SCRIPT_COMUNIDAD_MODAL = preload("res://interfaz/pantallas/menu_principal/ComunidadModal.gd")
 var _menu_actual: Node = null
+var _overlay_social: CanvasLayer = null
+var _chat_modal: Control = null
+var _comunidad_modal: Control = null
 
 var menu_abierto: bool:
 	get:
@@ -109,3 +114,53 @@ func _unhandled_input(event: InputEvent) -> void:
 				abrir_menu()
 
 		get_viewport().set_input_as_handled()
+
+
+func _asegurar_overlay_social() -> CanvasLayer:
+	if not is_instance_valid(_overlay_social):
+		_overlay_social = CanvasLayer.new()
+		_overlay_social.name = "SocialOverlay"
+		_overlay_social.layer = 120
+		_overlay_social.process_mode = Node.PROCESS_MODE_ALWAYS
+		add_child(_overlay_social)
+	return _overlay_social
+
+
+func abrir_chat(friend_id: String = "", friend_name: String = "") -> void:
+	var capa := _asegurar_overlay_social()
+	if not is_instance_valid(_chat_modal):
+		_chat_modal = Control.new()
+		_chat_modal.name = "ChatModalGlobal"
+		_chat_modal.set_script(SCRIPT_CHAT_MODAL)
+		capa.add_child(_chat_modal)
+	if not friend_id.is_empty():
+		_chat_modal.abrir_chat_privado(friend_id, friend_name)
+	else:
+		_chat_modal.abrir()
+
+
+func abrir_comunidad() -> void:
+	var capa := _asegurar_overlay_social()
+	if not is_instance_valid(_comunidad_modal):
+		_comunidad_modal = Control.new()
+		_comunidad_modal.name = "ComunidadModalGlobal"
+		_comunidad_modal.set_script(SCRIPT_COMUNIDAD_MODAL)
+		capa.add_child(_comunidad_modal)
+	_comunidad_modal.abrir()
+
+
+func crear_icono_chat(tam: int = 32) -> Texture2D:
+	var img := Image.create_empty(tam, tam, false, Image.FORMAT_RGBA8)
+	var cx := (tam - 1) * 0.5
+	var cy := tam * 0.43
+	var rx := tam * 0.37
+	var ry := tam * 0.27
+	for y in range(tam):
+		for x in range(tam):
+			var dx := (x - cx) / rx
+			var dy := (y - cy) / ry
+			if dx * dx + dy * dy <= 1.0:
+				img.set_pixel(x, y, Color.WHITE)
+			elif x >= int(tam * 0.24) and x <= int(tam * 0.44) and y >= int(tam * 0.62) and y <= int(tam * 0.84) and (y - int(tam * 0.62)) <= (int(tam * 0.44) - x):
+				img.set_pixel(x, y, Color.WHITE)
+	return ImageTexture.create_from_image(img)

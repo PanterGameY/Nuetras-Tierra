@@ -1226,6 +1226,11 @@ func _generar_postes_luz_lado(seg: RoadSegment, es_izquierda: bool, espaciado: f
 		spot.light_energy = 1.6
 		spot.spot_range = 18.0
 		spot.spot_angle = 48.0
+		spot.shadow_enabled = false
+		spot.distance_fade_enabled = true
+		spot.distance_fade_begin = 45.0
+		spot.distance_fade_length = 15.0
+		spot.add_to_group("luz_mapa")
 		nodo_farola.add_child(spot)
 
 # 5. ÁRBOLES DE BULEVAR ────────────────────────────────────────────────
@@ -2695,6 +2700,11 @@ func _generar_tunel_en_segmento(seg: RoadSegment, tramos_override: Array[Diction
 				omni.light_energy = 1.2
 				omni.omni_range = 14.0
 				omni.omni_attenuation = 1.2
+				omni.shadow_enabled = false
+				omni.distance_fade_enabled = true
+				omni.distance_fade_begin = 40.0
+				omni.distance_fade_length = 15.0
+				omni.add_to_group("luz_mapa")
 				nodo_tunel.add_child(omni)
 				if omni.is_inside_tree():
 					omni.global_position = p_luz
@@ -2741,6 +2751,17 @@ func actualizar_puentes_y_tuneles_automaticos() -> void:
 		if clen < 2.0:
 			continue
 			
+		var es_via_terreno_natural := false
+		for rp_ext in [seg.start_point, seg.end_point]:
+			if is_instance_valid(rp_ext):
+				var sup_e := int(rp_ext.get_meta("superficie_via", 0))
+				var tipo_e := int(rp_ext.get_meta("tipo_via", -1))
+				if sup_e in [6, 8] or bool(rp_ext.get_meta("es_trocha", false)) or tipo_e == 9:
+					es_via_terreno_natural = true
+					break
+		if es_via_terreno_natural:
+			continue
+
 		var max_elevacion: float = -999.0
 		
 		# Evaluar también los puntos extremos del segmento directamente (offset_y y altura real)

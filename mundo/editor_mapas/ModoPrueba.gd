@@ -40,6 +40,7 @@ var _cam_previa_taller: Camera3D = null
 var _huds_ocultos_taller: Array[CanvasLayer] = []
 var _garaje_activo: Node3D = null
 var _mouse_mode_previo: int = Input.MOUSE_MODE_VISIBLE
+var _sonido_ambiental: Node = null
 
 func iniciar_prueba(nodo_padre: Node3D, transform_spawn: Transform3D, _modo_spawn: String = "vehiculo") -> void:
 	if en_prueba:
@@ -63,6 +64,12 @@ func iniciar_prueba(nodo_padre: Node3D, transform_spawn: Transform3D, _modo_spaw
 	var ctrl_carr = nodo_padre.find_child("ControladorCarreteras", true, false)
 	if ctrl_carr and "road_container" in ctrl_carr and ctrl_carr.road_container:
 		_generar_red_trafico_ia(ctrl_carr.road_container)
+
+	# 5. Activar sonido ambiental en modo prueba
+	if not is_instance_valid(_sonido_ambiental):
+		_sonido_ambiental = SonidoAmbiental.new()
+		_sonido_ambiental.name = "SonidoAmbiental"
+		nodo_padre.add_child(_sonido_ambiental)
 
 	prueba_iniciada.emit()
 
@@ -110,6 +117,11 @@ func finalizar_prueba() -> void:
 	if _instancia_trafico and is_instance_valid(_instancia_trafico):
 		_instancia_trafico.queue_free()
 		_instancia_trafico = null
+
+	# 5. Limpiar sonido ambiental de prueba
+	if is_instance_valid(_sonido_ambiental):
+		_sonido_ambiental.queue_free()
+		_sonido_ambiental = null
 
 	if is_instance_valid(_nodo_padre_ref):
 		_configurar_colision_terreno(_nodo_padre_ref, null)
@@ -310,6 +322,9 @@ func _physics_process(_delta: float) -> void:
 			var dist_render: float = 600.0
 			if "_distancia_renderizado" in _nodo_padre_ref:
 				dist_render = float(_nodo_padre_ref.get("_distancia_renderizado"))
+			var sm_dist := get_node_or_null("/root/SettingsManager")
+			if sm_dist and sm_dist.has_method("obtener_distancia_render_efectiva"):
+				dist_render = float(sm_dist.call("obtener_distancia_render_efectiva", dist_render))
 			if not is_equal_approx(cam_activa.far, dist_render):
 				cam_activa.far = dist_render
 			if t.get_camera() != cam_activa:
@@ -525,13 +540,30 @@ func _generar_red_trafico_ia(road_container: Node3D) -> void:
 	if not road_container or not _nodo_padre_ref:
 		return
 
+	var max_veh := 8
+	var s_rad := 190.0
+	var d_rad := 260.0
+	var traf_on := true
+	var sm := get_node_or_null("/root/SettingsManager")
+	if sm:
+		traf_on = bool(sm.get("trafico_activo"))
+		if sm.has_method("obtener_max_vehiculos_trafico"):
+			max_veh = int(sm.call("obtener_max_vehiculos_trafico"))
+		var dens := int(sm.get("trafico_densidad"))
+		if dens <= 1:
+			s_rad = 150.0
+			d_rad = 210.0
+		elif dens >= 3:
+			s_rad = 240.0
+			d_rad = 320.0
+
 	var traffic_mgr := TrafficNetworkManager3D.new()
 	traffic_mgr.name = "TrafficNetworkManager3D_Prueba"
 	traffic_mgr.auto_scan_children = false
 	traffic_mgr.spawn_traffic_on_start = false
-	traffic_mgr.max_ai_vehicles = 12
-	traffic_mgr.spawn_radius = 240.0
-	traffic_mgr.despawn_radius = 320.0
+	traffic_mgr.max_ai_vehicles = maxi(max_veh, 4)
+	traffic_mgr.spawn_radius = s_rad
+	traffic_mgr.despawn_radius = d_rad
 	_nodo_padre_ref.add_child(traffic_mgr)
 	_instancia_trafico = traffic_mgr
 
@@ -541,7 +573,8 @@ func _generar_red_trafico_ia(road_container: Node3D) -> void:
 		return
 
 	print("[ModoPrueba] Red de tráfico Highways-Editor lista: ", stats)
-	traffic_mgr.call_deferred("_iniciar_pool_trafico")
+	if traf_on and max_veh > 0:
+		traffic_mgr.call_deferred("_iniciar_pool_trafico")
 
 # ── SISTEMA DE GARAJE Y SELECTOR DE VEHÍCULOS ──────────────────────────
 

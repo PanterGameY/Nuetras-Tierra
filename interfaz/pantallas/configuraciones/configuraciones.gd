@@ -69,8 +69,14 @@ var row_city_dist_container: Control = null
 var chk_ssao: CheckButton = null
 var chk_glow: CheckButton = null
 var chk_sdfgi: CheckButton = null
+var chk_dof_far: CheckButton = null
 var chk_modo_pc: CheckButton = null
 var chk_trafico_activo: CheckButton = null
+var opt_follaje_calidad: int = 2
+var opt_trafico_densidad: int = 2
+var chk_luces_mapa: CheckButton = null
+var chk_bajo_ram: CheckButton = null
+var chk_occlusion: CheckButton = null
 
 # --- DICCIONARIO DE SELECTORES PILL Y TOGGLES ---
 var pill_groups: Dictionary = {}
@@ -258,6 +264,10 @@ func _construir_dashboard_interactivo() -> void:
 			var sm := get_node_or_null("/root/SettingsManager")
 			if sm and sm.has_method("set_trafico_activo"):
 				sm.call("set_trafico_activo", on, true)
+				opt_trafico_densidad = int(sm.get("trafico_densidad"))
+			else:
+				opt_trafico_densidad = 2 if on else 0
+			_seleccionar_pill("trafico_densidad", opt_trafico_densidad)
 		, chk_trafico_activo))
 
 	# Boton "< REGRESAR" comodo en el lado izquierdo del footer para volver al menu de categorias
@@ -364,6 +374,25 @@ func _construir_dashboard_interactivo() -> void:
 		_actualizar_telemetria_graficos()
 	, chk_sdfgi))
 
+	if not chk_dof_far: chk_dof_far = CheckButton.new()
+	pagina_graficos.add_child(_crear_card_toggle_tableta("DESENFOQUE LEJANO (DOF)", chk_dof_far.button_pressed, func(pressed):
+		chk_dof_far.button_pressed = pressed
+		_verificar_preset_activo()
+		_actualizar_telemetria_graficos()
+	, chk_dof_far))
+
+	pagina_graficos.add_child(_crear_card_chips_tableta("FOLLAJE / VEGETACION", "follaje", ["OFF", "BAJO", "MEDIO", "ALTO"], opt_follaje_calidad, func(idx):
+		opt_follaje_calidad = idx
+		_verificar_preset_activo()
+		_actualizar_telemetria_graficos()
+	))
+
+	if not chk_luces_mapa: chk_luces_mapa = CheckButton.new()
+	pagina_graficos.add_child(_crear_card_toggle_tableta("LUCES DE MAPA (FAROLAS)", chk_luces_mapa.button_pressed, func(pressed):
+		chk_luces_mapa.button_pressed = pressed
+		_actualizar_telemetria_graficos()
+	, chk_luces_mapa))
+
 	# --- PAGINA 2: AUDIO (Estilo Tableta) ---
 	if pagina_sonido:
 		pagina_sonido.add_theme_constant_override("separation", 14)
@@ -451,6 +480,39 @@ func _construir_dashboard_interactivo() -> void:
 
 	row_city_dist_container = _crear_card_slider_tableta("DISTANCIA DE CARGA DE OBJETOS", slider_city_dist, lbl_city_dist_val, grabber_tex)
 	pagina_demas.add_child(row_city_dist_container)
+
+	if not chk_occlusion: chk_occlusion = CheckButton.new()
+	pagina_demas.add_child(_crear_card_toggle_tableta("OCLUSION CULLING 3D", chk_occlusion.button_pressed, func(pressed):
+		chk_occlusion.button_pressed = pressed
+		_actualizar_telemetria_opt()
+	, chk_occlusion))
+
+	if not chk_bajo_ram: chk_bajo_ram = CheckButton.new()
+	pagina_demas.add_child(_crear_card_toggle_tableta("MODO BAJO CONSUMO RAM (4 GB)", chk_bajo_ram.button_pressed, func(pressed):
+		chk_bajo_ram.button_pressed = pressed
+		if pressed:
+			if chk_city_opt: chk_city_opt.button_pressed = true
+			if slider_city_dist and slider_city_dist.value > 220.0:
+				slider_city_dist.value = 180.0
+			if opt_follaje_calidad > 1:
+				opt_follaje_calidad = 1
+			if opt_trafico_densidad > 1:
+				opt_trafico_densidad = 1
+			_sincronizar_pills_desde_opciones()
+			_sincronizar_toggles_desde_checks()
+		_actualizar_telemetria_opt()
+	, chk_bajo_ram))
+
+	pagina_demas.add_child(_crear_card_chips_tableta("DENSIDAD DE TRAFICO IA", "trafico_densidad", ["OFF", "BAJO", "MEDIO", "ALTO"], opt_trafico_densidad, func(idx):
+		opt_trafico_densidad = idx
+		if chk_trafico_activo:
+			chk_trafico_activo.button_pressed = (idx > 0)
+			_sincronizar_toggles_desde_checks()
+		var sm := get_node_or_null("/root/SettingsManager")
+		if sm and sm.has_method("set_trafico_densidad"):
+			sm.call("set_trafico_densidad", idx, true)
+		_actualizar_telemetria_opt()
+	))
 
 # =======================================================================
 # CONSTRUCCION DE LA COLUMNA DERECHA: PANEL INSPECTOR INTERACTIVO
@@ -1676,11 +1738,16 @@ func _aplicar_preset_global(idx: int) -> void:
 			opt_cielo.selected = 0
 			opt_sombras.selected = 0
 			opt_aa.selected = 0
-			slider_render.value = 60
+			slider_render.value = 55
 			opt_fps.selected = 0
 			chk_ssao.button_pressed = false
 			chk_glow.button_pressed = false
 			chk_sdfgi.button_pressed = false
+			if chk_dof_far: chk_dof_far.button_pressed = false
+			opt_follaje_calidad = 1
+			if chk_luces_mapa: chk_luces_mapa.button_pressed = false
+			if chk_city_opt: chk_city_opt.button_pressed = true
+			if slider_city_dist: slider_city_dist.value = 180.0
 		1: # MEDIO
 			opt_calidad.selected = 1
 			opt_cielo.selected = 1
@@ -1691,6 +1758,11 @@ func _aplicar_preset_global(idx: int) -> void:
 			chk_ssao.button_pressed = false
 			chk_glow.button_pressed = false
 			chk_sdfgi.button_pressed = false
+			if chk_dof_far: chk_dof_far.button_pressed = false
+			opt_follaje_calidad = 2
+			if chk_luces_mapa: chk_luces_mapa.button_pressed = true
+			if chk_city_opt: chk_city_opt.button_pressed = true
+			if slider_city_dist: slider_city_dist.value = 280.0
 		2: # ALTO
 			opt_calidad.selected = 2
 			opt_cielo.selected = 2
@@ -1701,6 +1773,10 @@ func _aplicar_preset_global(idx: int) -> void:
 			chk_ssao.button_pressed = false
 			chk_glow.button_pressed = true
 			chk_sdfgi.button_pressed = false
+			opt_follaje_calidad = 3
+			if chk_luces_mapa: chk_luces_mapa.button_pressed = true
+			if chk_city_opt: chk_city_opt.button_pressed = true
+			if slider_city_dist: slider_city_dist.value = 420.0
 		3: # ULTRA
 			opt_calidad.selected = 3
 			opt_cielo.selected = 3
@@ -1711,8 +1787,13 @@ func _aplicar_preset_global(idx: int) -> void:
 			chk_ssao.button_pressed = true
 			chk_glow.button_pressed = true
 			chk_sdfgi.button_pressed = false
+			opt_follaje_calidad = 3
+			if chk_luces_mapa: chk_luces_mapa.button_pressed = true
+			if chk_city_opt: chk_city_opt.button_pressed = false
+			if slider_city_dist: slider_city_dist.value = 600.0
 
 	_sincronizar_pills_desde_opciones()
+	_sincronizar_toggles_desde_checks()
 	lbl_render_val.text = "%d%%" % int(slider_render.value)
 	_seleccionar_pill("presets", idx)
 	_actualizar_telemetria_graficos()
@@ -1752,6 +1833,8 @@ func _sincronizar_pills_desde_opciones() -> void:
 	_seleccionar_pill("sombras", opt_sombras.selected)
 	_seleccionar_pill("aa", opt_aa.selected)
 	_seleccionar_pill("fps", opt_fps.selected)
+	_seleccionar_pill("follaje", opt_follaje_calidad)
+	_seleccionar_pill("trafico_densidad", opt_trafico_densidad)
 
 # =======================================================================
 # CARGA, GUARDADO Y APLICACION DE AJUSTES
@@ -1797,6 +1880,15 @@ func _load_settings() -> void:
 		chk_modo_pc.button_pressed = bool(cfg.get_value("controles", "modo_pc", false))
 	if chk_trafico_activo:
 		chk_trafico_activo.button_pressed = bool(cfg.get_value("juego", "trafico_activo", true))
+	opt_trafico_densidad = clampi(int(cfg.get_value("juego", "trafico_densidad", 2 if (chk_trafico_activo and chk_trafico_activo.button_pressed) else 0)), 0, 3)
+
+	opt_follaje_calidad = clampi(int(cfg.get_value("graficos", "follaje_calidad", 2)), 0, 3)
+	if chk_luces_mapa:
+		chk_luces_mapa.button_pressed = bool(cfg.get_value("graficos", "luces_mapa", true))
+	if chk_bajo_ram:
+		chk_bajo_ram.button_pressed = bool(cfg.get_value("graficos", "modo_bajo_ram", false))
+	if chk_occlusion:
+		chk_occlusion.button_pressed = bool(cfg.get_value("graficos", "occlusion_culling", true))
 
 	var opt_enabled = cfg.get_value("graficos", "city_optimizer_enabled", true)
 	if chk_city_opt:
@@ -1813,6 +1905,8 @@ func _load_settings() -> void:
 	if chk_glow: chk_glow.button_pressed = glow_val
 	var sdfgi_val = cfg.get_value("graficos", "sdfgi_enabled", false)
 	if chk_sdfgi: chk_sdfgi.button_pressed = sdfgi_val
+	var dof_val = cfg.get_value("graficos", "dof_far_enabled", false)
+	if chk_dof_far: chk_dof_far.button_pressed = bool(dof_val)
 		
 	_sincronizar_pills_desde_opciones()
 	_sincronizar_toggles_desde_checks()
@@ -1837,12 +1931,18 @@ func _apply_defaults() -> void:
 	if slider_suavizado_ped: slider_suavizado_ped.value = 3.5
 	if chk_modo_pc: chk_modo_pc.button_pressed = false
 	if chk_trafico_activo: chk_trafico_activo.button_pressed = true
+	opt_trafico_densidad = 2
+	opt_follaje_calidad = 2
+	if chk_luces_mapa: chk_luces_mapa.button_pressed = true
+	if chk_bajo_ram: chk_bajo_ram.button_pressed = false
+	if chk_occlusion: chk_occlusion.button_pressed = true
 	
 	if chk_ssao: chk_ssao.button_pressed = false
 	if chk_glow: chk_glow.button_pressed = false
 	if chk_sdfgi: chk_sdfgi.button_pressed = false
+	if chk_dof_far: chk_dof_far.button_pressed = false
 	if chk_city_opt: chk_city_opt.button_pressed = true
-	if slider_city_dist: slider_city_dist.value = 200.0
+	if slider_city_dist: slider_city_dist.value = 240.0
 	
 	_sincronizar_pills_desde_opciones()
 	_actualizar_ui_completa()
@@ -1883,13 +1983,20 @@ func _save_settings() -> void:
 	cfg.set_value("controles", "retorno_volante", slider_retorno_vol.value if slider_retorno_vol else 3.5)
 	cfg.set_value("controles", "suavizado_pedales", slider_suavizado_ped.value if slider_suavizado_ped else 3.5)
 	cfg.set_value("controles", "modo_pc", chk_modo_pc.button_pressed if chk_modo_pc else false)
-	cfg.set_value("juego", "trafico_activo", chk_trafico_activo.button_pressed if chk_trafico_activo else true)
+	var traf_on: bool = chk_trafico_activo.button_pressed if chk_trafico_activo else (opt_trafico_densidad > 0)
+	cfg.set_value("juego", "trafico_activo", traf_on)
+	cfg.set_value("juego", "trafico_densidad", opt_trafico_densidad if traf_on else 0)
 	
 	cfg.set_value("graficos", "city_optimizer_enabled", chk_city_opt.button_pressed if chk_city_opt else true)
-	cfg.set_value("graficos", "city_optimizer_dist", slider_city_dist.value if slider_city_dist else 200.0)
-	cfg.set_value("graficos", "ssao_enabled", chk_ssao.button_pressed if chk_ssao else true)
-	cfg.set_value("graficos", "glow_enabled", chk_glow.button_pressed if chk_glow else true)
+	cfg.set_value("graficos", "city_optimizer_dist", slider_city_dist.value if slider_city_dist else 240.0)
+	cfg.set_value("graficos", "follaje_calidad", opt_follaje_calidad)
+	cfg.set_value("graficos", "luces_mapa", chk_luces_mapa.button_pressed if chk_luces_mapa else true)
+	cfg.set_value("graficos", "modo_bajo_ram", chk_bajo_ram.button_pressed if chk_bajo_ram else false)
+	cfg.set_value("graficos", "occlusion_culling", chk_occlusion.button_pressed if chk_occlusion else true)
+	cfg.set_value("graficos", "ssao_enabled", chk_ssao.button_pressed if chk_ssao else false)
+	cfg.set_value("graficos", "glow_enabled", chk_glow.button_pressed if chk_glow else false)
 	cfg.set_value("graficos", "sdfgi_enabled", chk_sdfgi.button_pressed if chk_sdfgi else false)
+	cfg.set_value("graficos", "dof_far_enabled", chk_dof_far.button_pressed if chk_dof_far else false)
 
 	cfg.save(SAVE_PATH)
 
@@ -1987,6 +2094,10 @@ func _apply_settings() -> void:
 
 	_apply_controls_settings()
 	_aplicar_calidad_cielo(opt_cielo.selected)
+
+	var sm := get_node_or_null("/root/SettingsManager")
+	if sm and sm.has_method("apply_all_settings"):
+		sm.call("apply_all_settings")
 
 func _set_bus_volume(bus_idx: int, linear: float) -> void:
 	var sm := get_node_or_null("/root/SettingsManager")

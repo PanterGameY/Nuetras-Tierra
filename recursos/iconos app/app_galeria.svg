@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="amberG" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f5c35b"/>
+      <stop offset="100%" stop-color="#d48c20"/>
+    </linearGradient>
+    <linearGradient id="skyG" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1a2c44"/>
+      <stop offset="100%" stop-color="#0d1520"/>
+    </linearGradient>
+    <linearGradient id="hillG" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e0ad47"/>
+      <stop offset="100%" stop-color="#9e6d1c"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Back photo card -->
+  <rect x="44" y="34" width="168" height="168" rx="28" fill="#12161d" stroke="rgba(224,173,71,0.35)" stroke-width="4" transform="rotate(-7 128 128)"/>
+
+  <!-- Front photo frame -->
+  <rect x="44" y="48" width="168" height="160" rx="26" fill="url(#skyG)" stroke="#e0e6ed" stroke-width="5"/>
+
+  <!-- Mountains / Landscape -->
+  <path d="M52 178 L98 118 L138 162 L168 128 L204 178 Z" fill="url(#hillG)" opacity="0.92"/>
+  <path d="M52 178 L112 132 L152 178 Z" fill="#182230" opacity="0.55"/>
+
+  <!-- Sun / Amber Lens -->
+  <circle cx="164" cy="94" r="18" fill="url(#amberG)"/>
+
+  <!-- Video Play Badge (bottom-right) -->
+  <circle cx="192" cy="188" r="34" fill="#12161d" stroke="url(#amberG)" stroke-width="4.5"/>
+  <polygon points="182,172 210,188 182,204" fill="#e0ad47"/>
+</svg>

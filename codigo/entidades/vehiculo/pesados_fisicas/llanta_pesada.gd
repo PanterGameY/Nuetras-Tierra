@@ -101,6 +101,13 @@ func _physics_process(delta: float) -> void:
 		return
 
 	if coche.has_method("es_autoridad_local") and not coche.es_autoridad_local():
+		force_raycast_update()
+		if rueda_visual:
+			var ty: float = -largo_reposo
+			if is_colliding():
+				var local_punto: Vector3 = to_local(get_collision_point())
+				ty = clampf(local_punto.y + radio_rueda, -largo_reposo, 0.15)
+			rueda_visual.position.y = lerpf(rueda_visual.position.y, ty, clampf(delta * 14.0, 0.0, 1.0))
 		if es_directriz and "angulo_direccion_red" in coche:
 			_angulo_actual = lerp(_angulo_actual, float(coche.angulo_direccion_red), delta * 12.0)
 		var car_b = coche.global_transform.basis.orthonormalized()
@@ -277,7 +284,6 @@ func _aplicar_fuerzas_contacto(col_point: Vector3, col_normal: Vector3, f_normal
 	var vel_lateral = v_rueda.dot(dir_lateral)
 	deslizamiento_lateral = vel_lateral
 
-	var fuerza_total_rueda = col_normal * f_normal
 	var mult_pacha = 1.8 if es_doble_rueda else 1.0
 	var iv = _get_iv()
 	var dif_lock: bool = (coche.get("bloqueo_diferencial") == true) or (iv != null and iv.get("bloqueo_diferencial") == true)
@@ -339,8 +345,6 @@ func _aplicar_fuerzas_contacto(col_point: Vector3, col_normal: Vector3, f_normal
 		var f_rep_long = clampf(-vel_forward * respuesta_longitudinal_reposo * 1.5, -agarre_longitudinal * grip_multiplier * f_normal * mult_pacha, agarre_longitudinal * grip_multiplier * f_normal * mult_pacha)
 		fuerza_traccion += f_rep_long
 
-	fuerza_total_rueda += dir_adelante * fuerza_traccion
-
 	# 3. FRICCIÓN LATERAL Y AGARRE
 	var fn_lateral = maxf(f_normal, 3000.0)
 	var agarre_lat_efectivo = agarre_lateral
@@ -374,7 +378,6 @@ func _aplicar_fuerzas_contacto(col_point: Vector3, col_normal: Vector3, f_normal
 	var fuerza_lateral = -vel_lateral * respuesta_lat_efectiva * (fn_lateral / 1000.0) * mult_pacha
 	var limite_lateral = fn_lateral * agarre_lat_efectivo * grip_multiplier * mult_pacha
 	fuerza_lateral = clampf(fuerza_lateral, -limite_lateral, limite_lateral)
-	fuerza_total_rueda += dir_lateral * fuerza_lateral
 
 	# 4. ASISTENCIA HIDRÁULICA DE DIRECCIÓN PESADA
 	if es_directriz and absf(_angulo_actual) > 0.005 and absf(vel_forward) > 0.2:

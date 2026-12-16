@@ -131,16 +131,11 @@ func tiene_ambas_ruedas_inutilizadas() -> bool:
 	# Si hay rueda pinchada y NO hay repuesto disponible (o el repuesto también está pinchado)
 	return tiene_rueda_pinchada() and (not rueda_repuesto_disponible or repuesto_pinchado)
 
-func _aplicar_efectos_fisicos_pinchazo(delta: float) -> void:
+func _aplicar_efectos_fisicos_pinchazo(_delta: float) -> void:
 	if not coche:
 		return
 	for k in ruedas_estado:
 		if ruedas_estado[k]["pinchada"]:
-			# Fuerza lateral y desbalance según lado afectado
-			var es_izq = k.contains("izq")
-			var fuerza_desviacion = Vector3.LEFT if es_izq else Vector3.RIGHT
-			var torque_giro = -0.15 if es_izq else 0.15
-			
 			# Vibración / cabeceo rítmico proporcional a la velocidad
 			var vel_kmh = coche.linear_velocity.length() * 3.6
 			if vel_kmh > 15.0:

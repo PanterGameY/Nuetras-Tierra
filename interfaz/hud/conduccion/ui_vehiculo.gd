@@ -132,6 +132,10 @@ var _tween_toast: Tween = null
 @onready var _gps_camera:    Camera3D       = find_child("CameraGPSHUD", true, false) as Camera3D
 @onready var _icono_veh_gps: Label          = find_child("IconoVehiculo", true, false) as Label
 var _linea_gps_hud: Line2D                  = null
+var _linea_gps_hud_borde: Line2D            = null
+var _gps_hud_yaw: float                     = 0.0
+var _gps_hud_yaw_init: bool                 = false
+var _gps_road_scan_timer: float             = 0.0
 var _cel_ui_ref: Node                       = null
 
 # ════════════════════════════════════════════════════════════════════
@@ -159,6 +163,7 @@ func _ready() -> void:
 	_aplicar_shader_botones()
 	_sincronizar_estado_motor()
 	_configurar_gps_hud_inicial()
+	_crear_boton_chat_vehiculo()
 
 	# Conectar controles táctiles/click
 	if boton_camara:
@@ -299,7 +304,8 @@ func _on_visibility_changed() -> void:
 		if sm:
 			aplicar_modo_pc(bool(sm.get("modo_pc")))
 	else:
-		_reactivar_ui_pie()
+		if not Engine.get_meta("dron_camara_activa", false):
+			_reactivar_ui_pie()
 		_apagar_bocina()
 		if boton_freno_mano and boton_freno_mano.button_pressed:
 			boton_freno_mano.button_pressed = false
@@ -428,20 +434,45 @@ func _configurar_gps_hud_inicial() -> void:
 
 	if _gps_viewport:
 		_gps_viewport.msaa_3d = Viewport.MSAA_DISABLED
+	call_deferred("_asegurar_carreteras_en_capa_gps")
+
+func _asegurar_carreteras_en_capa_gps() -> void:
+	if not get_tree() or not get_tree().current_scene:
+		return
+	var escena := get_tree().current_scene
+	for n in escena.find_children("*", "RoadSegment", true, false):
+		for m in n.find_children("*", "MeshInstance3D", true, false):
+			if m is MeshInstance3D:
+				(m as MeshInstance3D).layers |= 2
+	for rc in escena.find_children("*", "RoadContainer", true, false):
+		for m in rc.find_children("*", "MeshInstance3D", true, false):
+			if m is MeshInstance3D:
+				(m as MeshInstance3D).layers |= 2
 
 	if _panel_gps:
 		var overlay = _panel_gps.get_node_or_null("Overlay")
 		if overlay and not _linea_gps_hud:
+			_linea_gps_hud_borde = Line2D.new()
+			_linea_gps_hud_borde.name = "LineaRutaHUDBorde"
+			_linea_gps_hud_borde.width = 12.0
+			_linea_gps_hud_borde.default_color = Color(0.05, 0.08, 0.14, 0.88)
+			_linea_gps_hud_borde.joint_mode = Line2D.LINE_JOINT_ROUND
+			_linea_gps_hud_borde.begin_cap_mode = Line2D.LINE_CAP_ROUND
+			_linea_gps_hud_borde.end_cap_mode = Line2D.LINE_CAP_ROUND
+			_linea_gps_hud_borde.antialiased = true
+			overlay.add_child(_linea_gps_hud_borde)
+			overlay.move_child(_linea_gps_hud_borde, 0)
+
 			_linea_gps_hud = Line2D.new()
 			_linea_gps_hud.name = "LineaRutaHUD"
-			_linea_gps_hud.width = 6.0
-			_linea_gps_hud.default_color = Color(0.88, 0.70, 0.32, 0.90)
+			_linea_gps_hud.width = 7.0
+			_linea_gps_hud.default_color = Color(0.22, 0.72, 1.0, 0.98)
 			_linea_gps_hud.joint_mode = Line2D.LINE_JOINT_ROUND
 			_linea_gps_hud.begin_cap_mode = Line2D.LINE_CAP_ROUND
 			_linea_gps_hud.end_cap_mode = Line2D.LINE_CAP_ROUND
 			_linea_gps_hud.antialiased = true
 			overlay.add_child(_linea_gps_hud)
-			overlay.move_child(_linea_gps_hud, 0)
+			overlay.move_child(_linea_gps_hud, 1)
 
 func _actualizar_gps_hud(delta: float) -> void:
 	if not _gps_camera or not vehiculo or not is_instance_valid(vehiculo):
@@ -450,6 +481,10 @@ func _actualizar_gps_hud(delta: float) -> void:
 	# Vincular el SubViewport del CanvasLayer al World3D de la escena principal
 	if _gps_viewport and not _gps_viewport.world_3d and vehiculo.get_world_3d():
 		_gps_viewport.world_3d = vehiculo.get_world_3d()
+	_gps_road_scan_timer += delta
+	if _gps_road_scan_timer >= 2.0:
+		_gps_road_scan_timer = 0.0
+		_asegurar_carreteras_en_capa_gps()
 		
 	# Sincronización con CelularUI (Ruta Waze)
 	if not is_instance_valid(_cel_ui_ref):
@@ -457,13 +492,24 @@ func _actualizar_gps_hud(delta: float) -> void:
 		if not _cel_ui_ref and get_tree() and get_tree().current_scene:
 			_cel_ui_ref = get_tree().current_scene.find_child("CelularUI", true, false)
 
-	var pos_target = vehiculo.global_position + Vector3(0.0, 70.0, 0.0)
-	_gps_camera.global_position = _gps_camera.global_position.lerp(pos_target, delta * 12.0)
-	_gps_camera.rotation = Vector3(-PI / 2.0, 0.0, 0.0)
+	var fwd_v: Vector3 = -vehiculo.global_transform.basis.z
+	fwd_v.y = 0.0
+	var target_yaw: float = atan2(-fwd_v.x, -fwd_v.z) if fwd_v.length_squared() > 0.001 else vehiculo.global_rotation.y
+	if not _gps_hud_yaw_init:
+		_gps_hud_yaw = target_yaw
+		_gps_hud_yaw_init = true
+	else:
+		var diff_yaw: float = wrapf(target_yaw - _gps_hud_yaw, -PI, PI)
+		if absf(diff_yaw) > deg_to_rad(10.0):
+			_gps_hud_yaw = wrapf(_gps_hud_yaw + diff_yaw * clampf(delta * 2.2, 0.0, 1.0), -PI, PI)
+
+	var look_ahead := Vector3(-sin(_gps_hud_yaw), 0.0, -cos(_gps_hud_yaw)) * 10.0
+	var pos_target = vehiculo.global_position + look_ahead + Vector3(0.0, 75.0, 0.0)
+	_gps_camera.global_position = _gps_camera.global_position.lerp(pos_target, clampf(delta * 12.0, 0.0, 1.0))
+	_gps_camera.rotation = Vector3(-PI / 2.0, _gps_hud_yaw, 0.0)
 	
 	if _icono_veh_gps:
-		var rot_deg = deg_to_rad(-vehiculo.rotation_degrees.y)
-		_icono_veh_gps.rotation = rot_deg
+		_icono_veh_gps.rotation = wrapf(_gps_hud_yaw - target_yaw, -PI, PI)
 
 	_actualizar_linea_ruta_hud(_cel_ui_ref)
 
@@ -499,15 +545,28 @@ func _actualizar_linea_ruta_hud(cel_ui: Node) -> void:
 
 	if path_3d.size() < 2:
 		_linea_gps_hud.clear_points()
+		if is_instance_valid(_linea_gps_hud_borde):
+			_linea_gps_hud_borde.clear_points()
 		return
 
 	var points_2d: Array[Vector2] = []
-	for p3d in path_3d:
-		if not _gps_camera.is_position_behind(p3d):
-			var p2d = _gps_camera.unproject_position(p3d)
-			points_2d.append(p2d)
+	for i in range(path_3d.size()):
+		var p_a: Vector3 = path_3d[i]
+		if i < path_3d.size() - 1:
+			var p_b: Vector3 = path_3d[i + 1]
+			var pasos := maxi(1, int(ceil(p_a.distance_to(p_b) / 8.0)))
+			for s in range(pasos):
+				var pt := p_a.lerp(p_b, float(s) / float(pasos))
+				if not _gps_camera.is_position_behind(pt):
+					points_2d.append(_gps_camera.unproject_position(pt))
+		else:
+			if not _gps_camera.is_position_behind(p_a):
+				points_2d.append(_gps_camera.unproject_position(p_a))
 			
-	_linea_gps_hud.points = PackedVector2Array(points_2d)
+	var packed_pts := PackedVector2Array(points_2d)
+	_linea_gps_hud.points = packed_pts
+	if is_instance_valid(_linea_gps_hud_borde):
+		_linea_gps_hud_borde.points = packed_pts
 
 
 func _actualizar_etiqueta_destino_gps(dest_meta: Dictionary, dist_m: float) -> void:
@@ -1617,6 +1676,43 @@ func _cerrar_panel_opacidad() -> void:
 	tween.tween_property(panel_opacidad_hud, "modulate:a", 0.0, 0.2)
 	tween.tween_property(panel_opacidad_hud, "scale", Vector2(0.85, 0.85), 0.2)
 	tween.chain().tween_callback(func(): panel_opacidad_hud.visible = false)
+
+
+func _crear_boton_chat_vehiculo() -> void:
+	var barra := find_child("BarraRapidaSuperior", true, false)
+	if not barra or barra.get_node_or_null("BtnChatVeh") != null:
+		return
+	var btn := Button.new()
+	btn.name = "BtnChatVeh"
+	btn.text = ""
+	btn.tooltip_text = "Chat Global y Privado"
+	btn.custom_minimum_size = Vector2(56, 56)
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.07, 0.08, 0.82)
+	sb.border_color = Color(0.88, 0.68, 0.28, 0.65)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(12)
+	sb.shadow_color = Color(0, 0, 0, 0.4)
+	sb.shadow_size = 5
+	btn.add_theme_stylebox_override("normal", sb)
+	var sb_h := sb.duplicate() as StyleBoxFlat
+	sb_h.bg_color = Color(0.14, 0.12, 0.08, 0.92)
+	sb_h.border_color = Color(1.0, 0.80, 0.40, 0.95)
+	btn.add_theme_stylebox_override("hover", sb_h)
+	btn.add_theme_stylebox_override("pressed", sb_h)
+	btn.add_theme_color_override("icon_normal_color", Color(0.88, 0.68, 0.28, 0.95))
+	var ms := get_node_or_null("/root/MenuSystem")
+	if ms and ms.has_method("crear_icono_chat"):
+		btn.icon = ms.crear_icono_chat(28)
+		btn.expand_icon = true
+		btn.add_theme_constant_override("icon_max_width", 28)
+	btn.pressed.connect(func() -> void:
+		var m := get_node_or_null("/root/MenuSystem")
+		if m and m.has_method("abrir_chat"):
+			m.abrir_chat()
+	)
+	barra.add_child(btn)
 
 
 

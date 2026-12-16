@@ -146,7 +146,20 @@ func aplicar_offset(val: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if not coche or coche.freeze:
+	if not coche:
+		return
+
+	if coche.has_method("es_autoridad_local") and not coche.es_autoridad_local():
+		force_raycast_update()
+		if es_directriz and "angulo_direccion_red" in coche:
+			angulo_direccion = lerpf(angulo_direccion, float(coche.angulo_direccion_red), clampf(delta * 12.0, 0.0, 1.0))
+		var car_b = coche.global_transform.basis.orthonormalized()
+		var v_loc = car_b.inverse() * coche.linear_velocity
+		vel_rodado_visual = lerpf(vel_rodado_visual, -v_loc.z, clampf(delta * 10.0, 0.0, 1.0))
+		_actualizar_visual(delta)
+		return
+
+	if coche.freeze:
 		return
 
 	force_raycast_update()

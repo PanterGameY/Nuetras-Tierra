@@ -19,7 +19,7 @@ extends Node3D
 const CARRIL_JUGADOR := 2.3   # m a la derecha del centro de la vía
 
 
-@onready var carretera = $Path3D
+@onready var carretera: Path3D = get_node_or_null("Path3D") if has_node("Path3D") else (get_parent().get_node_or_null("Path3D") as Path3D if get_parent() else null)
 var _conduciendo := true
 var _tecla_anterior := false
 var _etiqueta_hud: Label
@@ -90,20 +90,24 @@ func _generar_colision_recursivo(nodo: Node) -> void:
 
 
 func _enter_tree() -> void:
-	var carretera: Path3D = $CarreteraPrueba
-	var curva := Curve3D.new()
-
-	
+	var carretera_prueba: Path3D = get_node_or_null("CarreteraPrueba") as Path3D
+	if not is_instance_valid(carretera_prueba) and get_parent():
+		carretera_prueba = get_parent().get_node_or_null("Path3D") as Path3D
+	var curva: Curve3D = carretera_prueba.curve if (is_instance_valid(carretera_prueba) and carretera_prueba.curve) else Curve3D.new()
 
 	# Tipos de vehículo del tráfico (variedad tipo ETS/ATS) y su frecuencia relativa.
-	var gestor: GestorTrafico = $GestorTrafico
-	gestor.escenas_vehiculo = [
-		preload("res://modelos3d/TraficoIA/Cascadia_IA/Cascadia_IA.tscn"),
-		preload("res://modelos3d/TraficoIA/T680_IA/T680_IA.tscn"),
-		preload("res://modelos3d/TraficoIA/Escenas_IA/Furgon1.tscn"),
-		preload("res://modelos3d/TraficoIA/Transit_IA.tscn"),
-	]
-	gestor.pesos_vehiculo = [3.0, 2.5, 3.5, 4.0]
+	var gestor: GestorTrafico = get_node_or_null("GestorTrafico") as GestorTrafico
+	if not is_instance_valid(gestor) and get_parent():
+		gestor = get_parent().get_node_or_null("GestorTrafico") as GestorTrafico
+	if is_instance_valid(gestor):
+		var escenas: Array[PackedScene] = [
+			preload("res://modelos3d/TraficoIA/Cascadia_IA/Cascadia_IA.tscn"),
+			preload("res://modelos3d/TraficoIA/T680_IA/T680_IA.tscn"),
+			preload("res://modelos3d/TraficoIA/Escenas_IA/Furgon1.tscn"),
+			preload("res://modelos3d/TraficoIA/Transit_IA.tscn"),
+		]
+		gestor.escenas_vehiculo = escenas
+		gestor.pesos_vehiculo = [3.0, 2.5, 3.5, 4.0]
 
 	# El auto azul arranca en el carril derecho, mirando hacia donde avanza la curva.
 	var inicio := curva.sample_baked(0.0)
@@ -114,6 +118,7 @@ func _enter_tree() -> void:
 	if largo > 0.0001:
 		tx /= largo
 		tz /= largo
-	var auto: Node3D = $AutoJugador
-	auto.position = Vector3(inicio.x - tz * CARRIL_JUGADOR, inicio.y + 1.0, inicio.z + tx * CARRIL_JUGADOR)
-	auto.rotation.y = atan2(-tx, -tz)
+	var auto: Node3D = get_node_or_null("AutoJugador") as Node3D
+	if is_instance_valid(auto):
+		auto.position = Vector3(inicio.x - tz * CARRIL_JUGADOR, inicio.y + 1.0, inicio.z + tx * CARRIL_JUGADOR)
+		auto.rotation.y = atan2(-tx, -tz)

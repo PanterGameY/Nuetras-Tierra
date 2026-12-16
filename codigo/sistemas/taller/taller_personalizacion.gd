@@ -405,6 +405,12 @@ func abrir_taller() -> void:
 		if iv.has_method("_reset_inputs_instant"):
 			iv._reset_inputs_instant()
 
+	if vehiculo_dentro is RigidBody3D:
+		vehiculo_dentro.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
+		vehiculo_dentro.freeze = true
+		vehiculo_dentro.linear_velocity = Vector3.ZERO
+		vehiculo_dentro.angular_velocity = Vector3.ZERO
+
 	# Ocultar la UI estándar del vehículo
 	var ui_veh = vehiculo_dentro.get_node_or_null("UIVehiculo")
 	if not ui_veh and get_tree() and get_tree().get_root():
@@ -646,6 +652,8 @@ func cerrar_taller() -> void:
 
 	# Mostrar de nuevo la UI estándar del vehículo solo si está conduciendo
 	if vehiculo_dentro and is_instance_valid(vehiculo_dentro):
+		if vehiculo_dentro is RigidBody3D:
+			vehiculo_dentro.freeze = false
 		var ui_veh = vehiculo_dentro.get_node_or_null("UIVehiculo")
 		if not ui_veh and get_tree() and get_tree().get_root():
 			ui_veh = get_tree().get_root().find_child("UIVehiculo", true, false)

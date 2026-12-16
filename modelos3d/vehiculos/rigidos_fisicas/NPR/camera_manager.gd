@@ -25,6 +25,8 @@ extends Node3D
 @export var fov_min: float = 60.0
 @export var fov_max: float = 64.0
 @export var fov_speed_factor: float = 0.08 # Factor de aumento de FOV con velocidad
+@export var distancia_camara_base: float = 0.0 # Si > 0, reemplaza el cálculo automático por radio
+@export var distancia_velocidad_factor: float = 0.08 # Cuánto se aleja la cámara con la velocidad
 @export var orbit_damping: float = 8.0
 @export var shake_enabled: bool = true
 @export var shake_decay: float = 4.0
@@ -208,7 +210,7 @@ func _crear_camaras_codigo() -> void:
 	cam_externa_spring.name = "SpringArm_Dinamico"
 	cam_externa_spring.collision_mask = occlusion_mask if occlusion_enabled else 0
 	cam_externa_spring.margin = 0.25
-	cam_externa_spring.spring_length = clamp(radius * 2.2 + 1.0, 3.0, 80.0)
+	cam_externa_spring.spring_length = clamp(distancia_camara_base if distancia_camara_base > 0.0 else (radius * 2.2 + 1.0), 2.0, 80.0)
 	cam_externa_spring.position = Vector3.ZERO
 	cam_externa_brazo.add_child(cam_externa_spring)
 	
@@ -218,7 +220,7 @@ func _crear_camaras_codigo() -> void:
 	cam_externa_camera = Camera3D.new()
 	cam_externa_camera.name = "CameraLibre_Dinamica"
 	cam_externa_camera.position = Vector3.ZERO
-	cam_externa_camera.fov = clamp((fov_max + fov_min) * 0.5, 55.0, 120.0)
+	cam_externa_camera.fov = clamp((fov_max + fov_min) * 0.5, 45.0, 120.0)
 	cam_externa_spring.add_child(cam_externa_camera)
 
 	listado_camaras.append(cam_externa_camera)
@@ -357,6 +359,9 @@ func seleccionar_camara(indice: int, forzar: bool = false) -> void:
 
 	indice_actual = indice
 
+	if Engine.get_meta("dron_camara_activa", false):
+		return
+
 	if not forzar and transicion_suave > 0.01 and previo_cam and is_instance_valid(previo_cam) and nueva_cam and is_instance_valid(nueva_cam) and previo_cam != nueva_cam:
 		_start_camera_blend(previo_cam, nueva_cam, transicion_suave)
 	else:
@@ -419,7 +424,7 @@ func _distribuir_entrada_camara(relative: Vector2) -> void:
 func _distribuir_pinch(delta_dist: float) -> void:
 	var cam_idx := 0 if indice_actual < 0 else indice_actual
 	if cam_idx == 0:
-		var base_length: float = clamp(_vehicle_radius * 2.2 + 1.0 + _extra_distancia_remolque, 3.0, 120.0)
+		var base_length: float = clamp((distancia_camara_base if distancia_camara_base > 0.0 else (_vehicle_radius * 2.2 + 1.0)) + _extra_distancia_remolque, 2.0, 120.0)
 		_user_zoom_offset = clamp(_user_zoom_offset - (delta_dist * _zoom_sensibilidad), -(base_length * 0.85), base_length * 3.0)
 		if cam_externa_spring:
 			var desired_length: float = clamp(base_length + _user_zoom_offset, 2.0, 140.0)
@@ -623,8 +628,8 @@ func _physics_process(delta: float) -> void:
 			cam_externa_camera.fov = lerp(cam_externa_camera.fov, desired_fov, delta * 3.0)
 
 		if cam_externa_spring:
-			var base_length: float = clamp(_vehicle_radius * 2.2 + 1.0 + _extra_distancia_remolque, 3.0, 120.0)
-			var desired_length: float = clamp(base_length + _user_zoom_offset + (speed * 0.08), 2.0, 140.0)
+			var base_length: float = clamp((distancia_camara_base if distancia_camara_base > 0.0 else (_vehicle_radius * 2.2 + 1.0)) + _extra_distancia_remolque, 2.0, 120.0)
+			var desired_length: float = clamp(base_length + _user_zoom_offset + (speed * distancia_velocidad_factor), 2.0, 140.0)
 			cam_externa_spring.spring_length = lerpf(cam_externa_spring.spring_length, desired_length, clamp(6.0 * delta, 0.0, 1.0))
 
 	# 2. Seguimiento de la Cámara Aérea

@@ -71,6 +71,7 @@ var _timer_presencia: Timer = null
 @onready var btn_misiones: Button = $LeftNav/VBox/BtnMisiones
 @onready var btn_comunidad: Button = $LeftNav/VBox/BtnComunidad
 @onready var btn_soporte: Button = $LeftNav/VBox/BtnSoporte
+var btn_chat: Button = null
 
 @onready var avatar_perfil: TextureRect = $PerfilPanel/VBox/HBoxAvatar/AvatarMarco/Lienzo/Avatar
 @onready var avatar_inicial: Label = $PerfilPanel/VBox/HBoxAvatar/AvatarMarco/Lienzo/LabelInicial
@@ -81,6 +82,11 @@ var _timer_presencia: Timer = null
 @onready var barra_xp: ProgressBar = $PerfilPanel/VBox/VBoxProgreso/BarraXp
 @onready var btn_ver_perfil: Button = $PerfilPanel/VBox/BtnVerPerfil
 
+var _perfil_root: Control = null
+var _tarjeta_fondo_rect: TextureRect = null
+var _xp_ring_mat: ShaderMaterial = null
+var _nivel_lateral_box: VBoxContainer = null
+
 @onready var btn_multijugador: Button = $BottomDock/DockBar/Contenido/BtnMultijugador
 @onready var btn_editor_mapas: Button = $BottomDock/DockBar/Contenido/BtnEditorMapas
 @onready var btn_config: Button = $BottomDock/DockBar/Contenido/IconCluster/BtnConfig
@@ -88,12 +94,26 @@ var _timer_presencia: Timer = null
 
 
 func _ready() -> void:
+	var sv_bodega := get_node_or_null("Node3D/SubViewport2") as SubViewport
+	if sv_bodega:
+		sv_bodega.positional_shadow_atlas_size = 0
+		sv_bodega.msaa_3d = Viewport.MSAA_DISABLED
+		sv_bodega.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		sv_bodega.use_taa = false
+		sv_bodega.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+		sv_bodega.scaling_3d_scale = 0.85
+		if OS.get_name() in ["Android", "iOS"] or OS.has_feature("mobile"):
+			sv_bodega.size = Vector2i(960, 432)
+		else:
+			sv_bodega.size = Vector2i(1280, 576)
 	camera_menu = get_node_or_null("Node3D/SubViewport2/Bodega/Camera3D")
 	if fondo_3d:
 		fondo_3d.mouse_filter = Control.MOUSE_FILTER_PASS
 		if not fondo_3d.gui_input.is_connected(_on_fondo_gui_input):
 			fondo_3d.gui_input.connect(_on_fondo_gui_input)
 
+	_reorganizar_perfil_superior_izquierda()
+	_crear_boton_chat_menu()
 	_estilizar_controles()
 	_actualizar_label_version()
 	_aplicar_avatar_circular()
@@ -243,6 +263,68 @@ func _cargar_vehiculo_seleccionado_en_fondo() -> void:
 			vehiculo_actual_nodo.add_child(cust)
 	if cust and cust.has_method("cargar_personalizacion"):
 		cust.cargar_personalizacion()
+	_desactivar_logica_vehiculo_menu(vehiculo_actual_nodo)
+	if not ("T800" in id_vehiculo):
+		call_deferred("_posicionar_vehiculo_en_piso_menu", vehiculo_actual_nodo)
+	call_deferred("_ajustar_camara_menu_vehiculo", vehiculo_actual_nodo)
+
+
+func _ajustar_camara_menu_vehiculo(vehiculo: Node3D) -> void:
+	if not is_instance_valid(vehiculo) or not is_instance_valid(camera_menu):
+		return
+	if not camera_menu.has_method("ajustar_escala_vehiculo"):
+		return
+	var bounds := AABB()
+	var tiene_bounds := false
+	var cola: Array[Node] = [vehiculo]
+	while not cola.is_empty():
+		var n: Node = cola.pop_back()
+		if n is MeshInstance3D and n.mesh and n.name != "NeonUnderglowPlane":
+			var mi := n as MeshInstance3D
+			var aabb: AABB = mi.global_transform * mi.mesh.get_aabb()
+			if not tiene_bounds:
+				bounds = aabb
+				tiene_bounds = true
+			else:
+				bounds = bounds.merge(aabb)
+		for h in n.get_children():
+			cola.append(h)
+	if not tiene_bounds:
+		return
+	var largo: float = maxf(bounds.size.x, bounds.size.z)
+	var alto: float = bounds.size.y
+	var factor_radio: float = clampf(largo / 7.8, 0.48, 1.0)
+	var factor_altura: float = clampf(alto / 3.0, 0.62, 1.0)
+	camera_menu.call("ajustar_escala_vehiculo", factor_radio, factor_altura)
+
+
+func _posicionar_vehiculo_en_piso_menu(vehiculo: Node3D) -> void:
+	if not is_instance_valid(vehiculo):
+		return
+	var min_y: float = INF
+	var cola: Array[Node] = [vehiculo]
+	while not cola.is_empty():
+		var n: Node = cola.pop_back()
+		if n is MeshInstance3D and n.mesh and n.name != "NeonUnderglowPlane":
+			var mi := n as MeshInstance3D
+			var aabb: AABB = mi.global_transform * mi.mesh.get_aabb()
+			min_y = minf(min_y, aabb.position.y)
+		for h in n.get_children():
+			cola.append(h)
+	if min_y < INF:
+		vehiculo.global_position.y += (0.105 - min_y)
+
+func _desactivar_logica_vehiculo_menu(vehiculo: Node) -> void:
+	if not is_instance_valid(vehiculo):
+		return
+	vehiculo.process_mode = Node.PROCESS_MODE_DISABLED
+	for n in vehiculo.find_children("*", "", true, false):
+		if n is Camera3D:
+			n.current = false
+		elif n is Light3D:
+			n.visible = false
+		elif n is AudioStreamPlayer3D or n is AudioStreamPlayer:
+			n.stop()
 
 
 func _exit_tree() -> void:
@@ -328,13 +410,9 @@ func _estilizar_controles() -> void:
 		_conectar_hover(btn_salir, _icono_de(btn_salir), _label_de(btn_salir), TINTE_PELIGRO, TINTE_PELIGRO_HOVER)
 		_preparar_boton(btn_salir, 1.02)
 
-	_aplicar_estilo_perfil(btn_ver_perfil)
-	_conectar_hover(btn_ver_perfil, null, null, TINTE_NEUTRO, TINTE_AMBER)
-	_preparar_boton(btn_ver_perfil, 1.02)
-
 
 func _botones_nav() -> Array:
-	return [btn_tienda, btn_garaje, btn_pase_elite, btn_misiones, btn_comunidad, btn_soporte]
+	return [btn_tienda, btn_garaje, btn_pase_elite, btn_misiones, btn_comunidad, btn_chat, btn_soporte]
 
 
 func _todos_los_botones() -> Array:
@@ -447,7 +525,6 @@ func _aplicar_estilo_icono(btn: Button, peligro: bool) -> void:
 	var normal: StyleBoxFlat
 	var hover: StyleBoxFlat
 	var pressed: StyleBoxFlat
-	var transparente := Color(1.0, 1.0, 1.0, 0.0)
 
 	if peligro:
 		normal = _crear_estilo(Color(0.78, 0.28, 0.26, 0.10), Color(0.78, 0.28, 0.26, 0.35), 10, 1, 4)
@@ -573,7 +650,7 @@ func _animar_entrada() -> void:
 	var elementos := [
 		[top_bar, Vector2(0.0, -16.0)],
 		[nav_panel, Vector2(-26.0, 0.0)],
-		[perfil_panel, Vector2(26.0, 0.0)],
+		[_perfil_root if is_instance_valid(_perfil_root) else perfil_panel, Vector2(-26.0, 0.0)],
 		[bottom_dock, Vector2(0.0, 24.0)],
 		[hint_chip, Vector2(0.0, 12.0)],
 	]
@@ -641,23 +718,10 @@ func _actualizar_perfil() -> void:
 
 	var requerido := maxi((nivel + 1) * 300, 1)
 	var xp_clamped := clampi(experiencia, 0, requerido)
-	var pct := roundi((float(xp_clamped) / float(requerido)) * 100.0)
-	if barra_xp:
-		barra_xp.max_value = float(requerido)
-		barra_xp.value = float(xp_clamped)
-		var sb_bg := _crear_estilo(Color(0.05, 0.06, 0.08, 0.95), Color(0.78, 0.81, 0.85, 0.20), 7, 1, 0)
-		barra_xp.add_theme_stylebox_override("background", sb_bg)
-		var sb_fill := StyleBoxFlat.new()
-		sb_fill.bg_color = color_rango
-		sb_fill.set_corner_radius_all(7)
-		sb_fill.shadow_color = Color(color_rango.r, color_rango.g, color_rango.b, 0.45)
-		sb_fill.shadow_size = 8
-		barra_xp.add_theme_stylebox_override("fill", sb_fill)
-	if label_xp:
-		label_xp.text = "%s / %s XP (%d%%)" % [
-			_formatear_miles(experiencia), _formatear_miles(requerido), pct
-		]
-		label_xp.add_theme_color_override("font_color", color_rango.lightened(0.25))
+	var pct_f := clampf(float(xp_clamped) / float(requerido), 0.0, 1.0)
+	if _xp_ring_mat:
+		_xp_ring_mat.set_shader_parameter("progreso", pct_f)
+		_xp_ring_mat.set_shader_parameter("color_progreso", color_rango)
 
 	if avatar_perfil:
 		avatar_perfil.texture = textura
@@ -667,47 +731,263 @@ func _actualizar_perfil() -> void:
 			var inicial := nombre.substr(0, 1).to_upper()
 			avatar_inicial.text = inicial if inicial != "" else "?"
 
+	_actualizar_tarjeta_perfil()
+
+
+func _reorganizar_perfil_superior_izquierda() -> void:
+	if not is_instance_valid(perfil_panel):
+		return
+
+	# Mover logotipo/alpha de TopBar hacia la derecha para liberar la esquina superior izquierda
+	var vbox_logo := get_node_or_null("TopBar/VBoxLogotipo") as Control
+	var spacer_top := get_node_or_null("TopBar/Spacer") as Control
+	if vbox_logo and spacer_top and top_bar:
+		top_bar.move_child(vbox_logo, spacer_top.get_index() + 1)
+
+	_perfil_root = Control.new()
+	_perfil_root.name = "PerfilSuperiorIzq"
+	_perfil_root.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_perfil_root.offset_left = 34.0
+	_perfil_root.offset_top = 20.0
+	_perfil_root.offset_right = 640.0
+	_perfil_root.offset_bottom = 176.0
+	_perfil_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_perfil_root)
+	move_child(_perfil_root, top_bar.get_index() + 1)
+
+	var avatar_marco := perfil_panel.find_child("AvatarMarco", true, false) as PanelContainer
+	var vbox_perfil := perfil_panel.get_node_or_null("VBox") as VBoxContainer
+
+	# Reubicar perfil_panel empezando exactamente desde la mitad del anillo/avatar (75px)
+	perfil_panel.reparent(_perfil_root)
+	perfil_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	perfil_panel.offset_left = 75.0
+	perfil_panel.offset_top = 14.0
+	perfil_panel.offset_right = 515.0
+	perfil_panel.offset_bottom = 142.0
+	perfil_panel.clip_contents = true
+	perfil_panel.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	perfil_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	perfil_panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	perfil_panel.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			_on_ver_perfil_pressed()
+	)
+
+	var sb_perfil := StyleBoxFlat.new()
+	sb_perfil.bg_color = Color(0.06, 0.07, 0.08, 0.96)
+	sb_perfil.set_border_width_all(1)
+	sb_perfil.border_color = Color(0.88, 0.68, 0.28, 0.58)
+	sb_perfil.set_corner_radius_all(22)
+	sb_perfil.shadow_color = Color(0, 0, 0, 0.5)
+	sb_perfil.shadow_size = 10
+	sb_perfil.shadow_offset = Vector2(0, 4)
+	perfil_panel.add_theme_stylebox_override("panel", sb_perfil)
+
+	# Capa de fondo de tarjeta cubriendo el 100% del panel
+	var capa_fondo := Control.new()
+	capa_fondo.name = "CapaFondoTarjeta"
+	capa_fondo.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	capa_fondo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	perfil_panel.add_child(capa_fondo)
+	perfil_panel.move_child(capa_fondo, 0)
+
+	_tarjeta_fondo_rect = TextureRect.new()
+	_tarjeta_fondo_rect.name = "ImagenTarjeta"
+	_tarjeta_fondo_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_tarjeta_fondo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_tarjeta_fondo_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_tarjeta_fondo_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	capa_fondo.add_child(_tarjeta_fondo_rect)
+
+	var velo := ColorRect.new()
+	velo.name = "VeloLegibilidad"
+	velo.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	velo.color = Color(0.03, 0.04, 0.05, 0.28)
+	velo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	capa_fondo.add_child(velo)
+
+	# Contenido dentro de la tarjeta: solo nombre grande + subtítulo (sin "PERFIL" ni "VER PERFIL" ni barra)
+	if vbox_perfil:
+		var margin_cont := MarginContainer.new()
+		margin_cont.name = "MarginContenido"
+		margin_cont.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		margin_cont.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		margin_cont.add_theme_constant_override("margin_left", 90)
+		margin_cont.add_theme_constant_override("margin_right", 18)
+		margin_cont.add_theme_constant_override("margin_top", 12)
+		margin_cont.add_theme_constant_override("margin_bottom", 12)
+		perfil_panel.add_child(margin_cont)
+		vbox_perfil.reparent(margin_cont)
+		vbox_perfil.alignment = BoxContainer.ALIGNMENT_CENTER
+		vbox_perfil.add_theme_constant_override("separation", 4)
+
+		for ocultar_nom in ["HBoxHeader", "Separador", "HBoxAvatar", "HBoxNivel", "VBoxProgreso"]:
+			var nod := vbox_perfil.get_node_or_null(ocultar_nom) as Control
+			if nod:
+				nod.visible = false
+		if is_instance_valid(btn_ver_perfil):
+			btn_ver_perfil.visible = false
+
+		if label_nombre:
+			label_nombre.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			label_nombre.add_theme_font_size_override("font_size", 28)
+			label_nombre.add_theme_color_override("font_color", Color(0.96, 0.97, 0.99, 1.0))
+			label_nombre.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
+			label_nombre.add_theme_constant_override("shadow_offset_x", 2)
+			label_nombre.add_theme_constant_override("shadow_offset_y", 2)
+
+	# Contenedor circular de Avatar (150x150) con anillo de XP integrado, fuera y ENCIMA de la tarjeta
+	var avatar_ring_wrap := Control.new()
+	avatar_ring_wrap.name = "AvatarRingWrap"
+	avatar_ring_wrap.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	avatar_ring_wrap.offset_left = 0.0
+	avatar_ring_wrap.offset_top = 3.0
+	avatar_ring_wrap.offset_right = 150.0
+	avatar_ring_wrap.offset_bottom = 153.0
+	avatar_ring_wrap.z_index = 2
+	avatar_ring_wrap.mouse_filter = Control.MOUSE_FILTER_STOP
+	avatar_ring_wrap.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	avatar_ring_wrap.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			_on_ver_perfil_pressed()
+	)
+	_perfil_root.add_child(avatar_ring_wrap)
+
+	# Anillo circular de XP
+	var xp_ring := ColorRect.new()
+	xp_ring.name = "AnilloXP"
+	xp_ring.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	xp_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sh_ring := Shader.new()
+	sh_ring.code = """shader_type canvas_item;
+uniform float progreso : hint_range(0.0, 1.0) = 0.0;
+uniform vec4 color_progreso : source_color = vec4(0.88, 0.68, 0.28, 1.0);
+uniform vec4 color_fondo : source_color = vec4(0.12, 0.14, 0.17, 0.92);
+void fragment() {
+	vec2 d = UV - vec2(0.5);
+	float dist = length(d);
+	float ring = smoothstep(0.415, 0.425, dist) * (1.0 - smoothstep(0.485, 0.495, dist));
+	float ang = atan(d.x, -d.y);
+	if (ang < 0.0) ang += 6.2831853;
+	float norm_ang = ang / 6.2831853;
+	float fill = step(norm_ang, progreso);
+	vec4 col = mix(color_fondo, color_progreso, fill);
+	col.a *= ring;
+	COLOR = col;
+}"""
+	_xp_ring_mat = ShaderMaterial.new()
+	_xp_ring_mat.shader = sh_ring
+	xp_ring.material = _xp_ring_mat
+	avatar_ring_wrap.add_child(xp_ring)
+
+	if avatar_marco:
+		avatar_marco.reparent(avatar_ring_wrap)
+		avatar_marco.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		avatar_marco.offset_left = 11.0
+		avatar_marco.offset_top = 11.0
+		avatar_marco.offset_right = 139.0
+		avatar_marco.offset_bottom = 139.0
+		avatar_marco.custom_minimum_size = Vector2(128, 128)
+		avatar_marco.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sb_av := StyleBoxFlat.new()
+		sb_av.bg_color = Color(0.07, 0.08, 0.10, 0.98)
+		sb_av.set_border_width_all(2)
+		sb_av.border_color = Color(0.78, 0.81, 0.85, 0.28)
+		sb_av.set_corner_radius_all(64)
+		avatar_marco.add_theme_stylebox_override("panel", sb_av)
+		if avatar_inicial:
+			avatar_inicial.add_theme_font_size_override("font_size", 42)
+
+	# Bloque de Nivel al lado derecho de la tarjeta (Icono arriba + Número de nivel debajo)
+	var nivel_panel := PanelContainer.new()
+	nivel_panel.name = "NivelLateralPanel"
+	nivel_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	nivel_panel.offset_left = 526.0
+	nivel_panel.offset_top = 14.0
+	nivel_panel.offset_right = 616.0
+	nivel_panel.offset_bottom = 142.0
+	var sb_np := _crear_estilo(Color(0.06, 0.07, 0.08, 0.90), Color(0.78, 0.81, 0.85, 0.22), 20, 1, 8)
+	sb_np.content_margin_left = 8.0
+	sb_np.content_margin_right = 8.0
+	sb_np.content_margin_top = 12.0
+	sb_np.content_margin_bottom = 10.0
+	nivel_panel.add_theme_stylebox_override("panel", sb_np)
+	_perfil_root.add_child(nivel_panel)
+
+	_nivel_lateral_box = VBoxContainer.new()
+	_nivel_lateral_box.name = "NivelLateralBox"
+	_nivel_lateral_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_nivel_lateral_box.add_theme_constant_override("separation", 6)
+	nivel_panel.add_child(_nivel_lateral_box)
+
+	if label_nivel:
+		label_nivel.reparent(_nivel_lateral_box)
+		label_nivel.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label_nivel.add_theme_font_size_override("font_size", 16)
+
+
+func _actualizar_tarjeta_perfil() -> void:
+	if not is_instance_valid(_tarjeta_fondo_rect):
+		return
+	var url := ""
+	if DatosUsuario and "tarjeta_url" in DatosUsuario:
+		url = str(DatosUsuario.tarjeta_url).strip_edges()
+	if url == "res://recursos/tarjetas/tarjeta_Alpha.jpg" or (url.is_empty() and DatosUsuario and "tarjeta_id" in DatosUsuario and str(DatosUsuario.tarjeta_id) == "tarjeta_alpha"):
+		url = "res://recursos/tarjetas/Tarjeta_Aplha.jpg"
+	if url.is_empty():
+		_tarjeta_fondo_rect.texture = null
+		return
+	if not (url.begins_with("http://") or url.begins_with("https://")):
+		if ResourceLoader.exists(url):
+			_tarjeta_fondo_rect.texture = load(url) as Texture2D
+		return
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(_res: int, status: int, _hdrs: PackedStringArray, body: PackedByteArray) -> void:
+		http.queue_free()
+		if status < 200 or status >= 300 or body.is_empty() or not is_instance_valid(_tarjeta_fondo_rect):
+			return
+		var img := Image.new()
+		if img.load_png_from_buffer(body) == OK or img.load_jpg_from_buffer(body) == OK or img.load_webp_from_buffer(body) == OK:
+			_tarjeta_fondo_rect.texture = ImageTexture.create_from_image(img)
+	)
+	if http.request(url, PackedStringArray(["User-Agent: Mozilla/5.0"])) != OK:
+		http.queue_free()
+
 
 func _aplicar_escudo_rango(nivel: int, rango: Dictionary) -> void:
-	var hbox_nivel := get_node_or_null("PerfilPanel/VBox/HBoxNivel")
-	if not hbox_nivel:
-		return
-	var escudo_rect := hbox_nivel.get_node_or_null("EscudoRango") as TextureRect
-	if not escudo_rect:
-		escudo_rect = TextureRect.new()
-		escudo_rect.name = "EscudoRango"
-		escudo_rect.custom_minimum_size = Vector2(38, 38)
-		escudo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		escudo_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		hbox_nivel.add_child(escudo_rect)
-		hbox_nivel.move_child(escudo_rect, 0)
-	escudo_rect.texture = RangoConductor.obtener_textura_escudo(nivel)
-	escudo_rect.tooltip_text = str(rango["nombre"])
-
 	var color_rango: Color = rango["color"]
-	var panel_nivel := hbox_nivel.get_node_or_null("PanelNivel") as PanelContainer
-	if panel_nivel:
-		var sb_niv := _crear_estilo(Color(color_rango.r, color_rango.g, color_rango.b, 0.14), Color(color_rango.r, color_rango.g, color_rango.b, 0.72), 8, 1, 0)
-		sb_niv.content_margin_left = 12.0
-		sb_niv.content_margin_right = 12.0
-		sb_niv.content_margin_top = 4.0
-		sb_niv.content_margin_bottom = 4.0
-		panel_nivel.add_theme_stylebox_override("panel", sb_niv)
+	if is_instance_valid(_nivel_lateral_box):
+		var escudo_rect := _nivel_lateral_box.get_node_or_null("EscudoRango") as TextureRect
+		if not escudo_rect:
+			escudo_rect = TextureRect.new()
+			escudo_rect.name = "EscudoRango"
+			escudo_rect.custom_minimum_size = Vector2(58, 58)
+			escudo_rect.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			escudo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			escudo_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			_nivel_lateral_box.add_child(escudo_rect)
+			_nivel_lateral_box.move_child(escudo_rect, 0)
+		escudo_rect.texture = RangoConductor.obtener_textura_escudo(nivel)
+		escudo_rect.tooltip_text = str(rango["nombre"])
+
 	if label_nivel:
+		label_nivel.text = "NV. %s" % _formatear_miles(nivel)
 		label_nivel.add_theme_color_override("font_color", color_rango.lightened(0.2))
 
-	var vbox_perfil := get_node_or_null("PerfilPanel/VBox")
+	var vbox_perfil := perfil_panel.find_child("VBox", true, false) as VBoxContainer if is_instance_valid(perfil_panel) else null
 	if vbox_perfil:
 		var lbl_rango := vbox_perfil.get_node_or_null("LabelRangoConductor") as Label
 		if not lbl_rango:
 			lbl_rango = Label.new()
 			lbl_rango.name = "LabelRangoConductor"
-			lbl_rango.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			lbl_rango.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 			lbl_rango.add_theme_font_override("font", FONT)
-			lbl_rango.add_theme_font_size_override("font_size", 11)
+			lbl_rango.add_theme_font_size_override("font_size", 13)
 			vbox_perfil.add_child(lbl_rango)
-			vbox_perfil.move_child(lbl_rango, hbox_nivel.get_index() + 1)
-		lbl_rango.text = str(rango["nombre"])
+		lbl_rango.text = str(rango["nombre"]).to_upper()
 		lbl_rango.add_theme_color_override("font_color", color_rango)
 
 
@@ -785,6 +1065,7 @@ func _conectar_botones() -> void:
 	if btn_pase_elite: btn_pase_elite.pressed.connect(_on_pase_elite_pressed)
 	if btn_misiones: btn_misiones.pressed.connect(_on_misiones_pressed)
 	if btn_comunidad: btn_comunidad.pressed.connect(_on_comunidad_pressed)
+	if btn_chat: btn_chat.pressed.connect(_on_chat_pressed)
 	if btn_soporte: btn_soporte.pressed.connect(_on_soporte_pressed)
 	if btn_ver_perfil: btn_ver_perfil.pressed.connect(_on_ver_perfil_pressed)
 
@@ -874,6 +1155,40 @@ func _on_comunidad_pressed() -> void:
 		add_child(_comunidad_modal)
 	if _comunidad_modal.has_method("abrir"):
 		_comunidad_modal.abrir()
+
+
+func _on_chat_pressed() -> void:
+	var ms := get_node_or_null("/root/MenuSystem")
+	if ms and ms.has_method("abrir_chat"):
+		ms.abrir_chat()
+
+
+func _crear_boton_chat_menu() -> void:
+	if not is_instance_valid(btn_comunidad):
+		return
+	var parent_vbox := btn_comunidad.get_parent()
+	if not is_instance_valid(parent_vbox):
+		return
+	btn_chat = btn_comunidad.duplicate() as Button
+	btn_chat.name = "BtnChat"
+	parent_vbox.add_child(btn_chat)
+	parent_vbox.move_child(btn_chat, btn_comunidad.get_index() + 1)
+
+	var lbl := _label_de(btn_chat)
+	if lbl:
+		lbl.text = "CHAT"
+	var ico := _icono_de(btn_chat)
+	if ico:
+		var img := Image.create_empty(32, 32, false, Image.FORMAT_RGBA8)
+		for y in range(32):
+			for x in range(32):
+				var dx := (x - 15.5) / 11.5
+				var dy := (y - 13.5) / 8.5
+				if dx * dx + dy * dy <= 1.0:
+					img.set_pixel(x, y, Color.WHITE)
+				elif x >= 8 and x <= 14 and y >= 20 and y <= 26 and (y - 20) <= (14 - x):
+					img.set_pixel(x, y, Color.WHITE)
+		ico.texture = ImageTexture.create_from_image(img)
 
 
 func _iniciar_presencia_ligera() -> void:

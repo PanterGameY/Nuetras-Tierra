@@ -23,6 +23,14 @@ var modo_demolicion: bool = false
 var modo_auto_casas: bool = false
 var radio_auto_casas: float = 35.0
 var objeto_seleccionado: Node3D = null
+var preview_pendiente_activa: bool = false
+var pos_preview_pendiente: Vector3 = Vector3.ZERO
+var preview_superpuesta: bool = false
+var _preview_tint_rojo: bool = false
+var modo_mover_objeto_libre: bool = false
+var _grupo_botones_preview_3d: Node3D = null
+var _grupo_botones_seleccion_3d: Node3D = null
+var _botones_3d_refs: Dictionary = {}
 
 var _contenedor_objetos: Node3D
 var _preview_fantasma: Node3D
@@ -96,7 +104,7 @@ func _crear_marcador_demolicion() -> void:
 	add_child(_marcador_demolicion)
 
 func seleccionar_objeto(id_modelo: String) -> void:
-	if id_modelo in ["", "rotar", "snap", "grid", "dispersion", "borrar", "catalogo", "demoler", "mover", "res", "com", "inst", "hist", "ind"]:
+	if id_modelo in ["", "rotar", "snap", "grid", "dispersion", "borrar", "catalogo", "demoler", "mover", "res", "com", "inst", "hist", "ind", "zonas", "auto_casas", "zonificar"]:
 		return
 	modo_demolicion = false
 	id_objeto_seleccionado = id_modelo
@@ -412,12 +420,20 @@ func seleccionar_objeto_en_escena(obj: Node3D) -> Dictionary:
 		return {}
 		
 	objeto_seleccionado = obj
+	modo_mover_objeto_libre = false
+	limpiar_preview_pendiente()
 	rotacion_actual_grados = obj.rotation_degrees.y
 	if _preview_fantasma:
 		_preview_fantasma.visible = false
 		
 	var aabb = _calcular_aabb_objeto(obj)
 	_actualizar_caja_delimitadora(aabb)
+	establecer_visibilidad_gizmo_flechas(false)
+	_asegurar_botones_3d_ciudad()
+	if is_instance_valid(_grupo_botones_seleccion_3d):
+		_grupo_botones_seleccion_3d.visible = true
+		var h_top := maxf(aabb.end.y, 4.5) + 3.8
+		_grupo_botones_seleccion_3d.global_position = obj.global_position + Vector3(0.0, h_top, 0.0)
 	
 	var datos = obtener_datos_objeto_seleccionado()
 	objeto_seleccionado_cambiado.emit(true, datos)
@@ -425,9 +441,19 @@ func seleccionar_objeto_en_escena(obj: Node3D) -> Dictionary:
 
 func deseleccionar_objeto() -> void:
 	objeto_seleccionado = null
+	modo_mover_objeto_libre = false
+	establecer_visibilidad_gizmo_flechas(false)
 	if _caja_delimitadora:
 		_caja_delimitadora.visible = false
+	if is_instance_valid(_grupo_botones_seleccion_3d):
+		_grupo_botones_seleccion_3d.visible = false
 	objeto_seleccionado_cambiado.emit(false, {})
+
+func establecer_visibilidad_gizmo_flechas(mostrar: bool) -> void:
+	for f in _flechas_gizmo:
+		var nodo_f: Node3D = f.get("nodo")
+		if is_instance_valid(nodo_f):
+			nodo_f.visible = mostrar
 
 func obtener_datos_objeto_seleccionado() -> Dictionary:
 	if not is_instance_valid(objeto_seleccionado):
@@ -573,11 +599,296 @@ func actualizar_cursor_objeto(pos_mundo: Vector3, visible_en_pantalla: bool) -> 
 	if not _preview_fantasma:
 		return
 		
-	_preview_fantasma.visible = visible_en_pantalla and (not modo_auto_casas)
-	if visible_en_pantalla:
-		var xf_snap := calcular_transform_snap(pos_mundo)
+	_preview_fantasma.visible = (visible_en_pantalla or preview_pendiente_activa) and (not modo_auto_casas)
+	if _preview_fantasma.visible:
+		var pos_ref := pos_preview_pendiente if preview_pendiente_activa else pos_mundo
+		var xf_snap := calcular_transform_snap(pos_ref)
 		_preview_fantasma.global_position = xf_snap["pos"]
 		_preview_fantasma.rotation_degrees.y = float(xf_snap["rot_y"])
+		preview_superpuesta = hay_superposicion_en_posicion(xf_snap["pos"], _preview_fantasma)
+		_aplicar_color_preview_fantasma(preview_superpuesta)
+		if preview_pendiente_activa and is_instance_valid(_grupo_botones_preview_3d):
+			_grupo_botones_preview_3d.visible = true
+			var aabb_p := _calcular_aabb_objeto(_preview_fantasma)
+			var h_p := maxf(aabb_p.end.y, 4.5) + 3.8
+			_grupo_botones_preview_3d.global_position = Vector3(xf_snap["pos"].x, xf_snap["pos"].y + h_p, xf_snap["pos"].z)
+			var s_ok: Sprite3D = _botones_3d_refs.get("aceptar")
+			if is_instance_valid(s_ok):
+				s_ok.visible = not preview_superpuesta
+	elif is_instance_valid(_grupo_botones_preview_3d):
+		_grupo_botones_preview_3d.visible = false
+
+func _aplicar_color_preview_fantasma(superpuesto: bool) -> void:
+	if superpuesto == _preview_tint_rojo or not is_instance_valid(_preview_fantasma):
+		return
+	_preview_tint_rojo = superpuesto
+	var col_target := Color(0.95, 0.20, 0.18, 0.72) if superpuesto else Color(0.88, 0.68, 0.28, 0.65)
+	for hijo in _preview_fantasma.find_children("*", "MeshInstance3D"):
+		var mi := hijo as MeshInstance3D
+		if not mi or not mi.mesh:
+			continue
+		for s in range(mi.mesh.get_surface_count()):
+			var mat := mi.get_surface_override_material(s) as StandardMaterial3D
+			if mat:
+				mat.albedo_color = col_target
+
+func _obbs_2d_se_superponen(pos_a: Vector3, rot_a_deg: float, aabb_a: AABB, pos_b: Vector3, rot_b_deg: float, aabb_b: AABB, margen: float = 0.15) -> bool:
+	var c_a := Vector2(pos_a.x, pos_a.z)
+	var c_b := Vector2(pos_b.x, pos_b.z)
+	var ang_a := deg_to_rad(-rot_a_deg)
+	var ang_b := deg_to_rad(-rot_b_deg)
+	var ax_a := Vector2(cos(ang_a), sin(ang_a))
+	var az_a := Vector2(-sin(ang_a), cos(ang_a))
+	var ax_b := Vector2(cos(ang_b), sin(ang_b))
+	var az_b := Vector2(-sin(ang_b), cos(ang_b))
+
+	var min_ax := aabb_a.position.x - margen
+	var max_ax := aabb_a.end.x + margen
+	var min_az := aabb_a.position.z - margen
+	var max_az := aabb_a.end.z + margen
+
+	var min_bx := aabb_b.position.x
+	var max_bx := aabb_b.end.x
+	var min_bz := aabb_b.position.z
+	var max_bz := aabb_b.end.z
+
+	var corners_a: Array[Vector2] = [
+		c_a + ax_a * min_ax + az_a * min_az,
+		c_a + ax_a * max_ax + az_a * min_az,
+		c_a + ax_a * max_ax + az_a * max_az,
+		c_a + ax_a * min_ax + az_a * max_az
+	]
+	var corners_b: Array[Vector2] = [
+		c_b + ax_b * min_bx + az_b * min_bz,
+		c_b + ax_b * max_bx + az_b * min_bz,
+		c_b + ax_b * max_bx + az_b * max_bz,
+		c_b + ax_b * min_bx + az_b * max_bz
+	]
+	for axis: Vector2 in [ax_a, az_a, ax_b, az_b]:
+		var pa_min := INF
+		var pa_max := -INF
+		for p: Vector2 in corners_a:
+			var proj: float = p.dot(axis)
+			pa_min = minf(pa_min, proj)
+			pa_max = maxf(pa_max, proj)
+		var pb_min := INF
+		var pb_max := -INF
+		for p: Vector2 in corners_b:
+			var proj: float = p.dot(axis)
+			pb_min = minf(pb_min, proj)
+			pb_max = maxf(pb_max, proj)
+		if pa_max <= pb_min or pb_max <= pa_min:
+			return false
+	return true
+
+func hay_superposicion_en_posicion(pos_mundo: Vector3, nodo_ref: Node3D = null, ignorar_obj: Node3D = null) -> bool:
+	var aabb_ref := AABB(Vector3(-4.0, 0.0, -4.0), Vector3(8.0, 5.0, 8.0))
+	var rot_ref := rotacion_actual_grados
+	if is_instance_valid(nodo_ref):
+		aabb_ref = _calcular_aabb_objeto(nodo_ref)
+		rot_ref = nodo_ref.rotation_degrees.y
+	var radio_ref := maxf(maxf(aabb_ref.size.x, aabb_ref.size.z) * 0.5, 2.2)
+
+	# 1. Verificar contra objetos ya colocados en escena con SAT 2D exacto
+	for obj in _objetos_en_escena:
+		if not is_instance_valid(obj) or obj == ignorar_obj:
+			continue
+		var aabb_obj := _calcular_aabb_objeto(obj)
+		if _obbs_2d_se_superponen(pos_mundo, rot_ref, aabb_ref, obj.global_position, obj.rotation_degrees.y, aabb_obj, 0.2):
+			return true
+
+	# 2. Verificar contra carreteras existentes
+	if controlador_carreteras and is_instance_valid(controlador_carreteras) and controlador_carreteras.road_container and is_instance_valid(controlador_carreteras.road_container):
+		for seg in controlador_carreteras.road_container.get_segments():
+			if not is_instance_valid(seg) or not seg.curve:
+				continue
+			var ancho_via := 9.0
+			if seg.start_point and is_instance_valid(seg.start_point):
+				ancho_via = maxf(ancho_via, float(seg.start_point.lane_width) * float(maxi(seg.start_point.lanes.size(), 2)))
+			var margen_via := ancho_via * 0.5 + radio_ref * 0.92
+			var curve: Curve3D = seg.curve
+			var largo := curve.get_baked_length()
+			var pasos := maxi(int(ceil(largo / 5.0)), 3)
+			for i in range(pasos + 1):
+				var t_l := largo * (float(i) / float(pasos))
+				var p_seg: Vector3 = seg.to_global(curve.sample_baked(t_l))
+				if Vector2(pos_mundo.x - p_seg.x, pos_mundo.z - p_seg.z).length() < margen_via:
+					return true
+
+	# 3. Verificar contra otros colisionadores 3D (muros, parqueos, gasolineras, etc.), ignorando terreno
+	if is_inside_tree() and get_world_3d() and get_world_3d().direct_space_state:
+		var q := PhysicsShapeQueryParameters3D.new()
+		var shp := BoxShape3D.new()
+		shp.size = Vector3(maxf(aabb_ref.size.x, 3.0), 8.0, maxf(aabb_ref.size.z, 3.0))
+		q.shape = shp
+		q.transform = Transform3D(Basis(Vector3.UP, deg_to_rad(rot_ref)), pos_mundo + Vector3(0.0, 4.2, 0.0))
+		q.collide_with_bodies = true
+		q.collide_with_areas = false
+		var hits := get_world_3d().direct_space_state.intersect_shape(q, 12)
+		for h in hits:
+			var col_n = h.get("collider")
+			if not is_instance_valid(col_n):
+				continue
+			if ignorar_obj and (col_n == ignorar_obj or ignorar_obj.is_ancestor_of(col_n)):
+				continue
+			var nom_c := str(col_n.name).to_lower()
+			if "terrain" in nom_c or "suelo" in nom_c or "ground" in nom_c or "piso" in nom_c:
+				continue
+			if col_n is Terrain3D:
+				continue
+			return true
+
+	return false
+
+func _cargar_icono_3d_obj(ruta: String) -> Texture2D:
+	if ResourceLoader.exists(ruta):
+		var t := load(ruta) as Texture2D
+		if t:
+			return t
+	if FileAccess.file_exists(ruta):
+		var img := Image.new()
+		if img.load_svg_from_file(ruta) == OK:
+			return ImageTexture.create_from_image(img)
+	return null
+
+func _crear_sprite_boton_3d(nombre: String, ruta_svg: String) -> Sprite3D:
+	var spr := Sprite3D.new()
+	spr.name = nombre
+	spr.texture = _cargar_icono_3d_obj(ruta_svg)
+	spr.fixed_size = true
+	spr.pixel_size = 0.00145
+	spr.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	spr.no_depth_test = true
+	spr.double_sided = true
+	spr.transparent = true
+	spr.render_priority = 127
+	spr.sorting_offset = 100.0
+	return spr
+
+func _asegurar_botones_3d_ciudad() -> void:
+	if not is_instance_valid(_grupo_botones_preview_3d):
+		_grupo_botones_preview_3d = Node3D.new()
+		_grupo_botones_preview_3d.name = "BotonesPreviewCiudad3D"
+		_grupo_botones_preview_3d.visible = false
+		add_child(_grupo_botones_preview_3d)
+		var spr_ok := _crear_sprite_boton_3d("BtnAceptar3D", "res://recursos/iconos_editor/btn_aceptar_3d.svg")
+		var spr_no := _crear_sprite_boton_3d("BtnCancelar3D", "res://recursos/iconos_editor/btn_cancelar_3d.svg")
+		_grupo_botones_preview_3d.add_child(spr_ok)
+		_grupo_botones_preview_3d.add_child(spr_no)
+		_botones_3d_refs["aceptar"] = spr_ok
+		_botones_3d_refs["cancelar"] = spr_no
+
+	if not is_instance_valid(_grupo_botones_seleccion_3d):
+		_grupo_botones_seleccion_3d = Node3D.new()
+		_grupo_botones_seleccion_3d.name = "BotonesSeleccionCiudad3D"
+		_grupo_botones_seleccion_3d.visible = false
+		add_child(_grupo_botones_seleccion_3d)
+		var spr_rep := _crear_sprite_boton_3d("BtnReemplazar3D", "res://recursos/iconos_editor/btn_reemplazar_3d.svg")
+		var spr_dem := _crear_sprite_boton_3d("BtnDemoler3D", "res://recursos/iconos_editor/btn_demoler_icono_3d.svg")
+		var spr_mov := _crear_sprite_boton_3d("BtnMover3D", "res://recursos/iconos_editor/btn_mover_3d.svg")
+		_grupo_botones_seleccion_3d.add_child(spr_rep)
+		_grupo_botones_seleccion_3d.add_child(spr_dem)
+		_grupo_botones_seleccion_3d.add_child(spr_mov)
+		_botones_3d_refs["reemplazar"] = spr_rep
+		_botones_3d_refs["demoler"] = spr_dem
+		_botones_3d_refs["mover"] = spr_mov
+
+func fijar_preview_pendiente(pos_mundo: Vector3) -> void:
+	_asegurar_botones_3d_ciudad()
+	pos_preview_pendiente = pos_mundo
+	preview_pendiente_activa = true
+	actualizar_cursor_objeto(pos_mundo, true)
+
+func limpiar_preview_pendiente() -> void:
+	preview_pendiente_activa = false
+	if is_instance_valid(_grupo_botones_preview_3d):
+		_grupo_botones_preview_3d.visible = false
+
+func actualizar_posiciones_botones_3d(cam: Camera3D) -> void:
+	if not is_instance_valid(cam):
+		return
+	var right_vec := cam.global_transform.basis.x.normalized()
+	if is_instance_valid(_grupo_botones_preview_3d) and _grupo_botones_preview_3d.visible:
+		var centro_p := _grupo_botones_preview_3d.global_position
+		var dist_p := cam.global_position.distance_to(centro_p)
+		var hacia_cam_p := (cam.global_position - centro_p).normalized() * minf(dist_p * 0.08, 3.5)
+		var sep_p := maxf(dist_p * 0.042, 1.4)
+		var s_ok: Sprite3D = _botones_3d_refs.get("aceptar")
+		var s_no: Sprite3D = _botones_3d_refs.get("cancelar")
+		if is_instance_valid(s_ok) and s_ok.visible:
+			s_ok.global_position = centro_p + hacia_cam_p - right_vec * sep_p
+		if is_instance_valid(s_no):
+			var offset_no := (right_vec * sep_p) if (is_instance_valid(s_ok) and s_ok.visible) else Vector3.ZERO
+			s_no.global_position = centro_p + hacia_cam_p + offset_no
+
+	if is_instance_valid(_grupo_botones_seleccion_3d) and _grupo_botones_seleccion_3d.visible:
+		if is_instance_valid(objeto_seleccionado):
+			var aabb_s := _calcular_aabb_objeto(objeto_seleccionado)
+			var h_s := maxf(aabb_s.end.y, 4.5) + 3.8
+			_grupo_botones_seleccion_3d.global_position = objeto_seleccionado.global_position + Vector3(0.0, h_s, 0.0)
+		var centro_s := _grupo_botones_seleccion_3d.global_position
+		var dist_s := cam.global_position.distance_to(centro_s)
+		var hacia_cam_s := (cam.global_position - centro_s).normalized() * minf(dist_s * 0.08, 3.5)
+		var sep_s := maxf(dist_s * 0.062, 2.0)
+		var s_rep: Sprite3D = _botones_3d_refs.get("reemplazar")
+		var s_dem: Sprite3D = _botones_3d_refs.get("demoler")
+		var s_mov: Sprite3D = _botones_3d_refs.get("mover")
+		if is_instance_valid(s_rep):
+			s_rep.global_position = centro_s + hacia_cam_s - right_vec * sep_s
+		if is_instance_valid(s_dem):
+			s_dem.global_position = centro_s + hacia_cam_s
+		if is_instance_valid(s_mov):
+			s_mov.global_position = centro_s + hacia_cam_s + right_vec * sep_s
+
+func procesar_clic_botones_3d(pos_pantalla: Vector2, cam: Camera3D) -> String:
+	if not is_instance_valid(cam):
+		return ""
+	var vp_h := maxf(cam.get_viewport().get_visible_rect().size.y, 400.0)
+	var radio_hit := vp_h * 0.052
+	var candidatos: Array[String] = []
+	if is_instance_valid(_grupo_botones_preview_3d) and _grupo_botones_preview_3d.visible:
+		candidatos.append_array(["aceptar", "cancelar"])
+	if is_instance_valid(_grupo_botones_seleccion_3d) and _grupo_botones_seleccion_3d.visible:
+		candidatos.append_array(["reemplazar", "demoler", "mover"])
+	for clave in candidatos:
+		var spr: Sprite3D = _botones_3d_refs.get(clave)
+		if not is_instance_valid(spr) or not spr.visible:
+			continue
+		var pos_w := spr.global_position
+		if cam.is_position_behind(pos_w):
+			continue
+		var p_scr := cam.unproject_position(pos_w)
+		if pos_pantalla.distance_to(p_scr) <= radio_hit:
+			return clave
+	return ""
+
+func reemplazar_objeto_seleccionado_automatico() -> bool:
+	if not is_instance_valid(objeto_seleccionado):
+		return false
+	if objeto_seleccionado.get_meta("es_casa_modular", false):
+		var nueva_cfg := generar_config_modular_aleatoria("01_Residencial", 7.4, 8.6)
+		GeneradorCasaModular.reconstruir_casa(objeto_seleccionado, nueva_cfg)
+		var aabb_n := _calcular_aabb_objeto(objeto_seleccionado)
+		_actualizar_caja_delimitadora(aabb_n)
+		objeto_seleccionado_cambiado.emit(true, obtener_datos_objeto_seleccionado())
+		return true
+
+	# Para edificios no modulares, alternar con casa modular procedural nueva en la misma posición y rotación
+	var pos_ant := objeto_seleccionado.global_position
+	var rot_ant := objeto_seleccionado.rotation_degrees.y
+	var cfg_alt := generar_config_modular_aleatoria("01_Residencial", 7.4, 8.6)
+	var nuevo := GeneradorCasaModular.crear_casa(cfg_alt)
+	if not nuevo:
+		return false
+	nuevo.set_meta("id_modelo", "casa_modular")
+	nuevo.set_meta("es_casa_modular", true)
+	nuevo.global_position = pos_ant
+	nuevo.rotation_degrees.y = rot_ant
+	_contenedor_objetos.add_child(nuevo)
+	_objetos_en_escena.append(nuevo)
+	eliminar_objeto(objeto_seleccionado)
+	seleccionar_objeto_en_escena(nuevo)
+	return true
 
 func colocar_objeto(pos_mundo: Vector3) -> Node3D:
 	if modo_demolicion:
@@ -891,13 +1202,29 @@ func aplicar_distancia_visibilidad(dist: float) -> void:
 	for obj in _objetos_en_escena:
 		if is_instance_valid(obj):
 			_aplicar_visibilidad_nodo(obj)
+	var sm := get_node_or_null("/root/SettingsManager")
+	var sombras_off := (sm != null and (int(sm.get("current_sombras")) == 0 or bool(sm.get("modo_bajo_ram"))))
+	for id_m in _multimeshes_por_modelo:
+		var mmi: MultiMeshInstance3D = _multimeshes_por_modelo[id_m]
+		if is_instance_valid(mmi):
+			# Un MultiMeshInstance3D agrupa árboles de todo el mapa alrededor de (0,0,0);
+			# no usar visibility_range_end aquí o desaparecerán árboles lejanos al acercarse a ellos.
+			mmi.visibility_range_begin = 0.0
+			mmi.visibility_range_begin_margin = 0.0
+			mmi.visibility_range_end = 0.0
+			mmi.visibility_range_end_margin = 0.0
+			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+			if sombras_off:
+				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _aplicar_visibilidad_nodo(raiz: Node) -> void:
 	var es_prop_pequeno := false
 	if raiz is Node3D and raiz.has_meta("radio_huella"):
 		es_prop_pequeno = float(raiz.get_meta("radio_huella")) <= 3.0
-	var dist_efectiva := minf(distancia_visibilidad, 220.0) if es_prop_pequeno else distancia_visibilidad
+	var dist_efectiva := minf(distancia_visibilidad * 0.65, 180.0) if es_prop_pequeno else distancia_visibilidad
 	var es_movil := OS.has_feature("android") or OS.has_feature("ios")
+	var sm := get_node_or_null("/root/SettingsManager")
+	var es_bajo := (sm != null and (int(sm.get("current_calidad")) == 0 or bool(sm.get("modo_bajo_ram"))))
 	var pila: Array[Node] = [raiz]
 	while not pila.is_empty():
 		var cur: Node = pila.pop_back()
@@ -905,11 +1232,36 @@ func _aplicar_visibilidad_nodo(raiz: Node) -> void:
 			pila.append(ch)
 		if cur is GeometryInstance3D:
 			var gi := cur as GeometryInstance3D
+			gi.visibility_range_begin = 0.0
+			gi.visibility_range_begin_margin = 0.0
 			gi.visibility_range_end = dist_efectiva
 			gi.visibility_range_end_margin = 20.0
 			gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
-			if es_movil and es_prop_pequeno:
+			if (es_movil or es_bajo) and es_prop_pequeno:
 				gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_asegurar_oclusor_edificio(raiz)
+
+func _asegurar_oclusor_edificio(raiz: Node) -> void:
+	if not (raiz is Node3D):
+		return
+	var r3 := raiz as Node3D
+	if r3.get_meta("es_casa_modular", false) or r3.has_node("OclusorCasa") or r3.has_node("OclusorEdificio"):
+		return
+	var id_m := str(r3.get_meta("id_modelo", "")).to_lower()
+	var nom := r3.name.to_lower()
+	for excl in ["arbol", "palmera", "arbusto", "roca", "pasto", "cesped", "poste", "semaforo", "cono", "valla", "puente", "tunel", "vehiculo", "camion", "auto", "barrera"]:
+		if excl in id_m or excl in nom:
+			return
+	var aabb := _calcular_aabb_objeto(r3)
+	if aabb.size.x < 4.5 or aabb.size.y < 3.0 or aabb.size.z < 4.5:
+		return
+	var occ := OccluderInstance3D.new()
+	occ.name = "OclusorEdificio"
+	var box := BoxOccluder3D.new()
+	box.size = Vector3(aabb.size.x * 0.84, aabb.size.y * 0.82, aabb.size.z * 0.84)
+	occ.occluder = box
+	occ.position = aabb.get_center()
+	r3.add_child(occ)
 
 func _obtener_radio_huella(obj: Node3D) -> float:
 	if not is_instance_valid(obj):
@@ -1200,6 +1552,8 @@ func _crear_preview_fantasma() -> void:
 	_recrear_preview_fantasma()
 
 func _recrear_preview_fantasma() -> void:
+	_preview_tint_rojo = false
+	preview_superpuesta = false
 	if _preview_fantasma and is_instance_valid(_preview_fantasma):
 		_preview_fantasma.queue_free()
 		
@@ -1248,16 +1602,20 @@ func _desactivar_colisiones_y_holograma(nodo: Node) -> void:
 func serializar_objetos() -> Array:
 	var lista: Array = []
 	for obj in _objetos_en_escena:
-		if is_instance_valid(obj):
+		if is_instance_valid(obj) and not obj.is_queued_for_deletion():
 			var id_mod = obj.get_meta("id_modelo", "casa_suburbana")
-			var item_dict := {
+			var item_dict: Dictionary = {
 				"id": id_mod,
-				"posicion": [obj.global_position.x, obj.global_position.y, obj.global_position.z],
-				"rotacion_y": obj.rotation_degrees.y,
-				"rotacion_z": obj.rotation_degrees.z,
-				"escala": [obj.scale.x, obj.scale.y, obj.scale.z],
-				"offset_y": float(obj.get_meta("offset_y", 0.0))
+				"posicion": [snappedf(obj.global_position.x, 0.001), snappedf(obj.global_position.y, 0.001), snappedf(obj.global_position.z, 0.001)],
+				"rotacion_y": snappedf(obj.rotation_degrees.y, 0.01)
 			}
+			if absf(obj.rotation_degrees.z) > 0.01:
+				item_dict["rotacion_z"] = snappedf(obj.rotation_degrees.z, 0.01)
+			if not obj.scale.is_equal_approx(Vector3.ONE):
+				item_dict["escala"] = [snappedf(obj.scale.x, 0.001), snappedf(obj.scale.y, 0.001), snappedf(obj.scale.z, 0.001)]
+			var off_y := float(obj.get_meta("offset_y", 0.0))
+			if absf(off_y) > 0.001:
+				item_dict["offset_y"] = snappedf(off_y, 0.001)
 			if obj.has_meta("config_casa"):
 				item_dict["config_casa"] = obj.get_meta("config_casa")
 			lista.append(item_dict)
@@ -1277,6 +1635,8 @@ func deserializar_objetos(lista: Array) -> void:
 		var obj: Node3D
 		if id_mod == "casa_modular" and d.has("config_casa") and d["config_casa"] is Dictionary:
 			obj = GeneradorCasaModular.crear_casa(d["config_casa"])
+			obj.set_meta("config_casa", (d["config_casa"] as Dictionary).duplicate(true))
+			obj.set_meta("es_casa_modular", true)
 		else:
 			obj = GeneradorModelosCiudad.crear_instancia_objeto(id_mod)
 		_contenedor_objetos.add_child(obj)
@@ -1290,6 +1650,7 @@ func deserializar_objetos(lista: Array) -> void:
 		obj.set_meta("id_modelo", id_mod)
 		obj.set_meta("offset_y", off_y)
 		obj.set_meta("es_objeto_ciudad", true)
+		obj.set_meta("radio_huella", _obtener_radio_huella(obj))
 		_objetos_en_escena.append(obj)
 	lista_objetos_actualizada.emit(_objetos_en_escena.size())
 
@@ -1415,6 +1776,8 @@ func _obtener_o_crear_multimesh(id_modelo: String) -> MultiMeshInstance3D:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = mesh_encontrada
 	mmi.multimesh = mm
+	mmi.visibility_range_end = 0.0
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	if mat_encontrado:
 		mmi.material_override = mat_encontrado
 		

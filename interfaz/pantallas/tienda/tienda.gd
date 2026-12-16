@@ -21,6 +21,7 @@ const RUTA_TEXTURA_BOTON := "res://recursos/iconos_tienda/btn_tienda.png"
 const CATEGORIAS := [
 	{"id": "packs", "nombre": "PASES Y PACKS", "corto": "PASES"},
 	{"id": "licencias", "nombre": "LICENCIAS", "corto": "LICENCIAS"},
+	{"id": "tarjetas", "nombre": "TARJETAS", "corto": "TARJETAS"},
 	{"id": "vehiculos", "nombre": "VEHICULOS", "corto": "VEHICULOS"},
 	{"id": "mejoras", "nombre": "MEJORAS", "corto": "MEJORAS"},
 	{"id": "estilos", "nombre": "PERSONALIZACION", "corto": "ESTILOS"},
@@ -73,6 +74,34 @@ const CATALOGO := {
 	],
 	"mejoras": [],
 	"estilos": [],
+	"tarjetas": [
+		{
+			"id": "tarjeta_alpha",
+			"codigo": "CARD-01",
+			"nombre": "Tarjeta Alpha",
+			"tipo": "Tarjeta de Convoy",
+			"desc": "Fondo panorámico exclusivo para tu tarjeta de conductor en el menú principal y salas de Convoy Online.",
+			"imagen": "res://recursos/tarjetas/Tarjeta_Aplha.jpg",
+			"tarjeta_url": "res://recursos/tarjetas/Tarjeta_Aplha.jpg",
+			"precio_monedas": 25000,
+			"precio_esmeraldas": 0,
+			"rating": 0.90,
+			"specs": [["Uso", "Menú y Convoy"], ["Formato", "Panorámico 3:1"], ["Edición", "Alpha"]]
+		},
+		{
+			"id": "tarjeta_gracias",
+			"codigo": "CARD-02",
+			"nombre": "Tarjeta Gracias",
+			"tipo": "Tarjeta de Convoy",
+			"desc": "Tarjeta especial de agradecimiento para tu perfil en el menú principal y Convoy Online.",
+			"imagen": "res://recursos/tarjetas/Tarjeta_Gracias.jpg",
+			"tarjeta_url": "res://recursos/tarjetas/Tarjeta_Gracias.jpg",
+			"precio_monedas": 35000,
+			"precio_esmeraldas": 0,
+			"rating": 0.95,
+			"specs": [["Uso", "Menú y Convoy"], ["Formato", "Panorámico 3:1"], ["Edición", "Especial"]]
+		}
+	],
 	"packs": [
 		{
 			"id": "pase_mapa",
@@ -792,7 +821,7 @@ func _crear_tarjeta(item: Dictionary, cat: String, indice: int, compacto: bool =
 	margen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var ruta_img := str(item.get("imagen", ""))
-	var tiene_img := ruta_img != "" and ResourceLoader.exists(ruta_img)
+	var tiene_img := _es_imagen_valida(ruta_img)
 	if tiene_img and not compacto:
 		card.custom_minimum_size = Vector2(260, 410)
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -829,7 +858,7 @@ func _crear_tarjeta(item: Dictionary, cat: String, indice: int, compacto: bool =
 		pv_sb.set_corner_radius_all(12)
 		preview_panel.add_theme_stylebox_override("panel", pv_sb)
 		var tex_rect := TextureRect.new()
-		tex_rect.texture = load(ruta_img) as Texture2D
+		_asignar_textura_item(ruta_img, tex_rect)
 		tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1067,7 +1096,7 @@ func _actualizar_inspector() -> void:
 	var ins_img := ins_tile.get_node_or_null("InsImg") as TextureRect
 	var margen_tile := ins_tile.get_node_or_null("MargenTile") as Control
 	var ruta_img_ins := str(item.get("imagen", ""))
-	var tiene_img_ins := ruta_img_ins != "" and ResourceLoader.exists(ruta_img_ins)
+	var tiene_img_ins := _es_imagen_valida(ruta_img_ins)
 	if tiene_img_ins:
 		ins_tile.custom_minimum_size = Vector2(0, 320)
 		if margen_tile:
@@ -1080,7 +1109,7 @@ func _actualizar_inspector() -> void:
 			ins_img.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			ins_img.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 			ins_tile.add_child(ins_img)
-		ins_img.texture = load(ruta_img_ins) as Texture2D
+		_asignar_textura_item(ruta_img_ins, ins_img)
 		ins_img.visible = true
 		ins_codigo.visible = false
 	else:
@@ -1253,10 +1282,10 @@ func _asegurar_imagen_modal(item: Dictionary) -> void:
 
 	if _modal_img_panel:
 		var ruta := str(item.get("imagen", ""))
-		var tiene := ruta != "" and ResourceLoader.exists(ruta)
+		var tiene := _es_imagen_valida(ruta)
 		_modal_img_panel.visible = tiene
 		if tiene and _modal_img_rect:
-			_modal_img_rect.texture = load(ruta) as Texture2D
+			_asignar_textura_item(ruta, _modal_img_rect)
 
 
 func _crear_contenido_boton_pago(btn: Button, tex: Texture2D, tam_ico: int) -> Label:
@@ -1405,10 +1434,21 @@ func _actualizar_estado_compra() -> void:
 		ins_estado.text = "MODO PRUEBA: no se realiza ningun cobro real."
 		ins_estado.add_theme_color_override("font_color", C_AMBER)
 	elif adquirido:
-		btn_comprar.disabled = true
-		btn_comprar.text = "ADQUIRIDO"
-		ins_estado.text = "Este articulo ya forma parte de tu operacion."
-		ins_estado.add_theme_color_override("font_color", C_AMBER)
+		if item.has("tarjeta_url"):
+			var du_t := get_node_or_null("/root/DatosUsuario")
+			var equipada := du_t != null and "tarjeta_id" in du_t and str(du_t.tarjeta_id) == str(item.get("id", ""))
+			if equipada and "tarjeta_url" in du_t and str(du_t.tarjeta_url) != str(item.get("tarjeta_url", "")):
+				du_t.tarjeta_url = str(item.get("tarjeta_url", ""))
+				du_t.save_local()
+			btn_comprar.disabled = equipada
+			btn_comprar.text = "EQUIPADA" if equipada else "EQUIPAR TARJETA"
+			ins_estado.text = "Activa en tu perfil y Convoy Online." if equipada else "Toca para equipar esta tarjeta."
+			ins_estado.add_theme_color_override("font_color", C_AMBER)
+		else:
+			btn_comprar.disabled = true
+			btn_comprar.text = "ADQUIRIDO"
+			ins_estado.text = "Este articulo ya forma parte de tu operacion."
+			ins_estado.add_theme_color_override("font_color", C_AMBER)
 	elif not puede:
 		btn_comprar.disabled = true
 		btn_comprar.text = "SALDO INSUFICIENTE"
@@ -1696,6 +1736,8 @@ func _on_btn_comprar_pressed() -> void:
 	if _item_seleccionado.is_empty():
 		return
 	if _esta_comprado(str(_item_seleccionado.get("id", ""))) and not _es_paquete_usd(_item_seleccionado) and not _es_licencia_reintento(_item_seleccionado) and not bool(_item_seleccionado.get("consumible", false)):
+		if _item_seleccionado.has("tarjeta_url"):
+			_equipar_tarjeta(_item_seleccionado)
 		return
 	_mostrar_modal_compra()
 
@@ -1888,6 +1930,11 @@ func _on_confirmar_compra() -> void:
 			var du_p := get_node_or_null("/root/DatosUsuario")
 			if str(item.get("id", "")) == "pase_mapa" and du_p and "pases_mapa" in du_p:
 				du_p.pases_mapa = int(du_p.pases_mapa) + 1
+			if item.has("tarjeta_url") and du_p:
+				if "tarjeta_id" in du_p:
+					du_p.tarjeta_id = str(item.get("id", ""))
+				if "tarjeta_url" in du_p:
+					du_p.tarjeta_url = str(item.get("tarjeta_url", ""))
 			DatosUsuario.save_local()
 			var sm := get_node_or_null("/root/SupabaseManager")
 			if sm and sm.has_method("guardar_perfil") and "access_token" in sm and not str(sm.access_token).is_empty():
@@ -2323,3 +2370,80 @@ func _reproducir_sonido_compra() -> void:
 
 func _on_btn_volver_pressed() -> void:
 	get_tree().change_scene_to_file("res://interfaz/pantallas/menu_principal/MainMenuModerno.tscn")
+
+
+# ---------------------------------------------------------------------------
+# Soporte de tarjetas (equipado y carga por URL Discord/Imgur)
+# ---------------------------------------------------------------------------
+
+var _url_tex_cache: Dictionary = {}
+var _url_tex_pendientes: Dictionary = {}
+
+func _equipar_tarjeta(item: Dictionary) -> void:
+	var du := get_node_or_null("/root/DatosUsuario")
+	if du:
+		if "tarjeta_id" in du:
+			du.tarjeta_id = str(item.get("id", ""))
+		if "tarjeta_url" in du:
+			du.tarjeta_url = str(item.get("tarjeta_url", ""))
+		du.save_local()
+	_actualizar_estado_compra()
+	_reproducir_sonido_compra()
+
+func _es_imagen_valida(ruta: String) -> bool:
+	var r := ruta.strip_edges()
+	if r.is_empty():
+		return false
+	if r.begins_with("http://") or r.begins_with("https://"):
+		return true
+	return ResourceLoader.exists(r)
+
+func _asignar_textura_item(ruta: String, rect: TextureRect) -> void:
+	if not is_instance_valid(rect):
+		return
+	var r := ruta.strip_edges()
+	if r.is_empty():
+		return
+	if not (r.begins_with("http://") or r.begins_with("https://")):
+		rect.texture = load(r) as Texture2D
+		return
+	if _url_tex_cache.has(r):
+		rect.texture = _url_tex_cache[r] as Texture2D
+		return
+	if _url_tex_pendientes.has(r):
+		_url_tex_pendientes[r].append(rect)
+		return
+
+	_url_tex_pendientes[r] = [rect]
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	var headers := PackedStringArray(["User-Agent: Mozilla/5.0"])
+	http.request_completed.connect(func(_res: int, status: int, _hdrs: PackedStringArray, body: PackedByteArray) -> void:
+		http.queue_free()
+		var espera: Array = _url_tex_pendientes.get(r, [])
+		_url_tex_pendientes.erase(r)
+		if status < 200 or status >= 300 or body.is_empty():
+			return
+		var img := _decodificar_imagen_url(body)
+		if img == null or img.is_empty():
+			return
+		var tex := ImageTexture.create_from_image(img)
+		_url_tex_cache[r] = tex
+		for target_rect in espera:
+			if is_instance_valid(target_rect):
+				target_rect.texture = tex
+	)
+	if http.request(r, headers) != OK:
+		http.queue_free()
+		_url_tex_pendientes.erase(r)
+
+func _decodificar_imagen_url(body: PackedByteArray) -> Image:
+	var img := Image.new()
+	if img.load_png_from_buffer(body) == OK:
+		return img
+	if img.load_jpg_from_buffer(body) == OK:
+		return img
+	if img.load_webp_from_buffer(body) == OK:
+		return img
+	return null

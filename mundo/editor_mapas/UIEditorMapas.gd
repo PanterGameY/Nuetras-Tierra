@@ -34,6 +34,35 @@ const FONT_ESTADO_HUD       := 21 # Barra de estado inferior y FPS
 const FONT_TEXTO_INFO       := 22 # Descripciones contextuales
 const FONT_BADGE            := 18 # Píldoras de estado ("● Activo")
 
+# Metadatos de categorías para la cabecera del panel vertical de herramientas
+const INFO_CATEGORIAS_HERRAMIENTAS := {
+	"terreno": {"nom": "Terreno", "ico": "cat_terreno"},
+	"vias": {"nom": "Vías", "ico": "cat_vias"},
+	"ciudad": {"nom": "Ciudad", "ico": "cat_ciudad"},
+	"vegetacion": {"nom": "Naturaleza", "ico": "cat_vegetacion"},
+	"muros": {"nom": "Muros", "ico": "cat_muros"},
+	"parqueo": {"nom": "Parqueos", "ico": "cat_parqueo"},
+	"concreto": {"nom": "Concreto", "ico": "cat_concreto"},
+	"gasolinera": {"nom": "Gasolineras", "ico": "cat_gasolinera"},
+	"agua": {"nom": "Agua", "ico": "cat_agua"},
+	"trafico": {"nom": "Tráfico", "ico": "cat_trafico"},
+	"spawn": {"nom": "Spawn", "ico": "cat_spawn"}
+}
+
+# Superficies y carriles para la creación de vías (selector lateral)
+const SUPERFICIES_VIA_UI := [
+	{"id": "sup_asfalto", "valor": 0, "nombre": "Asfalto", "ico": "sup_asfalto"},
+	{"id": "sup_adoquin", "valor": 3, "nombre": "Adoquín", "ico": "via_adoquin"},
+	{"id": "sup_arena", "valor": 6, "nombre": "Arena", "ico": "sup_arena"},
+	{"id": "sup_cemento", "valor": 7, "nombre": "Cemento", "ico": "sup_cemento"},
+	{"id": "sup_tierra", "valor": 8, "nombre": "Tierra", "ico": "sup_tierra"},
+	{"id": "sup_cintas", "valor": 9, "nombre": "Cintas", "ico": "sup_cintas"}
+]
+const CARRILES_VIA_UI := [1, 2, 3, 4, 6, 8]
+const MAPA_CARRILES_HERRAMIENTA := {1: "calle_1", 2: "calle_2", 3: "calle_3", 4: "avenida_4", 6: "autopista_6", 8: "doble_8"}
+const MAPA_HERRAMIENTA_CARRILES := {"calle_1": 1, "calle_2": 2, "calle_3": 3, "avenida_4": 4, "autopista_6": 6, "doble_8": 8}
+
+
 # ── SEÑALES PÚBLICAS REQUERIDAS POR EL EDITOR ───────────────────────
 signal categoria_cambiada(categoria: String)
 signal subherramienta_seleccionada(id_herramienta: String)
@@ -111,6 +140,7 @@ signal objeto_eliminar_solicitado()
 signal objeto_reemplazar_solicitado()
 signal objeto_mover_alternado(activo: bool)
 signal objeto_edicion_cerrada()
+signal objeto_conectar_carretera_solicitado()
 signal disenador_casa_solicitado(editar_seleccionada: bool)
 
 # Señales de cámara
@@ -123,6 +153,23 @@ signal centrar_camara_seleccion_solicitado()
 signal listo_seleccion_solicitado()
 signal modo_camara_movil_cambiado(modo: String)
 
+var _subherramienta_via_antes_demoler: String = "superficie_personalizada"
+
+func _alternar_demoler_vias() -> void:
+	if _subherramienta_activa == "demoler":
+		var restaurar := _subherramienta_via_antes_demoler if (not _subherramienta_via_antes_demoler.is_empty() and _subherramienta_via_antes_demoler != "demoler") else "superficie_personalizada"
+		_subherramienta_activa = restaurar
+		subherramienta_seleccionada.emit(_subherramienta_activa)
+		mostrar_notificacion("Modo Demoler desactivado.")
+	else:
+		if not _subherramienta_activa.is_empty() and _subherramienta_activa != "demoler":
+			_subherramienta_via_antes_demoler = _subherramienta_activa
+		_subherramienta_activa = "demoler"
+		subherramienta_seleccionada.emit("demoler")
+		mostrar_notificacion("Modo Demoler: toca Punto A y Punto B de la vía.")
+	_actualizar_estilo_botones_herramientas()
+	_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
+
 # Señales de muros modulares
 signal muro_tipo_cambiado(id_muro: String)
 signal muro_escala_altura_cambiada(escala: float)
@@ -131,6 +178,7 @@ signal muro_deshacer_solicitado()
 signal muro_borrar_solicitado()
 
 # Señales de vías avanzadas (tramos, superficie, demarcación y señalización)
+signal superficie_via_seleccionada(superficie: int)
 signal tramo_cambiar_tipo_via_solicitado(nuevo_tipo: int)
 signal tramo_estilo_cambiado(superficie: int, demarcacion: int)
 signal tramo_limpiar_equipamiento_solicitado()
@@ -281,6 +329,16 @@ var _follaje_pintura_activo: String = "follaje_cesped_fino"
 var _densidad_follaje: float = 0.85
 var _escala_follaje: float = 100.0
 var _borrar_follaje_activo: bool = false
+var _follaje_modo_previo: bool = false
+var _tex_grabber_follaje: Texture2D = null
+var _tex_glow_radial_follaje: Texture2D = null
+var _follaje_scroll_x: int = 0
+var _arboles_scroll_x: int = 0
+var _arboles_modo_previo: bool = false
+var _via_modo_previo: bool = false
+var _elevacion_via_ui: float = 0.0
+var _btn_burbuja_follaje: Button = null
+var _popup_capas_terreno: PanelContainer = null
 var _radio_pincel: float = 25.0
 var _fuerza_pincel: float = 0.40
 var _altura_objetivo_terreno: float = 12.0
@@ -318,7 +376,11 @@ var _tipo_acera_ui_actual: int = 0
 var _modo_distribucion_arboles_ui: int = 0
 var _arboles_seleccionados_ui: Array[String] = ["arbol_sabanero", "arbol_roble_3d"]
 var _seccion_biblioteca_activa: String = "01_Residencial"
+var _seccion_ciudad_library: String = "edificios"
+var _ciudad_scroll_x: int = 0
 var _subapartado_biblioteca_activa: String = "todos"
+var _sub_servicios_ui: String = "publicos"
+var _sub_trabajos_ui: String = "mensajero"
 
 # Textura cacheada para sliders
 var _textura_grabber: Texture2D = null
@@ -334,14 +396,32 @@ var _dict_botones_categoria: Dictionary = {}
 var _btn_deshacer_hud: Button
 var _btn_rehacer_hud: Button
 var _btn_menu_sistema: Button
+var _popup_menu_hud: PanelContainer = null
+var _colab_activo: bool = false
+var _colab_codigo: String = ""
+var _colab_num_editores: int = 0
 
-# Panel flotante de herramientas (Izquierda)
+# Panel flotante de herramientas (Derecha Vertical)
 var _panel_herramientas: PanelContainer
 var _btn_colapsar_herramientas: Button
+var _btn_colapsar_tools: Button
 var _esta_colapsado_herramientas: bool = false
-var _box_herramientas: HBoxContainer
-var _grid_herramientas: HBoxContainer
+var _box_herramientas: VBoxContainer
+var _grid_herramientas: VBoxContainer
 var _dict_botones_herramientas: Dictionary = {}
+var _lbl_tools_titulo: Label
+var _ico_tools_header: TextureRect
+var _scroll_herramientas: ScrollContainer
+var _linea_tools_header: ColorRect
+
+# Selector lateral de superficie y carriles para vías
+var _panel_carriles_via: PanelContainer
+var _box_carriles_via: VBoxContainer
+var _btn_superficies_via: Dictionary = {}
+var _btn_carriles_via: Dictionary = {}
+var _superficie_via_sel: int = 0
+var _carriles_via_sel: int = 2
+var _panel_carriles_visible: bool = false
 
 # Panel contextual de propiedades (Derecha)
 var _panel_propiedades: PanelContainer
@@ -386,7 +466,7 @@ var _dict_botones_muro: Dictionary = {}
 var _hud_inferior_izquierdo: HBoxContainer
 var _panel_camara_movil: PanelContainer
 var _botones_camara_movil: Dictionary = {}
-var _modo_camara_movil: String = ""
+var _modo_camara_movil: String = "seleccionar"
 var _widget_brujula: Control
 var _panel_telemetria: PanelContainer
 var _lbl_fps: Label
@@ -451,6 +531,10 @@ func _cargar_icono_svg(nombre: String) -> Texture2D:
 		if tex:
 			return tex
 	if FileAccess.file_exists(ruta):
+		var img := Image.new()
+		if img.load_svg_from_file(ruta) == OK:
+			return ImageTexture.create_from_image(img)
+	if FileAccess.file_exists(ruta):
 		var svg_str := FileAccess.get_file_as_string(ruta)
 		if not svg_str.is_empty():
 			var img := Image.new()
@@ -468,6 +552,7 @@ func _construir_interfaz_completa() -> void:
 
 	_construir_barra_superior_hud(_contenedor_raiz)
 	_construir_panel_herramientas(_contenedor_raiz)
+	_construir_panel_carriles_via(_contenedor_raiz)
 	_construir_panel_propiedades(_contenedor_raiz)
 	_construir_panel_sliders(_contenedor_raiz)
 	_construir_dock_camara_movil(_contenedor_raiz)
@@ -566,13 +651,11 @@ func _construir_panel_zonas_inferior(padre: Control) -> void:
 	_hbox_zonas_inferior.add_theme_constant_override("separation", 16)
 	scroll.add_child(_hbox_zonas_inferior)
 
-func _actualizar_panel_zonas_inferior(categoria: String, subherramienta: String) -> void:
-	if not is_instance_valid(_panel_zonas_inferior) or not is_instance_valid(_hbox_zonas_inferior):
-		return
-	var mostrar: bool = (categoria == "ciudad") and (subherramienta in ["zonas", "zona_carga", "zona_descarga", "zona_alquiler_trailer"] or _seccion_biblioteca_activa == "05_Zonas_Logistica")
-	if not mostrar:
+func _actualizar_panel_zonas_inferior(_categoria: String, _subherramienta: String) -> void:
+	if is_instance_valid(_panel_zonas_inferior):
+		# Las zonas logísticas se muestran en el carrusel horizontal unificado de Ciudad; ocultar este panel evita superposición.
 		_panel_zonas_inferior.visible = false
-		return
+	return
 
 	for child in _hbox_zonas_inferior.get_children():
 		child.queue_free()
@@ -856,7 +939,7 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 	_panel_categorias_izq.anchor_bottom = 1.0
 	_panel_categorias_izq.offset_left = 16.0
 	_panel_categorias_izq.offset_top = 96.0
-	_panel_categorias_izq.offset_right = 132.0
+	_panel_categorias_izq.offset_right = 144.0
 	_panel_categorias_izq.offset_bottom = -142.0
 	_panel_categorias_izq.mouse_filter = Control.MOUSE_FILTER_STOP
 	_estilar_panel_glass(_panel_categorias_izq, Color(0.06, 0.07, 0.08, 0.92), Color(0.78, 0.81, 0.85, 0.24), 18.0, 10.0)
@@ -866,11 +949,8 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 	scroll_cat.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll_cat.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll_cat.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll_cat.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	scroll_cat.follow_focus = true
-	var vbar_cat := scroll_cat.get_v_scroll_bar()
-	if vbar_cat:
-		vbar_cat.custom_minimum_size.x = 3.0
+	scroll_cat.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	scroll_cat.follow_focus = false
 	_panel_categorias_izq.add_child(scroll_cat)
 
 	_box_categorias_hud = VBoxContainer.new()
@@ -896,8 +976,9 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 		var btn := Button.new()
 		btn.text = ""
 		btn.tooltip_text = c["nombre"]
-		btn.custom_minimum_size = Vector2(92, 92)
+		btn.custom_minimum_size = Vector2(104, 104)
 		btn.focus_mode = Control.FOCUS_NONE
+		btn.mouse_filter = Control.MOUSE_FILTER_PASS
 		_estilar_boton_categoria_cuadrado(btn, false)
 
 		var tex_ico: Texture2D = null
@@ -910,18 +991,29 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 			var tr := TextureRect.new()
 			tr.texture = tex_ico
 			tr.set_anchors_preset(Control.PRESET_CENTER)
-			tr.custom_minimum_size = Vector2(68, 68)
-			tr.offset_left = -34.0
-			tr.offset_top = -34.0
-			tr.offset_right = 34.0
-			tr.offset_bottom = 34.0
+			tr.custom_minimum_size = Vector2(78, 78)
+			tr.offset_left = -39.0
+			tr.offset_top = -39.0
+			tr.offset_right = 39.0
+			tr.offset_bottom = 39.0
 			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			btn.add_child(tr)
 
 		var cat_id: String = c["id"]
-		btn.pressed.connect(func(): seleccionar_categoria(cat_id))
+		var drag_cat := {"ini": Vector2.ZERO, "scroll_ini": 0}
+		btn.button_down.connect(func():
+			drag_cat["ini"] = get_viewport().get_mouse_position() if get_viewport() else Vector2.ZERO
+			drag_cat["scroll_ini"] = scroll_cat.scroll_vertical
+		)
+		btn.pressed.connect(func():
+			var pos_fin := get_viewport().get_mouse_position() if get_viewport() else Vector2.ZERO
+			var d_px: float = pos_fin.distance_to(drag_cat["ini"])
+			var d_sc: int = absi(scroll_cat.scroll_vertical - int(drag_cat["scroll_ini"]))
+			if d_px < 24.0 and d_sc < 16:
+				seleccionar_categoria(cat_id)
+		)
 		_box_categorias_hud.add_child(btn)
 		_dict_botones_categoria[cat_id] = btn
 
@@ -979,20 +1071,25 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 	_btn_rehacer_hud.pressed.connect(func(): rehacer_solicitado.emit())
 	box_derecha.add_child(_btn_rehacer_hud)
 
-	# Colaboración Online en Tiempo Real
-	var btn_colab_hud := Button.new()
-	btn_colab_hud.name = "BtnColabHUD"
-	btn_colab_hud.text = " COLAB"
-	btn_colab_hud.tooltip_text = "Crear o unirse a proyecto de mapas online colaborativo"
-	btn_colab_hud.custom_minimum_size = Vector2(104, 50)
-	btn_colab_hud.add_theme_font_size_override("font_size", 16)
-	if _fuente_ui:
-		btn_colab_hud.add_theme_font_override("font", _fuente_ui)
-	_estilar_boton(btn_colab_hud, COLOR_PANEL_SEC, COLOR_VERDE_ACTIVO, 12.0)
-	btn_colab_hud.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
-	btn_colab_hud.pressed.connect(func(): colab_online_solicitado.emit())
-	box_derecha.add_child(btn_colab_hud)
-	set_meta("_btn_colab_hud", btn_colab_hud)
+	# Chat Global y Privado (solo ícono, sin texto)
+	var btn_chat_hud := Button.new()
+	btn_chat_hud.name = "BtnChatHUD"
+	btn_chat_hud.text = ""
+	btn_chat_hud.tooltip_text = "Chat Global y Privado"
+	btn_chat_hud.custom_minimum_size = Vector2(50, 50)
+	_estilar_boton(btn_chat_hud, COLOR_PANEL_SEC, COLOR_AMARILLO_SEL, 12.0)
+	btn_chat_hud.add_theme_color_override("icon_normal_color", COLOR_AMARILLO_SEL)
+	var ms_ed := get_node_or_null("/root/MenuSystem")
+	if ms_ed and ms_ed.has_method("crear_icono_chat"):
+		btn_chat_hud.icon = ms_ed.crear_icono_chat(26)
+		btn_chat_hud.expand_icon = true
+		btn_chat_hud.add_theme_constant_override("icon_max_width", 26)
+	btn_chat_hud.pressed.connect(func():
+		var ms := get_node_or_null("/root/MenuSystem")
+		if ms and ms.has_method("abrir_chat"):
+			ms.abrir_chat()
+	)
+	box_derecha.add_child(btn_chat_hud)
 
 	# Guardar Mapa directo (siempre visible en barra superior)
 	var btn_guardar_hud := Button.new()
@@ -1029,105 +1126,387 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 	btn_probar_hud.pressed.connect(func(): iniciar_prueba_solicitado.emit())
 	box_derecha.add_child(btn_probar_hud)
 
-	# Opciones / Sistema (⚙)
-	_btn_menu_sistema = Button.new()
-	_btn_menu_sistema.tooltip_text = "Hora Solar, Cuadrícula, Guardar y Cargar"
-	_btn_menu_sistema.custom_minimum_size = Vector2(46, 50)
-	_estilar_boton(_btn_menu_sistema, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
-	var ico_opc := _cargar_icono_svg("act_opciones")
-	if ico_opc:
-		_btn_menu_sistema.icon = ico_opc
-		_btn_menu_sistema.expand_icon = true
-		_btn_menu_sistema.add_theme_constant_override("icon_max_width", 24)
-	else:
-		_btn_menu_sistema.text = "⚙"
-		_btn_menu_sistema.add_theme_font_size_override("font_size", 22)
-	_btn_menu_sistema.pressed.connect(_alternar_popup_sistema)
-	box_derecha.add_child(_btn_menu_sistema)
+	# Botón Menú Principal (3 líneas) con Colaboración, Configuración y Salir
+	var btn_menu_hud := Button.new()
+	btn_menu_hud.name = "BtnMenuPrincipalHUD"
+	btn_menu_hud.text = ""
+	btn_menu_hud.tooltip_text = "Menú: Colaboración, Configuración y Salir"
+	btn_menu_hud.custom_minimum_size = Vector2(86, 72)
+	btn_menu_hud.icon = _cargar_icono_svg("hud_menu_tres_lineas")
+	btn_menu_hud.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn_menu_hud.expand_icon = true
+	btn_menu_hud.add_theme_constant_override("icon_max_width", 48)
+	_estilar_boton(btn_menu_hud, COLOR_PANEL_SEC, Color(0.88, 0.68, 0.28, 0.55), 14.0)
+	btn_menu_hud.add_theme_color_override("icon_normal_color", COLOR_AMARILLO_SEL)
+	btn_menu_hud.add_theme_color_override("icon_hover_color", Color.WHITE)
+	btn_menu_hud.add_theme_color_override("icon_pressed_color", COLOR_AMARILLO_SEL)
+	btn_menu_hud.pressed.connect(func():
+		if is_instance_valid(_popup_menu_hud):
+			_popup_menu_hud.queue_free()
+			_popup_menu_hud = null
+			return
+		var pop_m := PanelContainer.new()
+		pop_m.name = "PopupMenuPrincipalHUD"
+		pop_m.anchor_left = 1.0
+		pop_m.anchor_right = 1.0
+		pop_m.anchor_top = 0.0
+		pop_m.anchor_bottom = 0.0
+		pop_m.offset_left = -316.0
+		pop_m.offset_right = -20.0
+		pop_m.offset_top = 102.0
+		pop_m.offset_bottom = 382.0
+		pop_m.mouse_filter = Control.MOUSE_FILTER_STOP
+		_estilar_panel_glass(pop_m, Color(0.06, 0.07, 0.08, 0.96), Color(0.88, 0.68, 0.28, 0.45), 16.0, 12.0)
+
+		var vb_m := VBoxContainer.new()
+		vb_m.add_theme_constant_override("separation", 10)
+		pop_m.add_child(vb_m)
+
+		var btn_colab_m := Button.new()
+		btn_colab_m.text = ("● %s (%d)" % [_colab_codigo, _colab_num_editores]) if _colab_activo else "Colaboración"
+		btn_colab_m.tooltip_text = ("Sesión colaborativa activa · Código %s (%d editores)" % [_colab_codigo, _colab_num_editores]) if _colab_activo else "Crear o unirse a proyecto de mapas online colaborativo"
+		btn_colab_m.custom_minimum_size = Vector2(270, 76)
+		btn_colab_m.icon = _cargar_icono_svg("via_conectar")
+		btn_colab_m.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn_colab_m.expand_icon = true
+		btn_colab_m.add_theme_constant_override("icon_max_width", 38)
+		btn_colab_m.add_theme_constant_override("h_separation", 14)
+		btn_colab_m.add_theme_font_size_override("font_size", 24)
+		if _fuente_ui:
+			btn_colab_m.add_theme_font_override("font", _fuente_ui)
+		_estilar_boton(btn_colab_m, Color(0.10, 0.24, 0.16, 0.95) if _colab_activo else COLOR_PANEL_SEC, COLOR_VERDE_ACTIVO, 12.0, 2 if _colab_activo else 1)
+		btn_colab_m.add_theme_color_override("font_color", COLOR_VERDE_ACTIVO.lightened(0.25) if _colab_activo else COLOR_TEXTO_PRI)
+		btn_colab_m.add_theme_color_override("icon_normal_color", COLOR_VERDE_ACTIVO)
+		btn_colab_m.pressed.connect(func():
+			if is_instance_valid(_popup_menu_hud):
+				_popup_menu_hud.queue_free()
+				_popup_menu_hud = null
+			colab_online_solicitado.emit()
+		)
+		vb_m.add_child(btn_colab_m)
+		set_meta("_btn_colab_hud", btn_colab_m)
+
+		var btn_cfg_m := Button.new()
+		btn_cfg_m.text = "Configuración"
+		btn_cfg_m.custom_minimum_size = Vector2(270, 76)
+		btn_cfg_m.icon = _cargar_icono_svg("act_opciones")
+		btn_cfg_m.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn_cfg_m.expand_icon = true
+		btn_cfg_m.add_theme_constant_override("icon_max_width", 38)
+		btn_cfg_m.add_theme_constant_override("h_separation", 14)
+		btn_cfg_m.add_theme_font_size_override("font_size", 24)
+		if _fuente_ui:
+			btn_cfg_m.add_theme_font_override("font", _fuente_ui)
+		_estilar_boton(btn_cfg_m, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
+		btn_cfg_m.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+		btn_cfg_m.add_theme_color_override("icon_normal_color", COLOR_AMARILLO_SEL)
+		btn_cfg_m.pressed.connect(func():
+			if is_instance_valid(_popup_menu_hud):
+				_popup_menu_hud.queue_free()
+				_popup_menu_hud = null
+			_alternar_panel_config_editor()
+		)
+		vb_m.add_child(btn_cfg_m)
+
+		var btn_sal_m := Button.new()
+		btn_sal_m.text = "Salir del Editor"
+		btn_sal_m.custom_minimum_size = Vector2(270, 76)
+		btn_sal_m.icon = _cargar_icono_svg("act_salir")
+		btn_sal_m.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn_sal_m.expand_icon = true
+		btn_sal_m.add_theme_constant_override("icon_max_width", 38)
+		btn_sal_m.add_theme_constant_override("h_separation", 14)
+		btn_sal_m.add_theme_font_size_override("font_size", 24)
+		if _fuente_ui:
+			btn_sal_m.add_theme_font_override("font", _fuente_ui)
+		_estilar_boton(btn_sal_m, Color(0.18, 0.08, 0.08, 0.94), COLOR_CRIMSON_SALIR, 12.0, 2)
+		btn_sal_m.add_theme_color_override("font_color", Color(0.98, 0.88, 0.88))
+		btn_sal_m.add_theme_color_override("icon_normal_color", COLOR_CRIMSON_SALIR)
+		btn_sal_m.pressed.connect(func():
+			if is_instance_valid(_popup_menu_hud):
+				_popup_menu_hud.queue_free()
+				_popup_menu_hud = null
+			salir_editor_solicitado.emit()
+		)
+		vb_m.add_child(btn_sal_m)
+
+		padre.add_child(pop_m)
+		_popup_menu_hud = pop_m
+		pop_m.pivot_offset = Vector2(296.0, 0.0)
+		pop_m.scale = Vector2(0.92, 0.92)
+		pop_m.modulate.a = 0.0
+		var tw_m := create_tween().set_parallel(true).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw_m.tween_property(pop_m, "scale", Vector2.ONE, 0.22)
+		tw_m.tween_property(pop_m, "modulate:a", 1.0, 0.18)
+	)
+	box_derecha.add_child(btn_menu_hud)
 	call_deferred("_ajustar_barra_superior_hud")
 
-	# Configuración exclusiva del Editor (Rendimiento y Resolución)
-	var btn_cfg_editor := Button.new()
-	btn_cfg_editor.name = "BtnConfigEditorHUD"
-	btn_cfg_editor.text = "⚙ Config"
-	btn_cfg_editor.tooltip_text = "Rendimiento, resolución y ajustes exclusivos del Editor de Mapas"
-	btn_cfg_editor.custom_minimum_size = Vector2(96, 50)
-	btn_cfg_editor.add_theme_font_size_override("font_size", 16)
-	if _fuente_ui:
-		btn_cfg_editor.add_theme_font_override("font", _fuente_ui)
-	_estilar_boton(btn_cfg_editor, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
-	btn_cfg_editor.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
-	btn_cfg_editor.pressed.connect(_alternar_panel_config_editor)
-	box_derecha.add_child(btn_cfg_editor)
-
-	# Salir
-	var btn_salir := Button.new()
-	btn_salir.text = " Salir"
-	btn_salir.custom_minimum_size = Vector2(92, 50)
-	_estilar_boton(btn_salir, COLOR_PANEL_SEC, COLOR_CRIMSON_SALIR, 12.0)
-	btn_salir.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
-	btn_salir.add_theme_font_size_override("font_size", 17)
-	if _fuente_ui:
-		btn_salir.add_theme_font_override("font", _fuente_ui)
-	var ico_sal := _cargar_icono_svg("act_salir")
-	if ico_sal:
-		btn_salir.icon = ico_sal
-		btn_salir.expand_icon = true
-		btn_salir.add_theme_constant_override("icon_max_width", 24)
-		btn_salir.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	btn_salir.pressed.connect(func(): salir_editor_solicitado.emit())
-	box_derecha.add_child(btn_salir)
-
-# ── 2. PANEL FLOTANTE DE HERRAMIENTAS (ZONA C — IZQUIERDA) ───────────
+# ── 2. PANEL FLOTANTE DE HERRAMIENTAS (ZONA C — DERECHA VERTICAL) ───────────
 func _construir_panel_herramientas(padre: Control) -> void:
 	_panel_herramientas = PanelContainer.new()
 	_panel_herramientas.name = "PanelHerramientasFlotante"
-	_panel_herramientas.anchor_left = 0.0
+	_panel_herramientas.anchor_left = 1.0
 	_panel_herramientas.anchor_right = 1.0
-	_panel_herramientas.anchor_top = 1.0
-	_panel_herramientas.anchor_bottom = 1.0
-	_panel_herramientas.offset_left = 248.0
-	_panel_herramientas.offset_top = -140.0
-	_panel_herramientas.offset_right = -600.0
-	_panel_herramientas.offset_bottom = -16.0
+	_panel_herramientas.anchor_top = 0.0
+	_panel_herramientas.anchor_bottom = 0.0
+	_panel_herramientas.offset_left = -246.0
+	_panel_herramientas.offset_top = 112.0
+	_panel_herramientas.offset_right = -16.0
+	_panel_herramientas.offset_bottom = 376.0
 	_panel_herramientas.mouse_filter = Control.MOUSE_FILTER_STOP
 	_estilar_panel_glass(_panel_herramientas, COLOR_PANEL, COLOR_BORDE, 18.0, 10.0)
 	padre.add_child(_panel_herramientas)
 
-	var scroll_h := ScrollContainer.new()
-	scroll_h.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll_h.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll_h.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	scroll_h.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_panel_herramientas.add_child(scroll_h)
+	var vbox_panel := VBoxContainer.new()
+	vbox_panel.name = "VBoxPanelHerramientas"
+	vbox_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox_panel.add_theme_constant_override("separation", 6)
+	_panel_herramientas.add_child(vbox_panel)
 
-	_box_herramientas = HBoxContainer.new()
+	# Encabezado: icono de categoría + título + botón colapsar
+	var hbox_hdr := HBoxContainer.new()
+	hbox_hdr.name = "HeaderHerramientas"
+	hbox_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox_hdr.add_theme_constant_override("separation", 8)
+	vbox_panel.add_child(hbox_hdr)
+
+	_ico_tools_header = TextureRect.new()
+	_ico_tools_header.custom_minimum_size = Vector2(28, 28)
+	_ico_tools_header.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_ico_tools_header.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_ico_tools_header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hbox_hdr.add_child(_ico_tools_header)
+
+	_lbl_tools_titulo = Label.new()
+	_lbl_tools_titulo.text = "Terreno"
+	_lbl_tools_titulo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_tools_titulo.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_lbl_tools_titulo.clip_text = true
+	_lbl_tools_titulo.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_tools_titulo.add_theme_font_size_override("font_size", 20)
+	_lbl_tools_titulo.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+	if _fuente_ui:
+		_lbl_tools_titulo.add_theme_font_override("font", _fuente_ui)
+	hbox_hdr.add_child(_lbl_tools_titulo)
+
+	_btn_colapsar_tools = Button.new()
+	_btn_colapsar_tools.text = "⌃"
+	_btn_colapsar_tools.tooltip_text = "Colapsar panel de herramientas"
+	_btn_colapsar_tools.custom_minimum_size = Vector2(30, 30)
+	_btn_colapsar_tools.focus_mode = Control.FOCUS_NONE
+	_btn_colapsar_tools.add_theme_font_size_override("font_size", 18)
+	_estilar_boton(_btn_colapsar_tools, COLOR_PANEL_SEC, COLOR_BORDE, 9.0)
+	_btn_colapsar_tools.pressed.connect(_alternar_colapso_herramientas)
+	hbox_hdr.add_child(_btn_colapsar_tools)
+
+	_linea_tools_header = ColorRect.new()
+	_linea_tools_header.custom_minimum_size = Vector2(0, 1)
+	_linea_tools_header.color = Color(0.78, 0.81, 0.85, 0.16)
+	_linea_tools_header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox_panel.add_child(_linea_tools_header)
+
+	_scroll_herramientas = ScrollContainer.new()
+	_scroll_herramientas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll_herramientas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll_herramientas.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll_herramientas.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_scroll_herramientas.follow_focus = false
+	_scroll_herramientas.scroll_deadzone = 12
+	vbox_panel.add_child(_scroll_herramientas)
+
+	# Barra de scroll delgada con estilo glass/ámbar
+	var sb_scroll := StyleBoxFlat.new()
+	sb_scroll.bg_color = Color(0.04, 0.05, 0.06, 0.55)
+	sb_scroll.set_corner_radius_all(4)
+	sb_scroll.content_margin_left = 3.0
+	sb_scroll.content_margin_right = 3.0
+	var sb_grab := StyleBoxFlat.new()
+	sb_grab.bg_color = Color(0.78, 0.81, 0.85, 0.30)
+	sb_grab.set_corner_radius_all(4)
+	sb_grab.content_margin_left = 3.0
+	sb_grab.content_margin_right = 3.0
+	var sb_grab_hov := sb_grab.duplicate() as StyleBoxFlat
+	sb_grab_hov.bg_color = COLOR_AMARILLO_SEL
+	var vsb := _scroll_herramientas.get_v_scroll_bar()
+	vsb.add_theme_stylebox_override("scroll", sb_scroll)
+	vsb.add_theme_stylebox_override("grabber", sb_grab)
+	vsb.add_theme_stylebox_override("grabber_highlight", sb_grab_hov)
+	vsb.add_theme_stylebox_override("grabber_pressed", sb_grab_hov)
+
+	_box_herramientas = VBoxContainer.new()
 	_box_herramientas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_box_herramientas.alignment = BoxContainer.ALIGNMENT_CENTER
-	_box_herramientas.add_theme_constant_override("separation", 12)
-	scroll_h.add_child(_box_herramientas)
+	_box_herramientas.add_theme_constant_override("separation", 8)
+	_scroll_herramientas.add_child(_box_herramientas)
 
-	_grid_herramientas = HBoxContainer.new()
-	_grid_herramientas.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_grid_herramientas = VBoxContainer.new()
+	_grid_herramientas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_grid_herramientas.alignment = BoxContainer.ALIGNMENT_CENTER
-	_grid_herramientas.add_theme_constant_override("separation", 12)
+	_grid_herramientas.add_theme_constant_override("separation", 8)
 	_box_herramientas.add_child(_grid_herramientas)
 
-func _ajustar_tamano_panel_herramientas() -> void:
+func _ajustar_tamano_panel_herramientas(animar: bool = false) -> void:
 	if not is_instance_valid(_panel_herramientas):
 		return
-	_panel_herramientas.anchor_left = 0.0
+	var vp_h: float = _contenedor_raiz.size.y if (is_instance_valid(_contenedor_raiz) and _contenedor_raiz.size.y > 100.0) else (get_viewport().get_visible_rect().size.y if get_viewport() else 720.0)
+	var bottom_margin: float = 20.0
+	if is_instance_valid(_panel_propiedades) and _panel_propiedades.visible and not _esta_colapsado_propiedades:
+		if _panel_propiedades.offset_top < -20.0:
+			bottom_margin = absf(_panel_propiedades.offset_top) + 12.0
+		elif _categoria_activa == "vegetacion":
+			bottom_margin = 346.0
+	var max_h: float = maxf(120.0, vp_h - 112.0 - bottom_margin)
+	# 65 px = encabezado + separaciones + línea + márgenes internos del panel
+	var chrome_h: float = 65.0
+	var content_h: float = 0.0
+	if not _esta_colapsado_herramientas and is_instance_valid(_box_herramientas):
+		content_h = _box_herramientas.get_combined_minimum_size().y + 6.0
+	var target_h: float = minf(chrome_h + content_h, max_h)
+	_panel_herramientas.anchor_left = 1.0
 	_panel_herramientas.anchor_right = 1.0
-	_panel_herramientas.anchor_top = 1.0
-	_panel_herramientas.anchor_bottom = 1.0
-	_panel_herramientas.offset_left = 248.0
-	_panel_herramientas.offset_right = -600.0
-	_panel_herramientas.offset_bottom = -16.0
-	_panel_herramientas.offset_top = -140.0
+	_panel_herramientas.anchor_top = 0.0
+	_panel_herramientas.anchor_bottom = 0.0
+	_panel_herramientas.offset_left = -246.0
+	_panel_herramientas.offset_right = -16.0
+	_panel_herramientas.offset_top = 112.0
+	var target_bottom: float = 112.0 + target_h
+	if animar and absf(_panel_herramientas.offset_bottom - target_bottom) > 1.0:
+		var tw := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw.tween_property(_panel_herramientas, "offset_bottom", target_bottom, 0.18)
+	else:
+		_panel_herramientas.offset_bottom = target_bottom
+	_ajustar_posicion_panel_carriles_via()
 	_posicionar_dock_camara_movil()
 
 func _alternar_colapso_herramientas() -> void:
-	pass
+	_esta_colapsado_herramientas = not _esta_colapsado_herramientas
+	if is_instance_valid(_scroll_herramientas):
+		_scroll_herramientas.visible = not _esta_colapsado_herramientas
+	if is_instance_valid(_linea_tools_header):
+		_linea_tools_header.visible = not _esta_colapsado_herramientas
+	if is_instance_valid(_btn_colapsar_tools):
+		_btn_colapsar_tools.text = "⌄" if _esta_colapsado_herramientas else "⌃"
+		_btn_colapsar_tools.tooltip_text = "Expandir panel de herramientas" if _esta_colapsado_herramientas else "Colapsar panel de herramientas"
+	if _esta_colapsado_herramientas:
+		_mostrar_panel_carriles_via(false)
+	_ajustar_tamano_panel_herramientas(true)
+
+# ── SELECTOR LATERAL DE CARRILES (VÍAS) ──────────────────────────────
+func _construir_panel_carriles_via(padre: Control) -> void:
+	_panel_carriles_via = PanelContainer.new()
+	_panel_carriles_via.name = "PanelCarrilesVia"
+	_panel_carriles_via.anchor_left = 1.0
+	_panel_carriles_via.anchor_right = 1.0
+	_panel_carriles_via.anchor_top = 0.0
+	_panel_carriles_via.anchor_bottom = 0.0
+	_panel_carriles_via.offset_left = -358.0
+	_panel_carriles_via.offset_right = -254.0
+	_panel_carriles_via.offset_top = 176.0
+	_panel_carriles_via.offset_bottom = 564.0
+	_panel_carriles_via.mouse_filter = Control.MOUSE_FILTER_STOP
+	_estilar_panel_glass(_panel_carriles_via, COLOR_PANEL_SEC, COLOR_BORDE, 16.0, 10.0)
+	_panel_carriles_via.visible = false
+	padre.add_child(_panel_carriles_via)
+
+	_box_carriles_via = VBoxContainer.new()
+	_box_carriles_via.add_theme_constant_override("separation", 6)
+	_panel_carriles_via.add_child(_box_carriles_via)
+
+	var lbl := Label.new()
+	lbl.text = "CARRILES"
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.custom_minimum_size = Vector2(0, 20)
+	lbl.add_theme_font_size_override("font_size", 14)
+	lbl.add_theme_color_override("font_color", Color(0.75, 0.78, 0.84, 0.95))
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _fuente_ui:
+		lbl.add_theme_font_override("font", _fuente_ui)
+	_box_carriles_via.add_child(lbl)
+
+	for n: int in CARRILES_VIA_UI:
+		var btn := Button.new()
+		btn.text = str(n)
+		btn.tooltip_text = "%d carril%s · selecciona y traza la vía" % [n, "" if n == 1 else "es"]
+		btn.custom_minimum_size = Vector2(0, 52)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_font_size_override("font_size", 24 if n <= 4 else 20)
+		if _fuente_ui:
+			btn.add_theme_font_override("font", _fuente_ui)
+		btn.pressed.connect(func(): _seleccionar_carriles_via(n))
+		_box_carriles_via.add_child(btn)
+		_btn_carriles_via[n] = btn
+
+	_actualizar_estilos_panel_carriles()
+	_ajustar_posicion_panel_carriles_via()
+
+func _ajustar_posicion_panel_carriles_via() -> void:
+	if not is_instance_valid(_panel_carriles_via):
+		return
+	var alto: float = _box_carriles_via.get_combined_minimum_size().y + 20.0 if is_instance_valid(_box_carriles_via) else 388.0
+	_panel_carriles_via.anchor_left = 1.0
+	_panel_carriles_via.anchor_right = 1.0
+	_panel_carriles_via.anchor_top = 0.0
+	_panel_carriles_via.anchor_bottom = 0.0
+	_panel_carriles_via.offset_left = -358.0
+	_panel_carriles_via.offset_right = -254.0
+	_panel_carriles_via.offset_top = 176.0
+	_panel_carriles_via.offset_bottom = 176.0 + alto
+
+func _mostrar_panel_carriles_via(mostrar: bool) -> void:
+	_panel_carriles_visible = mostrar and _categoria_activa == "vias" and _seccion_vias_library == "vias" and not _esta_colapsado_herramientas
+	if is_instance_valid(_panel_carriles_via):
+		_panel_carriles_via.visible = _panel_carriles_visible
+		if _panel_carriles_visible:
+			_ajustar_posicion_panel_carriles_via()
+
+func _id_superficie_actual() -> String:
+	for s: Dictionary in SUPERFICIES_VIA_UI:
+		if int(s["valor"]) == _superficie_via_sel:
+			return str(s["id"])
+	return "sup_asfalto"
+
+func _seleccionar_superficie_via(id_sup: String) -> void:
+	var valor: int = 0
+	for s: Dictionary in SUPERFICIES_VIA_UI:
+		if str(s["id"]) == id_sup:
+			valor = int(s["valor"])
+			break
+	_superficie_via_sel = valor
+	if _superficie_via_sel in [6, 8]:
+		_auto_nivelar_vias_activo = true
+		auto_nivelar_vias_alternado.emit(true)
+	superficie_via_seleccionada.emit(valor)
+	_actualizar_estilo_botones_herramientas()
+	_actualizar_estilos_panel_carriles()
+	_mostrar_panel_carriles_via(true)
+	if not MAPA_HERRAMIENTA_CARRILES.has(_subherramienta_activa):
+		_seleccionar_subherramienta(str(MAPA_CARRILES_HERRAMIENTA.get(_carriles_via_sel, "calle_2")))
+	else:
+		subherramienta_seleccionada.emit(_subherramienta_activa)
+	_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
+
+func _seleccionar_carriles_via(n: int) -> void:
+	_carriles_via_sel = n
+	var id_h: String = str(MAPA_CARRILES_HERRAMIENTA.get(n, "calle_2"))
+	_seleccionar_subherramienta(id_h)
+	_actualizar_estilos_panel_carriles()
+
+func _actualizar_estilos_panel_carriles() -> void:
+	for n_v in _btn_carriles_via:
+		var btn: Button = _btn_carriles_via[n_v]
+		var activo: bool = (int(n_v) == _carriles_via_sel)
+		_estilar_boton(
+			btn,
+			Color(0.18, 0.14, 0.07, 0.94) if activo else Color(0.08, 0.09, 0.11, 0.82),
+			COLOR_AMARILLO_SEL if activo else Color(0.78, 0.81, 0.85, 0.20),
+			10.0,
+			2 if activo else 1
+		)
+		btn.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if activo else COLOR_TEXTO_PRI)
+
 
 # ── 3. PANEL CONTEXTUAL DE PROPIEDADES (ZONA D — DERECHA) ─────────────
 func _construir_panel_propiedades(padre: Control) -> void:
@@ -1153,6 +1532,7 @@ func _construir_panel_propiedades(padre: Control) -> void:
 
 	# Encabezado del Panel Contextual
 	var hbox_header := HBoxContainer.new()
+	hbox_header.name = "HeaderPropiedades"
 	hbox_header.alignment = BoxContainer.ALIGNMENT_CENTER
 	hbox_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hbox_header.add_theme_constant_override("separation", 10)
@@ -1297,7 +1677,45 @@ func _asegurar_panel_propiedades_visible_y_expandido() -> void:
 
 func _alternar_colapso_propiedades() -> void:
 	_esta_colapsado_propiedades = not _esta_colapsado_propiedades
-	_btn_colapsar_propiedades.text = "⌵" if _esta_colapsado_propiedades else "⌃"
+	var es_terreno_dock: bool = (_categoria_activa == "terreno") and (not _subherramienta_activa.begins_with("pintar")) and (not (_subherramienta_activa in ["cesped", "tierra", "roca", "agua", "lago", "rio"]))
+	var es_dock_follaje: bool = (_categoria_activa in ["vegetacion", "vias", "ciudad"]) or es_terreno_dock
+	if _btn_colapsar_propiedades:
+		_btn_colapsar_propiedades.text = "⌃" if _esta_colapsado_propiedades else "⌄"
+
+	if es_dock_follaje and is_instance_valid(_panel_propiedades):
+		var hdr := _panel_propiedades.find_child("HeaderPropiedades", true, false) as Control
+		if hdr:
+			hdr.visible = false
+		if _scroll_prop_contenido:
+			_scroll_prop_contenido.visible = not _esta_colapsado_propiedades
+		var vp_w: float = _contenedor_raiz.size.x if (is_instance_valid(_contenedor_raiz) and _contenedor_raiz.size.x > 100.0) else (get_viewport().get_visible_rect().size.x if get_viewport() else 1280.0)
+		var off_l_f: float = 20.0 if vp_w < 1100.0 else 480.0
+		_panel_propiedades.anchor_left = 0.0
+		_panel_propiedades.anchor_right = 1.0
+		_panel_propiedades.anchor_top = 1.0
+		_panel_propiedades.anchor_bottom = 1.0
+		_panel_propiedades.offset_left = off_l_f
+		_panel_propiedades.offset_right = -20.0
+		_panel_propiedades.offset_bottom = -16.0
+		if _esta_colapsado_propiedades:
+			_panel_propiedades.custom_minimum_size.y = 0.0
+			if is_inside_tree():
+				var tw_f = create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+				tw_f.tween_property(_panel_propiedades, "offset_top", 20.0, 0.25)
+				tw_f.tween_property(_panel_propiedades, "modulate:a", 0.0, 0.20)
+			else:
+				_panel_propiedades.offset_top = 20.0
+				_panel_propiedades.modulate.a = 0.0
+			_actualizar_burbuja_follaje(true, 0.0, off_l_f)
+			if is_instance_valid(_hbox_flotante_inferior):
+				_hbox_flotante_inferior.offset_top = -194.0
+				_hbox_flotante_inferior.offset_bottom = -126.0
+		else:
+			_panel_propiedades.modulate.a = 1.0
+			_ajustar_tamano_panel_propiedades()
+		_ajustar_tamano_panel_herramientas()
+		return
+
 	if _scroll_prop_contenido:
 		_scroll_prop_contenido.visible = not _esta_colapsado_propiedades
 
@@ -1317,8 +1735,6 @@ func _alternar_colapso_propiedades() -> void:
 				tween.tween_property(_panel_propiedades, "offset_top", -16.0 - 68.0, 0.25)
 			else:
 				_panel_propiedades.offset_top = -16.0 - 68.0
-			if is_instance_valid(_zona_rotacion_camara):
-				_zona_rotacion_camara.offset_bottom = maxf(340.0, vp_h - 100.0)
 		else:
 			_ajustar_tamano_panel_propiedades()
 
@@ -1327,8 +1743,11 @@ func _actualizar_panel_contextual(categoria: String, subherramienta: String) -> 
 	_categoria_activa = categoria
 	_subherramienta_activa = subherramienta
 	_id_item_activo = subherramienta
+	if MAPA_HERRAMIENTA_CARRILES.has(subherramienta):
+		_carriles_via_sel = int(MAPA_HERRAMIENTA_CARRILES[subherramienta])
+		_actualizar_estilos_panel_carriles()
 	if _btn_flotante_rotonda:
-		var mostrar_btn_via: bool = (categoria == "vias") and (subherramienta in ["rotonda", "calle_1", "calle_2", "nacional", "avenida_4", "autopista_6", "doble_8", "adoquin", "recebo", "trocha", "ciclovia", "cruce_4", "cruce_t", "dividir"])
+		var mostrar_btn_via: bool = (categoria == "vias") and (subherramienta in ["rotonda", "calle_1", "calle_2", "calle_3", "nacional", "avenida_4", "autopista_6", "doble_8", "adoquin", "recebo", "trocha", "ciclovia", "cruce_4", "cruce_t", "dividir"])
 		var mostrar_btn_muro: bool = (categoria == "muros")
 		var mostrar_btn_fin_parqueo: bool = (categoria == "parqueo") and _parqueo_hay_seleccion and (not _parqueo_finalizado)
 		var mostrar_btn_parqueo: bool = (categoria == "parqueo") and (subherramienta in ["parqueo_crear", "parqueo_nivelar", "parqueo_borrar"]) and (not mostrar_btn_fin_parqueo)
@@ -1338,18 +1757,29 @@ func _actualizar_panel_contextual(categoria: String, subherramienta: String) -> 
 		var mostrar_btn_gasolinera: bool = (categoria == "gasolinera") and (subherramienta in ["gasolinera_crear", "gasolinera_nivelar", "gasolinera_borrar"]) and (not mostrar_btn_fin_gasolinera)
 		var mostrar_btn_agua: bool = (categoria == "agua")
 		var mostrar_btn_fin_rio: bool = (categoria == "agua") and (subherramienta == "rio")
-		var mostrar_btn_auto_casas: bool = (categoria == "ciudad") and (subherramienta == "auto_casas")
-		_btn_flotante_rotonda.visible = mostrar_btn_via or mostrar_btn_muro or mostrar_btn_parqueo or mostrar_btn_concreto or mostrar_btn_gasolinera or mostrar_btn_agua or mostrar_btn_auto_casas
+		var mostrar_btn_ciudad: bool = (categoria == "ciudad") and (subherramienta != "zonificar")
+		_btn_flotante_rotonda.visible = mostrar_btn_via or mostrar_btn_muro or mostrar_btn_parqueo or mostrar_btn_concreto or mostrar_btn_gasolinera or mostrar_btn_agua or mostrar_btn_ciudad
 		if _btn_flotante_finalizar_muro:
 			_btn_flotante_finalizar_muro.visible = mostrar_btn_muro or mostrar_btn_fin_parqueo or mostrar_btn_fin_concreto or mostrar_btn_fin_gasolinera or mostrar_btn_fin_rio
 			_btn_flotante_finalizar_muro.text = "✓ FINALIZAR"
 		if _hbox_flotante_inferior:
 			_hbox_flotante_inferior.visible = _btn_flotante_rotonda.visible or (_btn_flotante_finalizar_muro != null and _btn_flotante_finalizar_muro.visible)
-		if mostrar_btn_auto_casas:
-			_btn_flotante_rotonda.text = "🏠 GENERAR CASAS"
-			var ico_ac := _cargar_icono_svg("cat_ciudad")
-			if ico_ac:
-				_btn_flotante_rotonda.icon = ico_ac
+		if mostrar_btn_ciudad:
+			if _modo_demolicion_activo:
+				_btn_flotante_rotonda.text = "🗑 DEMOLER AQUÍ"
+				var ico_dem_fl := _cargar_icono_svg("act_demoler")
+				if ico_dem_fl:
+					_btn_flotante_rotonda.icon = ico_dem_fl
+			elif subherramienta == "auto_casas":
+				_btn_flotante_rotonda.text = "🏠 GENERAR CASAS"
+				var ico_ac := _cargar_icono_svg("ciudad_modular")
+				if ico_ac:
+					_btn_flotante_rotonda.icon = ico_ac
+			else:
+				_btn_flotante_rotonda.text = "＋ COLOCAR"
+				var ico_col_c := _cargar_icono_svg("act_colocar")
+				if ico_col_c:
+					_btn_flotante_rotonda.icon = ico_col_c
 		elif mostrar_btn_muro:
 			_btn_flotante_rotonda.text = "＋ PUNTO"
 			var ico_m := _cargar_icono_svg("cat_muros")
@@ -1416,6 +1846,9 @@ func _actualizar_panel_contextual(categoria: String, subherramienta: String) -> 
 	for child in _box_prop_contenido.get_children():
 		_box_prop_contenido.remove_child(child)
 		child.queue_free()
+	if is_instance_valid(_popup_capas_terreno):
+		_popup_capas_terreno.queue_free()
+		_popup_capas_terreno = null
 	_limpiar_sliders_contenido()
 	mostrar_boton_centrar_seleccion(false)
 
@@ -1428,9 +1861,7 @@ func _actualizar_panel_contextual(categoria: String, subherramienta: String) -> 
 
 	match categoria:
 		"terreno":
-			if subherramienta == "follaje":
-				_construir_vista_pintar_follaje()
-			elif subherramienta.begins_with("pintar") or subherramienta in ["cesped", "tierra", "roca"]:
+			if subherramienta.begins_with("pintar") or subherramienta in ["cesped", "tierra", "roca"]:
 				_construir_vista_pintar_textura(subherramienta)
 			else:
 				match subherramienta:
@@ -1459,7 +1890,10 @@ func _actualizar_panel_contextual(categoria: String, subherramienta: String) -> 
 				"hist": _seccion_biblioteca_activa = "todos"
 			_construir_vista_ciudad()
 		"vegetacion":
-			_construir_vista_vegetacion()
+			if subherramienta == "follaje":
+				_construir_vista_pintar_follaje()
+			else:
+				_construir_vista_vegetacion()
 		"muros":
 			_construir_vista_muros()
 		"parqueo":
@@ -1593,6 +2027,52 @@ func _ajustar_tamano_panel_propiedades() -> void:
 			box_h += sep * float(vis_count - 1)
 		box_h = maxf(box_h, _box_prop_contenido.get_combined_minimum_size().y) + 10.0
 
+	var es_terreno_dock: bool = (_categoria_activa == "terreno") and (not _subherramienta_activa.begins_with("pintar")) and (not (_subherramienta_activa in ["cesped", "tierra", "roca", "agua", "lago", "rio"]))
+	var es_dock_follaje: bool = (_categoria_activa in ["vegetacion", "vias", "ciudad"]) or es_terreno_dock
+	var hdr := _panel_propiedades.find_child("HeaderPropiedades", true, false) as Control
+	if hdr:
+		hdr.visible = not es_dock_follaje
+
+	if es_dock_follaje:
+		if _esta_colapsado_propiedades:
+			_actualizar_burbuja_follaje(true, 0.0, 20.0 if vp_w < 1100.0 else 480.0)
+			if is_instance_valid(_hbox_flotante_inferior):
+				_hbox_flotante_inferior.offset_top = -194.0
+				_hbox_flotante_inferior.offset_bottom = -126.0
+			return
+		_panel_propiedades.modulate.a = 1.0
+		var min_h_dock: float = 310.0 if _categoria_activa == "vegetacion" else (305.0 if _categoria_activa == "ciudad" else (120.0 if es_terreno_dock else 170.0))
+		var target_h_f: float = clampf(box_h + 24.0, min_h_dock, maxf(min_h_dock, vp_h - 190.0))
+		if is_instance_valid(_scroll_prop_contenido):
+			_scroll_prop_contenido.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			_scroll_prop_contenido.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			_scroll_prop_contenido.custom_minimum_size.y = target_h_f - 24.0
+		var off_l_f: float = 20.0 if vp_w < 1100.0 else 480.0
+		_panel_propiedades.anchor_left = 0.0
+		_panel_propiedades.anchor_right = 1.0
+		_panel_propiedades.anchor_top = 1.0
+		_panel_propiedades.anchor_bottom = 1.0
+		_panel_propiedades.offset_left = off_l_f
+		_panel_propiedades.offset_right = -20.0
+		_panel_propiedades.custom_minimum_size.y = target_h_f
+		_panel_propiedades.offset_bottom = -16.0
+		_panel_propiedades.offset_top = -16.0 - target_h_f
+		_panel_propiedades.size.y = target_h_f
+		_actualizar_burbuja_follaje(false, target_h_f, off_l_f)
+		if is_instance_valid(_hbox_flotante_inferior):
+			var bot_fl: float = -16.0 - target_h_f - 66.0
+			_hbox_flotante_inferior.offset_bottom = bot_fl
+			_hbox_flotante_inferior.offset_top = bot_fl - 68.0
+		_actualizar_panel_sliders()
+		_actualizar_etiqueta_estado()
+		_ajustar_tamano_panel_herramientas()
+		return
+	elif is_instance_valid(_btn_burbuja_follaje):
+		_btn_burbuja_follaje.visible = false
+	if is_instance_valid(_hbox_flotante_inferior):
+		_hbox_flotante_inferior.offset_top = -194.0
+		_hbox_flotante_inferior.offset_bottom = -126.0
+
 	var necesita_scroll: bool = (box_h > max_scroll_h)
 	var scroll_h: float = max_scroll_h if necesita_scroll else maxf(60.0, box_h)
 	if is_instance_valid(_scroll_prop_contenido):
@@ -1613,141 +2093,182 @@ func _ajustar_tamano_panel_propiedades() -> void:
 	_panel_propiedades.offset_top = -16.0 - target_h
 	_panel_propiedades.size.y = target_h
 
-	if is_instance_valid(_zona_rotacion_camara):
-		var top_panel_px: float = vp_h - 16.0 - target_h
-		_zona_rotacion_camara.offset_left = off_l
-		_zona_rotacion_camara.offset_right = -20.0
-		_zona_rotacion_camara.offset_bottom = maxf(260.0, top_panel_px - 16.0)
-
 	_actualizar_panel_sliders()
 	_actualizar_etiqueta_estado()
+	_ajustar_tamano_panel_herramientas()
 
 # ── VISTAS CONTEXTUALES ESPECÍFICAS CON TIPOGRAFÍA ~50PX ─────────────
 
-# A. Esculpido de Terreno (Elevar, Bajar, Suavizar) — Fiel a la Imagen
-func _construir_vista_esculpido_terreno(tipo_accion: String) -> void:
-	# 1. Radio del pincel
-	_crear_fila_slider("Radio del pincel", "ico_pincel_radio", 3.0, 150.0, _radio_pincel, "m", 1.0, func(val):
+# A. Esculpido de Terreno (Elevar, Bajar, Suavizar, Pendiente) — Dock Horizontal Compacto
+func _construir_vista_esculpido_terreno(_tipo_accion: String) -> void:
+	var hbox_bot := HBoxContainer.new()
+	hbox_bot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox_bot.add_theme_constant_override("separation", 12)
+	_box_prop_contenido.add_child(hbox_bot)
+
+	var sb_track := StyleBoxFlat.new()
+	sb_track.bg_color = Color(0.04, 0.05, 0.06, 0.95)
+	sb_track.set_border_width_all(1)
+	sb_track.border_color = Color(0.78, 0.81, 0.85, 0.25)
+	sb_track.set_corner_radius_all(10)
+	sb_track.content_margin_top = 10
+	sb_track.content_margin_bottom = 10
+
+	var sb_fill := StyleBoxFlat.new()
+	sb_fill.bg_color = Color(0.88, 0.68, 0.28, 0.95)
+	sb_fill.set_corner_radius_all(10)
+	sb_fill.content_margin_top = 10
+	sb_fill.content_margin_bottom = 10
+
+	var tex_grab := _obtener_grabber_follaje()
+
+	var crear_slider_esc := func(titulo: String, min_v: float, max_v: float, val_init: float, sufijo: String, step_v: float, cb: Callable) -> PanelContainer:
+		var p := PanelContainer.new()
+		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		p.custom_minimum_size = Vector2(240, 96)
+		_estilar_panel_glass(p, Color(0.09, 0.10, 0.12, 0.92), Color(0.78, 0.81, 0.85, 0.22), 12.0, 12.0)
+		var vb := VBoxContainer.new()
+		vb.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb.add_theme_constant_override("separation", 6)
+		p.add_child(vb)
+		var hb_l := HBoxContainer.new()
+		vb.add_child(hb_l)
+		var lt := Label.new()
+		lt.text = titulo
+		lt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lt.add_theme_font_size_override("font_size", 24)
+		lt.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+		if _fuente_ui:
+			lt.add_theme_font_override("font", _fuente_ui)
+		hb_l.add_child(lt)
+		var lv := Label.new()
+		lv.text = "%d%s" % [int(round(val_init)), sufijo]
+		lv.add_theme_font_size_override("font_size", 26)
+		lv.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
+		if _fuente_ui:
+			lv.add_theme_font_override("font", _fuente_ui)
+		hb_l.add_child(lv)
+		var sl := HSlider.new()
+		sl.min_value = min_v
+		sl.max_value = max_v
+		sl.step = step_v
+		sl.value = val_init
+		sl.custom_minimum_size = Vector2(0, 36)
+		sl.add_theme_stylebox_override("slider", sb_track)
+		sl.add_theme_stylebox_override("grabber_area", sb_fill)
+		sl.add_theme_stylebox_override("grabber_area_highlight", sb_fill)
+		sl.add_theme_icon_override("grabber", tex_grab)
+		sl.add_theme_icon_override("grabber_highlight", tex_grab)
+		sl.value_changed.connect(func(v: float):
+			lv.text = "%d%s" % [int(round(v)), sufijo]
+			cb.call(v)
+		)
+		vb.add_child(sl)
+		return p
+
+	hbox_bot.add_child(crear_slider_esc.call("Tamaño del pincel", 3.0, 150.0, _radio_pincel, " m", 1.0, func(val: float):
 		_radio_pincel = val
 		radio_pincel_cambiado.emit(val)
-	)
+	))
+	hbox_bot.add_child(crear_slider_esc.call("Fuerza", 5.0, 100.0, _fuerza_pincel * 100.0, "%", 1.0, func(val: float):
+		_fuerza_pincel = val / 100.0
+		fuerza_pincel_cambiada.emit(_fuerza_pincel)
+	))
 
-	# 2. Fuerza
-	_crear_fila_slider("Fuerza", "ico_fuerza", 0.05, 1.0, _fuerza_pincel, "", 0.01, func(val):
-		_fuerza_pincel = val
-		fuerza_pincel_cambiada.emit(val)
-	)
-
-	# 3. Perfil de elevación (Suave, Medio, Fuerte)
-	var vbox_perfil := VBoxContainer.new()
-	vbox_perfil.add_theme_constant_override("separation", 10)
-	_box_prop_contenido.add_child(vbox_perfil)
-
-	var hbox_etq := HBoxContainer.new()
-	hbox_etq.add_theme_constant_override("separation", 10)
-	vbox_perfil.add_child(hbox_etq)
-
-	var ico_perf := TextureRect.new()
-	ico_perf.texture = _cargar_icono_svg("ico_perfil")
-	ico_perf.custom_minimum_size = Vector2(26, 26)
-	ico_perf.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	ico_perf.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	hbox_etq.add_child(ico_perf)
-
-	var lbl_perf := Label.new()
-	lbl_perf.text = "Perfil"
-	lbl_perf.add_theme_font_size_override("font_size", FONT_LABEL_SLIDER) # 21px
-	lbl_perf.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+	# Botón Capas (despliega Normal / Curvas / Pend.% / Altura)
+	var capa_activa: bool = (_info_vista_actual != 0)
+	var btn_capas := Button.new()
+	btn_capas.text = "Capas"
+	btn_capas.tooltip_text = "Capas de vista topográfica"
+	btn_capas.custom_minimum_size = Vector2(116, 88)
+	btn_capas.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn_capas.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn_capas.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	btn_capas.icon = _cargar_icono_svg("terreno_capas")
+	btn_capas.expand_icon = true
+	btn_capas.add_theme_constant_override("icon_max_width", 44)
+	btn_capas.add_theme_font_size_override("font_size", 17)
 	if _fuente_ui:
-		lbl_perf.add_theme_font_override("font", _fuente_ui)
-	hbox_etq.add_child(lbl_perf)
-
-	var hbox_btns_perfil := HBoxContainer.new()
-	hbox_btns_perfil.add_theme_constant_override("separation", 10)
-	vbox_perfil.add_child(hbox_btns_perfil)
-
-	_dict_botones_perfil.clear()
-	var perfiles = [
-		{"idx": 0, "nombre": "Suave", "ico": "ico_curva_suave"},
-		{"idx": 1, "nombre": "Medio", "ico": "ico_curva_medio"},
-		{"idx": 2, "nombre": "Fuerte", "ico": "ico_curva_fuerte"}
-	]
-
-	for p in perfiles:
-		var btn_p := Button.new()
-		btn_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn_p.custom_minimum_size = Vector2(0, 76)
-		btn_p.text = p["nombre"]
-		btn_p.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		btn_p.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		btn_p.add_theme_font_size_override("font_size", FONT_BOTON_GRID) # 17px
-		if _fuente_ui:
-			btn_p.add_theme_font_override("font", _fuente_ui)
-
-		var ico_c := _cargar_icono_svg(p["ico"])
-		if ico_c:
-			btn_p.icon = ico_c
-			btn_p.expand_icon = true
-			btn_p.add_theme_constant_override("icon_max_width", 44)
-
-		var p_idx: int = p["idx"]
-		btn_p.pressed.connect(func(): _seleccionar_perfil(p_idx))
-		hbox_btns_perfil.add_child(btn_p)
-		_dict_botones_perfil[p_idx] = btn_p
-
-	_actualizar_estilo_botones_perfil()
-
-	# 3B. Vistas de Información Topográfica (estilo CS2)
-	var lbl_iv := Label.new()
-	lbl_iv.text = "Info Vista (Topografía)"
-	lbl_iv.add_theme_font_size_override("font_size", FONT_LABEL_SLIDER)
-	lbl_iv.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
-	if _fuente_ui:
-		lbl_iv.add_theme_font_override("font", _fuente_ui)
-	_box_prop_contenido.add_child(lbl_iv)
-
-	var hbox_iv := HBoxContainer.new()
-	hbox_iv.add_theme_constant_override("separation", 6)
-	_box_prop_contenido.add_child(hbox_iv)
-	for iv in [
-		{"id": 0, "nom": "Normal"},
-		{"id": 1, "nom": "Curvas"},
-		{"id": 2, "nom": "Pend.%"},
-		{"id": 3, "nom": "Altura"}
-	]:
-		var btn_iv := Button.new()
-		btn_iv.text = iv["nom"]
-		btn_iv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn_iv.custom_minimum_size = Vector2(0, 44)
-		btn_iv.add_theme_font_size_override("font_size", 17)
-		var act_iv: bool = (_info_vista_actual == int(iv["id"]))
-		_estilar_boton(btn_iv, COLOR_AMARILLO_SEL if act_iv else COLOR_PANEL_SEC, COLOR_AMARILLO_PRI if act_iv else COLOR_BORDE, 8.0)
-		btn_iv.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL if act_iv else COLOR_TEXTO_PRI)
-		if _fuente_ui:
-			btn_iv.add_theme_font_override("font", _fuente_ui)
-		var iv_id := int(iv["id"])
-		btn_iv.pressed.connect(func():
-			_info_vista_actual = iv_id
-			info_vista_cambiada.emit(iv_id)
-			_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
-		)
-		hbox_iv.add_child(btn_iv)
-
-	# 4. Botones de Acción: Restablecer y Aplicar (Estándar ~50px)
-	_crear_botones_accion_inferiores(
-		func():
-			_radio_pincel = 25.0
-			_fuerza_pincel = 0.40
-			_perfil_pincel_activo = 0
-			_actualizar_slider_val("Radio del pincel", 25.0)
-			_actualizar_slider_val("Fuerza", 0.40)
-			_seleccionar_perfil(0)
-			radio_pincel_cambiado.emit(25.0)
-			fuerza_pincel_cambiada.emit(0.40)
-			mostrar_notificacion("Parámetros de pincel restablecidos."),
-		func():
-			accion_colocar_solicitada.emit()
+		btn_capas.add_theme_font_override("font", _fuente_ui)
+	_estilar_boton(btn_capas, Color(0.20, 0.16, 0.08, 0.95) if capa_activa else Color(0.08, 0.09, 0.11, 0.88), COLOR_AMARILLO_SEL if capa_activa else COLOR_BORDE, 12.0, 2 if capa_activa else 1)
+	var col_cap := COLOR_AMARILLO_SEL if capa_activa else COLOR_TEXTO_PRI
+	btn_capas.add_theme_color_override("font_color", col_cap)
+	btn_capas.add_theme_color_override("icon_normal_color", col_cap)
+	btn_capas.pressed.connect(func():
+		if is_instance_valid(_popup_capas_terreno):
+			_popup_capas_terreno.queue_free()
+			_popup_capas_terreno = null
+			return
+		var pop := PanelContainer.new()
+		pop.name = "PopupCapasTerreno"
+		pop.mouse_filter = Control.MOUSE_FILTER_STOP
+		_estilar_panel_glass(pop, Color(0.06, 0.07, 0.08, 0.96), Color(0.88, 0.68, 0.28, 0.45), 14.0, 12.0)
+		var vb_pop := VBoxContainer.new()
+		vb_pop.add_theme_constant_override("separation", 10)
+		pop.add_child(vb_pop)
+		for iv in [
+			{"id": 0, "nom": "Normal", "ico": "cat_terreno"},
+			{"id": 1, "nom": "Curvas", "ico": "ico_perfil"},
+			{"id": 2, "nom": "Pend.%", "ico": "act_nivelar"},
+			{"id": 3, "nom": "Altura", "ico": "terreno_elevar"}
+		]:
+			var b_iv := Button.new()
+			b_iv.text = iv["nom"]
+			b_iv.custom_minimum_size = Vector2(236, 72)
+			b_iv.icon = _cargar_icono_svg(iv["ico"])
+			b_iv.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b_iv.expand_icon = true
+			b_iv.add_theme_constant_override("icon_max_width", 40)
+			b_iv.add_theme_constant_override("h_separation", 14)
+			b_iv.add_theme_font_size_override("font_size", 22)
+			if _fuente_ui:
+				b_iv.add_theme_font_override("font", _fuente_ui)
+			var iv_id := int(iv["id"])
+			var act_iv: bool = (_info_vista_actual == iv_id)
+			_estilar_boton(b_iv, Color(0.20, 0.16, 0.08, 0.95) if act_iv else COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if act_iv else COLOR_BORDE, 12.0, 2 if act_iv else 1)
+			var c_iv := COLOR_AMARILLO_SEL if act_iv else COLOR_TEXTO_PRI
+			b_iv.add_theme_color_override("font_color", c_iv)
+			b_iv.add_theme_color_override("icon_normal_color", c_iv)
+			b_iv.pressed.connect(func():
+				_info_vista_actual = iv_id
+				info_vista_cambiada.emit(iv_id)
+				if is_instance_valid(_popup_capas_terreno):
+					_popup_capas_terreno.queue_free()
+					_popup_capas_terreno = null
+				_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
+			)
+			vb_pop.add_child(b_iv)
+		var padre_pop: Control = _contenedor_raiz if is_instance_valid(_contenedor_raiz) else self
+		padre_pop.add_child(pop)
+		_popup_capas_terreno = pop
+		var g_rect := btn_capas.get_global_rect()
+		var pop_w := 264.0
+		var pop_h := 346.0
+		pop.position = Vector2(clampf(g_rect.position.x + g_rect.size.x * 0.5 - pop_w * 0.5, 20.0, (padre_pop.size.x - pop_w - 20.0)), maxf(20.0, g_rect.position.y - pop_h - 14.0))
+		pop.size = Vector2(pop_w, pop_h)
 	)
+	hbox_bot.add_child(btn_capas)
+
+	var btn_reset := Button.new()
+	btn_reset.text = ""
+	btn_reset.tooltip_text = "Restablecer parámetros del pincel"
+	btn_reset.custom_minimum_size = Vector2(88, 88)
+	btn_reset.icon = _cargar_icono_svg("act_restablecer")
+	btn_reset.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn_reset.expand_icon = true
+	btn_reset.add_theme_constant_override("icon_max_width", 40)
+	_estilar_boton(btn_reset, Color(0.08, 0.09, 0.11, 0.88), COLOR_BORDE, 12.0)
+	btn_reset.pressed.connect(func():
+		_radio_pincel = 25.0
+		_fuerza_pincel = 0.40
+		_perfil_pincel_activo = 0
+		radio_pincel_cambiado.emit(25.0)
+		fuerza_pincel_cambiada.emit(0.40)
+		perfil_pincel_cambiado.emit(0)
+		mostrar_notificacion("Parámetros de pincel restablecidos.")
+		_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
+	)
+	hbox_bot.add_child(btn_reset)
 
 func _seleccionar_perfil(idx: int) -> void:
 	_perfil_pincel_activo = idx
@@ -2129,983 +2650,1399 @@ func _construir_vista_limpiar_agua() -> void:
 	btn_all.pressed.connect(func(): agua_limpiar_todo_solicitado.emit())
 	_box_prop_contenido.add_child(btn_all)
 
-# E2. Pintar Follaje 3D (Terrain3DInstancer)
+func _obtener_grabber_follaje() -> Texture2D:
+	if _tex_grabber_follaje:
+		return _tex_grabber_follaje
+	var dim := 36
+	var img := Image.create_empty(dim, dim, false, Image.FORMAT_RGBA8)
+	var centro := Vector2(dim * 0.5, dim * 0.5)
+	for x in dim:
+		for y in dim:
+			var d := Vector2(x + 0.5, y + 0.5).distance_to(centro)
+			if d <= 12.0:
+				img.set_pixel(x, y, COLOR_AMARILLO_SEL)
+			elif d <= 15.5:
+				img.set_pixel(x, y, Color(0.98, 0.96, 0.90, 0.95))
+			elif d <= 17.0:
+				var aa := clampf(1.0 - (d - 15.5) / 1.5, 0.0, 1.0)
+				img.set_pixel(x, y, Color(0.0, 0.0, 0.0, aa * 0.45))
+	_tex_grabber_follaje = ImageTexture.create_from_image(img)
+	return _tex_grabber_follaje
+
+func _obtener_glow_radial_follaje() -> Texture2D:
+	if _tex_glow_radial_follaje:
+		return _tex_glow_radial_follaje
+	var dim := 128
+	var img := Image.create_empty(dim, dim, false, Image.FORMAT_RGBA8)
+	var centro := Vector2(dim * 0.5, dim * 0.5)
+	var max_r := dim * 0.5
+	for x in dim:
+		for y in dim:
+			var d := Vector2(x + 0.5, y + 0.5).distance_to(centro) / max_r
+			var t := clampf(1.0 - d, 0.0, 1.0)
+			var alpha := pow(t, 1.8) * 0.55
+			img.set_pixel(x, y, Color(0.92, 0.70, 0.28, alpha))
+	_tex_glow_radial_follaje = ImageTexture.create_from_image(img)
+	return _tex_glow_radial_follaje
+
+func _actualizar_burbuja_follaje(oculto: bool, altura_panel: float, off_l: float) -> void:
+	if not is_instance_valid(_panel_propiedades) or not _panel_propiedades.get_parent():
+		return
+	if not is_instance_valid(_btn_burbuja_follaje):
+		_btn_burbuja_follaje = Button.new()
+		_btn_burbuja_follaje.name = "BtnBurbujaFollaje"
+		_btn_burbuja_follaje.custom_minimum_size = Vector2(152, 56)
+		_btn_burbuja_follaje.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_btn_burbuja_follaje.expand_icon = true
+		_btn_burbuja_follaje.add_theme_constant_override("icon_max_width", 40)
+		_btn_burbuja_follaje.add_theme_color_override("icon_normal_color", COLOR_AMARILLO_SEL)
+		_btn_burbuja_follaje.add_theme_color_override("icon_hover_color", Color.WHITE)
+		_btn_burbuja_follaje.add_theme_color_override("icon_pressed_color", COLOR_AMARILLO_SEL)
+		_btn_burbuja_follaje.pressed.connect(_alternar_colapso_propiedades)
+		_panel_propiedades.get_parent().add_child(_btn_burbuja_follaje)
+
+	# Pestaña integrada al borde superior del panel (mismo cristal oscuro, sin borde inferior cuando está abierto)
+	var sb_tab := StyleBoxFlat.new()
+	sb_tab.bg_color = COLOR_PANEL
+	sb_tab.border_color = Color(0.78, 0.81, 0.85, 0.30) if not oculto else Color(0.88, 0.68, 0.28, 0.72)
+	sb_tab.border_width_left = 1
+	sb_tab.border_width_top = 1
+	sb_tab.border_width_right = 1
+	sb_tab.border_width_bottom = 1 if oculto else 0
+	sb_tab.corner_radius_top_left = 16
+	sb_tab.corner_radius_top_right = 16
+	sb_tab.corner_radius_bottom_left = 16 if oculto else 0
+	sb_tab.corner_radius_bottom_right = 16 if oculto else 0
+	sb_tab.content_margin_top = 2
+	sb_tab.content_margin_bottom = 2
+	var sb_tab_hov := sb_tab.duplicate() as StyleBoxFlat
+	sb_tab_hov.bg_color = Color(0.11, 0.13, 0.16, 0.96)
+	sb_tab_hov.border_color = Color(0.88, 0.68, 0.28, 0.80)
+	_btn_burbuja_follaje.add_theme_stylebox_override("normal", sb_tab)
+	_btn_burbuja_follaje.add_theme_stylebox_override("hover", sb_tab_hov)
+	_btn_burbuja_follaje.add_theme_stylebox_override("pressed", sb_tab_hov)
+	_btn_burbuja_follaje.add_theme_stylebox_override("focus", sb_tab)
+
+	_btn_burbuja_follaje.visible = true
+	_btn_burbuja_follaje.text = ""
+	_btn_burbuja_follaje.icon = _cargar_icono_svg("dock_mostrar" if oculto else "dock_ocultar")
+	_btn_burbuja_follaje.tooltip_text = "Mostrar panel" if oculto else "Ocultar panel"
+	var vp_w: float = _contenedor_raiz.size.x if (is_instance_valid(_contenedor_raiz) and _contenedor_raiz.size.x > 100.0) else (get_viewport().get_visible_rect().size.x if get_viewport() else 1280.0)
+	var centro_x: float = (off_l + (vp_w - 20.0)) * 0.5
+	_btn_burbuja_follaje.anchor_left = 0.0
+	_btn_burbuja_follaje.anchor_right = 0.0
+	_btn_burbuja_follaje.anchor_top = 1.0
+	_btn_burbuja_follaje.anchor_bottom = 1.0
+	_btn_burbuja_follaje.offset_left = centro_x - 76.0
+	_btn_burbuja_follaje.offset_right = centro_x + 76.0
+	var target_top: float = -72.0 if oculto else (-16.0 - altura_panel - 54.0)
+	if is_inside_tree():
+		var tw_b := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw_b.tween_property(_btn_burbuja_follaje, "offset_top", target_top, 0.24)
+		tw_b.tween_property(_btn_burbuja_follaje, "offset_bottom", target_top + 56.0, 0.24)
+	else:
+		_btn_burbuja_follaje.offset_top = target_top
+		_btn_burbuja_follaje.offset_bottom = target_top + 56.0
+
+# E2. Pintar Follaje 3D (Dock Horizontal Estilo Automotive Glassmorphism - 2 Filas)
 func _construir_vista_pintar_follaje() -> void:
 	var vbox_fol := VBoxContainer.new()
-	vbox_fol.add_theme_constant_override("separation", 10)
+	vbox_fol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox_fol.add_theme_constant_override("separation", 12)
 	_box_prop_contenido.add_child(vbox_fol)
 
-	var lbl_tit := Label.new()
-	lbl_tit.text = "Biblioteca de Follaje 3D"
-	lbl_tit.add_theme_font_size_override("font_size", FONT_LABEL_SLIDER)
-	lbl_tit.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
-	if _fuente_ui:
-		lbl_tit.add_theme_font_override("font", _fuente_ui)
-	vbox_fol.add_child(lbl_tit)
+	# ── FILA 1 (ARRIBA): CARRUSEL HORIZONTAL SIN BARRA DE SCROLL (SOLO IMÁGENES)
+	var scroll_carr := ScrollContainer.new()
+	scroll_carr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll_carr.custom_minimum_size = Vector2(0, 198)
+	scroll_carr.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	scroll_carr.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll_carr.follow_focus = false
+	vbox_fol.add_child(scroll_carr)
 
-	var hbox_filt := HBoxContainer.new()
-	hbox_filt.add_theme_constant_override("separation", 6)
-	vbox_fol.add_child(hbox_filt)
-	for f_cat in [
-		{"id": "todos", "nom": "Todos"},
-		{"id": "pastos", "nom": "Césped 3D"},
-		{"id": "flores", "nom": "Flores"},
-		{"id": "arbustos", "nom": "Arbustos"}
-	]:
-		var btn_fc := Button.new()
-		btn_fc.text = f_cat["nom"]
-		btn_fc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn_fc.custom_minimum_size = Vector2(0, 42)
-		btn_fc.add_theme_font_size_override("font_size", 15)
-		if _fuente_ui:
-			btn_fc.add_theme_font_override("font", _fuente_ui)
-		var cat_id: String = f_cat["id"]
-		var act_fc: bool = (_filtro_categoria_follaje == cat_id)
-		_estilar_boton(btn_fc, COLOR_AMARILLO_SEL if act_fc else COLOR_PANEL_SEC, COLOR_AMARILLO_PRI if act_fc else COLOR_BORDE, 8.0)
-		btn_fc.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL if act_fc else COLOR_TEXTO_PRI)
-		btn_fc.pressed.connect(func():
-			_filtro_categoria_follaje = cat_id
-			_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
-		)
-		hbox_filt.add_child(btn_fc)
+	var hbox_carr := HBoxContainer.new()
+	hbox_carr.add_theme_constant_override("separation", 14)
+	scroll_carr.add_child(hbox_carr)
+	if _follaje_scroll_x > 0:
+		scroll_carr.set_deferred("scroll_horizontal", _follaje_scroll_x)
 
-	var grid_fol := GridContainer.new()
-	grid_fol.columns = 3
-	grid_fol.add_theme_constant_override("h_separation", 8)
-	grid_fol.add_theme_constant_override("v_separation", 8)
-	vbox_fol.add_child(grid_fol)
-
-	var info_sel: Dictionary = ControladorTerreno.FOLLAJE_CATALOGO[0]
 	for f_info in ControladorTerreno.FOLLAJE_CATALOGO:
-		if f_info["id"] == _follaje_pintura_activo:
-			info_sel = f_info
-		if _filtro_categoria_follaje != "todos" and str(f_info.get("categoria", "")) != _filtro_categoria_follaje:
-			continue
-		var btn_f := Button.new()
-		btn_f.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn_f.custom_minimum_size = Vector2(0, 122)
-		btn_f.text = f_info["nombre"]
-		btn_f.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		btn_f.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		btn_f.clip_text = true
-		btn_f.add_theme_font_size_override("font_size", 17)
-		if _fuente_ui:
-			btn_f.add_theme_font_override("font", _fuente_ui)
-		if ResourceLoader.exists(f_info["tex"]):
-			btn_f.icon = load(f_info["tex"]) as Texture2D
-			btn_f.expand_icon = true
-			btn_f.add_theme_constant_override("icon_max_width", 72)
 		var fid: String = f_info["id"]
 		var es_sel: bool = (fid == _follaje_pintura_activo)
-		_estilar_boton(btn_f, Color(0.18, 0.14, 0.07, 0.94) if es_sel else COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if es_sel else COLOR_BORDE, 10.0)
-		btn_f.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if es_sel else COLOR_TEXTO_PRI)
-		btn_f.pressed.connect(func():
-			_follaje_pintura_activo = fid
-			_escala_follaje = float(f_info.get("escala", 100.0))
-			follaje_pintura_cambiado.emit(fid)
-			_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
+
+		var card_f := PanelContainer.new()
+		card_f.custom_minimum_size = Vector2(186, 186)
+		card_f.mouse_filter = Control.MOUSE_FILTER_PASS
+		_estilar_panel_glass(
+			card_f,
+			Color(0.12, 0.10, 0.07, 0.96) if es_sel else Color(0.09, 0.10, 0.12, 0.92),
+			Color(0.88, 0.68, 0.28, 0.95) if es_sel else Color(0.78, 0.81, 0.85, 0.22),
+			14.0,
+			10.0
 		)
-		grid_fol.add_child(btn_f)
+		hbox_carr.add_child(card_f)
 
-	# Tarjeta de vista previa grande del follaje seleccionado
-	var card_prev := PanelContainer.new()
-	_estilar_panel_glass(card_prev, Color(0.08, 0.09, 0.11, 0.92), COLOR_BORDE_ACTIVO, 14.0, 12.0)
-	_box_prop_contenido.add_child(card_prev)
-	var vbox_prev_f := VBoxContainer.new()
-	vbox_prev_f.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox_prev_f.add_theme_constant_override("separation", 8)
-	card_prev.add_child(vbox_prev_f)
+		if es_sel:
+			var glow_bg := TextureRect.new()
+			glow_bg.texture = _obtener_glow_radial_follaje()
+			glow_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+			glow_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			glow_bg.stretch_mode = TextureRect.STRETCH_SCALE
+			glow_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			card_f.add_child(glow_bg)
 
-	var marco_f := PanelContainer.new()
-	marco_f.custom_minimum_size = Vector2(256, 256)
-	marco_f.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_estilar_panel_glass(marco_f, Color(0.05, 0.06, 0.08, 1.0), Color(0.88, 0.68, 0.28, 0.55), 14.0, 8.0)
-	vbox_prev_f.add_child(marco_f)
+		var tex_c := TextureRect.new()
+		tex_c.custom_minimum_size = Vector2(160, 160)
+		tex_c.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		tex_c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		tex_c.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tex_c.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tex_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if ResourceLoader.exists(str(f_info["tex"])):
+			tex_c.texture = load(str(f_info["tex"])) as Texture2D
+		card_f.add_child(tex_c)
 
-	var tex_prev := TextureRect.new()
-	tex_prev.custom_minimum_size = Vector2(240, 240)
-	tex_prev.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	tex_prev.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	if ResourceLoader.exists(str(info_sel["tex"])):
-		tex_prev.texture = load(str(info_sel["tex"])) as Texture2D
-	marco_f.add_child(tex_prev)
+		if es_sel:
+			var chk_badge := Label.new()
+			chk_badge.text = "✓"
+			chk_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			chk_badge.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+			chk_badge.offset_left = -32.0
+			chk_badge.offset_top = 6.0
+			chk_badge.offset_right = -8.0
+			chk_badge.offset_bottom = 32.0
+			chk_badge.add_theme_font_size_override("font_size", 22)
+			chk_badge.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
+			chk_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			card_f.add_child(chk_badge)
 
-	var lbl_nom := Label.new()
-	lbl_nom.text = str(info_sel["nombre"])
-	lbl_nom.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl_nom.add_theme_font_size_override("font_size", 24)
-	lbl_nom.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
-	if _fuente_ui:
-		lbl_nom.add_theme_font_override("font", _fuente_ui)
-	vbox_prev_f.add_child(lbl_nom)
+		# Botón nativo con filtro de desplazamiento: permite deslizar el ScrollContainer y siempre selecciona al tocar
+		var btn_hit := Button.new()
+		btn_hit.flat = true
+		btn_hit.set_anchors_preset(Control.PRESET_FULL_RECT)
+		btn_hit.mouse_filter = Control.MOUSE_FILTER_PASS
+		btn_hit.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var drag_state := {"ini": Vector2.ZERO, "scroll_ini": 0}
+		btn_hit.button_down.connect(func():
+			drag_state["ini"] = get_viewport().get_mouse_position() if get_viewport() else Vector2.ZERO
+			drag_state["scroll_ini"] = scroll_carr.scroll_horizontal
+		)
+		btn_hit.pressed.connect(func():
+			var pos_fin := get_viewport().get_mouse_position() if get_viewport() else Vector2.ZERO
+			var d_px: float = pos_fin.distance_to(drag_state["ini"])
+			var d_sc: int = absi(scroll_carr.scroll_horizontal - int(drag_state["scroll_ini"]))
+			if d_px < 24.0 and d_sc < 16:
+				_follaje_scroll_x = scroll_carr.scroll_horizontal
+				_follaje_pintura_activo = fid
+				_escala_follaje = float(f_info.get("escala", 100.0))
+				follaje_pintura_cambiado.emit(fid)
+				_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
+		)
+		card_f.add_child(btn_hit)
 
-	var lbl_tipo := Label.new()
-	lbl_tipo.text = str(info_sel.get("tipo", ""))
-	lbl_tipo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl_tipo.add_theme_font_size_override("font_size", 18)
-	lbl_tipo.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
-	if _fuente_ui:
-		lbl_tipo.add_theme_font_override("font", _fuente_ui)
-	vbox_prev_f.add_child(lbl_tipo)
+	# ── FILA 2 (ABAJO): 3 SLIDERS + TOGGLE UNIFICADO CON ICONOS ───────────────
+	var hbox_bot := HBoxContainer.new()
+	hbox_bot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox_bot.add_theme_constant_override("separation", 12)
+	vbox_fol.add_child(hbox_bot)
 
-	var lbl_desc := Label.new()
-	lbl_desc.text = str(info_sel.get("descripcion", ""))
-	lbl_desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_desc.add_theme_font_size_override("font_size", 17)
-	lbl_desc.add_theme_color_override("font_color", COLOR_TEXTO_SEC)
-	if _fuente_ui:
-		lbl_desc.add_theme_font_override("font", _fuente_ui)
-	vbox_prev_f.add_child(lbl_desc)
+	var sb_track := StyleBoxFlat.new()
+	sb_track.bg_color = Color(0.04, 0.05, 0.06, 0.95)
+	sb_track.set_border_width_all(1)
+	sb_track.border_color = Color(0.78, 0.81, 0.85, 0.25)
+	sb_track.set_corner_radius_all(10)
+	sb_track.content_margin_top = 10
+	sb_track.content_margin_bottom = 10
 
-	# Modo Pintar / Borrar
-	var hbox_modo := HBoxContainer.new()
-	hbox_modo.add_theme_constant_override("separation", 8)
-	_box_prop_contenido.add_child(hbox_modo)
-	for m_cfg in [{"borrar": false, "nom": "＋ Pintar Follaje"}, {"borrar": true, "nom": "✕ Borrar Follaje"}]:
-		var btn_md := Button.new()
-		btn_md.text = m_cfg["nom"]
-		btn_md.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn_md.custom_minimum_size = Vector2(0, 54)
-		btn_md.add_theme_font_size_override("font_size", 20)
+	var sb_fill := StyleBoxFlat.new()
+	sb_fill.bg_color = Color(0.88, 0.68, 0.28, 0.95)
+	sb_fill.set_corner_radius_all(10)
+	sb_fill.content_margin_top = 10
+	sb_fill.content_margin_bottom = 10
+
+	var tex_grab := _obtener_grabber_follaje()
+
+	var crear_slider_dock := func(titulo: String, min_v: float, max_v: float, val_init: float, sufijo: String, step_v: float, cb: Callable) -> PanelContainer:
+		var p := PanelContainer.new()
+		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		p.custom_minimum_size = Vector2(200, 82)
+		_estilar_panel_glass(p, Color(0.09, 0.10, 0.12, 0.92), Color(0.78, 0.81, 0.85, 0.22), 12.0, 12.0)
+		var vb := VBoxContainer.new()
+		vb.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb.add_theme_constant_override("separation", 6)
+		p.add_child(vb)
+		var hb_l := HBoxContainer.new()
+		vb.add_child(hb_l)
+		var lt := Label.new()
+		lt.text = titulo
+		lt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lt.add_theme_font_size_override("font_size", 17)
+		lt.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
 		if _fuente_ui:
-			btn_md.add_theme_font_override("font", _fuente_ui)
-		var es_b: bool = bool(m_cfg["borrar"])
-		var act_md: bool = (_borrar_follaje_activo == es_b)
-		var col_b := COLOR_CRIMSON_SALIR if (es_b and act_md) else (COLOR_AMARILLO_SEL if act_md else COLOR_PANEL_SEC)
-		var brd_b := Color(1.0, 0.45, 0.45, 0.85) if (es_b and act_md) else (COLOR_AMARILLO_PRI if act_md else COLOR_BORDE)
-		_estilar_boton(btn_md, col_b, brd_b, 10.0)
-		btn_md.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL if (act_md and not es_b) else Color.WHITE)
-		btn_md.pressed.connect(func():
-			_borrar_follaje_activo = es_b
-			borrar_follaje_alternado.emit(es_b)
-			_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
+			lt.add_theme_font_override("font", _fuente_ui)
+		hb_l.add_child(lt)
+		var lv := Label.new()
+		lv.text = "%d%s" % [int(round(val_init)), sufijo]
+		lv.add_theme_font_size_override("font_size", 19)
+		lv.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
+		if _fuente_ui:
+			lv.add_theme_font_override("font", _fuente_ui)
+		hb_l.add_child(lv)
+		var sl := HSlider.new()
+		sl.min_value = min_v
+		sl.max_value = max_v
+		sl.step = step_v
+		sl.value = val_init
+		sl.custom_minimum_size = Vector2(0, 36)
+		sl.add_theme_stylebox_override("slider", sb_track)
+		sl.add_theme_stylebox_override("grabber_area", sb_fill)
+		sl.add_theme_stylebox_override("grabber_area_highlight", sb_fill)
+		sl.add_theme_icon_override("grabber", tex_grab)
+		sl.add_theme_icon_override("grabber_highlight", tex_grab)
+		sl.value_changed.connect(func(v: float):
+			lv.text = "%d%s" % [int(round(v)), sufijo]
+			cb.call(v)
 		)
-		hbox_modo.add_child(btn_md)
+		vb.add_child(sl)
+		return p
 
-	_crear_fila_slider("Radio del pincel", "ico_pincel_radio", 3.0, 150.0, _radio_pincel, "m", 1.0, func(val):
+	hbox_bot.add_child(crear_slider_dock.call("Tamaño del pincel", 3.0, 150.0, _radio_pincel, " m", 1.0, func(val: float):
 		_radio_pincel = val
 		radio_pincel_cambiado.emit(val)
-	)
-	_crear_fila_slider("Densidad follaje", "ico_pincel_fuerza", 10.0, 100.0, _densidad_follaje * 100.0, "%", 5.0, func(val):
+	))
+	hbox_bot.add_child(crear_slider_dock.call("Densidad de follaje", 10.0, 100.0, _densidad_follaje * 100.0, "%", 5.0, func(val: float):
 		_densidad_follaje = val / 100.0
 		densidad_follaje_cambiada.emit(_densidad_follaje)
-	)
-	_crear_fila_slider("Escala follaje", "act_rotar", 40.0, 250.0, _escala_follaje, "%", 5.0, func(val):
+	))
+	hbox_bot.add_child(crear_slider_dock.call("Escala follaje", 40.0, 250.0, _escala_follaje, "%", 5.0, func(val: float):
 		_escala_follaje = val
 		escala_follaje_cambiada.emit(val)
-	)
+	))
 
-# F. Vías General
+	# Selector unificado Pintar / Borrar solo con iconos y transición lateral
+	var seg_ancho := 200.0
+	var seg_alto := 82.0
+	var seg_wrap := PanelContainer.new()
+	seg_wrap.custom_minimum_size = Vector2(seg_ancho, seg_alto)
+	_estilar_panel_glass(seg_wrap, Color(0.05, 0.06, 0.08, 0.94), Color(0.78, 0.81, 0.85, 0.24), 12.0, 6.0)
+	hbox_bot.add_child(seg_wrap)
+
+	var seg_stage := Control.new()
+	seg_stage.custom_minimum_size = Vector2(seg_ancho - 12.0, seg_alto - 12.0)
+	seg_wrap.add_child(seg_stage)
+
+	var pill_ind := Panel.new()
+	var pill_w := (seg_ancho - 16.0) * 0.5
+	pill_ind.size = Vector2(pill_w, seg_alto - 14.0)
+	var x_pintar := 1.0
+	var x_borrar := pill_w + 3.0
+	var sb_ind := StyleBoxFlat.new()
+	sb_ind.bg_color = Color(0.78, 0.28, 0.26, 0.95) if _borrar_follaje_activo else Color(0.88, 0.68, 0.28, 0.94)
+	sb_ind.set_corner_radius_all(9)
+	pill_ind.add_theme_stylebox_override("panel", sb_ind)
+	seg_stage.add_child(pill_ind)
+	pill_ind.position = Vector2(x_borrar if _follaje_modo_previo else x_pintar, 1.0)
+	if _follaje_modo_previo != _borrar_follaje_activo:
+		var tw_ind := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw_ind.tween_property(pill_ind, "position:x", x_borrar if _borrar_follaje_activo else x_pintar, 0.22)
+		_follaje_modo_previo = _borrar_follaje_activo
+
+	var hbox_seg_btns := HBoxContainer.new()
+	hbox_seg_btns.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hbox_seg_btns.add_theme_constant_override("separation", 0)
+	seg_stage.add_child(hbox_seg_btns)
+
+	var ico_pintar := _cargar_icono_svg("terreno_pintar")
+	if not ico_pintar:
+		ico_pintar = _cargar_icono_svg("act_colocar")
+	var ico_borrar := _cargar_icono_svg("act_demoler")
+
+	for m_cfg in [
+		{"borrar": false, "tip": "Pintar Follaje", "ico": ico_pintar},
+		{"borrar": true, "tip": "Borrar Follaje", "ico": ico_borrar}
+	]:
+		var btn_md := Button.new()
+		btn_md.text = ""
+		btn_md.tooltip_text = m_cfg["tip"]
+		btn_md.flat = true
+		btn_md.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn_md.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		btn_md.icon = m_cfg["ico"]
+		btn_md.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		btn_md.expand_icon = true
+		btn_md.add_theme_constant_override("icon_max_width", 52)
+		var es_b: bool = bool(m_cfg["borrar"])
+		var act_md: bool = (_borrar_follaje_activo == es_b)
+		btn_md.modulate = Color.WHITE if act_md else Color(0.68, 0.72, 0.78, 0.75)
+		btn_md.pressed.connect(func():
+			if _borrar_follaje_activo == es_b:
+				return
+			_follaje_modo_previo = _borrar_follaje_activo
+			_borrar_follaje_activo = es_b
+			borrar_follaje_alternado.emit(es_b)
+			var tw_go := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			tw_go.tween_property(pill_ind, "position:x", x_borrar if es_b else x_pintar, 0.20)
+			sb_ind.bg_color = Color(0.78, 0.28, 0.26, 0.95) if es_b else Color(0.88, 0.68, 0.28, 0.94)
+			_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
+		)
+		hbox_seg_btns.add_child(btn_md)
+
+# F. Vías General (Dock Horizontal Estilo Automotive Glassmorphism)
 func _construir_vista_vias_general(tipo_via: String) -> void:
-	var lbl_desc := Label.new()
-	if tipo_via == "rotonda":
-		lbl_desc.text = "Elige el número de salidas, ubica la vista previa en el terreno y pulsa 'COLOCAR ROTONDA'."
-	elif tipo_via in ["cruce_4", "cruce_t"]:
-		lbl_desc.text = "Ubica la vista previa del cruce sobre el terreno y pulsa 'Colocar Cruce'."
-	elif tipo_via == "dividir":
-		lbl_desc.text = "Apunta sobre un tramo de vía existente para insertar un nuevo nodo intermedio."
-	elif tipo_via == "conectar":
-		lbl_desc.text = "Toca dos puntos finales de vía para unirlos automáticamente."
-	elif tipo_via == "nivelar":
-		lbl_desc.text = "Ajusta la altura del terreno bajo todas las vías existentes."
-	else:
-		lbl_desc.text = "Toca o arrastra sobre el terreno para orientar la vía y pulsa 'Colocar Punto de Vía' para trazar tramos continuos."
-	lbl_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_desc.add_theme_font_size_override("font_size", FONT_TEXTO_INFO) # 18px
-	lbl_desc.add_theme_color_override("font_color", COLOR_TEXTO_SEC)
-	if _fuente_ui:
-		lbl_desc.add_theme_font_override("font", _fuente_ui)
-	_box_prop_contenido.add_child(lbl_desc)
+	var vbox_vias := VBoxContainer.new()
+	vbox_vias.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox_vias.add_theme_constant_override("separation", 12)
+	_box_prop_contenido.add_child(vbox_vias)
 
-	var vbox_acciones := VBoxContainer.new()
-	vbox_acciones.add_theme_constant_override("separation", 10)
-	_box_prop_contenido.add_child(vbox_acciones)
-
-	if tipo_via == "rotonda":
-		var lbl_sal := Label.new()
-		lbl_sal.text = "Salidas de la Rotonda"
-		lbl_sal.add_theme_font_size_override("font_size", 18)
-		lbl_sal.add_theme_color_override("font_color", COLOR_TEXTO_SEC)
-		if _fuente_ui:
-			lbl_sal.add_theme_font_override("font", _fuente_ui)
-		vbox_acciones.add_child(lbl_sal)
-
-		var hbox_sal := HBoxContainer.new()
-		hbox_sal.add_theme_constant_override("separation", 8)
-		vbox_acciones.add_child(hbox_sal)
-		var botones_sal: Array[Button] = []
-		for n_sal: int in [3, 4, 5, 6]:
-			var btn_sal := Button.new()
-			btn_sal.text = "%d" % n_sal
-			btn_sal.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			if _fuente_ui:
-				btn_sal.add_theme_font_override("font", _fuente_ui)
-			var es_sel: bool = (n_sal == _rotonda_salidas_activa)
-			btn_sal.custom_minimum_size = Vector2(0, 54)
-			btn_sal.add_theme_font_size_override("font_size", FONT_BOTON_ACCION) # 24px
-			_estilar_boton(btn_sal, COLOR_AMARILLO_SEL if es_sel else COLOR_PANEL_SEC, COLOR_AMARILLO_PRI if es_sel else COLOR_BORDE, 10.0)
-			btn_sal.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL if es_sel else COLOR_TEXTO_PRI)
-			btn_sal.set_meta("salidas", n_sal)
-			btn_sal.pressed.connect(func():
-				_rotonda_salidas_activa = n_sal
-				for b_item: Button in botones_sal:
-					var b_n: int = int(b_item.get_meta("salidas", 4))
-					var b_act: bool = (b_n == _rotonda_salidas_activa)
-					_estilar_boton(b_item, COLOR_AMARILLO_SEL if b_act else COLOR_PANEL_SEC, COLOR_AMARILLO_PRI if b_act else COLOR_BORDE, 10.0)
-					b_item.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL if b_act else COLOR_TEXTO_PRI)
-				rotonda_salidas_cambiada.emit(_rotonda_salidas_activa)
-			)
-			hbox_sal.add_child(btn_sal)
-			botones_sal.append(btn_sal)
-
-	# El botón principal de colocación está centrado en la parte inferior (_btn_flotante_rotonda)
-
-	var es_trazo_via: bool = tipo_via in ["calle_1", "calle_2", "nacional", "avenida_4", "autopista_6", "doble_8", "adoquin", "recebo", "trocha", "ciclovia"]
+	var es_trazo_via: bool = tipo_via in ["calle_1", "calle_2", "calle_3", "nacional", "avenida_4", "autopista_6", "doble_8", "adoquin", "recebo", "trocha", "ciclovia"]
 	var es_cruce: bool = tipo_via in ["cruce_4", "cruce_t"]
 
+	# Helper local para botones de calidad (Icono grande arriba + Texto claro abajo, sin emojis)
+	var crear_btn_vias := func(texto: String, ico_nombre: String, activo: bool, ancho: float, alto: float, ico_w: int = 50) -> Button:
+		var b := Button.new()
+		b.text = texto
+		b.custom_minimum_size = Vector2(ancho, alto)
+		b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		b.add_theme_font_size_override("font_size", 21)
+		if _fuente_ui:
+			b.add_theme_font_override("font", _fuente_ui)
+		var ico := _cargar_icono_svg(ico_nombre)
+		if ico:
+			b.icon = ico
+			b.expand_icon = true
+			b.add_theme_constant_override("icon_max_width", ico_w)
+		_estilar_boton(
+			b,
+			Color(0.20, 0.16, 0.08, 0.95) if activo else Color(0.08, 0.09, 0.11, 0.86),
+			COLOR_AMARILLO_SEL if activo else Color(0.78, 0.81, 0.85, 0.24),
+			12.0,
+			2 if activo else 1
+		)
+		var col_t := COLOR_AMARILLO_SEL if activo else COLOR_TEXTO_PRI
+		b.add_theme_color_override("font_color", col_t)
+		b.add_theme_color_override("icon_normal_color", col_t)
+		b.add_theme_color_override("icon_hover_color", Color.WHITE)
+		b.add_theme_color_override("icon_pressed_color", COLOR_AMARILLO_SEL)
+		return b
+
+	# Preparar estilo de slider grueso compartido con Follaje/Árboles
+	var sb_track := StyleBoxFlat.new()
+	sb_track.bg_color = Color(0.04, 0.05, 0.06, 0.95)
+	sb_track.set_border_width_all(1)
+	sb_track.border_color = Color(0.78, 0.81, 0.85, 0.25)
+	sb_track.set_corner_radius_all(10)
+	sb_track.content_margin_top = 10
+	sb_track.content_margin_bottom = 10
+
+	var sb_fill := StyleBoxFlat.new()
+	sb_fill.bg_color = Color(0.88, 0.68, 0.28, 0.95)
+	sb_fill.set_corner_radius_all(10)
+	sb_fill.content_margin_top = 10
+	sb_fill.content_margin_bottom = 10
+
+	var tex_grab := _obtener_grabber_follaje()
+
+	var crear_slider_vias := func(titulo: String, min_v: float, max_v: float, val_init: float, sufijo: String, step_v: float, cb: Callable) -> PanelContainer:
+		var p := PanelContainer.new()
+		p.size_flags_horizontal = Control.SIZE_FILL
+		p.custom_minimum_size = Vector2(290, 96)
+		_estilar_panel_glass(p, Color(0.09, 0.10, 0.12, 0.92), Color(0.78, 0.81, 0.85, 0.22), 12.0, 12.0)
+		var vb := VBoxContainer.new()
+		vb.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb.add_theme_constant_override("separation", 6)
+		p.add_child(vb)
+		var hb_l := HBoxContainer.new()
+		vb.add_child(hb_l)
+		var lt := Label.new()
+		lt.text = titulo
+		lt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lt.add_theme_font_size_override("font_size", 17)
+		lt.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+		if _fuente_ui:
+			lt.add_theme_font_override("font", _fuente_ui)
+		hb_l.add_child(lt)
+		var lv := Label.new()
+		lv.text = "%.1f%s" % [val_init, sufijo]
+		lv.add_theme_font_size_override("font_size", 19)
+		lv.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
+		if _fuente_ui:
+			lv.add_theme_font_override("font", _fuente_ui)
+		hb_l.add_child(lv)
+		var sl := HSlider.new()
+		sl.min_value = min_v
+		sl.max_value = max_v
+		sl.step = step_v
+		sl.value = val_init
+		sl.custom_minimum_size = Vector2(0, 36)
+		sl.add_theme_stylebox_override("slider", sb_track)
+		sl.add_theme_stylebox_override("grabber_area", sb_fill)
+		sl.add_theme_stylebox_override("grabber_area_highlight", sb_fill)
+		sl.add_theme_icon_override("grabber", tex_grab)
+		sl.add_theme_icon_override("grabber_highlight", tex_grab)
+		sl.value_changed.connect(func(v: float):
+			lv.text = "%.1f%s" % [v, sufijo]
+			cb.call(v)
+		)
+		vb.add_child(sl)
+		return p
+
 	if es_trazo_via:
-		var ruta_prev_via := "res://recursos/iconos_editor/vias/via_%s.png" % tipo_via
-		if ResourceLoader.exists(ruta_prev_via):
-			var panel_pv := PanelContainer.new()
-			var sb_pv := StyleBoxFlat.new()
-			sb_pv.bg_color = Color(0.08, 0.09, 0.11, 0.90)
-			sb_pv.border_color = COLOR_BORDE
-			sb_pv.set_border_width_all(1)
-			sb_pv.set_corner_radius_all(12)
-			sb_pv.set_content_margin_all(8)
-			panel_pv.add_theme_stylebox_override("panel", sb_pv)
-			var hbox_pv := HBoxContainer.new()
-			hbox_pv.add_theme_constant_override("separation", 10)
-			panel_pv.add_child(hbox_pv)
-			var tex_pv := TextureRect.new()
-			tex_pv.texture = load(ruta_prev_via)
-			tex_pv.custom_minimum_size = Vector2(92, 92)
-			tex_pv.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			tex_pv.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			hbox_pv.add_child(tex_pv)
-			var info_vias := {
-				"calle_1": ["Calle 1 Carril", "1 carril unidireccional (4.8 m). Ideal para callejones y accesos."],
-				"calle_2": ["Calle Urbana 2C", "2 carriles (8.8 m) con berma estándar y línea discontinua."],
-				"nacional": ["Carretera Nacional", "2 carriles anchos (12.4 m), berma amplia y doble línea amarilla."],
-				"avenida_4": ["Avenida 4 Carriles", "4 carriles (16.4 m) urbanos de alto flujo."],
-				"autopista_6": ["Autopista 6 Carriles", "6 carriles (25.2 m) con bermas amplias."],
-				"doble_8": ["Doble Calzada 8C", "8 carriles (33.2 m) de gran capacidad y doble amarilla."],
-				"adoquin": ["Vía Adoquinada", "2 carriles (7.8 m) estilo pueblo colonial en adoquín."],
-				"recebo": ["Vía en Recebo", "2 carriles (8.0 m) en grava compactada sin demarcación."],
-				"trocha": ["Trocha Rural", "2 carriles (7.4 m) en tierra con huellones 3D."],
-				"ciclovia": ["Ciclovía / Sendero", "1 carril (3.2 m) en superficie terracota para bicicletas."]
-			}
-			var d_via: Array = info_vias.get(tipo_via, ["Vía", "Selecciona puntos sobre el terreno para trazar."])
-			var vb_txt := VBoxContainer.new()
-			vb_txt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			vb_txt.alignment = BoxContainer.ALIGNMENT_CENTER
-			var lbl_t := Label.new()
-			lbl_t.text = str(d_via[0])
-			lbl_t.add_theme_font_size_override("font_size", 18)
-			lbl_t.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
-			if _fuente_ui: lbl_t.add_theme_font_override("font", _fuente_ui)
-			vb_txt.add_child(lbl_t)
-			var lbl_d := Label.new()
-			lbl_d.text = str(d_via[1])
-			lbl_d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			lbl_d.add_theme_font_size_override("font_size", 14)
-			lbl_d.add_theme_color_override("font_color", COLOR_TEXTO_SEC)
-			if _fuente_ui: lbl_d.add_theme_font_override("font", _fuente_ui)
-			vb_txt.add_child(lbl_d)
-			hbox_pv.add_child(vb_txt)
-			vbox_acciones.add_child(panel_pv)
+		# ── FILA 1 (ARRIBA): VÍA ACTIVA + TOGGLE CURVA/RECTA + SEPARADOR + ÁNGULO
+		var scroll_top := ScrollContainer.new()
+		scroll_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll_top.custom_minimum_size = Vector2(0, 118)
+		scroll_top.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+		scroll_top.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll_top.follow_focus = false
+		vbox_vias.add_child(scroll_top)
 
-	if es_trazo_via or tipo_via == "nivelar":
-		_crear_fila_slider("Altura Puente / Pilares", "act_nivelar", 1.5, 10.0, _umbral_puente_vias, "m", 0.5, func(v: float):
-			_umbral_puente_vias = v
-			umbral_altura_puente_cambiado.emit(v)
-		)
+		var hbox_top := HBoxContainer.new()
+		hbox_top.add_theme_constant_override("separation", 12)
+		hbox_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll_top.add_child(hbox_top)
 
-	# 2. ACCIONES CONTEXTUALES ESTRICTAS SEGÚN LA HERRAMIENTA ACTIVA
-	if es_trazo_via:
-		var card_trazo := _crear_tarjeta_seccion("MODO DE TRAZO Y SEPARADOR", _box_prop_contenido)
+		# Selector unificado animado Curva / Recta con iconos SVG grandes
+		var seg_w := 276.0
+		var seg_h := 110.0
+		var seg_wrap := PanelContainer.new()
+		seg_wrap.custom_minimum_size = Vector2(seg_w, seg_h)
+		_estilar_panel_glass(seg_wrap, Color(0.05, 0.06, 0.08, 0.94), Color(0.78, 0.81, 0.85, 0.24), 12.0, 6.0)
+		hbox_top.add_child(seg_wrap)
 
-		var hbox_trazo_modo := HBoxContainer.new()
-		hbox_trazo_modo.add_theme_constant_override("separation", 10)
-		card_trazo.add_child(hbox_trazo_modo)
+		var seg_stage := Control.new()
+		seg_stage.custom_minimum_size = Vector2(seg_w - 12.0, seg_h - 12.0)
+		seg_wrap.add_child(seg_stage)
 
-		var btn_curva := Button.new()
-		btn_curva.text = "〰️ Curva"
-		btn_curva.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn_curva.custom_minimum_size = Vector2(0, 62)
-		btn_curva.add_theme_font_size_override("font_size", 22)
-		_estilar_boton(btn_curva, Color(0.22, 0.17, 0.08, 0.94) if not _via_modo_recto_ui else Color(0.08, 0.09, 0.11, 0.82), COLOR_AMARILLO_SEL if not _via_modo_recto_ui else COLOR_BORDE, 12.0, 2 if not _via_modo_recto_ui else 1)
-		btn_curva.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if not _via_modo_recto_ui else COLOR_TEXTO_PRI)
-		if _fuente_ui: btn_curva.add_theme_font_override("font", _fuente_ui)
-		btn_curva.pressed.connect(func():
-			_via_modo_recto_ui = false
-			via_modo_recto_cambiado.emit(false)
-			_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
-		)
-		hbox_trazo_modo.add_child(btn_curva)
+		var pill_ind := Panel.new()
+		var pill_w := (seg_w - 16.0) * 0.5
+		pill_ind.size = Vector2(pill_w, seg_h - 14.0)
+		var x_curva := 1.0
+		var x_recta := pill_w + 3.0
+		var sb_ind := StyleBoxFlat.new()
+		sb_ind.bg_color = Color(0.88, 0.68, 0.28, 0.94)
+		sb_ind.set_corner_radius_all(9)
+		pill_ind.add_theme_stylebox_override("panel", sb_ind)
+		seg_stage.add_child(pill_ind)
+		pill_ind.position = Vector2(x_recta if _via_modo_previo else x_curva, 1.0)
+		if _via_modo_previo != _via_modo_recto_ui:
+			var tw_ind := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			tw_ind.tween_property(pill_ind, "position:x", x_recta if _via_modo_recto_ui else x_curva, 0.22)
+			_via_modo_previo = _via_modo_recto_ui
 
-		var btn_recta := Button.new()
-		btn_recta.text = "📏 Recta"
-		btn_recta.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn_recta.custom_minimum_size = Vector2(0, 62)
-		btn_recta.add_theme_font_size_override("font_size", 22)
-		_estilar_boton(btn_recta, Color(0.22, 0.17, 0.08, 0.94) if _via_modo_recto_ui else Color(0.08, 0.09, 0.11, 0.82), COLOR_AMARILLO_SEL if _via_modo_recto_ui else COLOR_BORDE, 12.0, 2 if _via_modo_recto_ui else 1)
-		btn_recta.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if _via_modo_recto_ui else COLOR_TEXTO_PRI)
-		if _fuente_ui: btn_recta.add_theme_font_override("font", _fuente_ui)
-		btn_recta.pressed.connect(func():
-			_via_modo_recto_ui = true
-			via_modo_recto_cambiado.emit(true)
-			_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
-		)
-		hbox_trazo_modo.add_child(btn_recta)
+		var hbox_seg := HBoxContainer.new()
+		hbox_seg.set_anchors_preset(Control.PRESET_FULL_RECT)
+		hbox_seg.add_theme_constant_override("separation", 0)
+		seg_stage.add_child(hbox_seg)
 
+		for m_cfg in [
+			{"recta": false, "nom": "Curva", "ico": "via_modo_curva"},
+			{"recta": true, "nom": "Recta", "ico": "via_modo_recta"}
+		]:
+			var btn_m := Button.new()
+			btn_m.text = m_cfg["nom"]
+			btn_m.flat = true
+			btn_m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			btn_m.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			btn_m.icon = _cargar_icono_svg(m_cfg["ico"])
+			btn_m.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			btn_m.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+			btn_m.expand_icon = true
+			btn_m.add_theme_constant_override("icon_max_width", 50)
+			btn_m.add_theme_font_size_override("font_size", 21)
+			if _fuente_ui: btn_m.add_theme_font_override("font", _fuente_ui)
+			var es_r: bool = bool(m_cfg["recta"])
+			var act_m: bool = (_via_modo_recto_ui == es_r)
+			btn_m.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL if act_m else COLOR_TEXTO_PRI)
+			btn_m.add_theme_color_override("icon_normal_color", COLOR_FONDO_PRINCIPAL if act_m else COLOR_TEXTO_PRI)
+			btn_m.pressed.connect(func():
+				if _via_modo_recto_ui == es_r:
+					return
+				_via_modo_previo = _via_modo_recto_ui
+				_via_modo_recto_ui = es_r
+				via_modo_recto_cambiado.emit(es_r)
+				var tw_go := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+				tw_go.tween_property(pill_ind, "position:x", x_recta if es_r else x_curva, 0.20)
+				_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
+			)
+			hbox_seg.add_child(btn_m)
+
+		# Separador Central + tipos con iconos SVG grandes
 		var sep_activo: bool = (_via_separador_ui > 0)
-		var btn_toggle_sep := Button.new()
-		btn_toggle_sep.text = "🚧 Separador Central: " + ("SÍ" if sep_activo else "NO")
-		btn_toggle_sep.custom_minimum_size = Vector2(0, 60)
-		btn_toggle_sep.add_theme_font_size_override("font_size", 21)
-		_estilar_boton(btn_toggle_sep, Color(0.22, 0.17, 0.08, 0.94) if sep_activo else Color(0.08, 0.09, 0.11, 0.82), COLOR_AMARILLO_SEL if sep_activo else COLOR_BORDE, 12.0, 2 if sep_activo else 1)
-		btn_toggle_sep.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if sep_activo else COLOR_TEXTO_PRI)
-		if _fuente_ui: btn_toggle_sep.add_theme_font_override("font", _fuente_ui)
+		var btn_toggle_sep: Button = crear_btn_vias.call("Separador", "via_separador", sep_activo, 152.0, 110.0, 50)
+		btn_toggle_sep.tooltip_text = "Activar o quitar separador central"
 		btn_toggle_sep.pressed.connect(func():
 			_via_separador_ui = 1 if _via_separador_ui == 0 else 0
 			via_separador_cambiado.emit(_via_separador_ui)
 			_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
 		)
-		card_trazo.add_child(btn_toggle_sep)
+		hbox_top.add_child(btn_toggle_sep)
 
 		if sep_activo:
-			var hbox_sep_tipos := HBoxContainer.new()
-			hbox_sep_tipos.add_theme_constant_override("separation", 8)
-			card_trazo.add_child(hbox_sep_tipos)
-			var ops_sep := [
-				{"id": 1, "nom": "🌿 Verde"},
-				{"id": 2, "nom": "🚧 Jersey"},
-				{"id": 3, "nom": "⬜ Concreto"}
-			]
-			for op_s in ops_sep:
-				var btn_sp := Button.new()
-				btn_sp.text = op_s["nom"]
-				btn_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				btn_sp.custom_minimum_size = Vector2(0, 56)
-				btn_sp.add_theme_font_size_override("font_size", 19)
+			for op_s in [
+				{"id": 1, "nom": "Verde", "ico": "via_sep_verde"},
+				{"id": 2, "nom": "Jersey", "ico": "via_sep_jersey"},
+				{"id": 3, "nom": "Concreto", "ico": "via_sep_concreto"}
+			]:
 				var sid: int = op_s["id"]
 				var act_s := (_via_separador_ui == sid)
-				_estilar_boton(btn_sp, Color(0.22, 0.17, 0.08, 0.94) if act_s else Color(0.08, 0.09, 0.11, 0.82), COLOR_AMARILLO_SEL if act_s else COLOR_BORDE, 12.0, 2 if act_s else 1)
-				btn_sp.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if act_s else COLOR_TEXTO_PRI)
-				if _fuente_ui: btn_sp.add_theme_font_override("font", _fuente_ui)
+				var btn_sp: Button = crear_btn_vias.call(op_s["nom"], op_s["ico"], act_s, 134.0, 110.0, 48)
 				btn_sp.pressed.connect(func():
 					_via_separador_ui = sid
 					via_separador_cambiado.emit(sid)
 					_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
 				)
-				hbox_sep_tipos.add_child(btn_sp)
+				hbox_top.add_child(btn_sp)
 
-			var lbl_hint_sep := Label.new()
-			lbl_hint_sep.text = "Se previsualiza en el centro de la vía al trazar."
-			lbl_hint_sep.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			lbl_hint_sep.add_theme_font_size_override("font_size", 16)
-			lbl_hint_sep.add_theme_color_override("font_color", COLOR_TEXTO_SEC)
-			if _fuente_ui: lbl_hint_sep.add_theme_font_override("font", _fuente_ui)
-			card_trazo.add_child(lbl_hint_sep)
-
-		var card_acc := _crear_tarjeta_seccion("ACCIONES DE CONSTRUCCIÓN", _box_prop_contenido)
-
-		var btn_terminar := Button.new()
-		btn_terminar.text = "✓ Finalizar Tramo de Vía"
-		btn_terminar.custom_minimum_size = Vector2(0, 62)
-		btn_terminar.add_theme_font_size_override("font_size", 22)
-		_estilar_boton(btn_terminar, Color(0.14, 0.24, 0.16, 0.92), Color(0.32, 0.85, 0.48, 0.85), 12.0, 2)
-		if _fuente_ui:
-			btn_terminar.add_theme_font_override("font", _fuente_ui)
-		btn_terminar.pressed.connect(func(): terminar_tramo_via_solicitado.emit())
-		card_acc.add_child(btn_terminar)
-
-		var hbox_undo_via := HBoxContainer.new()
-		hbox_undo_via.add_theme_constant_override("separation", 10)
-		card_acc.add_child(hbox_undo_via)
-
-		var btn_deshacer_pto := Button.new()
-		btn_deshacer_pto.text = "↶ Deshacer"
-		btn_deshacer_pto.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn_deshacer_pto.custom_minimum_size = Vector2(0, 58)
-		btn_deshacer_pto.add_theme_font_size_override("font_size", 21)
-		_estilar_boton(btn_deshacer_pto, Color(0.08, 0.09, 0.11, 0.82), COLOR_BORDE, 12.0)
-		if _fuente_ui:
-			btn_deshacer_pto.add_theme_font_override("font", _fuente_ui)
-		btn_deshacer_pto.pressed.connect(func(): deshacer_punto_via_solicitado.emit())
-		hbox_undo_via.add_child(btn_deshacer_pto)
-
-		var btn_rehacer_pto := Button.new()
-		btn_rehacer_pto.text = "↷ Rehacer"
-		btn_rehacer_pto.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn_rehacer_pto.custom_minimum_size = Vector2(0, 58)
-		btn_rehacer_pto.add_theme_font_size_override("font_size", 21)
-		_estilar_boton(btn_rehacer_pto, Color(0.08, 0.09, 0.11, 0.82), COLOR_BORDE, 12.0)
-		if _fuente_ui:
-			btn_rehacer_pto.add_theme_font_override("font", _fuente_ui)
-		btn_rehacer_pto.pressed.connect(func(): rehacer_solicitado.emit())
-		hbox_undo_via.add_child(btn_rehacer_pto)
-
-		var btn_autoniv_via := Button.new()
-		btn_autoniv_via.text = "⛰ Auto-Nivel / Talud: " + ("SÍ" if _auto_nivelar_vias_activo else "NO")
-		btn_autoniv_via.custom_minimum_size = Vector2(0, 58)
-		btn_autoniv_via.add_theme_font_size_override("font_size", 20)
-		_estilar_boton(btn_autoniv_via, Color(0.22, 0.17, 0.08, 0.94) if _auto_nivelar_vias_activo else Color(0.08, 0.09, 0.11, 0.82), COLOR_AMARILLO_SEL if _auto_nivelar_vias_activo else COLOR_BORDE, 12.0, 2 if _auto_nivelar_vias_activo else 1)
-		btn_autoniv_via.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if _auto_nivelar_vias_activo else COLOR_TEXTO_PRI)
-		if _fuente_ui:
-			btn_autoniv_via.add_theme_font_override("font", _fuente_ui)
-		btn_autoniv_via.pressed.connect(func():
-			_auto_nivelar_vias_activo = not _auto_nivelar_vias_activo
-			auto_nivelar_vias_alternado.emit(_auto_nivelar_vias_activo)
+		# Snap Ángulo 45°/90°
+		var btn_snap_ang: Button = crear_btn_vias.call("45° / 90°", "via_snap_angulo", _via_snap_angulo_ui, 140.0, 110.0, 50)
+		btn_snap_ang.tooltip_text = "Alinear trazo a ángulos de 45° / 90°"
+		btn_snap_ang.pressed.connect(func():
+			_via_snap_angulo_ui = not _via_snap_angulo_ui
+			via_snap_angulo_cambiado.emit(_via_snap_angulo_ui)
 			_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
 		)
-		card_acc.add_child(btn_autoniv_via)
-	elif es_cruce:
-		var btn_rotar_cruce := Button.new()
-		btn_rotar_cruce.text = "↻ Rotar Cruce (45°)"
-		btn_rotar_cruce.custom_minimum_size = Vector2(0, 60)
-		btn_rotar_cruce.add_theme_font_size_override("font_size", 22)
-		_estilar_boton(btn_rotar_cruce, Color(0.08, 0.09, 0.11, 0.82), COLOR_BORDE, 12.0)
-		if _fuente_ui:
-			btn_rotar_cruce.add_theme_font_override("font", _fuente_ui)
-		btn_rotar_cruce.pressed.connect(func(): rotar_objeto_solicitado.emit())
-		vbox_acciones.add_child(btn_rotar_cruce)
-	elif tipo_via == "conectar":
-		var btn_conectar := Button.new()
-		btn_conectar.text = "☍ Conectar Tramos Viales"
-		btn_conectar.custom_minimum_size = Vector2(0, 60)
-		btn_conectar.add_theme_font_size_override("font_size", 22)
-		_estilar_boton(btn_conectar, Color(0.08, 0.09, 0.11, 0.82), COLOR_BORDE, 12.0)
-		if _fuente_ui:
-			btn_conectar.add_theme_font_override("font", _fuente_ui)
-		btn_conectar.pressed.connect(func(): conectar_vias_solicitado.emit())
-		vbox_acciones.add_child(btn_conectar)
-	elif tipo_via == "nivelar":
-		var btn_nivelar := Button.new()
-		btn_nivelar.text = "⊞ Nivelar Terreno Bajo Carreteras"
-		btn_nivelar.custom_minimum_size = Vector2(0, 60)
-		btn_nivelar.add_theme_font_size_override("font_size", 22)
-		_estilar_boton(btn_nivelar, Color(0.08, 0.09, 0.11, 0.82), COLOR_BORDE, 12.0)
-		if _fuente_ui:
-			btn_nivelar.add_theme_font_override("font", _fuente_ui)
-		btn_nivelar.pressed.connect(func(): nivelar_terreno_vias_solicitado.emit())
-		vbox_acciones.add_child(btn_nivelar)
+		hbox_top.add_child(btn_snap_ang)
 
-	# Controles de precisión y elevación en tarjeta Glassmorphic
-	var card_prec := _crear_tarjeta_seccion("PRECISIÓN Y ELEVACIÓN", _box_prop_contenido)
-	var hbox_cs2_via := HBoxContainer.new()
-	hbox_cs2_via.add_theme_constant_override("separation", 10)
-	card_prec.add_child(hbox_cs2_via)
+		# Espaciador flexible: ancla "Adaptar Terreno" al extremo derecho del panel
+		var esp_der := Control.new()
+		esp_der.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		esp_der.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hbox_top.add_child(esp_der)
 
-	var btn_snap_ang := Button.new()
-	btn_snap_ang.text = "📐 45°/90°: " + ("SÍ" if _via_snap_angulo_ui else "NO")
-	btn_snap_ang.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_snap_ang.custom_minimum_size = Vector2(0, 58)
-	btn_snap_ang.add_theme_font_size_override("font_size", 20)
-	_estilar_boton(btn_snap_ang, Color(0.22, 0.17, 0.08, 0.94) if _via_snap_angulo_ui else Color(0.08, 0.09, 0.11, 0.82), COLOR_AMARILLO_SEL if _via_snap_angulo_ui else COLOR_BORDE, 12.0, 2 if _via_snap_angulo_ui else 1)
-	btn_snap_ang.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if _via_snap_angulo_ui else COLOR_TEXTO_PRI)
-	if _fuente_ui:
-		btn_snap_ang.add_theme_font_override("font", _fuente_ui)
-	btn_snap_ang.pressed.connect(func():
-		_via_snap_angulo_ui = not _via_snap_angulo_ui
-		via_snap_angulo_cambiado.emit(_via_snap_angulo_ui)
-		_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
-	)
-	hbox_cs2_via.add_child(btn_snap_ang)
+		# Checkbox grande: Adaptar Terreno (no aplica en Trocha ni Arena: siempre adaptan el terreno)
+		var es_via_terreno_natural := (_superficie_via_sel in [6, 8]) or (_subherramienta_activa in ["trocha", "trocha_rural"])
+		var btn_adaptar := Button.new()
+		btn_adaptar.visible = not es_via_terreno_natural
+		btn_adaptar.custom_minimum_size = Vector2(258, 110)
+		btn_adaptar.tooltip_text = "Activo: adapta el terreno a la vía. Desactivado: crea pilares de puente."
+		_estilar_boton(
+			btn_adaptar,
+			Color(0.20, 0.16, 0.08, 0.95) if _auto_nivelar_vias_activo else Color(0.08, 0.09, 0.11, 0.88),
+			COLOR_AMARILLO_SEL if _auto_nivelar_vias_activo else Color(0.78, 0.81, 0.85, 0.28),
+			12.0,
+			2 if _auto_nivelar_vias_activo else 1
+		)
+		var hb_ad := HBoxContainer.new()
+		hb_ad.set_anchors_preset(Control.PRESET_FULL_RECT)
+		hb_ad.alignment = BoxContainer.ALIGNMENT_CENTER
+		hb_ad.add_theme_constant_override("separation", 12)
+		hb_ad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn_adaptar.add_child(hb_ad)
 
-	var btn_upg := Button.new()
-	btn_upg.text = "🔧 Mejorar Vía"
-	btn_upg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_upg.custom_minimum_size = Vector2(0, 58)
-	btn_upg.add_theme_font_size_override("font_size", 20)
-	_estilar_boton(btn_upg, Color(0.22, 0.17, 0.08, 0.94) if _via_mejorar_ui else Color(0.08, 0.09, 0.11, 0.82), COLOR_AMARILLO_SEL if _via_mejorar_ui else COLOR_BORDE, 12.0, 2 if _via_mejorar_ui else 1)
-	btn_upg.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if _via_mejorar_ui else COLOR_TEXTO_PRI)
-	if _fuente_ui:
-		btn_upg.add_theme_font_override("font", _fuente_ui)
-	btn_upg.pressed.connect(func():
-		_via_mejorar_ui = not _via_mejorar_ui
-		via_mejorar_alternado.emit(_via_mejorar_ui)
-		_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
-	)
-	hbox_cs2_via.add_child(btn_upg)
+		var box_chk := Panel.new()
+		box_chk.custom_minimum_size = Vector2(36, 36)
+		box_chk.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		box_chk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sb_chk := StyleBoxFlat.new()
+		sb_chk.bg_color = COLOR_AMARILLO_SEL if _auto_nivelar_vias_activo else Color(0.05, 0.06, 0.08, 0.95)
+		sb_chk.border_color = COLOR_AMARILLO_SEL if _auto_nivelar_vias_activo else Color(0.78, 0.81, 0.85, 0.45)
+		sb_chk.set_border_width_all(2)
+		sb_chk.set_corner_radius_all(8)
+		box_chk.add_theme_stylebox_override("panel", sb_chk)
+		hb_ad.add_child(box_chk)
 
-	var hbox_elev := HBoxContainer.new()
-	hbox_elev.add_theme_constant_override("separation", 10)
-	card_prec.add_child(hbox_elev)
-	for el_cfg in [{"t": "⬇ -3m", "d": -3.0}, {"t": "0m Suelo", "d": 0.0}, {"t": "⬆ +3m", "d": 3.0}]:
-		var btn_el := Button.new()
-		btn_el.text = el_cfg["t"]
-		btn_el.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn_el.custom_minimum_size = Vector2(0, 56)
-		btn_el.add_theme_font_size_override("font_size", 20)
-		_estilar_boton(btn_el, Color(0.08, 0.09, 0.11, 0.82), COLOR_BORDE, 12.0)
+		if _auto_nivelar_vias_activo:
+			var lbl_tick := Label.new()
+			lbl_tick.text = "✓"
+			lbl_tick.set_anchors_preset(Control.PRESET_FULL_RECT)
+			lbl_tick.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			lbl_tick.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			lbl_tick.add_theme_font_size_override("font_size", 24)
+			lbl_tick.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL)
+			lbl_tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			box_chk.add_child(lbl_tick)
+
+		var lbl_ad_t := Label.new()
+		lbl_ad_t.text = "Adaptar Terreno"
+		lbl_ad_t.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl_ad_t.add_theme_font_size_override("font_size", 25)
+		lbl_ad_t.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if _auto_nivelar_vias_activo else COLOR_TEXTO_PRI)
+		lbl_ad_t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if _fuente_ui: lbl_ad_t.add_theme_font_override("font", _fuente_ui)
+		hb_ad.add_child(lbl_ad_t)
+
+		btn_adaptar.pressed.connect(func():
+			_auto_nivelar_vias_activo = not _auto_nivelar_vias_activo
+			auto_nivelar_vias_alternado.emit(_auto_nivelar_vias_activo)
+			_actualizar_estilo_botones_herramientas()
+			mostrar_notificacion("Adaptar terreno: ACTIVADO" if _auto_nivelar_vias_activo else "Adaptar terreno: DESACTIVADO (creará pilares)")
+			_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
+		)
+		hbox_top.add_child(btn_adaptar)
+
+		# Botón Demoler (tramo A -> B) al lado derecho de Adaptar Terreno
+		var demoler_via_act: bool = (_subherramienta_activa == "demoler")
+		var btn_demoler := Button.new()
+		btn_demoler.custom_minimum_size = Vector2(182, 110)
+		btn_demoler.tooltip_text = "Demoler tramo de vía seleccionando Punto A y Punto B."
+		_estilar_boton(
+			btn_demoler,
+			Color(0.28, 0.10, 0.10, 0.96) if demoler_via_act else Color(0.08, 0.09, 0.11, 0.88),
+			COLOR_CRIMSON_SALIR if demoler_via_act else Color(0.78, 0.28, 0.26, 0.45),
+			12.0,
+			2 if demoler_via_act else 1
+		)
+		var hb_dem := HBoxContainer.new()
+		hb_dem.set_anchors_preset(Control.PRESET_FULL_RECT)
+		hb_dem.alignment = BoxContainer.ALIGNMENT_CENTER
+		hb_dem.add_theme_constant_override("separation", 10)
+		hb_dem.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn_demoler.add_child(hb_dem)
+
+		var ico_dem_tex := _cargar_icono_svg("act_demoler")
+		if ico_dem_tex:
+			var tr_dem := TextureRect.new()
+			tr_dem.texture = ico_dem_tex
+			tr_dem.custom_minimum_size = Vector2(34, 34)
+			tr_dem.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr_dem.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tr_dem.modulate = Color(1.0, 0.55, 0.52, 1.0) if demoler_via_act else COLOR_TEXTO_PRI
+			tr_dem.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			hb_dem.add_child(tr_dem)
+
+		var lbl_dem_t := Label.new()
+		lbl_dem_t.text = "Demoler"
+		lbl_dem_t.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl_dem_t.add_theme_font_size_override("font_size", 24)
+		lbl_dem_t.add_theme_color_override("font_color", Color(1.0, 0.62, 0.58, 1.0) if demoler_via_act else COLOR_TEXTO_PRI)
+		lbl_dem_t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if _fuente_ui: lbl_dem_t.add_theme_font_override("font", _fuente_ui)
+		hb_dem.add_child(lbl_dem_t)
+
+		btn_demoler.pressed.connect(_alternar_demoler_vias)
+		hbox_top.add_child(btn_demoler)
+
+		# ── FILA 2 (ABAJO): SLIDER LARGO DE ELEVACIÓN (-15m a +45m, 0m al 25%) + SUELO + FINALIZAR
+		var hbox_bot := HBoxContainer.new()
+		hbox_bot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hbox_bot.add_theme_constant_override("separation", 12)
+		vbox_vias.add_child(hbox_bot)
+
+		var card_elev := PanelContainer.new()
+		card_elev.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card_elev.custom_minimum_size = Vector2(360, 96)
+		_estilar_panel_glass(card_elev, Color(0.09, 0.10, 0.12, 0.92), Color(0.78, 0.81, 0.85, 0.22), 12.0, 14.0)
+		hbox_bot.add_child(card_elev)
+
+		var vb_elev := VBoxContainer.new()
+		vb_elev.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb_elev.add_theme_constant_override("separation", 8)
+		card_elev.add_child(vb_elev)
+
+		var hb_elev_lbl := HBoxContainer.new()
+		vb_elev.add_child(hb_elev_lbl)
+
+		var lt_elev := Label.new()
+		lt_elev.text = "Altura / Elevación de Vía"
+		lt_elev.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lt_elev.add_theme_font_size_override("font_size", 23)
+		lt_elev.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
 		if _fuente_ui:
-			btn_el.add_theme_font_override("font", _fuente_ui)
-		var dv: float = float(el_cfg["d"])
-		btn_el.pressed.connect(func():
-			if absf(dv) < 0.01:
+			lt_elev.add_theme_font_override("font", _fuente_ui)
+		hb_elev_lbl.add_child(lt_elev)
+
+		var fmt_elev := func(v: float) -> String:
+			if absf(v) < 0.05:
+				return "0.0 m (Suelo)"
+			elif v > 0.0:
+				return "+%.1f m (Puente)" % v
+			return "%.1f m (Bajo tierra)" % v
+
+		var lv_elev := Label.new()
+		lv_elev.text = fmt_elev.call(_elevacion_via_ui)
+		lv_elev.add_theme_font_size_override("font_size", 24)
+		lv_elev.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
+		if _fuente_ui:
+			lv_elev.add_theme_font_override("font", _fuente_ui)
+		hb_elev_lbl.add_child(lv_elev)
+
+		var sl_elev := HSlider.new()
+		sl_elev.min_value = -15.0
+		sl_elev.max_value = 45.0
+		sl_elev.step = 0.5
+		sl_elev.value = clampf(_elevacion_via_ui, -15.0, 45.0)
+		sl_elev.custom_minimum_size = Vector2(0, 38)
+		sl_elev.add_theme_stylebox_override("slider", sb_track)
+		sl_elev.add_theme_stylebox_override("grabber_area", sb_fill)
+		sl_elev.add_theme_stylebox_override("grabber_area_highlight", sb_fill)
+		sl_elev.add_theme_icon_override("grabber", tex_grab)
+		sl_elev.add_theme_icon_override("grabber_highlight", tex_grab)
+		sl_elev.value_changed.connect(func(v: float):
+			lv_elev.text = fmt_elev.call(v)
+			if absf(v) < 0.05:
+				_elevacion_via_ui = 0.0
 				via_elevacion_reset_solicitada.emit()
 			else:
-				via_elevacion_paso_solicitada.emit(dv)
+				var delta_v: float = v - _elevacion_via_ui
+				_elevacion_via_ui = v
+				if absf(delta_v) >= 0.01:
+					via_elevacion_paso_solicitada.emit(delta_v)
 		)
-		hbox_elev.add_child(btn_el)
+		vb_elev.add_child(sl_elev)
 
-# G. Ciudad (Catálogo y Opciones)
-func _construir_vista_ciudad() -> void:
-	var btn_disenador := Button.new()
-	btn_disenador.text = "🏗️ Diseñador Modular (Edificios/Casas)"
-	btn_disenador.custom_minimum_size = Vector2(0, 58)
-	btn_disenador.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_disenador.add_theme_font_size_override("font_size", 20)
-	if _fuente_ui:
-		btn_disenador.add_theme_font_override("font", _fuente_ui)
-	var es_mod_act := (_id_item_activo == "casa_modular")
-	_estilar_boton(btn_disenador, COLOR_PANEL_SEC, COLOR_AMARILLO_SEL, 10.0, 2 if es_mod_act else 1)
-	btn_disenador.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
-	btn_disenador.pressed.connect(func():
-		_id_item_activo = "casa_modular"
-		disenador_casa_solicitado.emit(false)
+		var btn_suelo: Button = crear_btn_vias.call("Suelo", "via_elev_suelo", absf(_elevacion_via_ui) < 0.05, 132.0, 96.0, 46)
+		btn_suelo.tooltip_text = "Volver la carretera al nivel del suelo (0 m)"
+		btn_suelo.pressed.connect(func():
+			_elevacion_via_ui = 0.0
+			sl_elev.value = 0.0
+			lv_elev.text = fmt_elev.call(0.0)
+			via_elevacion_reset_solicitada.emit()
+		)
+		hbox_bot.add_child(btn_suelo)
+
+		var btn_terminar := Button.new()
+		btn_terminar.text = "Finalizar Tramo"
+		btn_terminar.tooltip_text = "Terminar el tramo actual de carretera"
+		btn_terminar.custom_minimum_size = Vector2(216, 96)
+		btn_terminar.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		btn_terminar.icon = _cargar_icono_svg("act_aplicar")
+		btn_terminar.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		btn_terminar.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		btn_terminar.expand_icon = true
+		btn_terminar.add_theme_constant_override("icon_max_width", 44)
+		btn_terminar.add_theme_font_size_override("font_size", 21)
+		var sb_fin := StyleBoxFlat.new()
+		sb_fin.bg_color = Color(0.08, 0.22, 0.14, 0.95)
+		sb_fin.border_color = Color(0.28, 0.88, 0.52, 0.92)
+		sb_fin.set_border_width_all(2)
+		sb_fin.set_corner_radius_all(14)
+		sb_fin.shadow_color = Color(0.20, 0.85, 0.45, 0.28)
+		sb_fin.shadow_size = 8
+		sb_fin.content_margin_left = 14
+		sb_fin.content_margin_right = 14
+		sb_fin.content_margin_top = 10
+		sb_fin.content_margin_bottom = 8
+		var sb_fin_hov := sb_fin.duplicate() as StyleBoxFlat
+		sb_fin_hov.bg_color = Color(0.12, 0.30, 0.19, 0.98)
+		btn_terminar.add_theme_stylebox_override("normal", sb_fin)
+		btn_terminar.add_theme_stylebox_override("hover", sb_fin_hov)
+		btn_terminar.add_theme_stylebox_override("pressed", sb_fin_hov)
+		btn_terminar.add_theme_stylebox_override("focus", sb_fin)
+		btn_terminar.add_theme_color_override("font_color", Color(0.88, 0.99, 0.92))
+		btn_terminar.add_theme_color_override("icon_normal_color", Color(0.38, 0.95, 0.58))
+		btn_terminar.add_theme_color_override("icon_hover_color", Color.WHITE)
+		if _fuente_ui: btn_terminar.add_theme_font_override("font", _fuente_ui)
+		btn_terminar.pressed.connect(func(): terminar_tramo_via_solicitado.emit())
+		hbox_bot.add_child(btn_terminar)
+	else:
+		# ── VISTA COMPACTA HORIZONTAL PARA ROTONDA / CRUCE / CONECTAR / NIVELAR / DIVIDIR
+		var hbox_misc := HBoxContainer.new()
+		hbox_misc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hbox_misc.add_theme_constant_override("separation", 12)
+		vbox_vias.add_child(hbox_misc)
+
+		var card_info := PanelContainer.new()
+		card_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card_info.custom_minimum_size = Vector2(240, 106)
+		_estilar_panel_glass(
+			card_info,
+			Color(0.14, 0.08, 0.09, 0.92) if tipo_via == "demoler" else Color(0.09, 0.10, 0.12, 0.92),
+			Color(0.78, 0.28, 0.26, 0.48) if tipo_via == "demoler" else COLOR_BORDE,
+			12.0,
+			14.0
+		)
+		if tipo_via == "demoler":
+			var vb_info := VBoxContainer.new()
+			vb_info.alignment = BoxContainer.ALIGNMENT_CENTER
+			vb_info.add_theme_constant_override("separation", 4)
+			card_info.add_child(vb_info)
+
+			var lbl_tit_dem := Label.new()
+			lbl_tit_dem.text = "DEMOLER TRAMO · A → B"
+			lbl_tit_dem.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			lbl_tit_dem.add_theme_font_size_override("font_size", 24)
+			lbl_tit_dem.add_theme_color_override("font_color", Color(1.0, 0.62, 0.58, 1.0))
+			if _fuente_moderniz:
+				lbl_tit_dem.add_theme_font_override("font", _fuente_moderniz)
+			elif _fuente_ui:
+				lbl_tit_dem.add_theme_font_override("font", _fuente_ui)
+			vb_info.add_child(lbl_tit_dem)
+
+			var lbl_sub_dem := Label.new()
+			lbl_sub_dem.text = "Toca el Punto A y el Punto B de la vía para seleccionarla."
+			lbl_sub_dem.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			lbl_sub_dem.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			lbl_sub_dem.add_theme_font_size_override("font_size", 23)
+			lbl_sub_dem.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+			if _fuente_ui:
+				lbl_sub_dem.add_theme_font_override("font", _fuente_ui)
+			vb_info.add_child(lbl_sub_dem)
+		else:
+			var lbl_desc := Label.new()
+			if tipo_via == "rotonda":
+				lbl_desc.text = "Elige las salidas de la rotonda y pulsa '＋ ROTONDA'."
+			elif es_cruce:
+				lbl_desc.text = "Ubica la vista previa del cruce y pulsa '＋ CRUCE'."
+			elif tipo_via == "dividir":
+				lbl_desc.text = "Toca un tramo de vía existente para insertar un nodo."
+			elif tipo_via == "conectar":
+				lbl_desc.text = "Toca dos extremos de vía para unirlos automáticamente."
+			elif tipo_via == "nivelar":
+				lbl_desc.text = "Ajusta el terreno bajo todas las carreteras."
+			else:
+				lbl_desc.text = "Herramienta vial activa."
+			lbl_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			lbl_desc.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			lbl_desc.add_theme_font_size_override("font_size", 24)
+			lbl_desc.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+			if _fuente_ui: lbl_desc.add_theme_font_override("font", _fuente_ui)
+			card_info.add_child(lbl_desc)
+		hbox_misc.add_child(card_info)
+
+		if tipo_via == "rotonda":
+			var botones_sal: Array[Button] = []
+			for n_sal: int in [3, 4, 5, 6]:
+				var es_sel: bool = (n_sal == _rotonda_salidas_activa)
+				var btn_sal: Button = crear_btn_vias.call("%d Salidas" % n_sal, "via_rotonda", es_sel, 140.0, 106.0, 48)
+				btn_sal.set_meta("salidas", n_sal)
+				btn_sal.pressed.connect(func():
+					_rotonda_salidas_activa = n_sal
+					for b_item: Button in botones_sal:
+						var b_n: int = int(b_item.get_meta("salidas", 4))
+						var b_act: bool = (b_n == _rotonda_salidas_activa)
+						_estilar_boton(b_item, Color(0.20, 0.16, 0.08, 0.95) if b_act else Color(0.08, 0.09, 0.11, 0.86), COLOR_AMARILLO_SEL if b_act else Color(0.78, 0.81, 0.85, 0.24), 12.0, 2 if b_act else 1)
+						var c_t := COLOR_AMARILLO_SEL if b_act else COLOR_TEXTO_PRI
+						b_item.add_theme_color_override("font_color", c_t)
+						b_item.add_theme_color_override("icon_normal_color", c_t)
+					rotonda_salidas_cambiada.emit(_rotonda_salidas_activa)
+				)
+				hbox_misc.add_child(btn_sal)
+				botones_sal.append(btn_sal)
+		elif es_cruce:
+			var btn_rotar_cruce: Button = crear_btn_vias.call("Rotar 45°", "act_rotar", false, 180.0, 106.0, 48)
+			btn_rotar_cruce.pressed.connect(func(): rotar_objeto_solicitado.emit())
+			hbox_misc.add_child(btn_rotar_cruce)
+		elif tipo_via == "conectar":
+			var btn_conectar: Button = crear_btn_vias.call("Conectar", "via_conectar", true, 180.0, 106.0, 48)
+			btn_conectar.pressed.connect(func(): conectar_vias_solicitado.emit())
+			hbox_misc.add_child(btn_conectar)
+		elif tipo_via == "nivelar":
+			hbox_misc.add_child(crear_slider_vias.call("Altura de puente", 1.5, 10.0, _umbral_puente_vias, " m", 0.5, func(v: float):
+				_umbral_puente_vias = v
+				umbral_altura_puente_cambiado.emit(v)
+			))
+			var btn_nivelar: Button = crear_btn_vias.call("Nivelar", "act_nivelar", true, 180.0, 106.0, 48)
+			btn_nivelar.pressed.connect(func(): nivelar_terreno_vias_solicitado.emit())
+			hbox_misc.add_child(btn_nivelar)
+		elif tipo_via == "demoler":
+			var btn_cancelar_dem := Button.new()
+			btn_cancelar_dem.custom_minimum_size = Vector2(182, 106)
+			btn_cancelar_dem.tooltip_text = "Cancelar demolición y volver a la herramienta anterior."
+			_estilar_boton(
+				btn_cancelar_dem,
+				Color(0.28, 0.10, 0.10, 0.96),
+				COLOR_CRIMSON_SALIR,
+				12.0,
+				2
+			)
+			var hb_canc := HBoxContainer.new()
+			hb_canc.set_anchors_preset(Control.PRESET_FULL_RECT)
+			hb_canc.alignment = BoxContainer.ALIGNMENT_CENTER
+			hb_canc.add_theme_constant_override("separation", 10)
+			hb_canc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			btn_cancelar_dem.add_child(hb_canc)
+
+			var lbl_x := Label.new()
+			lbl_x.text = "✕"
+			lbl_x.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			lbl_x.add_theme_font_size_override("font_size", 24)
+			lbl_x.add_theme_color_override("font_color", Color(1.0, 0.62, 0.58, 1.0))
+			lbl_x.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			hb_canc.add_child(lbl_x)
+
+			var lbl_canc := Label.new()
+			lbl_canc.text = "Cancelar"
+			lbl_canc.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			lbl_canc.add_theme_font_size_override("font_size", 24)
+			lbl_canc.add_theme_color_override("font_color", Color(1.0, 0.62, 0.58, 1.0))
+			lbl_canc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			if _fuente_ui: lbl_canc.add_theme_font_override("font", _fuente_ui)
+			hb_canc.add_child(lbl_canc)
+
+			btn_cancelar_dem.pressed.connect(_alternar_demoler_vias)
+			hbox_misc.add_child(btn_cancelar_dem)
+
+# G. Ciudad (Panel Horizontal Inferior estilo Vías + Carrusel Táctil)
+func _alternar_demoler_ciudad() -> void:
+	_modo_demolicion_activo = not _modo_demolicion_activo
+	demolicion_alternada.emit(_modo_demolicion_activo)
+	_actualizar_estilo_botones_herramientas()
+	_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
+
+func _crear_boton_accion_ciudad(texto: String, ico_nombre: String, activo: bool, cb: Callable, min_w: float = 158.0) -> Button:
+	var btn := Button.new()
+	btn.text = texto
+	btn.custom_minimum_size = Vector2(min_w, 96)
+	btn.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.add_theme_font_size_override("font_size", 24)
+	var ico := _cargar_icono_svg(ico_nombre)
+	if ico:
+		btn.icon = ico
+		btn.expand_icon = true
+		btn.add_theme_constant_override("icon_max_width", 42)
+	var col_t := COLOR_AMARILLO_SEL if activo else COLOR_TEXTO_PRI
+	_estilar_boton(
+		btn,
+		Color(0.20, 0.16, 0.08, 0.95) if activo else Color(0.08, 0.09, 0.11, 0.88),
+		COLOR_AMARILLO_SEL if activo else Color(0.78, 0.81, 0.85, 0.28),
+		12.0,
+		2 if activo else 1
 	)
-	_box_prop_contenido.add_child(btn_disenador)
-
-	var hbox_cs2_c := HBoxContainer.new()
-	hbox_cs2_c.add_theme_constant_override("separation", 8)
-	_box_prop_contenido.add_child(hbox_cs2_c)
-
-	var btn_snap_via := Button.new()
-	btn_snap_via.text = "🧲 Snap Vía: " + ("SÍ" if _snap_via_ciudad_ui else "NO")
-	btn_snap_via.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_snap_via.custom_minimum_size = Vector2(0, 46)
-	btn_snap_via.add_theme_font_size_override("font_size", 17)
-	_estilar_boton(btn_snap_via, Color(0.18, 0.15, 0.08, 0.92) if _snap_via_ciudad_ui else COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if _snap_via_ciudad_ui else COLOR_BORDE, 10.0)
+	btn.add_theme_color_override("font_color", col_t)
+	btn.add_theme_color_override("icon_normal_color", col_t)
 	if _fuente_ui:
-		btn_snap_via.add_theme_font_override("font", _fuente_ui)
-	btn_snap_via.pressed.connect(func():
+		btn.add_theme_font_override("font", _fuente_ui)
+	btn.pressed.connect(cb)
+	return btn
+
+func _construir_vista_ciudad() -> void:
+	var vbox_c := VBoxContainer.new()
+	vbox_c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox_c.add_theme_constant_override("separation", 12)
+	_box_prop_contenido.add_child(vbox_c)
+
+	# ── FILA 1 (ARRIBA): ACCIONES RÁPIDAS + ESPACIADOR + DEMOLER ──
+	var hbox_top := HBoxContainer.new()
+	hbox_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox_top.add_theme_constant_override("separation", 10)
+	vbox_c.add_child(hbox_top)
+
+	hbox_top.add_child(_crear_boton_accion_ciudad("Snap Vía", "via_conectar", _snap_via_ciudad_ui, func():
 		_snap_via_ciudad_ui = not _snap_via_ciudad_ui
 		snap_via_ciudad_alternado.emit(_snap_via_ciudad_ui)
 		_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
-	)
-	hbox_cs2_c.add_child(btn_snap_via)
+	, 152.0))
 
-	var btn_pipeta := Button.new()
-	btn_pipeta.text = "💧 Pipeta (I)"
-	btn_pipeta.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_pipeta.custom_minimum_size = Vector2(0, 46)
-	btn_pipeta.add_theme_font_size_override("font_size", 17)
-	_estilar_boton(btn_pipeta, COLOR_PANEL_SEC, COLOR_BORDE, 10.0)
-	if _fuente_ui:
-		btn_pipeta.add_theme_font_override("font", _fuente_ui)
-	btn_pipeta.pressed.connect(func(): pipeta_solicitada.emit())
-	hbox_cs2_c.add_child(btn_pipeta)
+	hbox_top.add_child(_crear_boton_accion_ciudad("Rotar 45°", "act_rotar", false, func():
+		rotar_objeto_solicitado.emit()
+	, 154.0))
+
+	hbox_top.add_child(_crear_boton_accion_ciudad("Pipeta", "ciudad_pipeta", false, func():
+		pipeta_solicitada.emit()
+	, 140.0))
+
+	hbox_top.add_child(_crear_boton_accion_ciudad("Crear Casa", "ciudad_modular", _id_item_activo == "casa_modular", func():
+		_id_item_activo = "casa_modular"
+		disenador_casa_solicitado.emit(false)
+	, 168.0))
+
+	var esp_der := Control.new()
+	esp_der.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	esp_der.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hbox_top.add_child(esp_der)
+
+	var btn_demoler := Button.new()
+	btn_demoler.custom_minimum_size = Vector2(190, 96)
+	btn_demoler.tooltip_text = "Demoler construcciones tocándolas en el mapa."
+	_estilar_boton(
+		btn_demoler,
+		Color(0.28, 0.10, 0.10, 0.96) if _modo_demolicion_activo else Color(0.08, 0.09, 0.11, 0.88),
+		COLOR_CRIMSON_SALIR if _modo_demolicion_activo else Color(0.78, 0.28, 0.26, 0.45),
+		12.0,
+		2 if _modo_demolicion_activo else 1
+	)
+	var hb_dem := HBoxContainer.new()
+	hb_dem.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hb_dem.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb_dem.add_theme_constant_override("separation", 10)
+	hb_dem.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn_demoler.add_child(hb_dem)
+
+	var ico_dem_tex := _cargar_icono_svg("act_demoler")
+	if ico_dem_tex:
+		var tr_dem := TextureRect.new()
+		tr_dem.texture = ico_dem_tex
+		tr_dem.custom_minimum_size = Vector2(36, 36)
+		tr_dem.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr_dem.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr_dem.modulate = Color(1.0, 0.55, 0.52, 1.0) if _modo_demolicion_activo else COLOR_TEXTO_PRI
+		tr_dem.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb_dem.add_child(tr_dem)
+
+	var lbl_dem_t := Label.new()
+	lbl_dem_t.text = "Demoler"
+	lbl_dem_t.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl_dem_t.add_theme_font_size_override("font_size", 26)
+	lbl_dem_t.add_theme_color_override("font_color", Color(1.0, 0.62, 0.58, 1.0) if _modo_demolicion_activo else COLOR_TEXTO_PRI)
+	lbl_dem_t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _fuente_ui: lbl_dem_t.add_theme_font_override("font", _fuente_ui)
+	hb_dem.add_child(lbl_dem_t)
+
+	btn_demoler.pressed.connect(_alternar_demoler_ciudad)
+	hbox_top.add_child(btn_demoler)
+
+	# ── FILA 2 (ABAJO): MODO DEMOLER / AUTO-CASAS / ZONIFICAR / CARRUSEL DE MODELOS ──
+	if _modo_demolicion_activo:
+		var hbox_dem_info := HBoxContainer.new()
+		hbox_dem_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hbox_dem_info.add_theme_constant_override("separation", 12)
+		vbox_c.add_child(hbox_dem_info)
+
+		var card_dem := PanelContainer.new()
+		card_dem.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card_dem.custom_minimum_size = Vector2(240, 106)
+		_estilar_panel_glass(card_dem, Color(0.14, 0.08, 0.09, 0.92), Color(0.78, 0.28, 0.26, 0.48), 12.0, 14.0)
+		var vb_dem := VBoxContainer.new()
+		vb_dem.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb_dem.add_theme_constant_override("separation", 4)
+		card_dem.add_child(vb_dem)
+
+		var lbl_t_dem := Label.new()
+		lbl_t_dem.text = "DEMOLER CONSTRUCCIÓN"
+		lbl_t_dem.add_theme_font_size_override("font_size", 24)
+		lbl_t_dem.add_theme_color_override("font_color", Color(1.0, 0.62, 0.58, 1.0))
+		if _fuente_moderniz:
+			lbl_t_dem.add_theme_font_override("font", _fuente_moderniz)
+		elif _fuente_ui:
+			lbl_t_dem.add_theme_font_override("font", _fuente_ui)
+		vb_dem.add_child(lbl_t_dem)
+
+		var lbl_s_dem := Label.new()
+		lbl_s_dem.text = "Toca cualquier edificio o zona del mapa para demolerlo."
+		lbl_s_dem.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl_s_dem.add_theme_font_size_override("font_size", 23)
+		lbl_s_dem.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+		if _fuente_ui:
+			lbl_s_dem.add_theme_font_override("font", _fuente_ui)
+		vb_dem.add_child(lbl_s_dem)
+		hbox_dem_info.add_child(card_dem)
+
+		var btn_canc_c := Button.new()
+		btn_canc_c.custom_minimum_size = Vector2(182, 106)
+		btn_canc_c.tooltip_text = "Cancelar demolición y volver a construir."
+		_estilar_boton(btn_canc_c, Color(0.28, 0.10, 0.10, 0.96), COLOR_CRIMSON_SALIR, 12.0, 2)
+		var hb_canc_c := HBoxContainer.new()
+		hb_canc_c.set_anchors_preset(Control.PRESET_FULL_RECT)
+		hb_canc_c.alignment = BoxContainer.ALIGNMENT_CENTER
+		hb_canc_c.add_theme_constant_override("separation", 10)
+		hb_canc_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn_canc_c.add_child(hb_canc_c)
+		var lbl_xc := Label.new()
+		lbl_xc.text = "✕"
+		lbl_xc.add_theme_font_size_override("font_size", 24)
+		lbl_xc.add_theme_color_override("font_color", Color(1.0, 0.62, 0.58, 1.0))
+		lbl_xc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb_canc_c.add_child(lbl_xc)
+		var lbl_cc := Label.new()
+		lbl_cc.text = "Cancelar"
+		lbl_cc.add_theme_font_size_override("font_size", 24)
+		lbl_cc.add_theme_color_override("font_color", Color(1.0, 0.62, 0.58, 1.0))
+		lbl_cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if _fuente_ui: lbl_cc.add_theme_font_override("font", _fuente_ui)
+		hb_canc_c.add_child(lbl_cc)
+		btn_canc_c.pressed.connect(_alternar_demoler_ciudad)
+		hbox_dem_info.add_child(btn_canc_c)
+		return
 
 	if _subherramienta_activa == "auto_casas":
-		var card_ac := PanelContainer.new()
-		_estilar_panel_glass(card_ac, Color(0.09, 0.10, 0.12, 0.92), COLOR_AMARILLO_SEL, 12.0, 14.0)
-		_box_prop_contenido.add_child(card_ac)
-		var vbox_ac := VBoxContainer.new()
-		vbox_ac.add_theme_constant_override("separation", 10)
-		card_ac.add_child(vbox_ac)
+		var hbox_ac := HBoxContainer.new()
+		hbox_ac.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hbox_ac.add_theme_constant_override("separation", 10)
+		vbox_c.add_child(hbox_ac)
 
-		var lbl_ac := Label.new()
-		lbl_ac.text = "CREACIÓN AUTOMÁTICA DE CASAS"
-		lbl_ac.add_theme_font_size_override("font_size", 20)
-		lbl_ac.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
-		if _fuente_ui:
-			lbl_ac.add_theme_font_override("font", _fuente_ui)
-		vbox_ac.add_child(lbl_ac)
-
-		var lbl_ac_desc := Label.new()
-		lbl_ac_desc.text = "Elige la sección deseada y toca el terreno (o una vía) para generar casas automáticamente."
-		lbl_ac_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		lbl_ac_desc.add_theme_font_size_override("font_size", 17)
-		lbl_ac_desc.add_theme_color_override("font_color", COLOR_TEXTO_SEC)
-		if _fuente_ui:
-			lbl_ac_desc.add_theme_font_override("font", _fuente_ui)
-		vbox_ac.add_child(lbl_ac_desc)
-
-		var grid_sec := GridContainer.new()
-		grid_sec.columns = 2
-		grid_sec.add_theme_constant_override("h_separation", 6)
-		grid_sec.add_theme_constant_override("v_separation", 6)
-		vbox_ac.add_child(grid_sec)
+		var card_sec := PanelContainer.new()
+		card_sec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_estilar_panel_glass(card_sec, Color(0.09, 0.10, 0.12, 0.92), COLOR_BORDE, 12.0, 10.0)
+		hbox_ac.add_child(card_sec)
+		var hb_sec := HBoxContainer.new()
+		hb_sec.add_theme_constant_override("separation", 6)
+		card_sec.add_child(hb_sec)
 		for sec_it in [
-			{"id": "01_Residencial", "nom": "🏠 Residencial"},
-			{"id": "modulares", "nom": "✨ Modulares Variadas"},
-			{"id": "02_Comercial", "nom": "🏪 Comercial"},
-			{"id": "03_Industrial_Logistica", "nom": "🏭 Industrial"},
-			{"id": "04_Servicios_Publicos", "nom": "🏛️ Servicios"}
+			{"id": "01_Residencial", "nom": "Casas"},
+			{"id": "modulares", "nom": "Modulares"},
+			{"id": "02_Comercial", "nom": "Comercio"},
+			{"id": "03_Industrial_Logistica", "nom": "Industria"},
+			{"id": "04_Servicios_Publicos", "nom": "Servicios"}
 		]:
 			var bs := Button.new()
 			bs.text = sec_it["nom"]
 			bs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			bs.custom_minimum_size = Vector2(0, 46)
-			bs.add_theme_font_size_override("font_size", 16)
+			bs.custom_minimum_size = Vector2(0, 68)
+			bs.add_theme_font_size_override("font_size", 22)
 			var sid := str(sec_it["id"])
 			var act_s := (_auto_casas_seccion_ui == sid)
-			_estilar_boton(bs, Color(0.18, 0.15, 0.08, 0.92) if act_s else COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if act_s else COLOR_BORDE, 8.0)
+			_estilar_boton(bs, Color(0.20, 0.16, 0.08, 0.95) if act_s else COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if act_s else COLOR_BORDE, 10.0, 2 if act_s else 1)
 			bs.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if act_s else COLOR_TEXTO_PRI)
-			if _fuente_ui:
-				bs.add_theme_font_override("font", _fuente_ui)
+			if _fuente_ui: bs.add_theme_font_override("font", _fuente_ui)
 			bs.pressed.connect(func():
 				_auto_casas_seccion_ui = sid
 				auto_casas_seccion_cambiada.emit(sid)
 				_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
 			)
-			grid_sec.add_child(bs)
+			hb_sec.add_child(bs)
 
-		var hbox_mod := HBoxContainer.new()
-		hbox_mod.add_theme_constant_override("separation", 8)
-		vbox_ac.add_child(hbox_mod)
-		for m_it in [{"id": "pincel", "nom": "⭕ Pincel"}, {"id": "via", "nom": "🛣️ Borde Vía"}, {"id": "cuadra", "nom": "🏘️ Cuadra"}]:
+		for m_it in [{"id": "pincel", "nom": "Pincel"}, {"id": "via", "nom": "Borde Vía"}, {"id": "cuadra", "nom": "Cuadra"}]:
 			var bm := Button.new()
 			bm.text = m_it["nom"]
-			bm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			bm.custom_minimum_size = Vector2(0, 46)
-			bm.add_theme_font_size_override("font_size", 17)
+			bm.custom_minimum_size = Vector2(138, 84)
+			bm.add_theme_font_size_override("font_size", 23)
 			var mid := str(m_it["id"])
 			var act_m := (_auto_casas_modo_ui == mid)
-			_estilar_boton(bm, Color(0.18, 0.15, 0.08, 0.92) if act_m else COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if act_m else COLOR_BORDE, 8.0)
-			if _fuente_ui:
-				bm.add_theme_font_override("font", _fuente_ui)
+			_estilar_boton(bm, Color(0.20, 0.16, 0.08, 0.95) if act_m else COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if act_m else COLOR_BORDE, 10.0, 2 if act_m else 1)
+			bm.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if act_m else COLOR_TEXTO_PRI)
+			if _fuente_ui: bm.add_theme_font_override("font", _fuente_ui)
 			bm.pressed.connect(func():
 				_auto_casas_modo_ui = mid
 				auto_casas_modo_cambiado.emit(mid)
 				_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
 			)
-			hbox_mod.add_child(bm)
-
-		_crear_fila_slider("Radio de Zona", "ico_pincel_radio", 15.0, 90.0, _auto_casas_radio_ui, "m", 5.0, func(v):
-			_auto_casas_radio_ui = v
-			auto_casas_radio_cambiado.emit(v)
-		)
-		_crear_fila_slider("Cantidad de Casas", "cat_ciudad", 3.0, 25.0, float(_auto_casas_cantidad_ui), "", 1.0, func(v):
-			_auto_casas_cantidad_ui = int(round(v))
-			auto_casas_cantidad_cambiada.emit(_auto_casas_cantidad_ui)
-		)
+			hbox_ac.add_child(bm)
+		return
 
 	if _subherramienta_activa == "zonificar":
-		var card_z := PanelContainer.new()
-		_estilar_panel_glass(card_z, Color(0.09, 0.10, 0.12, 0.92), COLOR_AMARILLO_SEL, 12.0, 12.0)
-		_box_prop_contenido.add_child(card_z)
-		var vbox_z := VBoxContainer.new()
-		vbox_z.add_theme_constant_override("separation", 8)
-		card_z.add_child(vbox_z)
-		var lbl_z := Label.new()
-		lbl_z.text = "ZONIFICACIÓN AUTOMÁTICA (CS2)"
-		lbl_z.add_theme_font_size_override("font_size", 19)
-		lbl_z.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
-		if _fuente_ui:
-			lbl_z.add_theme_font_override("font", _fuente_ui)
-		vbox_z.add_child(lbl_z)
-		var grid_z := GridContainer.new()
-		grid_z.columns = 2
-		grid_z.add_theme_constant_override("h_separation", 6)
-		grid_z.add_theme_constant_override("v_separation", 6)
-		vbox_z.add_child(grid_z)
+		var hbox_z := HBoxContainer.new()
+		hbox_z.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hbox_z.add_theme_constant_override("separation", 8)
+		vbox_c.add_child(hbox_z)
 		for z_it in [
-			{"id": 1, "nom": "🟩 Residencial"},
-			{"id": 5, "nom": "✨ Modulares"},
-			{"id": 2, "nom": "🟦 Comercial"},
-			{"id": 3, "nom": "🟨 Industrial"},
-			{"id": 4, "nom": "🟪 Mixto"},
-			{"id": 0, "nom": "✕ Quitar Zona"}
+			{"id": 1, "nom": "Residencial"},
+			{"id": 5, "nom": "Modulares"},
+			{"id": 2, "nom": "Comercial"},
+			{"id": 3, "nom": "Industrial"},
+			{"id": 4, "nom": "Mixto"},
+			{"id": 0, "nom": "Quitar"}
 		]:
 			var bz := Button.new()
 			bz.text = z_it["nom"]
 			bz.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			bz.custom_minimum_size = Vector2(0, 44)
-			bz.add_theme_font_size_override("font_size", 16)
+			bz.custom_minimum_size = Vector2(0, 84)
+			bz.add_theme_font_size_override("font_size", 22)
 			var zid := int(z_it["id"])
 			var act_z := (_zona_tipo_ui == zid)
-			_estilar_boton(bz, COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if act_z else COLOR_BORDE, 8.0)
-			if _fuente_ui:
-				bz.add_theme_font_override("font", _fuente_ui)
+			_estilar_boton(bz, Color(0.20, 0.16, 0.08, 0.95) if act_z else COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if act_z else COLOR_BORDE, 10.0, 2 if act_z else 1)
+			bz.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if act_z else COLOR_TEXTO_PRI)
+			if _fuente_ui: bz.add_theme_font_override("font", _fuente_ui)
 			bz.pressed.connect(func():
 				_zona_tipo_ui = zid
 				zona_tipo_cambiado.emit(zid)
 				_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
 			)
-			grid_z.add_child(bz)
-		var hbox_z_act := HBoxContainer.new()
-		hbox_z_act.add_theme_constant_override("separation", 8)
-		vbox_z.add_child(hbox_z_act)
+			hbox_z.add_child(bz)
+
 		var b_des := Button.new()
-		b_des.text = "⚡ Desarrollar"
-		b_des.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b_des.custom_minimum_size = Vector2(0, 48)
-		b_des.add_theme_font_size_override("font_size", 18)
+		b_des.text = "Desarrollar"
+		b_des.custom_minimum_size = Vector2(168, 84)
+		b_des.add_theme_font_size_override("font_size", 24)
 		_estilar_boton(b_des, Color(0.14, 0.56, 0.30, 0.95), Color(0.35, 0.90, 0.52, 0.95), 10.0)
 		b_des.add_theme_color_override("font_color", Color.WHITE)
-		if _fuente_ui:
-			b_des.add_theme_font_override("font", _fuente_ui)
+		if _fuente_ui: b_des.add_theme_font_override("font", _fuente_ui)
 		b_des.pressed.connect(func(): zona_desarrollar_solicitado.emit())
-		hbox_z_act.add_child(b_des)
+		hbox_z.add_child(b_des)
+
 		var b_cl := Button.new()
 		b_cl.text = "Limpiar"
-		b_cl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b_cl.custom_minimum_size = Vector2(0, 48)
-		b_cl.add_theme_font_size_override("font_size", 18)
+		b_cl.custom_minimum_size = Vector2(140, 84)
+		b_cl.add_theme_font_size_override("font_size", 24)
 		_estilar_boton(b_cl, COLOR_CRIMSON_SALIR, COLOR_BORDE, 10.0)
-		if _fuente_ui:
-			b_cl.add_theme_font_override("font", _fuente_ui)
+		b_cl.add_theme_color_override("font_color", Color.WHITE)
+		if _fuente_ui: b_cl.add_theme_font_override("font", _fuente_ui)
 		b_cl.pressed.connect(func(): zona_limpiar_solicitado.emit())
-		hbox_z_act.add_child(b_cl)
-
-		var btn_auto_c := Button.new()
-		btn_auto_c.text = "🏠 Auto-Construir al Pintar: " + ("SÍ" if _zona_auto_construir_ui else "NO")
-		btn_auto_c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn_auto_c.custom_minimum_size = Vector2(0, 44)
-		btn_auto_c.add_theme_font_size_override("font_size", 16)
-		_estilar_boton(btn_auto_c, Color(0.18, 0.15, 0.08, 0.92) if _zona_auto_construir_ui else COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if _zona_auto_construir_ui else COLOR_BORDE, 8.0)
-		if _fuente_ui:
-			btn_auto_c.add_theme_font_override("font", _fuente_ui)
-		btn_auto_c.pressed.connect(func():
-			_zona_auto_construir_ui = not _zona_auto_construir_ui
-			zona_auto_construir_cambiado.emit(_zona_auto_construir_ui)
-			_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
-		)
-		vbox_z.add_child(btn_auto_c)
-
-		var hbox_filas := HBoxContainer.new()
-		hbox_filas.add_theme_constant_override("separation", 6)
-		vbox_z.add_child(hbox_filas)
-		for f_it in [{"f": 1, "nom": "1 Fila (Línea)"}, {"f": 2, "nom": "2 Filas"}]:
-			var bf := Button.new()
-			bf.text = f_it["nom"]
-			bf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			bf.custom_minimum_size = Vector2(0, 42)
-			bf.add_theme_font_size_override("font_size", 16)
-			var fv := int(f_it["f"])
-			var act_f := (_zona_filas_ui == fv)
-			_estilar_boton(bf, Color(0.18, 0.15, 0.08, 0.92) if act_f else COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if act_f else COLOR_BORDE, 8.0)
-			if _fuente_ui:
-				bf.add_theme_font_override("font", _fuente_ui)
-			bf.pressed.connect(func():
-				_zona_filas_ui = fv
-				zona_filas_cambiado.emit(fv)
-				_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
-			)
-			hbox_filas.add_child(bf)
-
-		_crear_fila_slider("Radio Pincel Zona", "ico_pincel_radio", 3.0, 45.0, _zona_radio_ui, "m", 0.5, func(v):
-			_zona_radio_ui = v
-			zona_radio_cambiado.emit(v)
-		)
-
-	var grid_filtros := GridContainer.new()
-	grid_filtros.columns = 2
-	grid_filtros.add_theme_constant_override("h_separation", 8)
-	grid_filtros.add_theme_constant_override("v_separation", 8)
-	_box_prop_contenido.add_child(grid_filtros)
-
-	var secciones_ciudad := [
-		{"id": "01_Residencial", "nom": "🏠 Residencial", "sub": "res"},
-		{"id": "02_Comercial", "nom": "🏪 Comercial", "sub": "com"},
-		{"id": "03_Industrial_Logistica", "nom": "🏭 Industrial", "sub": "ind"},
-		{"id": "04_Servicios_Publicos", "nom": "🏛️ Servicios", "sub": "inst"},
-		{"id": "05_Zonas_Logistica", "nom": "📍 Zonas/Puntos", "sub": "zonas"}
-	]
-	for s_info in secciones_ciudad:
-		var btn_s := Button.new()
-		btn_s.text = s_info["nom"]
-		btn_s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn_s.custom_minimum_size = Vector2(0, 46)
-		btn_s.add_theme_font_size_override("font_size", 17)
-		if _fuente_ui:
-			btn_s.add_theme_font_override("font", _fuente_ui)
-		var sid_sec: String = s_info["id"]
-		var sub_sec: String = s_info["sub"]
-		var es_act := (_seccion_biblioteca_activa == sid_sec)
-		_estilar_boton(btn_s, Color(0.18, 0.14, 0.07, 0.94) if es_act else COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if es_act else COLOR_BORDE, 10.0, 2 if es_act else 1)
-		btn_s.pressed.connect(func():
-			_subherramienta_activa = sub_sec
-			_seccion_biblioteca_activa = sid_sec
-			_actualizar_panel_contextual("ciudad", sub_sec)
-		)
-		grid_filtros.add_child(btn_s)
-
-	# Buscador rápido y filtro de Recientes (UIEditorHelpers)
-	var h_busq := HBoxContainer.new()
-	h_busq.add_theme_constant_override("separation", 8)
-	_box_prop_contenido.add_child(h_busq)
-
-	var le_busq := LineEdit.new()
-	le_busq.text = str(get_meta("_busqueda_objetos", ""))
-	le_busq.placeholder_text = "Buscar objeto..."
-	le_busq.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	le_busq.custom_minimum_size = Vector2(0, 44)
-	if _fuente_ui: le_busq.add_theme_font_override("font", _fuente_ui)
-	le_busq.add_theme_font_size_override("font_size", 16)
-	le_busq.text_submitted.connect(func(txt: String):
-		set_meta("_busqueda_objetos", txt)
-		_actualizar_panel_contextual("ciudad", _subherramienta_activa)
-	)
-	h_busq.add_child(le_busq)
-
-	var btn_rec := Button.new()
-	var solo_rec := bool(get_meta("_solo_recientes", false))
-	btn_rec.text = "Recientes"
-	btn_rec.custom_minimum_size = Vector2(110, 44)
-	if _fuente_ui: btn_rec.add_theme_font_override("font", _fuente_ui)
-	btn_rec.add_theme_font_size_override("font_size", 15)
-	_estilar_boton(btn_rec, Color(0.18, 0.14, 0.07, 0.94) if solo_rec else COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if solo_rec else COLOR_BORDE, 10.0, 2 if solo_rec else 1)
-	btn_rec.pressed.connect(func():
-		set_meta("_solo_recientes", not solo_rec)
-		_actualizar_panel_contextual("ciudad", _subherramienta_activa)
-	)
-	h_busq.add_child(btn_rec)
-
-	CargadorBiblioteca.inicializar()
-	var items = CargadorBiblioteca.obtener_items_filtrados("01_Edificaciones", _seccion_biblioteca_activa, "todos")
-	if items.is_empty():
-		items = CargadorBiblioteca.obtener_items_por_categoria("01_Edificaciones")
-	if solo_rec:
-		var rec_ids := UIEditorHelpers.obtener_objetos_recientes()
-		if not rec_ids.is_empty():
-			var rec_items: Array = []
-			for rid in rec_ids:
-				for it_r in CargadorBiblioteca.obtener_items_por_categoria("01_Edificaciones"):
-					if str(it_r.get("id", "")) == rid:
-						rec_items.append(it_r)
-						break
-			if not rec_items.is_empty():
-				items = rec_items
-	var q_busq := str(get_meta("_busqueda_objetos", "")).strip_edges()
-	if not q_busq.is_empty():
-		var filtrados := UIEditorHelpers.filtrar_catalogo(items, q_busq)
-		if not filtrados.is_empty():
-			items = filtrados
-
-	# Tarjeta de previsualización del elemento seleccionado
-	var item_activo_info: Dictionary = {}
-	for it_c in items:
-		if it_c.get("id", "") == _id_item_activo:
-			item_activo_info = it_c
-			break
-	if item_activo_info.is_empty() and not items.is_empty():
-		item_activo_info = items[0]
-
-	if not item_activo_info.is_empty():
-		var card_prev := PanelContainer.new()
-		_estilar_panel_glass(card_prev, Color(0.09, 0.10, 0.12, 0.92), COLOR_BORDE, 12.0, 10.0)
-		_box_prop_contenido.add_child(card_prev)
-
-		var vbox_prev := VBoxContainer.new()
-		vbox_prev.add_theme_constant_override("separation", 6)
-		card_prev.add_child(vbox_prev)
-
-		var lbl_prev_tag := Label.new()
-		lbl_prev_tag.text = "PREVISUALIZACIÓN"
-		lbl_prev_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		lbl_prev_tag.add_theme_font_size_override("font_size", 12)
-		lbl_prev_tag.add_theme_color_override("font_color", COLOR_TEXTO_SEC)
-		if _fuente_ui:
-			lbl_prev_tag.add_theme_font_override("font", _fuente_ui)
-		vbox_prev.add_child(lbl_prev_tag)
-
-		var ruta_tex_prev: String = str(item_activo_info.get("icono_textura", ""))
-		if ruta_tex_prev != "" and ResourceLoader.exists(ruta_tex_prev):
-			var tex_prev := TextureRect.new()
-			tex_prev.custom_minimum_size = Vector2(0, 140)
-			tex_prev.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			tex_prev.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			tex_prev.texture = load(ruta_tex_prev) as Texture2D
-			vbox_prev.add_child(tex_prev)
-
-		var lbl_prev_nom := Label.new()
-		lbl_prev_nom.text = "%s %s" % [str(item_activo_info.get("icono", "🏢")), str(item_activo_info.get("nombre", ""))]
-		lbl_prev_nom.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		lbl_prev_nom.add_theme_font_size_override("font_size", 20)
-		lbl_prev_nom.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
-		if _fuente_ui:
-			lbl_prev_nom.add_theme_font_override("font", _fuente_ui)
-		vbox_prev.add_child(lbl_prev_nom)
-
-		var tam_prev: Vector3 = item_activo_info.get("tamano", Vector3.ZERO)
-		var desc_prev: String = str(item_activo_info.get("descripcion", ""))
-		var lbl_prev_desc := Label.new()
-		lbl_prev_desc.text = "%s\n📐 %.1fm × %.1fm × %.1fm" % [desc_prev, tam_prev.x, tam_prev.z, tam_prev.y]
-		lbl_prev_desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		lbl_prev_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		lbl_prev_desc.add_theme_font_size_override("font_size", 14)
-		lbl_prev_desc.add_theme_color_override("font_color", COLOR_TEXTO_SEC)
-		if _fuente_ui:
-			lbl_prev_desc.add_theme_font_override("font", _fuente_ui)
-		vbox_prev.add_child(lbl_prev_desc)
-
-	if _seccion_biblioteca_activa == "05_Zonas_Logistica":
-		var lbl_inf_z := Label.new()
-		lbl_inf_z.text = "Selecciona una tarjeta en el panel inferior horizontal para elegir Punto de Carga, Descarga o Alquiler de Tráiler."
-		lbl_inf_z.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		lbl_inf_z.add_theme_font_size_override("font_size", 16)
-		lbl_inf_z.add_theme_color_override("font_color", COLOR_TEXTO_SEC)
-		if _fuente_ui:
-			lbl_inf_z.add_theme_font_override("font", _fuente_ui)
-		_box_prop_contenido.add_child(lbl_inf_z)
-		_crear_botones_accion_inferiores(
-			func():
-				_modo_demolicion_activo = not _modo_demolicion_activo
-				demolicion_alternada.emit(_modo_demolicion_activo)
-				_actualizar_panel_contextual("ciudad", _subherramienta_activa),
-			func():
-				accion_colocar_solicitada.emit(),
-			"Demoler" if not _modo_demolicion_activo else "Colocar",
-			"Colocar"
-		)
+		hbox_z.add_child(b_cl)
 		return
 
-	# Lista en 1 columna amplia (legible en móvil, sin corte de texto)
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(0, 220)
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_box_prop_contenido.add_child(scroll)
+	CargadorBiblioteca.inicializar()
+	var items_raw := CargadorBiblioteca.obtener_items_filtrados("01_Edificaciones", _seccion_biblioteca_activa, "todos")
+	var items: Array = []
+	if _seccion_biblioteca_activa == "01_Residencial":
+		# Excluir casas antiguas construidas con primitivas de Godot; priorizar sistema modular/procedural y futuros modelos .glb
+		var excluidas_godot := [
+			"casa_suburbana", "casa_moderna", "edificio_residencial",
+			"casa_moderna_cubica", "chalet_alpino_moderno", "casa_campesina_paisa",
+			"casa_pueblo_colonial", "modulo_casas_adosadas", "porteria_conjunto",
+			"edificio_apartamentos_ladrillo", "torre_residencial_moderna", "casona_hacienda_cafetera"
+		]
+		items.append({
+			"id": "casa_modular",
+			"nombre": "Casa Modular",
+			"icono_textura": "",
+			"tamano": Vector3(10.0, 6.0, 10.0)
+		})
+		for it_r in items_raw:
+			if not (str(it_r.get("id", "")) in excluidas_godot):
+				items.append(it_r)
+	elif _seccion_biblioteca_activa == "02_Comercial":
+		items = [
+			{"id": "garaje_camiones", "nombre": "Garaje 1 Bahía", "icono_textura": "res://recursos/iconos_editor/garaje_camiones.png", "tamano": Vector3(14.0, 6.0, 18.0)},
+			{"id": "garaje_doble", "nombre": "Garaje Doble", "icono_textura": "res://recursos/iconos_editor/garaje_camiones.png", "tamano": Vector3(22.0, 6.5, 18.0)},
+			{"id": "garaje_terminal", "nombre": "Terminal Carga", "icono_textura": "res://recursos/iconos_editor/garaje_camiones.png", "tamano": Vector3(24.0, 7.0, 22.0)},
+			{"id": "garaje_moderno", "nombre": "Garaje Moderno", "icono_textura": "res://recursos/iconos_editor/garaje_camiones.png", "tamano": Vector3(18.0, 6.5, 18.0)}
+		]
+	elif _seccion_biblioteca_activa == "03_Industrial_Logistica":
+		for it_r in items_raw:
+			if str(it_r.get("id", "")) == "bodega_industrial":
+				items.append(it_r)
+	elif _seccion_biblioteca_activa == "04_Servicios_Publicos":
+		var hbox_serv := HBoxContainer.new()
+		hbox_serv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hbox_serv.add_theme_constant_override("separation", 8)
+		vbox_c.add_child(hbox_serv)
 
-	var grid_modelos := GridContainer.new()
-	grid_modelos.columns = 1
-	grid_modelos.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid_modelos.add_theme_constant_override("v_separation", 8)
-	scroll.add_child(grid_modelos)
+		for s_it in [{"id": "publicos", "nom": "Servicios Públicos"}, {"id": "trabajos", "nom": "Trabajos"}]:
+			var bs := Button.new()
+			bs.text = s_it["nom"]
+			bs.custom_minimum_size = Vector2(210, 56)
+			bs.add_theme_font_size_override("font_size", 20)
+			var sid := str(s_it["id"])
+			var act_s := (_sub_servicios_ui == sid)
+			_estilar_boton(bs, Color(0.20, 0.16, 0.08, 0.95) if act_s else COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if act_s else COLOR_BORDE, 10.0, 2 if act_s else 1)
+			bs.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if act_s else COLOR_TEXTO_PRI)
+			if _fuente_ui: bs.add_theme_font_override("font", _fuente_ui)
+			bs.pressed.connect(func():
+				_sub_servicios_ui = sid
+				_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
+			)
+			hbox_serv.add_child(bs)
+
+		if _sub_servicios_ui == "trabajos":
+			var sep_v := VSeparator.new()
+			sep_v.modulate = Color(1, 1, 1, 0.25)
+			hbox_serv.add_child(sep_v)
+
+			var btn_mens := Button.new()
+			btn_mens.text = "Mensajero"
+			btn_mens.custom_minimum_size = Vector2(180, 56)
+			btn_mens.add_theme_font_size_override("font_size", 20)
+			var act_m := (_sub_trabajos_ui == "mensajero")
+			_estilar_boton(btn_mens, Color(0.20, 0.16, 0.08, 0.95) if act_m else COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if act_m else COLOR_BORDE, 10.0, 2 if act_m else 1)
+			btn_mens.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if act_m else COLOR_TEXTO_PRI)
+			if _fuente_ui: btn_mens.add_theme_font_override("font", _fuente_ui)
+			btn_mens.pressed.connect(func():
+				_sub_trabajos_ui = "mensajero"
+				_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
+			)
+			hbox_serv.add_child(btn_mens)
+
+			for it_r in items_raw:
+				if str(it_r.get("id", "")) == "fabrica_mensajeria":
+					items.append(it_r)
+		else:
+			for it_r in items_raw:
+				if str(it_r.get("id", "")) != "fabrica_mensajeria":
+					items.append(it_r)
+	else:
+		items = items_raw
+		if items.is_empty():
+			items = CargadorBiblioteca.obtener_items_por_categoria("01_Edificaciones")
+
+	var id_en_lista := false
+	for it_chk in items:
+		if str(it_chk.get("id", "")) == _id_item_activo:
+			id_en_lista = true
+			break
+	if not id_en_lista and not items.is_empty():
+		var primer_id := str(items[0].get("id", ""))
+		if not primer_id.is_empty():
+			_id_item_activo = primer_id
+			call_deferred("emit_signal", "subherramienta_seleccionada", primer_id)
+
+	var scroll_carr := ScrollContainer.new()
+	scroll_carr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll_carr.custom_minimum_size = Vector2(0, 194)
+	scroll_carr.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	scroll_carr.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll_carr.follow_focus = false
+	scroll_carr.scroll_deadzone = 12
+	vbox_c.add_child(scroll_carr)
+
+	var hbox_carr := HBoxContainer.new()
+	hbox_carr.add_theme_constant_override("separation", 12)
+	scroll_carr.add_child(hbox_carr)
+	if _ciudad_scroll_x > 0:
+		scroll_carr.set_deferred("scroll_horizontal", _ciudad_scroll_x)
+
+	var ico_cat_fallback := "ciudad_casas"
+	match _seccion_biblioteca_activa:
+		"02_Comercial": ico_cat_fallback = "ciudad_comercio"
+		"03_Industrial_Logistica": ico_cat_fallback = "ciudad_industria"
+		"04_Servicios_Publicos": ico_cat_fallback = "ciudad_servicios"
+		"05_Zonas_Logistica": ico_cat_fallback = "cat_logistica"
 
 	for it in items:
-		var it_id: String = it.get("id", "")
-		var it_nom: String = it.get("nombre", it_id)
-		var it_ico: String = str(it.get("icono", "🏢"))
+		var it_id: String = str(it.get("id", ""))
+		var it_nom: String = str(it.get("nombre", it_id))
 		var it_tex: String = str(it.get("icono_textura", ""))
-		var btn_item := Button.new()
-		btn_item.text = "  %s %s" % [it_ico, it_nom]
-		btn_item.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn_item.custom_minimum_size = Vector2(0, 58)
-		btn_item.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn_item.add_theme_font_size_override("font_size", 19)
-		if it_tex != "" and ResourceLoader.exists(it_tex):
-			btn_item.icon = load(it_tex) as Texture2D
-			btn_item.expand_icon = true
-		if _fuente_ui:
-			btn_item.add_theme_font_override("font", _fuente_ui)
-		var es_sel := (_id_item_activo == it_id)
-		_estilar_boton(btn_item, COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if es_sel else COLOR_BORDE, 10.0, 2 if es_sel else 1)
-		if es_sel:
-			btn_item.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
-		btn_item.pressed.connect(func():
-			_id_item_activo = it_id
-			subherramienta_seleccionada.emit(it_id)
-			_actualizar_panel_contextual("ciudad", it_id)
-		)
-		grid_modelos.add_child(btn_item)
+		var tam_it: Vector3 = it.get("tamano", Vector3.ZERO)
+		var es_sel: bool = (_id_item_activo == it_id)
 
-	_crear_botones_accion_inferiores(
-		func():
-			_modo_demolicion_activo = not _modo_demolicion_activo
-			demolicion_alternada.emit(_modo_demolicion_activo)
-			_actualizar_panel_contextual("ciudad", _subherramienta_activa),
-		func():
-			accion_colocar_solicitada.emit(),
-		"Demoler" if not _modo_demolicion_activo else "Colocar",
-		"Colocar"
-	)
+		var card_it := PanelContainer.new()
+		card_it.custom_minimum_size = Vector2(186, 184)
+		card_it.mouse_filter = Control.MOUSE_FILTER_PASS
+		_estilar_panel_glass(
+			card_it,
+			Color(0.18, 0.14, 0.07, 0.96) if es_sel else Color(0.09, 0.10, 0.12, 0.92),
+			COLOR_AMARILLO_SEL if es_sel else Color(0.78, 0.81, 0.85, 0.24),
+			12.0,
+			10.0
+		)
+		hbox_carr.add_child(card_it)
+
+		var vb_card := VBoxContainer.new()
+		vb_card.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb_card.add_theme_constant_override("separation", 6)
+		vb_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card_it.add_child(vb_card)
+
+		var tex_rect := TextureRect.new()
+		tex_rect.custom_minimum_size = Vector2(88, 88)
+		tex_rect.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if it_tex != "" and ResourceLoader.exists(it_tex):
+			tex_rect.texture = load(it_tex) as Texture2D
+		else:
+			tex_rect.texture = _cargar_icono_svg(ico_cat_fallback)
+			tex_rect.modulate = COLOR_AMARILLO_SEL if es_sel else COLOR_TEXTO_PRI
+		vb_card.add_child(tex_rect)
+
+		var lbl_nom := Label.new()
+		lbl_nom.text = it_nom
+		lbl_nom.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl_nom.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		lbl_nom.add_theme_font_size_override("font_size", 22)
+		lbl_nom.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if es_sel else COLOR_TEXTO_PRI)
+		lbl_nom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if _fuente_ui: lbl_nom.add_theme_font_override("font", _fuente_ui)
+		vb_card.add_child(lbl_nom)
+
+		var lbl_dim := Label.new()
+		lbl_dim.text = "%.0f×%.0fm" % [tam_it.x, tam_it.z]
+		lbl_dim.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl_dim.add_theme_font_size_override("font_size", 18)
+		lbl_dim.add_theme_color_override("font_color", COLOR_TEXTO_SEC)
+		lbl_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if _fuente_ui: lbl_dim.add_theme_font_override("font", _fuente_ui)
+		vb_card.add_child(lbl_dim)
+
+		var btn_hit := Button.new()
+		btn_hit.flat = true
+		btn_hit.set_anchors_preset(Control.PRESET_FULL_RECT)
+		btn_hit.mouse_filter = Control.MOUSE_FILTER_PASS
+		btn_hit.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var drag_state := {"ini": Vector2.ZERO, "scroll_ini": 0}
+		btn_hit.button_down.connect(func():
+			drag_state["ini"] = get_viewport().get_mouse_position() if get_viewport() else Vector2.ZERO
+			drag_state["scroll_ini"] = scroll_carr.scroll_horizontal
+		)
+		btn_hit.pressed.connect(func():
+			var pos_fin := get_viewport().get_mouse_position() if get_viewport() else Vector2.ZERO
+			var d_px: float = pos_fin.distance_to(drag_state["ini"])
+			var d_sc: int = absi(scroll_carr.scroll_horizontal - int(drag_state["scroll_ini"]))
+			if d_px < 24.0 and d_sc < 16:
+				_ciudad_scroll_x = scroll_carr.scroll_horizontal
+				_id_item_activo = it_id
+				if _modo_demolicion_activo:
+					_modo_demolicion_activo = false
+					demolicion_alternada.emit(false)
+				subherramienta_seleccionada.emit(it_id)
+				_actualizar_panel_contextual("ciudad", it_id)
+		)
+		card_it.add_child(btn_hit)
 
 # H. Vegetación
 func _obtener_especies_vegetacion() -> Array[Dictionary]:
@@ -3145,142 +4082,275 @@ func _actualizar_preview_especie_vegetacion() -> void:
 func _construir_vista_vegetacion() -> void:
 	_dict_botones_especie.clear()
 
-	# Tarjeta de previsualizacion grande de la especie activa
-	var card_prev := PanelContainer.new()
-	_estilar_panel_glass(card_prev, Color(0.09, 0.10, 0.12, 0.90), COLOR_BORDE, 12.0, 12.0)
-	_box_prop_contenido.add_child(card_prev)
+	var vbox_veg := VBoxContainer.new()
+	vbox_veg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox_veg.add_theme_constant_override("separation", 12)
+	_box_prop_contenido.add_child(vbox_veg)
 
-	var vbox_prev := VBoxContainer.new()
-	vbox_prev.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox_prev.add_theme_constant_override("separation", 8)
-	card_prev.add_child(vbox_prev)
+	# ── FILA 1 (ARRIBA): CARRUSEL HORIZONTAL SIN BARRA DE SCROLL (SOLO IMÁGENES)
+	var scroll_carr := ScrollContainer.new()
+	scroll_carr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll_carr.custom_minimum_size = Vector2(0, 198)
+	scroll_carr.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	scroll_carr.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll_carr.follow_focus = false
+	vbox_veg.add_child(scroll_carr)
 
-	var lbl_tag := Label.new()
-	lbl_tag.text = "PREVISUALIZACION"
-	lbl_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl_tag.add_theme_font_size_override("font_size", 13)
-	lbl_tag.add_theme_color_override("font_color", COLOR_TEXTO_SEC)
-	if _fuente_ui:
-		lbl_tag.add_theme_font_override("font", _fuente_ui)
-	vbox_prev.add_child(lbl_tag)
-
-	var marco_tex := PanelContainer.new()
-	marco_tex.custom_minimum_size = Vector2(220, 220)
-	marco_tex.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_estilar_panel_glass(marco_tex, Color(0.06, 0.07, 0.08, 0.92), Color(0.88, 0.68, 0.28, 0.45), 12.0, 8.0)
-	vbox_prev.add_child(marco_tex)
-
-	_preview_veg_tex = TextureRect.new()
-	_preview_veg_tex.custom_minimum_size = Vector2(204, 204)
-	_preview_veg_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_preview_veg_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	marco_tex.add_child(_preview_veg_tex)
-
-	_preview_veg_nombre = Label.new()
-	_preview_veg_nombre.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_preview_veg_nombre.add_theme_font_size_override("font_size", 22)
-	_preview_veg_nombre.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
-	_preview_veg_nombre.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	if _fuente_ui:
-		_preview_veg_nombre.add_theme_font_override("font", _fuente_ui)
-	vbox_prev.add_child(_preview_veg_nombre)
-
-	_preview_veg_desc = Label.new()
-	_preview_veg_desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_preview_veg_desc.add_theme_font_size_override("font_size", 15)
-	_preview_veg_desc.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
-	_preview_veg_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	if _fuente_ui:
-		_preview_veg_desc.add_theme_font_override("font", _fuente_ui)
-	vbox_prev.add_child(_preview_veg_desc)
-
-	# Selector visual de especies con miniaturas
-	var grid_especies := GridContainer.new()
-	grid_especies.columns = 3
-	grid_especies.add_theme_constant_override("h_separation", 8)
-	grid_especies.add_theme_constant_override("v_separation", 8)
-	_box_prop_contenido.add_child(grid_especies)
+	var hbox_carr := HBoxContainer.new()
+	hbox_carr.add_theme_constant_override("separation", 14)
+	scroll_carr.add_child(hbox_carr)
+	if _arboles_scroll_x > 0:
+		scroll_carr.set_deferred("scroll_horizontal", _arboles_scroll_x)
 
 	for sp in _obtener_especies_vegetacion():
 		var sp_id: String = sp["id"]
-		var btn_sp := Button.new()
-		btn_sp.text = sp["corto"]
-		btn_sp.custom_minimum_size = Vector2(0, 74)
-		btn_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn_sp.add_theme_font_size_override("font_size", 14)
-		btn_sp.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		btn_sp.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		btn_sp.expand_icon = true
-		btn_sp.add_theme_constant_override("icon_max_width", 44)
+		var es_sel: bool = (sp_id == _especie_vegetacion_activa)
+
+		var card_a := PanelContainer.new()
+		card_a.custom_minimum_size = Vector2(186, 186)
+		card_a.mouse_filter = Control.MOUSE_FILTER_PASS
+		_estilar_panel_glass(
+			card_a,
+			Color(0.12, 0.10, 0.07, 0.96) if es_sel else Color(0.09, 0.10, 0.12, 0.92),
+			Color(0.88, 0.68, 0.28, 0.95) if es_sel else Color(0.78, 0.81, 0.85, 0.22),
+			14.0,
+			10.0
+		)
+		hbox_carr.add_child(card_a)
+
+		if es_sel:
+			var glow_bg := TextureRect.new()
+			glow_bg.texture = _obtener_glow_radial_follaje()
+			glow_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+			glow_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			glow_bg.stretch_mode = TextureRect.STRETCH_SCALE
+			glow_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			card_a.add_child(glow_bg)
+
+		var tex_c := TextureRect.new()
+		tex_c.custom_minimum_size = Vector2(160, 160)
+		tex_c.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		tex_c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		tex_c.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tex_c.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tex_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if ResourceLoader.exists(str(sp["tex"])):
+			tex_c.texture = load(str(sp["tex"])) as Texture2D
+		card_a.add_child(tex_c)
+
+		if es_sel:
+			var chk_badge := Label.new()
+			chk_badge.text = "✓"
+			chk_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			chk_badge.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+			chk_badge.offset_left = -32.0
+			chk_badge.offset_top = 6.0
+			chk_badge.offset_right = -8.0
+			chk_badge.offset_bottom = 32.0
+			chk_badge.add_theme_font_size_override("font_size", 22)
+			chk_badge.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
+			chk_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			card_a.add_child(chk_badge)
+
+		# Botón nativo con filtro de desplazamiento: permite deslizar el ScrollContainer y siempre selecciona al tocar
+		var btn_hit := Button.new()
+		btn_hit.flat = true
+		btn_hit.set_anchors_preset(Control.PRESET_FULL_RECT)
+		btn_hit.mouse_filter = Control.MOUSE_FILTER_PASS
+		btn_hit.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var drag_state := {"ini": Vector2.ZERO, "scroll_ini": 0}
+		btn_hit.button_down.connect(func():
+			drag_state["ini"] = get_viewport().get_mouse_position() if get_viewport() else Vector2.ZERO
+			drag_state["scroll_ini"] = scroll_carr.scroll_horizontal
+		)
+		btn_hit.pressed.connect(func():
+			var pos_fin := get_viewport().get_mouse_position() if get_viewport() else Vector2.ZERO
+			var d_px: float = pos_fin.distance_to(drag_state["ini"])
+			var d_sc: int = absi(scroll_carr.scroll_horizontal - int(drag_state["scroll_ini"]))
+			if d_px < 24.0 and d_sc < 16:
+				_arboles_scroll_x = scroll_carr.scroll_horizontal
+				_especie_vegetacion_activa = sp_id
+				_subherramienta_activa = sp_id
+				_id_item_activo = sp_id
+				_actualizar_estilo_botones_herramientas()
+				subherramienta_seleccionada.emit(sp_id)
+				_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
+		)
+		card_a.add_child(btn_hit)
+
+	# ── FILA 2 (ABAJO): SLIDERS + TOGGLE INDIVIDUAL/BOSQUE + ACCIONES CON ICONOS ──
+	var hbox_bot := HBoxContainer.new()
+	hbox_bot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox_bot.add_theme_constant_override("separation", 12)
+	vbox_veg.add_child(hbox_bot)
+
+	var sb_track := StyleBoxFlat.new()
+	sb_track.bg_color = Color(0.04, 0.05, 0.06, 0.95)
+	sb_track.set_border_width_all(1)
+	sb_track.border_color = Color(0.78, 0.81, 0.85, 0.25)
+	sb_track.set_corner_radius_all(10)
+	sb_track.content_margin_top = 10
+	sb_track.content_margin_bottom = 10
+
+	var sb_fill := StyleBoxFlat.new()
+	sb_fill.bg_color = Color(0.88, 0.68, 0.28, 0.95)
+	sb_fill.set_corner_radius_all(10)
+	sb_fill.content_margin_top = 10
+	sb_fill.content_margin_bottom = 10
+
+	var tex_grab := _obtener_grabber_follaje()
+
+	var crear_slider_dock := func(titulo: String, min_v: float, max_v: float, val_init: float, sufijo: String, step_v: float, cb: Callable) -> PanelContainer:
+		var p := PanelContainer.new()
+		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		p.custom_minimum_size = Vector2(200, 82)
+		_estilar_panel_glass(p, Color(0.09, 0.10, 0.12, 0.92), Color(0.78, 0.81, 0.85, 0.22), 12.0, 12.0)
+		var vb := VBoxContainer.new()
+		vb.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb.add_theme_constant_override("separation", 6)
+		p.add_child(vb)
+		var hb_l := HBoxContainer.new()
+		vb.add_child(hb_l)
+		var lt := Label.new()
+		lt.text = titulo
+		lt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lt.add_theme_font_size_override("font_size", 17)
+		lt.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
 		if _fuente_ui:
-			btn_sp.add_theme_font_override("font", _fuente_ui)
-		if ResourceLoader.exists(sp["tex"]):
-			btn_sp.icon = load(sp["tex"]) as Texture2D
-		btn_sp.pressed.connect(func():
-			_especie_vegetacion_activa = sp_id
-			_subherramienta_activa = sp_id
-			_id_item_activo = sp_id
-			_actualizar_preview_especie_vegetacion()
-			_actualizar_estilo_botones_herramientas()
-			subherramienta_seleccionada.emit(sp_id)
+			lt.add_theme_font_override("font", _fuente_ui)
+		hb_l.add_child(lt)
+		var lv := Label.new()
+		lv.text = "%d%s" % [int(round(val_init)), sufijo]
+		lv.add_theme_font_size_override("font_size", 19)
+		lv.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
+		if _fuente_ui:
+			lv.add_theme_font_override("font", _fuente_ui)
+		hb_l.add_child(lv)
+		var sl := HSlider.new()
+		sl.min_value = min_v
+		sl.max_value = max_v
+		sl.step = step_v
+		sl.value = val_init
+		sl.custom_minimum_size = Vector2(0, 36)
+		sl.add_theme_stylebox_override("slider", sb_track)
+		sl.add_theme_stylebox_override("grabber_area", sb_fill)
+		sl.add_theme_stylebox_override("grabber_area_highlight", sb_fill)
+		sl.add_theme_icon_override("grabber", tex_grab)
+		sl.add_theme_icon_override("grabber_highlight", tex_grab)
+		sl.value_changed.connect(func(v: float):
+			lv.text = "%d%s" % [int(round(v)), sufijo]
+			cb.call(v)
 		)
-		grid_especies.add_child(btn_sp)
-		_dict_botones_especie[sp_id] = btn_sp
+		vb.add_child(sl)
+		return p
 
-	_actualizar_preview_especie_vegetacion()
+	hbox_bot.add_child(crear_slider_dock.call("Radio de bosque", 5.0, 60.0, _radio_dispersion, " m", 1.0, func(val: float):
+		_radio_dispersion = val
+		radio_dispersion_vegetacion_cambiado.emit(val)
+	))
+	hbox_bot.add_child(crear_slider_dock.call("Densidad de árboles", 4.0, 40.0, float(_densidad_dispersion), "", 1.0, func(val: float):
+		_densidad_dispersion = int(val)
+		densidad_dispersion_vegetacion_cambiada.emit(int(val))
+	))
 
-	var hbox_modo := HBoxContainer.new()
-	hbox_modo.add_theme_constant_override("separation", 10)
-	_box_prop_contenido.add_child(hbox_modo)
+	# Selector unificado Individual / Bosque solo con iconos y transición lateral
+	var seg_ancho := 200.0
+	var seg_alto := 82.0
+	var seg_wrap := PanelContainer.new()
+	seg_wrap.custom_minimum_size = Vector2(seg_ancho, seg_alto)
+	_estilar_panel_glass(seg_wrap, Color(0.05, 0.06, 0.08, 0.94), Color(0.78, 0.81, 0.85, 0.24), 12.0, 6.0)
+	hbox_bot.add_child(seg_wrap)
 
-	var btn_ind := Button.new()
-	btn_ind.text = "Arbol Individual"
-	btn_ind.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_ind.custom_minimum_size = Vector2(0, 50)
-	btn_ind.add_theme_font_size_override("font_size", 18)
-	if _fuente_ui:
-		btn_ind.add_theme_font_override("font", _fuente_ui)
-	_estilar_boton(btn_ind, COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if not _modo_dispersion_activo else COLOR_BORDE, 10.0)
-	btn_ind.pressed.connect(func():
-		_modo_dispersion_activo = false
-		modo_dispersion_vegetacion_alternado.emit(false)
-		_actualizar_panel_contextual(_categoria_activa, _especie_vegetacion_activa)
-	)
-	hbox_modo.add_child(btn_ind)
+	var seg_stage := Control.new()
+	seg_stage.custom_minimum_size = Vector2(seg_ancho - 12.0, seg_alto - 12.0)
+	seg_wrap.add_child(seg_stage)
 
-	var btn_disp := Button.new()
-	btn_disp.text = "Pincel de Bosque"
-	btn_disp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_disp.custom_minimum_size = Vector2(0, 50)
-	btn_disp.add_theme_font_size_override("font_size", 18)
-	if _fuente_ui:
-		btn_disp.add_theme_font_override("font", _fuente_ui)
-	_estilar_boton(btn_disp, COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if _modo_dispersion_activo else COLOR_BORDE, 10.0)
-	btn_disp.pressed.connect(func():
-		_modo_dispersion_activo = true
-		modo_dispersion_vegetacion_alternado.emit(true)
-		_actualizar_panel_contextual(_categoria_activa, _especie_vegetacion_activa)
-	)
-	hbox_modo.add_child(btn_disp)
+	var pill_ind := Panel.new()
+	var pill_w := (seg_ancho - 16.0) * 0.5
+	pill_ind.size = Vector2(pill_w, seg_alto - 14.0)
+	var x_ind := 1.0
+	var x_bosq := pill_w + 3.0
+	var sb_ind := StyleBoxFlat.new()
+	sb_ind.bg_color = Color(0.88, 0.68, 0.28, 0.94)
+	sb_ind.set_corner_radius_all(9)
+	pill_ind.add_theme_stylebox_override("panel", sb_ind)
+	seg_stage.add_child(pill_ind)
+	pill_ind.position = Vector2(x_bosq if _arboles_modo_previo else x_ind, 1.0)
+	if _arboles_modo_previo != _modo_dispersion_activo:
+		var tw_ind := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw_ind.tween_property(pill_ind, "position:x", x_bosq if _modo_dispersion_activo else x_ind, 0.22)
+		_arboles_modo_previo = _modo_dispersion_activo
 
-	if _modo_dispersion_activo:
-		_crear_fila_slider("Radio dispersion", "ico_pincel_radio", 5.0, 60.0, _radio_dispersion, "m", 1.0, func(val):
-			_radio_dispersion = val
-			radio_dispersion_vegetacion_cambiado.emit(val)
+	var hbox_seg_btns := HBoxContainer.new()
+	hbox_seg_btns.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hbox_seg_btns.add_theme_constant_override("separation", 0)
+	seg_stage.add_child(hbox_seg_btns)
+
+	var ico_ind := _cargar_icono_svg("veg_arbol")
+	if not ico_ind:
+		ico_ind = _cargar_icono_svg("act_colocar")
+	var ico_bosq := _cargar_icono_svg("terreno_pintar")
+	if not ico_bosq:
+		ico_bosq = _cargar_icono_svg("veg_bosque")
+
+	for m_cfg in [
+		{"disp": false, "tip": "Árbol Individual", "ico": ico_ind},
+		{"disp": true, "tip": "Pincel de Bosque", "ico": ico_bosq}
+	]:
+		var btn_md := Button.new()
+		btn_md.text = ""
+		btn_md.tooltip_text = m_cfg["tip"]
+		btn_md.flat = true
+		btn_md.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn_md.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		btn_md.icon = m_cfg["ico"]
+		btn_md.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		btn_md.expand_icon = true
+		btn_md.add_theme_constant_override("icon_max_width", 52)
+		var es_d: bool = bool(m_cfg["disp"])
+		var act_md: bool = (_modo_dispersion_activo == es_d)
+		btn_md.modulate = Color.WHITE if act_md else Color(0.68, 0.72, 0.78, 0.75)
+		btn_md.pressed.connect(func():
+			if _modo_dispersion_activo == es_d:
+				return
+			_arboles_modo_previo = _modo_dispersion_activo
+			_modo_dispersion_activo = es_d
+			_arboles_scroll_x = scroll_carr.scroll_horizontal
+			modo_dispersion_vegetacion_alternado.emit(es_d)
+			var tw_go := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			tw_go.tween_property(pill_ind, "position:x", x_bosq if es_d else x_ind, 0.20)
+			_actualizar_panel_contextual(_categoria_activa, _especie_vegetacion_activa)
 		)
-		_crear_fila_slider("Densidad de arboles", "ico_fuerza", 4.0, 40.0, float(_densidad_dispersion), "", 1.0, func(val):
-			_densidad_dispersion = int(val)
-			densidad_dispersion_vegetacion_cambiada.emit(int(val))
-		)
+		hbox_seg_btns.add_child(btn_md)
 
-	_crear_botones_accion_inferiores(
-		func():
-			borrar_dispersion_vegetacion_solicitado.emit(),
-		func():
-			accion_colocar_solicitada.emit(),
-		"Borrar en radio",
-		"Dispersar Arboles" if _modo_dispersion_activo else "Colocar Arbol"
+	# Botones de acción rápidos solo con icono (Colocar/Dispersar y Borrar en radio)
+	var btn_colocar := Button.new()
+	btn_colocar.text = ""
+	btn_colocar.tooltip_text = "Dispersar Árboles" if _modo_dispersion_activo else "Colocar Árbol"
+	btn_colocar.custom_minimum_size = Vector2(82, 82)
+	btn_colocar.icon = _cargar_icono_svg("act_colocar")
+	btn_colocar.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn_colocar.expand_icon = true
+	btn_colocar.add_theme_constant_override("icon_max_width", 52)
+	_estilar_boton(btn_colocar, Color(0.16, 0.13, 0.07, 0.94), COLOR_AMARILLO_SEL, 12.0)
+	btn_colocar.pressed.connect(func():
+		accion_colocar_solicitada.emit()
 	)
+	hbox_bot.add_child(btn_colocar)
+
+	var btn_borrar := Button.new()
+	btn_borrar.text = ""
+	btn_borrar.tooltip_text = "Borrar en radio"
+	btn_borrar.custom_minimum_size = Vector2(82, 82)
+	btn_borrar.icon = _cargar_icono_svg("act_demoler")
+	btn_borrar.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn_borrar.expand_icon = true
+	btn_borrar.add_theme_constant_override("icon_max_width", 52)
+	_estilar_boton(btn_borrar, Color(0.18, 0.08, 0.08, 0.94), Color(0.78, 0.28, 0.26, 0.95), 12.0)
+	btn_borrar.pressed.connect(func():
+		borrar_dispersion_vegetacion_solicitado.emit()
+	)
+	hbox_bot.add_child(btn_borrar)
 
 # H2. Muros y Cercas Modulares (Blender Atlas PBR)
 const _ControladorMurosRef = preload("res://mundo/editor_mapas/ControladorMuros.gd")
@@ -4805,6 +5875,21 @@ func _crear_botones_accion_inferiores(callback_reset: Callable, callback_aplicar
 	hbox_acts.add_child(_btn_prop_aplicar)
 
 # ── LLENADO DE LA CUADRÍCULA DE HERRAMIENTAS (ZONA C) ─────────────────
+func _vincular_click_sin_arrastre_scroll(btn: Button, scroll: ScrollContainer, callback: Callable) -> void:
+	btn.mouse_filter = Control.MOUSE_FILTER_PASS
+	var drag_state := {"ini": Vector2.ZERO, "scroll_ini": 0}
+	btn.button_down.connect(func():
+		drag_state["ini"] = get_viewport().get_mouse_position() if get_viewport() else Vector2.ZERO
+		drag_state["scroll_ini"] = scroll.scroll_vertical if is_instance_valid(scroll) else 0
+	)
+	btn.pressed.connect(func():
+		var pos_fin := get_viewport().get_mouse_position() if get_viewport() else Vector2.ZERO
+		var d_px: float = pos_fin.distance_to(drag_state["ini"])
+		var d_sc: int = absi((scroll.scroll_vertical if is_instance_valid(scroll) else 0) - int(drag_state["scroll_ini"]))
+		if d_px < 24.0 and d_sc < 16:
+			callback.call()
+	)
+
 func _refrescar_grid_herramientas(cat_id: String) -> void:
 	for child in _grid_herramientas.get_children():
 		_grid_herramientas.remove_child(child)
@@ -4815,189 +5900,247 @@ func _refrescar_grid_herramientas(cat_id: String) -> void:
 				_box_herramientas.remove_child(child)
 				child.queue_free()
 	_dict_botones_herramientas.clear()
+	_btn_superficies_via.clear()
 
 	var lista_tools: Array = []
 	match cat_id:
 		"terreno":
 			lista_tools = [
-				{"id": "elevar", "nombre": "Elevar", "ico": "terreno_elevar"},
-				{"id": "bajar", "nombre": "Bajar", "ico": "terreno_bajar"},
-				{"id": "aplanar", "nombre": "Aplanar", "ico": "terreno_aplanar"},
-				{"id": "suavizar", "nombre": "Suavizar", "ico": "terreno_suavizar"},
-				{"id": "pendiente", "nombre": "Rampa", "ico": "act_nivelar"},
-				{"id": "pintar", "nombre": "Pintar", "ico": "terreno_pintar"},
-				{"id": "follaje", "nombre": "Follaje 3D", "ico": "terreno_cesped"}
+				{"id": "elevar", "nombre": "Elevar", "ico": "terreno_elevar", "sec": "Esculpir", "desc": "Levanta el terreno con el pincel"},
+				{"id": "bajar", "nombre": "Bajar", "ico": "terreno_bajar", "sec": "Esculpir", "desc": "Excava y baja el terreno"},
+				{"id": "aplanar", "nombre": "Aplanar", "ico": "terreno_aplanar", "sec": "Esculpir", "desc": "Iguala el terreno a una altura fija"},
+				{"id": "suavizar", "nombre": "Suavizar", "ico": "terreno_suavizar", "sec": "Esculpir", "desc": "Suaviza las irregularidades del terreno"},
+				{"id": "pendiente", "nombre": "Rampa", "ico": "terreno_rampa", "sec": "Esculpir", "desc": "Crea rampas con inclinación uniforme"},
+				{"id": "pintar", "nombre": "Pintar", "ico": "terreno_pintar", "sec": "Texturas", "desc": "Pinta texturas sobre el terreno"}
 			]
 		"vias":
-			# Biblioteca organizada por secciones compactas: Vías, Rotondas y Cruces/Obra
+			# Pestañas de biblioteca compactas: Vías / Rotondas (Cruces suspendido temporalmente)
+			if _seccion_vias_library == "cruces":
+				_seccion_vias_library = "vias"
 			if _box_herramientas:
-				var hbox_tabs := HBoxContainer.new()
-				hbox_tabs.add_theme_constant_override("separation", 8)
-				hbox_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				var vbox_tabs := VBoxContainer.new()
+				vbox_tabs.add_theme_constant_override("separation", 6)
+				vbox_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				var secs_vias: Array = [
-					{"id": "vias", "nom": "Vías"},
-					{"id": "rotondas", "nom": "Rotondas"},
-					{"id": "cruces", "nom": "Cruces"}
+					{"id": "vias", "nom": "Vías", "ico": "via_calle_2"},
+					{"id": "rotondas", "nom": "Rotondas", "ico": "via_rotonda"}
 				]
 				for sec: Dictionary in secs_vias:
 					var s_id: String = sec["id"]
 					var btn_sec := Button.new()
-					btn_sec.text = sec["nom"]
+					btn_sec.text = str(sec["nom"])
 					btn_sec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-					btn_sec.custom_minimum_size = Vector2(110, 52)
-					btn_sec.add_theme_font_size_override("font_size", FONT_BOTON_MEDIO) # 21px
+					btn_sec.custom_minimum_size = Vector2(0, 56)
+					btn_sec.alignment = HORIZONTAL_ALIGNMENT_LEFT
+					btn_sec.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+					btn_sec.expand_icon = true
+					btn_sec.focus_mode = Control.FOCUS_NONE
+					btn_sec.add_theme_font_size_override("font_size", 21)
+					btn_sec.add_theme_constant_override("icon_max_width", 30)
+					btn_sec.add_theme_constant_override("h_separation", 12)
 					if _fuente_ui:
 						btn_sec.add_theme_font_override("font", _fuente_ui)
+					var ico_sec := _cargar_icono_svg(str(sec["ico"]))
+					if ico_sec:
+						btn_sec.icon = ico_sec
 					var es_sec_act: bool = (_seccion_vias_library == s_id)
-					_estilar_boton(btn_sec, COLOR_AMARILLO_SEL if es_sec_act else COLOR_PANEL_SEC, COLOR_AMARILLO_PRI if es_sec_act else COLOR_BORDE, 8.0)
-					btn_sec.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL if es_sec_act else COLOR_TEXTO_PRI)
-					btn_sec.pressed.connect(func():
+					_estilar_boton(btn_sec, Color(0.18, 0.14, 0.07, 0.94) if es_sec_act else Color(0.08, 0.09, 0.11, 0.72), COLOR_AMARILLO_SEL if es_sec_act else Color(0.78, 0.81, 0.85, 0.18), 10.0)
+					btn_sec.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if es_sec_act else COLOR_TEXTO_PRI)
+					btn_sec.add_theme_color_override("icon_normal_color", COLOR_AMARILLO_SEL if es_sec_act else COLOR_TEXTO_SEC)
+					_vincular_click_sin_arrastre_scroll(btn_sec, _scroll_herramientas, func():
 						_seccion_vias_library = s_id
 						_refrescar_grid_herramientas("vias")
+						_mostrar_panel_carriles_via(s_id == "vias")
 					)
-					hbox_tabs.add_child(btn_sec)
-				_box_herramientas.add_child(hbox_tabs)
-				_box_herramientas.move_child(hbox_tabs, 0)
+					vbox_tabs.add_child(btn_sec)
+				_box_herramientas.add_child(vbox_tabs)
+				_box_herramientas.move_child(vbox_tabs, 0)
 
 			match _seccion_vias_library:
 				"rotondas":
 					lista_tools = [
-						{"id": "rotonda", "nombre": "Rotonda Clásica", "ico": "via_rotonda"}
-					]
-				"cruces":
-					lista_tools = [
-						{"id": "conectores_cruce", "nombre": "Carriles", "ico": "via_conectar"},
-						{"id": "prioridad_cruce", "nombre": "Prioridad", "ico": "via_cruce_4"},
-						{"id": "conectar", "nombre": "Conectar", "ico": "via_conectar"},
-						{"id": "cruce_t", "nombre": "Cruce en T", "ico": "via_cruce_t"},
-						{"id": "cruce_4", "nombre": "Cruce Cruz", "ico": "via_cruce_4"},
-						{"id": "dividir", "nombre": "Dividir Vía", "ico": "via_dividir"},
-						{"id": "equipamiento_vias", "nombre": "Equipar", "ico": "via_equipamiento"},
-						{"id": "nivelar", "nombre": "Nivelar", "ico": "act_nivelar"},
-						{"id": "auto_nivelar", "nombre": "Auto-Nivel", "ico": "act_nivelar"},
-						{"id": "demoler", "nombre": "Demoler", "ico": "act_demoler"}
+						{"id": "rotonda", "nombre": "Rotonda", "ico": "via_rotonda", "desc": "Coloca una rotonda con salidas configurables"}
 					]
 				_:
 					lista_tools = [
-						{"id": "calle_1", "nombre": "Calle 1C", "ico": "via_calle_1"},
-						{"id": "calle_2", "nombre": "Calle 2C", "ico": "via_calle_2"},
-						{"id": "nacional", "nombre": "Nacional", "ico": "via_nacional"},
-						{"id": "avenida_4", "nombre": "Avenida 4C", "ico": "via_avenida_4"},
-						{"id": "autopista_6", "nombre": "Autopista 6C", "ico": "via_autopista_6"},
-						{"id": "doble_8", "nombre": "Doble 8C", "ico": "via_doble_8"},
-						{"id": "adoquin", "nombre": "Adoquín", "ico": "via_adoquin"},
-						{"id": "recebo", "nombre": "Recebo", "ico": "via_recebo"},
-						{"id": "trocha", "nombre": "Trocha", "ico": "via_trocha"},
-						{"id": "ciclovia", "nombre": "Ciclovía", "ico": "via_ciclovia"},
-						{"id": "demoler", "nombre": "Demoler", "ico": "act_demoler"}
+						{"id": "sup_asfalto", "nombre": "Asfalto", "ico": "sup_asfalto", "sec": "Superficie", "desc": "Carretera asfaltada. Elige los carriles en el panel lateral."},
+						{"id": "sup_adoquin", "nombre": "Adoquín", "ico": "via_adoquin", "sec": "Superficie", "desc": "Carretera de adoquín. Elige los carriles en el panel lateral."},
+						{"id": "sup_arena", "nombre": "Arena", "ico": "sup_arena", "sec": "Superficie", "desc": "Camino de arena. Elige los carriles en el panel lateral."},
+						{"id": "sup_cemento", "nombre": "Cemento", "ico": "sup_cemento", "sec": "Superficie", "desc": "Carretera de cemento. Elige los carriles en el panel lateral."},
+						{"id": "sup_tierra", "nombre": "Tierra", "ico": "sup_tierra", "sec": "Superficie", "desc": "Carretera de tierra. Elige los carriles en el panel lateral."},
+						{"id": "sup_cintas", "nombre": "Cintas", "ico": "sup_cintas", "sec": "Superficie", "desc": "Trocha con cintas de concreto (placa huella)."}
 					]
 		"ciudad":
-			lista_tools = [
-				{"id": "construir", "nombre": "Edificios", "ico": "cat_ciudad"},
-				{"id": "zonas", "nombre": "Zonas", "ico": "cat_logistica"},
-				{"id": "zonificar", "nombre": "Zonificar", "ico": "act_grid"},
-				{"id": "auto_casas", "nombre": "Auto-Casas", "ico": "cat_terreno"},
-				{"id": "rotar", "nombre": "Rotar", "ico": "act_rotar"},
-				{"id": "demoler", "nombre": "Demoler", "ico": "act_demoler"}
-			]
+			if _box_herramientas:
+				var vbox_tabs_c := VBoxContainer.new()
+				vbox_tabs_c.add_theme_constant_override("separation", 6)
+				vbox_tabs_c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				var secs_ciudad: Array = [
+					{"id": "edificios", "nom": "Edificios", "ico": "ciudad_casas"},
+					{"id": "urbanismo", "nom": "Urbanismo", "ico": "act_grid"}
+				]
+				for sec_c: Dictionary in secs_ciudad:
+					var sc_id: String = sec_c["id"]
+					var btn_sc := Button.new()
+					btn_sc.text = str(sec_c["nom"])
+					btn_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					btn_sc.custom_minimum_size = Vector2(0, 62)
+					btn_sc.alignment = HORIZONTAL_ALIGNMENT_LEFT
+					btn_sc.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+					btn_sc.expand_icon = true
+					btn_sc.focus_mode = Control.FOCUS_NONE
+					btn_sc.add_theme_font_size_override("font_size", 24)
+					btn_sc.add_theme_constant_override("icon_max_width", 34)
+					btn_sc.add_theme_constant_override("h_separation", 12)
+					if _fuente_ui:
+						btn_sc.add_theme_font_override("font", _fuente_ui)
+					var ico_sc := _cargar_icono_svg(str(sec_c["ico"]))
+					if ico_sc:
+						btn_sc.icon = ico_sc
+					var es_sc_act: bool = (_seccion_ciudad_library == sc_id)
+					_estilar_boton(btn_sc, Color(0.18, 0.14, 0.07, 0.94) if es_sc_act else Color(0.08, 0.09, 0.11, 0.72), COLOR_AMARILLO_SEL if es_sc_act else Color(0.78, 0.81, 0.85, 0.18), 10.0)
+					btn_sc.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if es_sc_act else COLOR_TEXTO_PRI)
+					btn_sc.add_theme_color_override("icon_normal_color", COLOR_AMARILLO_SEL if es_sc_act else COLOR_TEXTO_SEC)
+					_vincular_click_sin_arrastre_scroll(btn_sc, _scroll_herramientas, func():
+						_seccion_ciudad_library = sc_id
+						_refrescar_grid_herramientas("ciudad")
+					)
+					vbox_tabs_c.add_child(btn_sc)
+				_box_herramientas.add_child(vbox_tabs_c)
+				_box_herramientas.move_child(vbox_tabs_c, 0)
+
+			match _seccion_ciudad_library:
+				"urbanismo":
+					lista_tools = [
+						{"id": "crear_casa_modular", "nombre": "Crear Casa", "ico": "ciudad_modular", "desc": "Diseña una casa a tu gusto paso a paso"},
+						{"id": "auto_casas", "nombre": "Auto-Casas", "ico": "ciudad_casas", "desc": "Genera casas automáticamente"},
+						{"id": "zonificar", "nombre": "Zonificar", "ico": "act_grid", "desc": "Asigna uso de suelo por zona"}
+					]
+				_:
+					lista_tools = [
+						{"id": "res", "nombre": "Casas", "ico": "ciudad_casas", "sec": "Categorías", "desc": "Edificaciones residenciales"},
+						{"id": "com", "nombre": "Comercio", "ico": "ciudad_comercio", "sec": "Categorías", "desc": "Locales y edificios comerciales"},
+						{"id": "ind", "nombre": "Industria", "ico": "ciudad_industria", "sec": "Categorías", "desc": "Bodegas y naves industriales"},
+						{"id": "inst", "nombre": "Servicios", "ico": "ciudad_servicios", "sec": "Categorías", "desc": "Servicios públicos y cívicos"},
+						{"id": "zonas", "nombre": "Zonas", "ico": "cat_logistica", "sec": "Categorías", "desc": "Puntos de carga, descarga y logística"}
+					]
 		"vegetacion":
 			lista_tools = [
-				{"id": "dispersion", "nombre": "Pincel", "ico": "act_colocar"},
-				{"id": "borrar", "nombre": "Borrar", "ico": "act_demoler"},
-				{"id": "rotar", "nombre": "Rotar", "ico": "act_rotar"},
-				{"id": "snap", "nombre": "Snap", "ico": "act_grid"}
+				{"id": "follaje", "nombre": "Follaje 3D", "ico": "terreno_cesped", "desc": "Pinta césped y follaje 3D"},
+				{"id": "dispersion", "nombre": "Árboles", "ico": "cat_vegetacion", "desc": "Dispersa árboles con el pincel"}
 			]
 		"muros":
 			lista_tools = [
-				{"id": "muro_colocar", "nombre": "Trazar", "ico": "act_colocar"},
-				{"id": "muro_finalizar", "nombre": "Finalizar", "ico": "cat_muros"},
-				{"id": "muro_deshacer", "nombre": "Deshacer", "ico": "act_rotar"},
-				{"id": "muro_borrar", "nombre": "Borrar", "ico": "act_demoler"}
+				{"id": "muro_colocar", "nombre": "Trazar", "ico": "act_colocar", "sec": "Trazado", "desc": "Traza muros y cercas"},
+				{"id": "muro_finalizar", "nombre": "Finalizar", "ico": "act_aplicar", "sec": "Trazado", "desc": "Cierra el tramo de muro"},
+				{"id": "muro_deshacer", "nombre": "Deshacer", "ico": "act_deshacer", "sec": "Trazado", "desc": "Quita el último punto del muro"},
+				{"id": "muro_borrar", "nombre": "Borrar", "ico": "act_demoler", "sec": "Edición", "desc": "Borra muros existentes"}
 			]
 		"parqueo":
 			lista_tools = [
-				{"id": "parqueo_crear", "nombre": "Crear", "ico": "act_colocar"},
-				{"id": "parqueo_editar", "nombre": "Esquinas", "ico": "cat_parqueo"},
-				{"id": "parqueo_nivelar", "nombre": "Nivelar", "ico": "act_nivelar"},
-				{"id": "parqueo_borrar", "nombre": "Borrar", "ico": "act_demoler"}
+				{"id": "parqueo_crear", "nombre": "Crear", "ico": "act_colocar", "sec": "Construir", "desc": "Dibuja una zona de parqueo"},
+				{"id": "parqueo_editar", "nombre": "Esquinas", "ico": "act_puntos", "sec": "Construir", "desc": "Ajusta las esquinas del parqueo"},
+				{"id": "parqueo_nivelar", "nombre": "Nivelar", "ico": "act_nivelar", "sec": "Construir", "desc": "Nivela el terreno del parqueo"},
+				{"id": "parqueo_borrar", "nombre": "Borrar", "ico": "act_demoler", "sec": "Edición", "desc": "Borra parqueos existentes"}
 			]
 		"concreto":
 			lista_tools = [
-				{"id": "concreto_crear", "nombre": "Crear", "ico": "act_colocar"},
-				{"id": "concreto_editar", "nombre": "Puntos", "ico": "cat_ciudad"},
-				{"id": "concreto_nivelar", "nombre": "Nivelar", "ico": "act_nivelar"},
-				{"id": "concreto_borrar", "nombre": "Borrar", "ico": "act_demoler"}
+				{"id": "concreto_crear", "nombre": "Crear", "ico": "act_colocar", "sec": "Construir", "desc": "Dibuja una placa de concreto"},
+				{"id": "concreto_editar", "nombre": "Puntos", "ico": "act_puntos", "sec": "Construir", "desc": "Edita los puntos de la placa"},
+				{"id": "concreto_nivelar", "nombre": "Nivelar", "ico": "act_nivelar", "sec": "Construir", "desc": "Nivela el terreno bajo la placa"},
+				{"id": "concreto_borrar", "nombre": "Borrar", "ico": "act_demoler", "sec": "Edición", "desc": "Borra placas de concreto"}
 			]
 		"gasolinera":
 			lista_tools = [
-				{"id": "gasolinera_crear", "nombre": "Crear", "ico": "act_colocar"},
-				{"id": "gasolinera_editar", "nombre": "Puntos", "ico": "cat_parqueo"},
-				{"id": "gasolinera_nivelar", "nombre": "Nivelar", "ico": "act_nivelar"},
-				{"id": "gasolinera_borrar", "nombre": "Borrar", "ico": "act_demoler"}
+				{"id": "gasolinera_crear", "nombre": "Crear", "ico": "act_colocar", "sec": "Construir", "desc": "Crea una estación de servicio"},
+				{"id": "gasolinera_editar", "nombre": "Puntos", "ico": "act_puntos", "sec": "Construir", "desc": "Edita los puntos del lote"},
+				{"id": "gasolinera_nivelar", "nombre": "Nivelar", "ico": "act_nivelar", "sec": "Construir", "desc": "Nivela el terreno de la estación"},
+				{"id": "gasolinera_borrar", "nombre": "Borrar", "ico": "act_demoler", "sec": "Edición", "desc": "Borra gasolineras"}
 			]
 		"agua":
 			lista_tools = [
-				{"id": "lago", "nombre": "Lago", "ico": "terreno_agua"},
-				{"id": "rio", "nombre": "Río", "ico": "terreno_rio"},
-				{"id": "cuenca", "nombre": "Cuenca", "ico": "terreno_aplanar"},
-				{"id": "nivel", "nombre": "Nivel", "ico": "act_nivelar"},
-				{"id": "limpiar", "nombre": "Limpiar", "ico": "act_demoler"}
+				{"id": "lago", "nombre": "Lago", "ico": "terreno_agua", "sec": "Cuerpos de agua", "desc": "Crea un lago con radio y profundidad"},
+				{"id": "rio", "nombre": "Río", "ico": "terreno_rio", "sec": "Cuerpos de agua", "desc": "Traza un río con ancho ajustable"},
+				{"id": "cuenca", "nombre": "Cuenca", "ico": "terreno_cuenca", "sec": "Cuerpos de agua", "desc": "Excava una cuenca natural"},
+				{"id": "nivel", "nombre": "Nivel", "ico": "act_nivelar", "sec": "Edición", "desc": "Ajusta el nivel del agua"},
+				{"id": "limpiar", "nombre": "Limpiar", "ico": "act_demoler", "sec": "Edición", "desc": "Elimina cuerpos de agua"}
 			]
 		"spawn":
 			lista_tools = [
-				{"id": "vehiculo", "nombre": "Vehículo", "ico": "cat_spawn"},
-				{"id": "jugador", "nombre": "Jugador", "ico": "cat_spawn"},
-				{"id": "rotar", "nombre": "Rotar", "ico": "act_rotar"}
+				{"id": "vehiculo", "nombre": "Vehículo", "ico": "cat_spawn", "desc": "Punto de aparición de vehículos"},
+				{"id": "jugador", "nombre": "Jugador", "ico": "cat_spawn", "desc": "Punto de aparición del jugador"},
+				{"id": "rotar", "nombre": "Rotar", "ico": "act_rotar", "desc": "Rota el punto de aparición"}
 			]
 		"trafico":
 			lista_tools = [
-				{"id": "densidad", "nombre": "Densidad", "ico": "cat_trafico"},
-				{"id": "sentidos", "nombre": "Sentidos", "ico": "via_conectar"},
-				{"id": "semaforos", "nombre": "Semáforos", "ico": "via_equipamiento"}
+				{"id": "densidad", "nombre": "Densidad", "ico": "cat_trafico", "desc": "Densidad de tráfico en la vía"},
+				{"id": "sentidos", "nombre": "Sentidos", "ico": "via_conectar", "desc": "Define el sentido de circulación"},
+				{"id": "semaforos", "nombre": "Semáforos", "ico": "via_equipamiento", "desc": "Semaforiza los cruces"}
 			]
 
-	for idx in lista_tools.size():
-		var t: Dictionary = lista_tools[idx]
-		var es_boton_ancho: bool = false
+	_actualizar_cabecera_herramientas(cat_id, lista_tools.size())
+
+	var sec_actual: String = ""
+	if cat_id != "vias":
+		_mostrar_panel_carriles_via(false)
+	for t: Dictionary in lista_tools:
+		var sec_t: String = str(t.get("sec", ""))
+		if not sec_t.is_empty() and sec_t != sec_actual:
+			sec_actual = sec_t
+			_agregar_etiqueta_seccion_herramientas(sec_t)
+
 		var btn_t := Button.new()
-		btn_t.text = t["nombre"]
-		btn_t.add_theme_font_size_override("font_size", FONT_BOTON_GRID) # 17px
+		btn_t.text = str(t["nombre"])
+		btn_t.tooltip_text = str(t.get("desc", t["nombre"]))
+		btn_t.custom_minimum_size = Vector2(0, 112)
+		btn_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn_t.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		btn_t.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		btn_t.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		btn_t.focus_mode = Control.FOCUS_NONE
+		btn_t.add_theme_font_size_override("font_size", 24)
 		if _fuente_ui:
 			btn_t.add_theme_font_override("font", _fuente_ui)
 
-		var ico := _cargar_icono_svg(t["ico"])
-		if es_boton_ancho:
-			btn_t.custom_minimum_size = Vector2(286, 68)
-			btn_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			btn_t.alignment = HORIZONTAL_ALIGNMENT_CENTER
-			btn_t.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-			btn_t.vertical_icon_alignment = VERTICAL_ALIGNMENT_CENTER
-			btn_t.add_theme_constant_override("h_separation", 12)
-			if ico:
-				btn_t.icon = ico
-				btn_t.expand_icon = true
-				btn_t.add_theme_constant_override("icon_max_width", 34)
-		else:
-			btn_t.custom_minimum_size = Vector2(124, 102)
-			btn_t.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			btn_t.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-			if ico:
-				btn_t.icon = ico
-				btn_t.expand_icon = true
-				btn_t.add_theme_constant_override("icon_max_width", 50)
+		var ico := _cargar_icono_svg(str(t["ico"]))
+		if not ico:
+			ico = _cargar_icono_svg("cat_" + cat_id)
+		if ico:
+			btn_t.icon = ico
+			btn_t.expand_icon = true
+			btn_t.add_theme_constant_override("icon_max_width", 60)
 
 		var tool_id: String = t["id"]
-		btn_t.pressed.connect(func():
-			_seleccionar_subherramienta(tool_id)
-		)
-		if es_boton_ancho and _box_herramientas:
-			_box_herramientas.add_child(btn_t)
+		if tool_id.begins_with("sup_"):
+			_btn_superficies_via[tool_id] = btn_t
+			_vincular_click_sin_arrastre_scroll(btn_t, _scroll_herramientas, func(): _seleccionar_superficie_via(tool_id))
 		else:
-			_grid_herramientas.add_child(btn_t)
+			_vincular_click_sin_arrastre_scroll(btn_t, _scroll_herramientas, func(): _seleccionar_subherramienta(tool_id))
+		_grid_herramientas.add_child(btn_t)
 		_dict_botones_herramientas[tool_id] = btn_t
 
 	_actualizar_estilo_botones_herramientas()
 	call_deferred("_ajustar_tamano_panel_herramientas")
+
+func _actualizar_cabecera_herramientas(cat_id: String, total: int) -> void:
+	if not is_instance_valid(_lbl_tools_titulo):
+		return
+	var info: Dictionary = INFO_CATEGORIAS_HERRAMIENTAS.get(cat_id, {"nom": str(cat_id).capitalize(), "ico": "cat_" + cat_id})
+	_lbl_tools_titulo.text = str(info["nom"])
+	_lbl_tools_titulo.tooltip_text = "%d herramienta(s) disponibles" % total
+	if is_instance_valid(_ico_tools_header):
+		_ico_tools_header.texture = _cargar_icono_svg(str(info["ico"]))
+
+func _agregar_etiqueta_seccion_herramientas(texto: String) -> void:
+	var lbl := Label.new()
+	lbl.text = texto.to_upper()
+	lbl.custom_minimum_size = Vector2(0, 18)
+	lbl.add_theme_font_size_override("font_size", 14)
+	lbl.add_theme_color_override("font_color", Color(0.68, 0.72, 0.79, 0.95))
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _fuente_ui:
+		lbl.add_theme_font_override("font", _fuente_ui)
+	_grid_herramientas.add_child(lbl)
 
 func _seleccionar_subherramienta(tool_id: String) -> void:
 	if tool_id.begins_with("rotonda_"):
@@ -5011,10 +6154,17 @@ func _seleccionar_subherramienta(tool_id: String) -> void:
 			rotar_objeto_solicitado.emit()
 			return
 		"demoler":
+			if _categoria_activa == "vias":
+				_alternar_demoler_vias()
+				return
 			_modo_demolicion_activo = not _modo_demolicion_activo
 			demolicion_alternada.emit(_modo_demolicion_activo)
 			_actualizar_estilo_botones_herramientas()
 			_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
+			return
+		"crear_casa_modular":
+			_id_item_activo = "casa_modular"
+			disenador_casa_solicitado.emit(false)
 			return
 		"construir":
 			_subherramienta_activa = "res"
@@ -5046,8 +6196,12 @@ func _seleccionar_subherramienta(tool_id: String) -> void:
 			cruce_acceso_directo_solicitado.emit("conectores" if tool_id == "conectores_cruce" else "prioridad")
 			return
 		"dispersion":
-			_modo_dispersion_activo = not _modo_dispersion_activo
-			modo_dispersion_vegetacion_alternado.emit(_modo_dispersion_activo)
+			if _especie_vegetacion_activa == "" or _especie_vegetacion_activa == "follaje":
+				_especie_vegetacion_activa = "arbol_sabanero"
+			_subherramienta_activa = _especie_vegetacion_activa
+			_id_item_activo = _especie_vegetacion_activa
+			_actualizar_estilo_botones_herramientas()
+			subherramienta_seleccionada.emit(_especie_vegetacion_activa)
 			_actualizar_panel_contextual(_categoria_activa, _especie_vegetacion_activa)
 			return
 		"borrar":
@@ -5063,9 +6217,12 @@ func _seleccionar_subherramienta(tool_id: String) -> void:
 			muro_borrar_solicitado.emit()
 			return
 
+	if _modo_demolicion_activo and not (tool_id in ["demoler", "rotar", "crear_casa_modular"]):
+		_modo_demolicion_activo = false
+		demolicion_alternada.emit(false)
 	_subherramienta_activa = tool_id
 	_id_item_activo = tool_id
-	if _categoria_activa == "vegetacion":
+	if _categoria_activa == "vegetacion" and tool_id != "follaje":
 		_especie_vegetacion_activa = tool_id
 
 	_actualizar_estilo_botones_herramientas()
@@ -5078,10 +6235,11 @@ func _seleccionar_subherramienta(tool_id: String) -> void:
 func _actualizar_estilo_botones_herramientas() -> void:
 	for t_id in _dict_botones_herramientas:
 		var btn: Button = _dict_botones_herramientas[t_id]
-		var es_edificio_ciudad: bool = (_categoria_activa == "ciudad") and (_subherramienta_activa in ["construir", "res", "com", "ind", "inst", "hist"])
 		var es_zona_logistica: bool = (_categoria_activa == "ciudad") and (_subherramienta_activa in ["zonas", "zona_carga", "zona_descarga", "zona_alquiler_trailer"])
 		var es_demoler_act: bool = (t_id == "demoler" and _modo_demolicion_activo)
-		var es_activo: bool = (t_id == _subherramienta_activa) or (t_id == "construir" and es_edificio_ciudad) or (t_id == "zonas" and es_zona_logistica) or (t_id == "auto_nivelar" and _auto_nivelar_vias_activo) or (_subherramienta_activa == "rotonda" and t_id == ("rotonda_%d" % _rotonda_salidas_activa)) or es_demoler_act
+		var es_arboles_act: bool = (t_id == "dispersion" and _categoria_activa == "vegetacion" and _subherramienta_activa != "follaje")
+		var es_superficie_act: bool = str(t_id).begins_with("sup_") and (str(t_id) == _id_superficie_actual())
+		var es_activo: bool = (t_id == _subherramienta_activa) or es_superficie_act or (t_id == "zonas" and es_zona_logistica) or (t_id == "auto_nivelar" and _auto_nivelar_vias_activo) or (_subherramienta_activa == "rotonda" and t_id == ("rotonda_%d" % _rotonda_salidas_activa)) or es_demoler_act or es_arboles_act
 		var sb_normal := StyleBoxFlat.new()
 		sb_normal.set_corner_radius_all(12)
 		sb_normal.content_margin_left = 12
@@ -5093,13 +6251,13 @@ func _actualizar_estilo_botones_herramientas() -> void:
 			sb_normal.bg_color = Color(0.18, 0.14, 0.07, 0.94)
 			sb_normal.set_border_width_all(2)
 			sb_normal.border_color = Color(0.88, 0.68, 0.28, 0.95)
-			sb_normal.shadow_color = Color(0.88, 0.68, 0.28, 0.28)
-			sb_normal.shadow_size = 6
+			sb_normal.shadow_color = Color(0.88, 0.68, 0.28, 0.30)
+			sb_normal.shadow_size = 8
 			btn.add_theme_stylebox_override("normal", sb_normal)
 			btn.add_theme_stylebox_override("hover", sb_normal)
 			btn.add_theme_stylebox_override("pressed", sb_normal)
 			btn.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
-			btn.add_theme_color_override("icon_normal_color", Color.WHITE)
+			btn.add_theme_color_override("icon_normal_color", Color(1.0, 0.86, 0.45))
 			btn.add_theme_color_override("icon_hover_color", Color.WHITE)
 			btn.add_theme_color_override("icon_pressed_color", Color.WHITE)
 		else:
@@ -5110,7 +6268,7 @@ func _actualizar_estilo_botones_herramientas() -> void:
 			sb_normal.shadow_size = 5
 			var sb_hover := sb_normal.duplicate() as StyleBoxFlat
 			sb_hover.bg_color = Color(0.13, 0.15, 0.19, 0.92)
-			sb_hover.border_color = Color(0.85, 0.88, 0.92, 0.42)
+			sb_hover.border_color = Color(0.88, 0.68, 0.28, 0.55)
 			var sb_pressed := sb_normal.duplicate() as StyleBoxFlat
 			sb_pressed.bg_color = Color(0.16, 0.13, 0.08, 0.95)
 			sb_pressed.border_color = Color(0.88, 0.68, 0.28, 0.75)
@@ -5118,9 +6276,9 @@ func _actualizar_estilo_botones_herramientas() -> void:
 			btn.add_theme_stylebox_override("hover", sb_hover)
 			btn.add_theme_stylebox_override("pressed", sb_pressed)
 			btn.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
-			btn.add_theme_color_override("icon_normal_color", Color.WHITE)
-			btn.add_theme_color_override("icon_hover_color", Color.WHITE)
-			btn.add_theme_color_override("icon_pressed_color", Color.WHITE)
+			btn.add_theme_color_override("icon_normal_color", Color(0.92, 0.94, 0.97))
+			btn.add_theme_color_override("icon_hover_color", COLOR_AMARILLO_SEL)
+			btn.add_theme_color_override("icon_pressed_color", COLOR_AMARILLO_SEL)
 
 # ── 4. HUD INFERIOR IZQUIERDO: BRÚJULA / MINIMAPA Y TELEMETRÍA ───────
 func _construir_hud_inferior_izquierdo(padre: Control) -> void:
@@ -5275,163 +6433,15 @@ func _actualizar_etiqueta_estado() -> void:
 			_lbl_modo_estado.text = "Modo: Spawn"
 
 # ── 6. POPUP DE SISTEMA Y CONFIGURACIÓN (⚙) ───────────────────────────
-func _construir_popup_sistema(padre: Control) -> void:
-	_popup_sistema = PanelContainer.new()
-	_popup_sistema.name = "PopupSistema"
-	_popup_sistema.visible = false
-	_popup_sistema.anchor_left = 1.0
-	_popup_sistema.anchor_right = 1.0
-	_popup_sistema.anchor_top = 0.0
-	_popup_sistema.anchor_bottom = 0.0
-	_popup_sistema.offset_left = -480.0
-	_popup_sistema.offset_right = -20.0
-	_popup_sistema.offset_top = 100.0
-	_popup_sistema.offset_bottom = 570.0
-	_popup_sistema.mouse_filter = Control.MOUSE_FILTER_STOP
-	_estilar_panel_glass(_popup_sistema, COLOR_PANEL, COLOR_BORDE, 16.0, 14.0)
-	padre.add_child(_popup_sistema)
-
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
-	_popup_sistema.add_child(vbox)
-
-	var lbl_pop_tit := Label.new()
-	lbl_pop_tit.text = "OPCIONES Y ENTORNO"
-	lbl_pop_tit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl_pop_tit.add_theme_font_size_override("font_size", FONT_TITULO_SUB) # 26px
-	lbl_pop_tit.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
-	if _fuente_ui:
-		lbl_pop_tit.add_theme_font_override("font", _fuente_ui)
-	vbox.add_child(lbl_pop_tit)
-
-	# Ciclo solar
-	var btn_solar := Button.new()
-	btn_solar.text = "☀️ Hora Solar: Mediodía"
-	btn_solar.custom_minimum_size = Vector2(0, 48)
-	btn_solar.add_theme_font_size_override("font_size", 18)
-	_estilar_boton(btn_solar, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
-	if _fuente_ui:
-		btn_solar.add_theme_font_override("font", _fuente_ui)
-	btn_solar.pressed.connect(func():
-		_hora_solar_idx = (_hora_solar_idx + 1) % 4
-		var nombres = ["🌅 Hora: Amanecer (06:00)", "☀️ Hora: Mediodía (12:00)", "🌇 Hora: Atardecer (18:00)", "🌙 Hora: Noche (22:00)"]
-		btn_solar.text = nombres[_hora_solar_idx]
-		hora_dia_cambiada.emit(_hora_solar_idx)
-	)
-	vbox.add_child(btn_solar)
-
-	# Distancia de renderizado (calidad / FPS)
-	var box_render := VBoxContainer.new()
-	box_render.add_theme_constant_override("separation", 4)
-	vbox.add_child(box_render)
-
-	var lbl_render := Label.new()
-	lbl_render.text = "👁️ Distancia de Renderizado: 600 m"
-	lbl_render.add_theme_font_size_override("font_size", 16)
-	lbl_render.add_theme_color_override("font_color", COLOR_TEXTO_SEC)
-	if _fuente_ui:
-		lbl_render.add_theme_font_override("font", _fuente_ui)
-	box_render.add_child(lbl_render)
-
-	var slider_render := HSlider.new()
-	slider_render.min_value = 250.0
-	slider_render.max_value = 1500.0
-	slider_render.step = 50.0
-	slider_render.value = 600.0
-	slider_render.custom_minimum_size = Vector2(0, 28)
-	slider_render.value_changed.connect(func(v: float):
-		lbl_render.text = "👁️ Distancia de Renderizado: %d m" % int(v)
-		distancia_renderizado_cambiada.emit(v)
-	)
-	box_render.add_child(slider_render)
-
-	# Grid Snap y Vista Cenital
-	var hbox_toggles := HBoxContainer.new()
-	hbox_toggles.add_theme_constant_override("separation", 12)
-	vbox.add_child(hbox_toggles)
-
-	var btn_snap := Button.new()
-	btn_snap.text = "⊞ Cuadrícula"
-	btn_snap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_snap.custom_minimum_size = Vector2(0, 48)
-	btn_snap.add_theme_font_size_override("font_size", 18)
-	_estilar_boton(btn_snap, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
-	if _fuente_ui:
-		btn_snap.add_theme_font_override("font", _fuente_ui)
-	btn_snap.pressed.connect(func():
-		_snap_grid_activo = not _snap_grid_activo
-		snap_cuadricula_alternado.emit(_snap_grid_activo)
-		_estilar_boton(btn_snap, COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if _snap_grid_activo else COLOR_BORDE, 12.0)
-	)
-	hbox_toggles.add_child(btn_snap)
-
-	var btn_cen := Button.new()
-	btn_cen.text = "🎥 Vista 2D/3D"
-	btn_cen.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_cen.custom_minimum_size = Vector2(0, 48)
-	btn_cen.add_theme_font_size_override("font_size", 18)
-	_estilar_boton(btn_cen, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
-	if _fuente_ui:
-		btn_cen.add_theme_font_override("font", _fuente_ui)
-	btn_cen.pressed.connect(func():
-		_modo_cenital_activo = not _modo_cenital_activo
-		camara_cenital_solicitada.emit()
-		_estilar_boton(btn_cen, COLOR_PANEL_SEC, COLOR_AMARILLO_SEL if _modo_cenital_activo else COLOR_BORDE, 12.0)
-	)
-	hbox_toggles.add_child(btn_cen)
-
-	# Guardar y Cargar
-	var hbox_arch := HBoxContainer.new()
-	hbox_arch.add_theme_constant_override("separation", 12)
-	vbox.add_child(hbox_arch)
-
-	var btn_guardar := Button.new()
-	btn_guardar.text = "💾 Guardar Mapa"
-	btn_guardar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_guardar.custom_minimum_size = Vector2(0, 48)
-	btn_guardar.add_theme_font_size_override("font_size", 18)
-	_estilar_boton(btn_guardar, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
-	if _fuente_ui:
-		btn_guardar.add_theme_font_override("font", _fuente_ui)
-	btn_guardar.pressed.connect(func():
-		_popup_sistema.visible = false
-		guardar_mapa_solicitado.emit()
-	)
-	hbox_arch.add_child(btn_guardar)
-
-	var btn_cargar := Button.new()
-	btn_cargar.text = "📂 Cargar Mapa"
-	btn_cargar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_cargar.custom_minimum_size = Vector2(0, 48)
-	btn_cargar.add_theme_font_size_override("font_size", 18)
-	_estilar_boton(btn_cargar, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
-	if _fuente_ui:
-		btn_cargar.add_theme_font_override("font", _fuente_ui)
-	btn_cargar.pressed.connect(func():
-		_popup_sistema.visible = false
-		cargar_mapa_solicitado.emit()
-	)
-	hbox_arch.add_child(btn_cargar)
-
-	# Botón Probar Mapa
-	var btn_probar := Button.new()
-	btn_probar.text = "▶ PROBAR MAPA EN VIVO"
-	btn_probar.custom_minimum_size = Vector2(0, 54)
-	btn_probar.add_theme_font_size_override("font_size", FONT_BOTON_MEDIO) # 21px
-	_estilar_boton(btn_probar, COLOR_AMARILLO_SEL, COLOR_AMARILLO_PRI, 12.0)
-	btn_probar.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL)
-	if _fuente_ui:
-		btn_probar.add_theme_font_override("font", _fuente_ui)
-	btn_probar.pressed.connect(func():
-		_popup_sistema.visible = false
-		iniciar_prueba_solicitado.emit()
-	)
-	vbox.add_child(btn_probar)
+func _construir_popup_sistema(_padre: Control) -> void:
+	# Opciones de entorno integradas dentro de _panel_config_editor
+	pass
 
 func _alternar_popup_sistema() -> void:
-	_popup_sistema.visible = not _popup_sistema.visible
+	_alternar_panel_config_editor()
 
 var _panel_config_editor: PanelContainer = null
+var _fondo_blur_cfg_editor: ColorRect = null
 var _vbox_cfg_editor: VBoxContainer = null
 var _cfg_editor_escala_res: float = 0.75
 var _cfg_editor_max_fps: int = 60
@@ -5451,62 +6461,101 @@ func aplicar_estado_config_editor_ui(cfg: Dictionary) -> void:
 		_reconstruir_contenido_config_editor()
 
 func _construir_panel_config_editor(padre: Control) -> void:
+	_fondo_blur_cfg_editor = ColorRect.new()
+	_fondo_blur_cfg_editor.name = "FondoBlurConfigEditor"
+	_fondo_blur_cfg_editor.visible = false
+	_fondo_blur_cfg_editor.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_fondo_blur_cfg_editor.mouse_filter = Control.MOUSE_FILTER_STOP
+	var sh_blur := Shader.new()
+	sh_blur.code = """shader_type canvas_item;
+uniform sampler2D SCREEN_TEXTURE : hint_screen_texture, filter_linear_mipmap;
+uniform float blur_lod : hint_range(0.0, 5.0) = 2.8;
+uniform vec4 tint_color : source_color = vec4(0.03, 0.04, 0.05, 0.48);
+void fragment() {
+	vec4 col = textureLod(SCREEN_TEXTURE, SCREEN_UV, blur_lod);
+	COLOR = vec4(mix(col.rgb, tint_color.rgb, tint_color.a), 1.0);
+}
+"""
+	var mat_blur := ShaderMaterial.new()
+	mat_blur.shader = sh_blur
+	_fondo_blur_cfg_editor.material = mat_blur
+	padre.add_child(_fondo_blur_cfg_editor)
+
 	_panel_config_editor = PanelContainer.new()
 	_panel_config_editor.name = "PanelConfigEditor"
 	_panel_config_editor.visible = false
-	_panel_config_editor.anchor_left = 0.5
-	_panel_config_editor.anchor_right = 0.5
-	_panel_config_editor.anchor_top = 0.5
-	_panel_config_editor.anchor_bottom = 0.5
-	_panel_config_editor.offset_left = -360.0
-	_panel_config_editor.offset_right = 360.0
-	_panel_config_editor.offset_top = -310.0
-	_panel_config_editor.offset_bottom = 310.0
+	_panel_config_editor.anchor_left = 0.08
+	_panel_config_editor.anchor_right = 0.92
+	_panel_config_editor.anchor_top = 0.07
+	_panel_config_editor.anchor_bottom = 0.93
+	_panel_config_editor.offset_left = 0.0
+	_panel_config_editor.offset_right = 0.0
+	_panel_config_editor.offset_top = 0.0
+	_panel_config_editor.offset_bottom = 0.0
 	_panel_config_editor.mouse_filter = Control.MOUSE_FILTER_STOP
-	_estilar_panel_glass(_panel_config_editor, Color(0.06, 0.07, 0.08, 0.94), Color(0.78, 0.81, 0.85, 0.25), 16.0, 18.0)
+	_estilar_panel_glass(_panel_config_editor, Color(0.06, 0.07, 0.08, 0.96), Color(0.78, 0.81, 0.85, 0.28), 22.0, 26.0)
 	padre.add_child(_panel_config_editor)
 
 	var vbox_root := VBoxContainer.new()
-	vbox_root.add_theme_constant_override("separation", 12)
+	vbox_root.add_theme_constant_override("separation", 18)
 	_panel_config_editor.add_child(vbox_root)
 
 	var hbox_hdr := HBoxContainer.new()
+	hbox_hdr.add_theme_constant_override("separation", 16)
 	vbox_root.add_child(hbox_hdr)
 
+	var ico_hdr := TextureRect.new()
+	ico_hdr.texture = _cargar_icono_svg("act_opciones")
+	ico_hdr.custom_minimum_size = Vector2(46, 46)
+	ico_hdr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ico_hdr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	ico_hdr.modulate = COLOR_AMARILLO_SEL
+	hbox_hdr.add_child(ico_hdr)
+
 	var lbl_tit := Label.new()
-	lbl_tit.text = "⚙ CONFIGURACIÓN DEL EDITOR"
+	lbl_tit.text = "CONFIGURACIÓN DEL EDITOR"
 	lbl_tit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lbl_tit.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lbl_tit.add_theme_font_size_override("font_size", 26)
+	lbl_tit.add_theme_font_size_override("font_size", 38)
 	lbl_tit.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
-	if _fuente_ui:
+	if _fuente_moderniz:
+		lbl_tit.add_theme_font_override("font", _fuente_moderniz)
+	elif _fuente_ui:
 		lbl_tit.add_theme_font_override("font", _fuente_ui)
 	hbox_hdr.add_child(lbl_tit)
 
 	var btn_cerrar := Button.new()
 	btn_cerrar.text = "✕"
-	btn_cerrar.custom_minimum_size = Vector2(54, 48)
-	btn_cerrar.add_theme_font_size_override("font_size", 22)
-	_estilar_boton(btn_cerrar, COLOR_CRIMSON_SALIR, Color(1.0, 0.45, 0.45, 0.65), 10.0)
+	btn_cerrar.custom_minimum_size = Vector2(70, 70)
+	btn_cerrar.add_theme_font_size_override("font_size", 30)
+	_estilar_boton(btn_cerrar, Color(0.18, 0.08, 0.08, 0.94), COLOR_CRIMSON_SALIR, 14.0, 2)
 	btn_cerrar.add_theme_color_override("font_color", Color.WHITE)
-	btn_cerrar.pressed.connect(func(): _panel_config_editor.visible = false)
+	btn_cerrar.pressed.connect(func():
+		_panel_config_editor.visible = false
+		if is_instance_valid(_fondo_blur_cfg_editor):
+			_fondo_blur_cfg_editor.visible = false
+	)
 	hbox_hdr.add_child(btn_cerrar)
 
 	var lbl_sub := Label.new()
-	lbl_sub.text = "Estos ajustes aplican únicamente al Editor de Mapas (no modifican el juego ni el modo prueba)."
+	lbl_sub.text = "Ajustes de entorno, cámara y rendimiento exclusivos del Editor de Mapas."
 	lbl_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_sub.add_theme_font_size_override("font_size", 17)
+	lbl_sub.add_theme_font_size_override("font_size", 22)
 	lbl_sub.add_theme_color_override("font_color", COLOR_TEXTO_SEC)
+	if _fuente_ui:
+		lbl_sub.add_theme_font_override("font", _fuente_ui)
 	vbox_root.add_child(lbl_sub)
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	vbox_root.add_child(scroll)
 
 	_vbox_cfg_editor = VBoxContainer.new()
 	_vbox_cfg_editor.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_vbox_cfg_editor.add_theme_constant_override("separation", 14)
+	_vbox_cfg_editor.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_vbox_cfg_editor.add_theme_constant_override("separation", 20)
 	scroll.add_child(_vbox_cfg_editor)
 
 func _alternar_panel_config_editor() -> void:
@@ -5514,11 +6563,18 @@ func _alternar_panel_config_editor() -> void:
 		return
 	if _panel_config_editor.visible:
 		_panel_config_editor.visible = false
+		if is_instance_valid(_fondo_blur_cfg_editor):
+			_fondo_blur_cfg_editor.visible = false
 		return
 	if is_instance_valid(_popup_sistema):
 		_popup_sistema.visible = false
 	_reconstruir_contenido_config_editor()
+	if is_instance_valid(_fondo_blur_cfg_editor):
+		_fondo_blur_cfg_editor.visible = true
+		_fondo_blur_cfg_editor.move_to_front()
+		_fondo_blur_cfg_editor.modulate.a = 0.0
 	_panel_config_editor.visible = true
+	_panel_config_editor.move_to_front()
 	_panel_config_editor.pivot_offset = _panel_config_editor.size * 0.5
 	_panel_config_editor.scale = Vector2(0.92, 0.92)
 	_panel_config_editor.modulate.a = 0.0
@@ -5526,8 +6582,10 @@ func _alternar_panel_config_editor() -> void:
 	tw.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	tw.tween_property(_panel_config_editor, "scale", Vector2.ONE, 0.25)
 	tw.tween_property(_panel_config_editor, "modulate:a", 1.0, 0.22)
+	if is_instance_valid(_fondo_blur_cfg_editor):
+		tw.tween_property(_fondo_blur_cfg_editor, "modulate:a", 1.0, 0.22)
 
-func _emitir_config_editor() -> void:
+func _emitir_config_editor(reconstruir: bool = true) -> void:
 	editor_config_cambiada.emit({
 		"escala_resolucion": _cfg_editor_escala_res,
 		"max_fps": _cfg_editor_max_fps,
@@ -5536,7 +6594,8 @@ func _emitir_config_editor() -> void:
 		"msaa": _cfg_editor_msaa,
 		"modo_ligero": _cfg_editor_modo_ligero
 	})
-	_reconstruir_contenido_config_editor()
+	if reconstruir:
+		_reconstruir_contenido_config_editor()
 
 func _reconstruir_contenido_config_editor() -> void:
 	if not is_instance_valid(_vbox_cfg_editor):
@@ -5545,82 +6604,369 @@ func _reconstruir_contenido_config_editor() -> void:
 		_vbox_cfg_editor.remove_child(ch)
 		ch.queue_free()
 
-	# 1. Resolución 3D del Editor
-	_agregar_grupo_botones_cfg("ESCALA DE RESOLUCIÓN 3D", [
-		{"nom": "50% Fluido", "act": absf(_cfg_editor_escala_res - 0.50) < 0.05, "cb": func(): _cfg_editor_escala_res = 0.50; _emitir_config_editor()},
-		{"nom": "75% Óptimo", "act": absf(_cfg_editor_escala_res - 0.75) < 0.05, "cb": func(): _cfg_editor_escala_res = 0.75; _emitir_config_editor()},
-		{"nom": "100% Nativo","act": absf(_cfg_editor_escala_res - 1.00) < 0.05, "cb": func(): _cfg_editor_escala_res = 1.00; _emitir_config_editor()}
-	])
+	var sb_track := StyleBoxFlat.new()
+	sb_track.bg_color = Color(0.04, 0.05, 0.06, 0.95)
+	sb_track.set_border_width_all(1)
+	sb_track.border_color = Color(0.78, 0.81, 0.85, 0.25)
+	sb_track.set_corner_radius_all(10)
+	sb_track.content_margin_top = 10
+	sb_track.content_margin_bottom = 10
 
-	# 2. Límite de FPS del Editor
-	_agregar_grupo_botones_cfg("LÍMITE DE FPS EN EDITOR", [
-		{"nom": "30 FPS", "act": _cfg_editor_max_fps == 30, "cb": func(): _cfg_editor_max_fps = 30; _emitir_config_editor()},
-		{"nom": "45 FPS", "act": _cfg_editor_max_fps == 45, "cb": func(): _cfg_editor_max_fps = 45; _emitir_config_editor()},
-		{"nom": "60 FPS", "act": _cfg_editor_max_fps == 60, "cb": func(): _cfg_editor_max_fps = 60; _emitir_config_editor()},
-		{"nom": "Libre",  "act": _cfg_editor_max_fps == 0,  "cb": func(): _cfg_editor_max_fps = 0;  _emitir_config_editor()}
-	])
+	var sb_fill := StyleBoxFlat.new()
+	sb_fill.bg_color = Color(0.88, 0.68, 0.28, 0.95)
+	sb_fill.set_corner_radius_all(10)
+	sb_fill.content_margin_top = 10
+	sb_fill.content_margin_bottom = 10
 
-	# 3. Distancia de Renderizado
-	_agregar_grupo_botones_cfg("DISTANCIA DE RENDERIZADO", [
-		{"nom": "250 m", "act": absf(_cfg_editor_distancia - 250.0) < 20.0, "cb": func(): _cfg_editor_distancia = 250.0; _emitir_config_editor()},
-		{"nom": "450 m", "act": absf(_cfg_editor_distancia - 450.0) < 20.0, "cb": func(): _cfg_editor_distancia = 450.0; _emitir_config_editor()},
-		{"nom": "600 m", "act": absf(_cfg_editor_distancia - 600.0) < 20.0, "cb": func(): _cfg_editor_distancia = 600.0; _emitir_config_editor()},
-		{"nom": "900 m", "act": absf(_cfg_editor_distancia - 900.0) < 20.0, "cb": func(): _cfg_editor_distancia = 900.0; _emitir_config_editor()}
-	])
+	var tex_grab := _obtener_grabber_follaje()
 
-	# 4. Antialiasing MSAA 3D
-	_agregar_grupo_botones_cfg("ANTIALIASING (MSAA 3D)", [
-		{"nom": "Desactivado", "act": _cfg_editor_msaa == 0, "cb": func(): _cfg_editor_msaa = 0; _emitir_config_editor()},
-		{"nom": "2x MSAA",     "act": _cfg_editor_msaa == 1, "cb": func(): _cfg_editor_msaa = 1; _emitir_config_editor()},
-		{"nom": "4x MSAA",     "act": _cfg_editor_msaa == 2, "cb": func(): _cfg_editor_msaa = 2; _emitir_config_editor()}
-	])
+	var crear_fila_puntos := func(sl: HSlider, puntos: Array, actualizar_cb: Callable) -> HBoxContainer:
+		var hb_pts := HBoxContainer.new()
+		hb_pts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hb_pts.add_theme_constant_override("separation", 4)
+		var btns_pts: Array[Dictionary] = []
+		for idx_p in puntos.size():
+			var pt: Dictionary = puntos[idx_p]
+			var v_pt: float = float(pt["val"])
+			var b_pt := Button.new()
+			b_pt.flat = true
+			b_pt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b_pt.custom_minimum_size = Vector2(0, 44)
+			b_pt.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			var vb_p := VBoxContainer.new()
+			vb_p.set_anchors_preset(Control.PRESET_FULL_RECT)
+			vb_p.alignment = BoxContainer.ALIGNMENT_CENTER
+			vb_p.add_theme_constant_override("separation", 4)
+			vb_p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			b_pt.add_child(vb_p)
 
-	# 5. Sombras y Entorno Ligero
-	_agregar_grupo_botones_cfg("SOMBRAS DEL SOL EN EDITOR", [
+			var dot := Panel.new()
+			dot.custom_minimum_size = Vector2(14, 14)
+			dot.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var sb_dot := StyleBoxFlat.new()
+			sb_dot.set_corner_radius_all(7)
+			dot.add_theme_stylebox_override("panel", sb_dot)
+			vb_p.add_child(dot)
+
+			var lbl_p := Label.new()
+			lbl_p.text = str(pt["nom"])
+			lbl_p.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			lbl_p.add_theme_font_size_override("font_size", 19)
+			lbl_p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			if _fuente_ui:
+				lbl_p.add_theme_font_override("font", _fuente_ui)
+			vb_p.add_child(lbl_p)
+
+			b_pt.pressed.connect(func():
+				sl.value = v_pt
+			)
+			hb_pts.add_child(b_pt)
+			btns_pts.append({"val": v_pt, "sb": sb_dot, "lbl": lbl_p})
+
+		var refrescar_pts := func(val_act: float, col_ac: Color = Color(0.88, 0.68, 0.28, 0.95)) -> void:
+			for bp in btns_pts:
+				var es_cerca: bool = absf(float(bp["val"]) - val_act) < 0.51
+				var sb_d: StyleBoxFlat = bp["sb"]
+				sb_d.bg_color = col_ac if es_cerca else Color(0.78, 0.81, 0.85, 0.35)
+				var lp: Label = bp["lbl"]
+				lp.add_theme_color_override("font_color", col_ac if es_cerca else COLOR_TEXTO_SEC)
+		actualizar_cb.call(refrescar_pts)
+		return hb_pts
+
+	var agregar_slider_cfg := func(destino: VBoxContainer, titulo: String, min_v: float, max_v: float, val_init: float, step_v: float, fmt_cb: Callable, on_change: Callable, puntos: Array = [], n_ticks: int = 0) -> void:
+		var card := PanelContainer.new()
+		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_estilar_panel_glass(card, Color(0.09, 0.10, 0.12, 0.92), Color(0.78, 0.81, 0.85, 0.22), 14.0, 18.0)
+		destino.add_child(card)
+		var vb := VBoxContainer.new()
+		vb.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb.add_theme_constant_override("separation", 8)
+		card.add_child(vb)
+		var hb := HBoxContainer.new()
+		vb.add_child(hb)
+		var lt := Label.new()
+		lt.text = titulo
+		lt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lt.add_theme_font_size_override("font_size", 24)
+		lt.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
+		if _fuente_ui:
+			lt.add_theme_font_override("font", _fuente_ui)
+		hb.add_child(lt)
+		var lv := Label.new()
+		lv.text = str(fmt_cb.call(val_init))
+		lv.add_theme_font_size_override("font_size", 30)
+		lv.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+		if _fuente_ui:
+			lv.add_theme_font_override("font", _fuente_ui)
+		hb.add_child(lv)
+		var sl := HSlider.new()
+		sl.min_value = min_v
+		sl.max_value = max_v
+		sl.step = step_v
+		sl.value = val_init
+		if n_ticks > 0:
+			sl.tick_count = n_ticks
+			sl.ticks_on_borders = true
+		sl.custom_minimum_size = Vector2(0, 40)
+		sl.add_theme_stylebox_override("slider", sb_track)
+		sl.add_theme_stylebox_override("grabber_area", sb_fill)
+		sl.add_theme_stylebox_override("grabber_area_highlight", sb_fill)
+		sl.add_theme_icon_override("grabber", tex_grab)
+		sl.add_theme_icon_override("grabber_highlight", tex_grab)
+		var ref_pts := {"fn": Callable()}
+		sl.value_changed.connect(func(v: float):
+			lv.text = str(fmt_cb.call(v))
+			if ref_pts["fn"].is_valid():
+				ref_pts["fn"].call(v)
+			on_change.call(v)
+		)
+		vb.add_child(sl)
+		if not puntos.is_empty():
+			var hb_p: HBoxContainer = crear_fila_puntos.call(sl, puntos, func(fn_ref: Callable):
+				ref_pts["fn"] = fn_ref
+				fn_ref.call(val_init)
+			)
+			vb.add_child(hb_p)
+
+	# Diseño organizado en 2 columnas equilibradas (4 tarjetas por lado que aprovechan todo el alto)
+	var hbox_cols := HBoxContainer.new()
+	hbox_cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox_cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	hbox_cols.add_theme_constant_override("separation", 24)
+	_vbox_cfg_editor.add_child(hbox_cols)
+
+	var col_izq := VBoxContainer.new()
+	col_izq.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col_izq.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col_izq.add_theme_constant_override("separation", 18)
+	hbox_cols.add_child(col_izq)
+
+	var col_der := VBoxContainer.new()
+	col_der.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col_der.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col_der.add_theme_constant_override("separation", 18)
+	hbox_cols.add_child(col_der)
+
+	# ── COLUMNA IZQUIERDA: ENTORNO Y VISUAL ───────────────────────────────
+	# 1. Slider dinámico de Hora Solar con cambio de color según la hora seleccionada
+	var horas_data := [
+		{"nom": "Amanecer (06:00)", "bg": Color(0.22, 0.13, 0.10, 0.94), "ac": Color(0.95, 0.62, 0.36, 0.95)},
+		{"nom": "Mediodía (12:00)", "bg": Color(0.10, 0.16, 0.23, 0.94), "ac": Color(0.95, 0.78, 0.30, 0.95)},
+		{"nom": "Atardecer (18:00)","bg": Color(0.24, 0.11, 0.09, 0.94), "ac": Color(0.92, 0.45, 0.25, 0.95)},
+		{"nom": "Noche (22:00)",    "bg": Color(0.07, 0.09, 0.18, 0.96), "ac": Color(0.45, 0.62, 0.95, 0.95)}
+	]
+	var card_solar := PanelContainer.new()
+	card_solar.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col_izq.add_child(card_solar)
+	var vb_sol := VBoxContainer.new()
+	vb_sol.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb_sol.add_theme_constant_override("separation", 12)
+	card_solar.add_child(vb_sol)
+
+	var hb_sol_hdr := HBoxContainer.new()
+	hb_sol_hdr.add_theme_constant_override("separation", 10)
+	vb_sol.add_child(hb_sol_hdr)
+
+	var ico_sol := TextureRect.new()
+	ico_sol.texture = _cargar_icono_svg("entorno_sol")
+	ico_sol.custom_minimum_size = Vector2(32, 32)
+	ico_sol.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ico_sol.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	hb_sol_hdr.add_child(ico_sol)
+
+	var lt_sol := Label.new()
+	lt_sol.text = "HORA SOLAR"
+	lt_sol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lt_sol.add_theme_font_size_override("font_size", 24)
+	if _fuente_ui: lt_sol.add_theme_font_override("font", _fuente_ui)
+	hb_sol_hdr.add_child(lt_sol)
+
+	var lv_sol := Label.new()
+	lv_sol.add_theme_font_size_override("font_size", 28)
+	lv_sol.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+	if _fuente_ui: lv_sol.add_theme_font_override("font", _fuente_ui)
+	hb_sol_hdr.add_child(lv_sol)
+
+	var sb_fill_sol := sb_fill.duplicate() as StyleBoxFlat
+	var sl_sol := HSlider.new()
+	sl_sol.min_value = 0.0
+	sl_sol.max_value = 3.0
+	sl_sol.step = 1.0
+	sl_sol.tick_count = 4
+	sl_sol.ticks_on_borders = true
+	sl_sol.value = float(clampi(_hora_solar_idx, 0, 3))
+	sl_sol.custom_minimum_size = Vector2(0, 40)
+	sl_sol.add_theme_stylebox_override("slider", sb_track)
+	sl_sol.add_theme_stylebox_override("grabber_area", sb_fill_sol)
+	sl_sol.add_theme_stylebox_override("grabber_area_highlight", sb_fill_sol)
+	sl_sol.add_theme_icon_override("grabber", tex_grab)
+	sl_sol.add_theme_icon_override("grabber_highlight", tex_grab)
+	vb_sol.add_child(sl_sol)
+
+	var ref_sol_pts := {"fn": Callable()}
+	var hb_sol_pts: HBoxContainer = crear_fila_puntos.call(sl_sol, [
+		{"val": 0.0, "nom": "06:00"},
+		{"val": 1.0, "nom": "12:00"},
+		{"val": 2.0, "nom": "18:00"},
+		{"val": 3.0, "nom": "22:00"}
+	], func(fn_ref: Callable):
+		ref_sol_pts["fn"] = fn_ref
+	)
+	vb_sol.add_child(hb_sol_pts)
+
+	var aplicar_tema_solar := func(idx_s: int) -> void:
+		var hd: Dictionary = horas_data[clampi(idx_s, 0, 3)]
+		var col_ac: Color = hd["ac"]
+		var col_bg: Color = hd["bg"]
+		_estilar_panel_glass(card_solar, col_bg, col_ac, 14.0, 18.0)
+		ico_sol.modulate = col_ac
+		lt_sol.add_theme_color_override("font_color", col_ac)
+		lv_sol.text = str(hd["nom"])
+		sb_fill_sol.bg_color = col_ac
+		if ref_sol_pts["fn"].is_valid():
+			ref_sol_pts["fn"].call(float(idx_s), col_ac)
+
+	aplicar_tema_solar.call(_hora_solar_idx)
+	sl_sol.value_changed.connect(func(v: float):
+		_hora_solar_idx = clampi(int(round(v)), 0, 3)
+		aplicar_tema_solar.call(_hora_solar_idx)
+		hora_dia_cambiada.emit(_hora_solar_idx)
+	)
+
+	_agregar_grupo_botones_cfg("HERRAMIENTAS DE VISTA", [
+		{"nom": "Cuadrícula",  "ico": "act_grid",        "act": _snap_grid_activo,    "cb": func(): _snap_grid_activo = not _snap_grid_activo; snap_cuadricula_alternado.emit(_snap_grid_activo); _reconstruir_contenido_config_editor()},
+		{"nom": "Vista 2D/3D", "ico": "act_cam_cenital", "act": _modo_cenital_activo, "cb": func(): _modo_cenital_activo = not _modo_cenital_activo; camara_cenital_solicitada.emit(); _reconstruir_contenido_config_editor()}
+	], col_izq)
+
+	agregar_slider_cfg.call(col_izq, "DISTANCIA DE RENDERIZADO", 250.0, 1500.0, _cfg_editor_distancia, 50.0,
+		func(v: float) -> String: return "%d m" % int(round(v)),
+		func(v: float): _cfg_editor_distancia = v; _emitir_config_editor(false),
+		[
+			{"val": 250.0,  "nom": "250m"},
+			{"val": 500.0,  "nom": "500m"},
+			{"val": 750.0,  "nom": "750m"},
+			{"val": 1000.0, "nom": "1000m"},
+			{"val": 1500.0, "nom": "1500m"}
+		],
+		6
+	)
+
+	_agregar_grupo_botones_cfg("SOMBRAS DEL SOL", [
 		{"nom": "Desactivadas (Más FPS)", "act": not _cfg_editor_sombras, "cb": func(): _cfg_editor_sombras = false; _emitir_config_editor()},
 		{"nom": "Activadas",              "act": _cfg_editor_sombras,     "cb": func(): _cfg_editor_sombras = true;  _emitir_config_editor()}
-	])
+	], col_izq)
 
-	_agregar_grupo_botones_cfg("POSTPROCESADO / CIELO EN EDITOR", [
+	# ── COLUMNA DERECHA: RENDIMIENTO Y GRÁFICOS ───────────────────────────
+	agregar_slider_cfg.call(col_der, "ESCALA DE RESOLUCIÓN 3D", 50.0, 100.0, round(_cfg_editor_escala_res * 100.0), 5.0,
+		func(v: float) -> String: return "%d%%" % int(round(v)),
+		func(v: float): _cfg_editor_escala_res = v / 100.0; _emitir_config_editor(false),
+		[
+			{"val": 50.0,  "nom": "50%"},
+			{"val": 65.0,  "nom": "65%"},
+			{"val": 75.0,  "nom": "75%"},
+			{"val": 90.0,  "nom": "90%"},
+			{"val": 100.0, "nom": "100%"}
+		],
+		6
+	)
+
+	var fps_vals: Array[int] = [30, 45, 60, 0]
+	var fps_idx: int = fps_vals.find(_cfg_editor_max_fps)
+	if fps_idx < 0:
+		fps_idx = 2
+	agregar_slider_cfg.call(col_der, "LÍMITE DE FPS EN EDITOR", 0.0, 3.0, float(fps_idx), 1.0,
+		func(v: float) -> String:
+			var f: int = fps_vals[clampi(int(round(v)), 0, 3)]
+			return "Libre" if f == 0 else "%d FPS" % f,
+		func(v: float):
+			_cfg_editor_max_fps = fps_vals[clampi(int(round(v)), 0, 3)]
+			_emitir_config_editor(false),
+		[
+			{"val": 0.0, "nom": "30"},
+			{"val": 1.0, "nom": "45"},
+			{"val": 2.0, "nom": "60"},
+			{"val": 3.0, "nom": "Libre"}
+		],
+		4
+	)
+
+	var msaa_noms: Array[String] = ["Desactivado", "2x MSAA", "4x MSAA"]
+	agregar_slider_cfg.call(col_der, "ANTIALIASING (MSAA 3D)", 0.0, 2.0, float(clampi(_cfg_editor_msaa, 0, 2)), 1.0,
+		func(v: float) -> String: return msaa_noms[clampi(int(round(v)), 0, 2)],
+		func(v: float): _cfg_editor_msaa = clampi(int(round(v)), 0, 2); _emitir_config_editor(false),
+		[
+			{"val": 0.0, "nom": "Off"},
+			{"val": 1.0, "nom": "2x"},
+			{"val": 2.0, "nom": "4x"}
+		],
+		3
+	)
+
+	_agregar_grupo_botones_cfg("POSTPROCESADO / CIELO", [
 		{"nom": "Ligero (Recomendado)", "act": _cfg_editor_modo_ligero,     "cb": func(): _cfg_editor_modo_ligero = true;  _emitir_config_editor()},
 		{"nom": "Completo",             "act": not _cfg_editor_modo_ligero, "cb": func(): _cfg_editor_modo_ligero = false; _emitir_config_editor()}
-	])
+	], col_der)
 
-func _agregar_grupo_botones_cfg(titulo: String, opciones: Array) -> void:
+func _agregar_grupo_botones_cfg(titulo: String, opciones: Array, destino: VBoxContainer = null, columnas: int = 0) -> void:
+	var contenedor_padre: VBoxContainer = destino if is_instance_valid(destino) else _vbox_cfg_editor
 	var card := PanelContainer.new()
-	_estilar_panel_glass(card, Color(0.09, 0.10, 0.12, 0.90), COLOR_BORDE, 12.0, 12.0)
-	_vbox_cfg_editor.add_child(card)
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_estilar_panel_glass(card, Color(0.09, 0.10, 0.12, 0.92), Color(0.78, 0.81, 0.85, 0.22), 14.0, 18.0)
+	contenedor_padre.add_child(card)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 8)
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 12)
 	card.add_child(vb)
 
 	var lbl := Label.new()
 	lbl.text = titulo
-	lbl.add_theme_font_size_override("font_size", 18)
+	lbl.add_theme_font_size_override("font_size", 22)
 	lbl.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
 	if _fuente_ui:
 		lbl.add_theme_font_override("font", _fuente_ui)
 	vb.add_child(lbl)
 
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 8)
-	vb.add_child(hb)
+	var contenedor_btns: Control
+	if columnas > 0:
+		var grid := GridContainer.new()
+		grid.columns = columnas
+		grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_theme_constant_override("h_separation", 12)
+		grid.add_theme_constant_override("v_separation", 12)
+		contenedor_btns = grid
+	else:
+		var hb := HBoxContainer.new()
+		hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hb.add_theme_constant_override("separation", 12)
+		contenedor_btns = hb
+	vb.add_child(contenedor_btns)
 
 	for op in opciones:
 		var btn := Button.new()
 		btn.text = str(op["nom"])
-		btn.custom_minimum_size = Vector2(0, 52)
+		btn.custom_minimum_size = Vector2(0, 76)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.add_theme_font_size_override("font_size", 18)
+		btn.add_theme_font_size_override("font_size", 21)
+		if op.has("ico"):
+			var ico_op := _cargar_icono_svg(str(op["ico"]))
+			if ico_op:
+				btn.icon = ico_op
+				btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+				btn.expand_icon = true
+				btn.add_theme_constant_override("icon_max_width", 36)
+				btn.add_theme_constant_override("h_separation", 12)
 		if _fuente_ui:
 			btn.add_theme_font_override("font", _fuente_ui)
 		var act: bool = bool(op["act"])
-		_estilar_boton(btn, Color(0.18, 0.15, 0.08, 0.95) if act else Color(0.08, 0.09, 0.11, 0.85), COLOR_AMARILLO_SEL if act else COLOR_BORDE, 10.0)
-		btn.add_theme_color_override("font_color", COLOR_AMARILLO_SEL if act else COLOR_TEXTO_PRI)
+		_estilar_boton(btn, Color(0.20, 0.16, 0.08, 0.95) if act else Color(0.08, 0.09, 0.11, 0.88), COLOR_AMARILLO_SEL if act else COLOR_BORDE, 12.0, 2 if act else 1)
+		var col_op := COLOR_AMARILLO_SEL if act else COLOR_TEXTO_PRI
+		btn.add_theme_color_override("font_color", col_op)
+		btn.add_theme_color_override("icon_normal_color", col_op)
 		var cb: Callable = op["cb"]
 		btn.pressed.connect(cb)
-		hb.add_child(btn)
+		contenedor_btns.add_child(btn)
 
 # ── 7. TOAST NOTIFICACIONES FLOTANTES ────────────────────────────────
 func _construir_toast_flotante(padre: Control) -> void:
@@ -5790,11 +7136,11 @@ func _construir_joystick_camara(padre: Control) -> void:
 	_zona_rotacion_camara.anchor_left = 1.0
 	_zona_rotacion_camara.anchor_right = 1.0
 	_zona_rotacion_camara.anchor_top = 0.0
-	_zona_rotacion_camara.anchor_bottom = 0.0
-	_zona_rotacion_camara.offset_left = -580.0
-	_zona_rotacion_camara.offset_right = -20.0
+	_zona_rotacion_camara.anchor_bottom = 1.0
+	_zona_rotacion_camara.offset_left = -818.0
+	_zona_rotacion_camara.offset_right = -366.0
 	_zona_rotacion_camara.offset_top = 96.0
-	_zona_rotacion_camara.offset_bottom = 340.0
+	_zona_rotacion_camara.offset_bottom = -350.0
 	_zona_rotacion_camara.rotacion_arrastrada.connect(func(d: Vector2): rotacion_tactil_camara.emit(d))
 	padre.add_child(_zona_rotacion_camara)
 
@@ -5851,6 +7197,10 @@ func esta_sobre_interfaz(pos_pantalla: Vector2) -> bool:
 	if _panel_sliders and _panel_sliders.visible and _panel_sliders.get_global_rect().has_point(pos_pantalla):
 		return true
 	if _popup_sistema and _popup_sistema.visible and _popup_sistema.get_global_rect().has_point(pos_pantalla):
+		return true
+	if is_instance_valid(_popup_menu_hud) and _popup_menu_hud.visible and _popup_menu_hud.get_global_rect().has_point(pos_pantalla):
+		return true
+	if is_instance_valid(_panel_config_editor) and _panel_config_editor.visible and _panel_config_editor.get_global_rect().has_point(pos_pantalla):
 		return true
 	if _hud_inferior_izquierdo and _hud_inferior_izquierdo.visible and _hud_inferior_izquierdo.get_global_rect().has_point(pos_pantalla):
 		return true
@@ -5920,6 +7270,11 @@ func actualizar_estado_boton_colocar(categoria: String, subherramienta: String =
 	else:
 		match categoria:
 			"vias":
+				if subherramienta == "demoler":
+					_btn_colocar_grande.text = "  Tocar Punto A / B"
+					_estilar_boton(_btn_colocar_grande, COLOR_CRIMSON_SALIR, Color(1, 1, 1, 0.4), 18.0)
+					_btn_colocar_grande.add_theme_color_override("font_color", Color.WHITE)
+					return
 				if subherramienta == "equipamiento_vias":
 					if _paso_equipamiento_actual == 2:
 						_btn_colocar_grande.text = "✓ Aplicar al Tramo"
@@ -6005,6 +7360,9 @@ func mostrar_panel_edicion_cruce(datos: Dictionary, datos_ramales: Array = []) -
 	for child in _box_prop_contenido.get_children():
 		_box_prop_contenido.remove_child(child)
 		child.queue_free()
+	if is_instance_valid(_popup_capas_terreno):
+		_popup_capas_terreno.queue_free()
+		_popup_capas_terreno = null
 	_limpiar_sliders_contenido()
 
 	# Selector de 3 sub-herramientas estilo Highways & Co. (General / Conectores de Carril / Prioridad de Paso)
@@ -6161,6 +7519,9 @@ func mostrar_panel_edicion_punto_via(datos: Dictionary) -> void:
 	for child in _box_prop_contenido.get_children():
 		_box_prop_contenido.remove_child(child)
 		child.queue_free()
+	if is_instance_valid(_popup_capas_terreno):
+		_popup_capas_terreno.queue_free()
+		_popup_capas_terreno = null
 	_limpiar_sliders_contenido()
 
 	_crear_fila_slider("Altura Rasante", "act_nivelar", -10.0, 35.0, float(datos.get("altura", 0.0)), "m", 0.5, func(v):
@@ -6283,6 +7644,9 @@ func mostrar_panel_equipamiento_vias(_datos: Dictionary = {}) -> void:
 	for child in _box_prop_contenido.get_children():
 		_box_prop_contenido.remove_child(child)
 		child.queue_free()
+	if is_instance_valid(_popup_capas_terreno):
+		_popup_capas_terreno.queue_free()
+		_popup_capas_terreno = null
 	_limpiar_sliders_contenido()
 
 	var paso: int = int(_datos.get("paso", 0))
@@ -6521,7 +7885,9 @@ func mostrar_panel_equipamiento_vias(_datos: Dictionary = {}) -> void:
 	var sups := [
 		{"id": 0, "nom": "Asfalto Estándar"}, {"id": 1, "nom": "Asfalto Nuevo"},
 		{"id": 2, "nom": "Asfalto Desgastado"}, {"id": 3, "nom": "Adoquín"},
-		{"id": 4, "nom": "Recebo / Grava"}, {"id": 5, "nom": "Ciclovía"}
+		{"id": 4, "nom": "Recebo / Grava"}, {"id": 5, "nom": "Ciclovía"},
+		{"id": 6, "nom": "Arena"}, {"id": 7, "nom": "Cemento"},
+		{"id": 8, "nom": "Tierra"}
 	]
 	for s_it in sups:
 		var btn_s := Button.new()
@@ -6647,10 +8013,11 @@ func mostrar_panel_equipamiento_vias(_datos: Dictionary = {}) -> void:
 	box_tab_via.add_child(grid_tv)
 	var tipos_via_conv := [
 		{"t": 4, "nom": "Calle 1C"}, {"t": 0, "nom": "Calle 2C"},
-		{"t": 5, "nom": "Nacional 2C"}, {"t": 1, "nom": "Avenida 4C"},
-		{"t": 2, "nom": "Autopista 6C"}, {"t": 6, "nom": "Doble 8C"},
-		{"t": 7, "nom": "Adoquín"}, {"t": 8, "nom": "Recebo"},
-		{"t": 3, "nom": "Trocha"}, {"t": 9, "nom": "Ciclovía"}
+		{"t": 10, "nom": "Calle 3C"}, {"t": 1, "nom": "Avenida 4C"},
+		{"t": 5, "nom": "Nacional 2C"}, {"t": 2, "nom": "Autopista 6C"},
+		{"t": 6, "nom": "Doble 8C"}, {"t": 7, "nom": "Adoquín"},
+		{"t": 8, "nom": "Recebo"}, {"t": 3, "nom": "Trocha"},
+		{"t": 9, "nom": "Ciclovía"}
 	]
 	for tv_it in tipos_via_conv:
 		var btn_tv := Button.new()
@@ -6774,6 +8141,10 @@ func ocultar_panel_equipamiento_vias() -> void:
 func mostrar_panel_edicion_objeto(datos: Dictionary) -> void:
 	_asegurar_panel_propiedades_visible_y_expandido()
 	mostrar_boton_centrar_seleccion(true)
+	if _btn_flotante_rotonda:
+		_btn_flotante_rotonda.visible = false
+	if _hbox_flotante_inferior:
+		_hbox_flotante_inferior.visible = false
 
 	_ico_prop_header.texture = _cargar_icono_svg("cat_ciudad")
 	_lbl_prop_titulo.text = "Inspector: " + str(datos.get("nombre", "Objeto"))
@@ -6781,9 +8152,80 @@ func mostrar_panel_edicion_objeto(datos: Dictionary) -> void:
 	for child in _box_prop_contenido.get_children():
 		_box_prop_contenido.remove_child(child)
 		child.queue_free()
+	if is_instance_valid(_popup_capas_terreno):
+		_popup_capas_terreno.queue_free()
+		_popup_capas_terreno = null
 	_limpiar_sliders_contenido()
 
 	var rot := float(datos.get("rotacion_y", 0.0))
+	if _categoria_activa == "ciudad":
+		var hbox_ed := HBoxContainer.new()
+		hbox_ed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hbox_ed.add_theme_constant_override("separation", 12)
+		_box_prop_contenido.add_child(hbox_ed)
+
+		var card_nom := PanelContainer.new()
+		card_nom.custom_minimum_size = Vector2(210, 84)
+		_estilar_panel_glass(card_nom, Color(0.09, 0.10, 0.12, 0.92), COLOR_AMARILLO_SEL, 12.0, 12.0)
+		var lbl_n := Label.new()
+		lbl_n.text = str(datos.get("nombre", "Edificación"))
+		lbl_n.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl_n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl_n.add_theme_font_size_override("font_size", 22)
+		lbl_n.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
+		if _fuente_ui: lbl_n.add_theme_font_override("font", _fuente_ui)
+		card_nom.add_child(lbl_n)
+		hbox_ed.add_child(card_nom)
+
+		var card_rot := PanelContainer.new()
+		card_rot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card_rot.custom_minimum_size = Vector2(260, 84)
+		_estilar_panel_glass(card_rot, Color(0.09, 0.10, 0.12, 0.92), COLOR_BORDE, 12.0, 12.0)
+		var vb_r := VBoxContainer.new()
+		vb_r.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb_r.add_theme_constant_override("separation", 4)
+		card_rot.add_child(vb_r)
+		var lbl_r := Label.new()
+		lbl_r.text = "Rotación: %d°" % int(round(rot))
+		lbl_r.add_theme_font_size_override("font_size", 20)
+		lbl_r.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+		if _fuente_ui: lbl_r.add_theme_font_override("font", _fuente_ui)
+		vb_r.add_child(lbl_r)
+		var sl_r := HSlider.new()
+		sl_r.min_value = 0.0
+		sl_r.max_value = 360.0
+		sl_r.step = 5.0
+		sl_r.value = rot
+		sl_r.custom_minimum_size = Vector2(0, 32)
+		sl_r.value_changed.connect(func(v: float):
+			lbl_r.text = "Rotación: %d°" % int(round(v))
+			objeto_rotacion_fijada.emit(v)
+		)
+		vb_r.add_child(sl_r)
+		hbox_ed.add_child(card_rot)
+
+		if str(datos.get("id", "")) == "fabrica_mensajeria":
+			var btn_via := Button.new()
+			btn_via.text = "🛣 Conectar Carretera"
+			btn_via.custom_minimum_size = Vector2(240, 84)
+			btn_via.add_theme_font_size_override("font_size", 21)
+			_estilar_boton(btn_via, COLOR_PANEL_SEC, COLOR_AMARILLO_SEL, 12.0, 2)
+			btn_via.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
+			if _fuente_ui: btn_via.add_theme_font_override("font", _fuente_ui)
+			btn_via.pressed.connect(func(): objeto_conectar_carretera_solicitado.emit())
+			hbox_ed.add_child(btn_via)
+
+		var btn_listo := Button.new()
+		btn_listo.text = "✓ Listo"
+		btn_listo.custom_minimum_size = Vector2(156, 84)
+		btn_listo.add_theme_font_size_override("font_size", 24)
+		_estilar_boton(btn_listo, COLOR_AMARILLO_SEL, COLOR_AMARILLO_PRI, 12.0)
+		btn_listo.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL)
+		if _fuente_ui: btn_listo.add_theme_font_override("font", _fuente_ui)
+		btn_listo.pressed.connect(func(): objeto_edicion_cerrada.emit())
+		hbox_ed.add_child(btn_listo)
+		call_deferred("_ajustar_tamano_panel_propiedades")
+		return
 	_crear_fila_slider("Rotación Objeto", "act_rotar", 0.0, 360.0, rot, "°", 5.0, func(v):
 		objeto_rotacion_fijada.emit(v)
 	)
@@ -6830,6 +8272,9 @@ func ocultar_panel_edicion_objeto() -> void:
 	_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
 
 func mostrar_panel_variaciones_garaje(id_actual: String) -> void:
+	if _categoria_activa == "ciudad":
+		ocultar_panel_variaciones_garaje()
+		return
 	for i in range(VARIACIONES_GARAJE.size()):
 		if VARIACIONES_GARAJE[i]["id"] == id_actual:
 			_idx_var_garaje = i
@@ -7131,14 +8576,14 @@ func _on_viewport_size_changed() -> void:
 		else:
 			_ajustar_tamano_panel_propiedades()
 	if _zona_rotacion_camara:
-		_zona_rotacion_camara.offset_left = -500.0 if vp_size.x < 1200 else -580.0
-		_zona_rotacion_camara.offset_right = -20.0
+		_zona_rotacion_camara.offset_left = -738.0 if vp_size.x < 1200 else -818.0
+		_zona_rotacion_camara.offset_right = -366.0
 	if _panel_sliders:
 		_panel_sliders.offset_left = 148.0
 		_panel_sliders.offset_right = 560.0 if vp_size.x < 1200 else 620.0
 		_actualizar_panel_sliders()
 	_ajustar_barra_superior_hud()
-	if _panel_herramientas and not _esta_colapsado_herramientas:
+	if _panel_herramientas:
 		_ajustar_tamano_panel_herramientas()
 
 func _obtener_metadatos_herramienta(categoria: String, subherramienta: String) -> Dictionary:
@@ -7155,32 +8600,45 @@ func _obtener_metadatos_herramienta(categoria: String, subherramienta: String) -
 		"agua": {"titulo": "Lago / Embalse", "icono": "terreno_agua"},
 		"lago": {"titulo": "Lago / Embalse", "icono": "terreno_agua"},
 		"rio": {"titulo": "Río / Quebrada", "icono": "terreno_rio"},
+		"cuenca": {"titulo": "Cuenca", "icono": "terreno_cuenca"},
+		"calle_1": {"titulo": "Calle 1 Carril", "icono": "via_calle_1"},
 		"calle_2": {"titulo": "Calle 2 Carriles", "icono": "via_calle_2"},
+		"calle_3": {"titulo": "Calle 3 Carriles", "icono": "via_calle_3"},
+		"nacional": {"titulo": "Carretera Nacional", "icono": "via_nacional"},
 		"avenida_4": {"titulo": "Avenida 4 Carriles", "icono": "via_avenida_4"},
 		"autopista_6": {"titulo": "Autopista 6 Carriles", "icono": "via_autopista_6"},
+		"doble_8": {"titulo": "Doble Calzada 8 Carriles", "icono": "via_doble_8"},
+		"adoquin": {"titulo": "Vía Adoquinada", "icono": "via_adoquin"},
+		"recebo": {"titulo": "Vía en Recebo", "icono": "via_recebo"},
 		"trocha": {"titulo": "Trocha Rural", "icono": "via_trocha"},
+		"ciclovia": {"titulo": "Ciclovía", "icono": "via_ciclovia"},
 		"rotonda": {"titulo": "Rotonda Clásica", "icono": "via_rotonda"},
 		"cruce_t": {"titulo": "Cruce en T", "icono": "via_cruce_t"},
 		"cruce_4": {"titulo": "Cruce en Cruz", "icono": "via_cruce_4"},
 		"dividir": {"titulo": "Dividir Vía", "icono": "via_dividir"},
 		"conectar": {"titulo": "Conectar Vías", "icono": "via_conectar"},
-		"conectores_cruce": {"titulo": "Conectores de Carril", "icono": "via_conectar"},
-		"prioridad_cruce": {"titulo": "Prioridad de Paso", "icono": "via_cruce_4"},
+		"conectores_cruce": {"titulo": "Conectores de Carril", "icono": "via_carriles"},
+		"prioridad_cruce": {"titulo": "Prioridad de Paso", "icono": "via_prioridad"},
 		"nivelar": {"titulo": "Nivelar Terreno", "icono": "act_nivelar"},
+		"equipamiento_vias": {"titulo": "Equipamiento de Vía", "icono": "via_equipamiento"},
+		"muro_colocar": {"titulo": "Trazar Muro", "icono": "act_colocar"},
+		"muro_finalizar": {"titulo": "Finalizar Muro", "icono": "act_aplicar"},
+		"muro_deshacer": {"titulo": "Deshacer Punto", "icono": "act_deshacer"},
+		"muro_borrar": {"titulo": "Borrar Muro", "icono": "act_demoler"},
 		"res": {"titulo": "Zona Residencial", "icono": "cat_ciudad"},
 		"com": {"titulo": "Zona Comercial", "icono": "cat_ciudad"},
 		"inst": {"titulo": "Zona Institucional", "icono": "cat_ciudad"},
 		"arbol_sabanero": {"titulo": "Árbol Sabanero", "icono": "cat_vegetacion"},
-		"parqueo_crear": {"titulo": "Crear Parqueo", "icono": "cat_parqueo"},
-		"parqueo_editar": {"titulo": "Editar Esquinas", "icono": "cat_parqueo"},
+		"parqueo_crear": {"titulo": "Crear Parqueo", "icono": "act_colocar"},
+		"parqueo_editar": {"titulo": "Editar Esquinas", "icono": "act_puntos"},
 		"parqueo_nivelar": {"titulo": "Nivelar Parqueo", "icono": "act_nivelar"},
 		"parqueo_borrar": {"titulo": "Borrar Parqueo", "icono": "act_demoler"},
-		"concreto_crear": {"titulo": "Crear Concreto", "icono": "cat_ciudad"},
-		"concreto_editar": {"titulo": "Editar Puntos", "icono": "cat_ciudad"},
+		"concreto_crear": {"titulo": "Crear Concreto", "icono": "act_colocar"},
+		"concreto_editar": {"titulo": "Editar Puntos", "icono": "act_puntos"},
 		"concreto_nivelar": {"titulo": "Nivelar Concreto", "icono": "act_nivelar"},
 		"concreto_borrar": {"titulo": "Borrar Concreto", "icono": "act_demoler"},
-		"gasolinera_crear": {"titulo": "Crear Gasolinera", "icono": "cat_parqueo"},
-		"gasolinera_editar": {"titulo": "Editar Puntos", "icono": "cat_parqueo"},
+		"gasolinera_crear": {"titulo": "Crear Gasolinera", "icono": "cat_gasolinera"},
+		"gasolinera_editar": {"titulo": "Editar Puntos", "icono": "act_puntos"},
 		"gasolinera_nivelar": {"titulo": "Nivelar Gasolinera", "icono": "act_nivelar"},
 		"gasolinera_borrar": {"titulo": "Borrar Gasolinera", "icono": "act_demoler"},
 		"vehiculo": {"titulo": "Spawn Vehículo", "icono": "cat_spawn"},
@@ -7193,6 +8651,9 @@ func _obtener_metadatos_herramienta(categoria: String, subherramienta: String) -
 	return {"titulo": subherramienta.capitalize() + " (" + categoria.capitalize() + ")", "icono": "cat_" + categoria}
 
 func actualizar_estado_colab_ui(activo: bool, codigo: String, num_editores: int) -> void:
+	_colab_activo = activo
+	_colab_codigo = codigo
+	_colab_num_editores = num_editores
 	if not has_meta("_btn_colab_hud"):
 		return
 	var btn = get_meta("_btn_colab_hud")
@@ -7201,12 +8662,12 @@ func actualizar_estado_colab_ui(activo: bool, codigo: String, num_editores: int)
 	if activo:
 		btn.text = "● %s (%d)" % [codigo, num_editores]
 		btn.tooltip_text = "Sesión colaborativa activa · Código %s (%d editores)" % [codigo, num_editores]
-		_estilar_boton(btn, Color(0.10, 0.24, 0.16, 0.95), COLOR_VERDE_ACTIVO, 12.0)
+		_estilar_boton(btn, Color(0.10, 0.24, 0.16, 0.95), COLOR_VERDE_ACTIVO, 12.0, 2)
 		btn.add_theme_color_override("font_color", COLOR_VERDE_ACTIVO.lightened(0.25))
 	else:
-		btn.text = " COLAB"
+		btn.text = "Colaboración"
 		btn.tooltip_text = "Crear o unirse a proyecto de mapas online colaborativo"
-		_estilar_boton(btn, COLOR_PANEL_SEC, COLOR_VERDE_ACTIVO, 12.0)
+		_estilar_boton(btn, COLOR_PANEL_SEC, COLOR_VERDE_ACTIVO, 12.0, 1)
 		btn.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
 
 func actualizar_estado_guardado(sin_guardar: bool) -> void:

@@ -233,7 +233,7 @@ func procesar_audio(rpm_norm: float, gas_suavizado: float, delta: float) -> void
 		purgar_aire(0.85)
 		temporizador_aire = 0.0
 
-func reproducir_cambio(marcha: int, total_marchas: int = 10, gas: float = 0.0, rpm_norm: float = 0.0) -> void:
+func reproducir_cambio(_marcha: int, total_marchas: int = 10, gas: float = 0.0, rpm_norm: float = 0.0) -> void:
 	if _p_sfx_cambio:
 		_p_sfx_cambio.pitch_scale = randf_range(0.94, 1.04)
 		_p_sfx_cambio.volume_db = volumen_maestro_db + 2.0

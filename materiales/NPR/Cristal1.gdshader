@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_always, cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_never, cull_back, diffuse_burley, specular_schlick_ggx;
 
 // --- Parámetros de Vidrio Estándar ---
 uniform vec4  base_color           : source_color = vec4(0.08, 0.18, 0.12, 0.12);

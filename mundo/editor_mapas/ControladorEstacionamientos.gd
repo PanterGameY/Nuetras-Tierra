@@ -1169,6 +1169,11 @@ func _reconstruir_estacionamiento(idx: int) -> void:
 			foco.light_color = Color(1.0, 0.88, 0.68)
 			foco.light_energy = 1.6
 			foco.omni_range = 18.0
+			foco.shadow_enabled = false
+			foco.distance_fade_enabled = true
+			foco.distance_fade_begin = 45.0
+			foco.distance_fade_length = 15.0
+			foco.add_to_group("luz_mapa")
 			foco.position = pos_l + Vector3(0, 5.4, 0)
 			nodo.add_child(foco)
 

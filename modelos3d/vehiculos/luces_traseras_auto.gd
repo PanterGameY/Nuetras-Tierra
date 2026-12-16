@@ -34,8 +34,12 @@ extends Node3D
 ## Asigna aquí los Marker3D / Nodos de los Cocullos Traseros (coculloT estroboscópicos)
 @export var luces_cocullos_traseros: Array[NodePath] = []
 
+## Asigna aquí las mallas MeshInstance3D de los stops traseros para iluminarlas por emisión
+@export var mallas_emision: Array[NodePath] = []
+
 var _luces_stop: Array[Light3D] = []
 var _cocullot_lights: Array[Light3D] = []
+var _materiales_emision: Array[StandardMaterial3D] = []
 
 var _energia_actual: float = 0.0
 var _strobe_timer: float = 0.0
@@ -45,7 +49,29 @@ func _ready() -> void:
 		return
 	if crear_luces_automaticas:
 		_crear_luces_por_codigo()
+	_preparar_mallas_emision()
 	_actualizar_luces(0.0, 0.0)
+
+
+func _preparar_mallas_emision() -> void:
+	_materiales_emision.clear()
+	for path in mallas_emision:
+		if path.is_empty():
+			continue
+		var mi := get_node_or_null(path) as MeshInstance3D
+		if not is_instance_valid(mi) and get_parent() and get_parent().get_parent():
+			var base_name := str(path).get_file()
+			if not base_name.is_empty():
+				mi = get_parent().get_parent().find_child(base_name, true, false) as MeshInstance3D
+		if not is_instance_valid(mi) or mi.mesh == null or mi.mesh.get_surface_count() == 0:
+			continue
+		var base_mat := mi.get_active_material(0)
+		var mat_em := (base_mat.duplicate() as StandardMaterial3D) if base_mat is StandardMaterial3D else StandardMaterial3D.new()
+		mat_em.emission_enabled = true
+		mat_em.emission = color_luz
+		mat_em.emission_energy_multiplier = 0.0
+		mi.set_surface_override_material(0, mat_em)
+		_materiales_emision.append(mat_em)
 
 func _limpiar_luces_existentes() -> void:
 	for s in _luces_stop: if is_instance_valid(s): s.queue_free()
@@ -214,6 +240,12 @@ func _actualizar_luces(energia_stop: float, energia_strobe: float) -> void:
 			luz_c.visible = (energia_strobe > 0.01)
 			if luz_c is SpotLight3D: luz_c.light_energy = energia_strobe
 			elif luz_c is OmniLight3D: luz_c.light_energy = energia_strobe * 0.35
+
+	var em_energy: float = clampf(energia_stop * 0.65, 0.0, 10.0) if energia_stop > 0.01 else 0.0
+	for mat_em in _materiales_emision:
+		if is_instance_valid(mat_em):
+			mat_em.emission = color_luz
+			mat_em.emission_energy_multiplier = em_energy
 
 func set_conductor_presente(presente: bool) -> void:
 	conductor_presente = presente

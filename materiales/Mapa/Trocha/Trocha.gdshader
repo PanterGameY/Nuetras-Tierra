@@ -25,6 +25,8 @@ uniform bool activar_huellones = true;
 uniform bool rotar_camino_90 = true;
 // Modo automatico para segmentos de via procedurales del Editor de Mapas
 uniform bool modo_via_procedural = false;
+instance uniform float ancho_via_metros = 8.0;
+instance uniform int num_pares_huellas = 1;
 // Desfase para centrar las huellas si la malla esta corrida
 uniform float desfase_lateral : hint_range(-0.5, 0.5) = 0.0;
 // Separacion lateral entre las dos rodadas de neumaticos
@@ -143,7 +145,7 @@ void fragment() {
 	float eje_longitudinal = uv_camino.y; // Avance a lo largo de la via
 
 	// Coordenadas de texturizado multi-escala (evita repeticion visible)
-	vec2 coords_base = usar_coordenadas_mundo ? v_world_pos.xz : (modo_via_procedural ? vec2(eje_lateral * 8.0, eje_longitudinal * 8.0) : uv_camino);
+	vec2 coords_base = usar_coordenadas_mundo ? v_world_pos.xz : (modo_via_procedural ? vec2(eje_lateral * ancho_via_metros, eje_longitudinal * 8.0) : uv_camino);
 	vec2 uv_tierra = coords_base * escala_uv;
 	vec2 uv_rocas = coords_base * escala_piedras_uv;
 
@@ -181,11 +183,14 @@ void fragment() {
 			curva += (ruido_suave(v_world_pos.xz * 0.08) - 0.5) * (meandro_huellas * 0.5);
 		}
 
+		float num_p = max(1.0, float(num_pares_huellas));
+		float eje_par = modo_via_procedural ? fract(eje_lateral * num_p) : eje_lateral;
+
 		float centro_izq = (0.5 - separacion_huellas * 0.5) + curva;
 		float centro_der = (0.5 + separacion_huellas * 0.5) + curva;
 
-		float delta_izq = eje_lateral - centro_izq;
-		float delta_der = eje_lateral - centro_der;
+		float delta_izq = eje_par - centro_izq;
+		float delta_der = eje_par - centro_der;
 		bool es_carril_izq = abs(delta_izq) < abs(delta_der);
 		float delta_carril = es_carril_izq ? delta_izq : delta_der;
 		float dist_min = abs(delta_carril);
@@ -200,7 +205,7 @@ void fragment() {
 		factor_reborde_barro = exp(-pow(dist_reborde / max(ancho_rodada * 0.35, 0.015), 2.0)) * profundidad_huellas * 0.55;
 
 		// Camellon central entre las dos huellas (donde crece pasto ralo y se acumula cascajo)
-		float dist_centro_via = abs(eje_lateral - (0.5 + curva));
+		float dist_centro_via = abs(eje_par - (0.5 + curva));
 		float ancho_centro = max((separacion_huellas * 0.5) - ancho_rodada * 0.75, 0.04);
 		if (activar_camellon_central) {
 			factor_camellon_central = (1.0 - smoothstep(0.0, ancho_centro, dist_centro_via)) * (1.0 - factor_huella);
@@ -268,9 +273,10 @@ void fragment() {
 
 	// 5. Maleza en las orillas y pasto ralo en el camellon central de la trocha
 	if (activar_maleza_bordes) {
-		float dist_borde = clamp(min(eje_lateral, 1.0 - eje_lateral), 0.0, 0.5);
-		float n_maleza = (fbm_trocha(v_world_pos.xz * 0.15) - 0.35) * 0.12;
-		float mascara_orilla = 1.0 - smoothstep(0.0, max(ancho_maleza + n_maleza, 0.02), dist_borde);
+		float dist_borde_m = clamp(min(eje_lateral, 1.0 - eje_lateral), 0.0, 0.5) * ancho_via_metros;
+		float ancho_maleza_m = min(ancho_maleza * 8.0, ancho_via_metros * 0.22);
+		float n_maleza = (fbm_trocha(v_world_pos.xz * 0.15) - 0.35) * 0.85;
+		float mascara_orilla = 1.0 - smoothstep(0.0, max(ancho_maleza_m + n_maleza, 0.15), dist_borde_m);
 		// Pasto ralo en el lomo central del camino
 		float mascara_centro = factor_camellon_central * smoothstep(0.38, 0.75, fbm_trocha(v_world_pos.xz * 0.20)) * 0.70;
 		float mascara_maleza = clamp(max(mascara_orilla, mascara_centro) * (1.0 - factor_huella * 0.85), 0.0, 1.0);

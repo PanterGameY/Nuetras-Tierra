@@ -48,6 +48,31 @@ var sfx_player: AudioStreamPlayer = null
 const RUTA_DEFAULT_AVATAR := "res://interfaz/pantallas/menu_principal/imagenes/default_avatar.svg"
 const RUTA_FALLBACK_ICON := "res://icon.svg"
 const CONFIG_LOGROS_PATH := "user://logros_reclamados.cfg"
+const ARCHIVO_COMPRAS_TIENDA := "user://tienda_compras.cfg"
+
+const CATALOGO_TARJETAS_PERFIL: Array[Dictionary] = [
+	{
+		"id": "tarjeta_alpha",
+		"nombre": "Tarjeta Alpha",
+		"sub": "Edición Alpha",
+		"ruta": "res://recursos/tarjetas/Tarjeta_Aplha.jpg"
+	},
+	{
+		"id": "tarjeta_gracias",
+		"nombre": "Tarjeta Gracias",
+		"sub": "Premio Especial",
+		"ruta": "res://recursos/tarjetas/Tarjeta_Gracias.jpg"
+	}
+]
+
+var btn_tarjetas: Button = null
+var _panel_tarjetas_grande: PanelContainer = null
+var _tex_tarjeta_grande: TextureRect = null
+var _lbl_tarjeta_activa: Label = null
+var _modelo_jugador_preview: Node3D = null
+var _pivote_jugador_preview: Node3D = null
+var _arrastrando_preview: bool = false
+var _ultimo_x_preview: float = 0.0
 
 # Cache de logros reclamados
 var logros_reclamados: Dictionary = {}
@@ -55,6 +80,7 @@ var logros_reclamados: Dictionary = {}
 func _ready() -> void:
 	_inicializar_audio()
 	_cargar_logros_guardados()
+	_crear_boton_tarjetas()
 	_conectar_senales()
 	_aplicar_estilos_dinamicos()
 	_actualizar_ui_completa()
@@ -90,6 +116,8 @@ func _conectar_senales() -> void:
 		btn_nick.pressed.connect(_on_btn_nick_pressed)
 	if btn_vestier and not btn_vestier.pressed.is_connected(_on_btn_vestier_pressed):
 		btn_vestier.pressed.connect(_on_btn_vestier_pressed)
+	if btn_tarjetas and not btn_tarjetas.pressed.is_connected(_on_btn_tarjetas_pressed):
+		btn_tarjetas.pressed.connect(_on_btn_tarjetas_pressed)
 
 	# Conexión de botones de reclamo de logros
 	if btn_reclamar1 and not btn_reclamar1.pressed.is_connected(func(): _reclamar_logro("primer_viaje", 5000, 150, btn_reclamar1)):
@@ -110,14 +138,22 @@ func _conectar_senales() -> void:
 			DatosUsuario.dinero_cambiado.connect(func(_m): _actualizar_ui_completa())
 
 func _aplicar_estilos_dinamicos() -> void:
-	# Avatar circular con borde metálico/ámbar y recorte anti-aliased
+	# Avatar circular arriba-izquierda (172x172) clickable para cambiar foto
 	var avatar_marco := get_node_or_null("MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft/HBoxPerfil/AvatarMarco") as PanelContainer
 	if avatar_marco:
-		avatar_marco.custom_minimum_size = Vector2(190, 190)
+		avatar_marco.custom_minimum_size = Vector2(172, 172)
 		avatar_marco.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		avatar_marco.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		avatar_marco.mouse_filter = Control.MOUSE_FILTER_STOP
+		avatar_marco.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		if not avatar_marco.gui_input.is_connected(_on_avatar_marco_gui_input):
+			avatar_marco.gui_input.connect(_on_avatar_marco_gui_input)
 		var sb_av := StyleBoxFlat.new()
 		sb_av.bg_color = Color(0.07, 0.08, 0.10, 1.0)
+		sb_av.set_border_width_all(3)
+		sb_av.border_color = Color(0.88, 0.68, 0.28, 0.85)
+		sb_av.set_corner_radius_all(86)
+		avatar_marco.add_theme_stylebox_override("panel", sb_av)
 		sb_av.set_border_width_all(3)
 		sb_av.border_color = Color(0.88, 0.68, 0.28, 0.75)
 		sb_av.set_corner_radius_all(95)
@@ -175,11 +211,18 @@ func _reformar_ui_movil() -> void:
 		if font_cuerpo:
 			lbl_status.add_theme_font_override("font", font_cuerpo)
 
-	# 2. Columna Izquierda (Identidad, Nivel y 2 Métricas en tarjeta compacta)
+	# 2. Columna Izquierda a altura completa para subir icono/nombre y agrandar la preview
 	var left_card := get_node_or_null("MainMargin/MainVBox/ColumnsHBox/LeftCard") as PanelContainer
 	if left_card:
 		left_card.custom_minimum_size = Vector2(560, 0)
-		left_card.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		left_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var left_margin := get_node_or_null("MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin") as MarginContainer
+	if left_margin:
+		left_margin.add_theme_constant_override("margin_top", 14)
+		left_margin.add_theme_constant_override("margin_bottom", 14)
+	var header_id_row := get_node_or_null("MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft/HeaderIDRow") as Control
+	if header_id_row:
+		header_id_row.visible = false
 	var lbl_lic_hdr := get_node_or_null("MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft/HeaderIDRow/LabelLicHeader") as Label
 	if lbl_lic_hdr:
 		lbl_lic_hdr.add_theme_font_size_override("font_size", 16)
@@ -193,15 +236,51 @@ func _reformar_ui_movil() -> void:
 		label_rango.add_theme_font_size_override("font_size", 18)
 		if font_cuerpo:
 			label_rango.add_theme_font_override("font", font_cuerpo)
+	# Ocultar botón "FOTO" (se cambia tocando el avatar)
 	if btn_avatar:
-		btn_avatar.custom_minimum_size = Vector2(115, 50)
-		btn_avatar.add_theme_font_size_override("font_size", 15)
+		btn_avatar.visible = false
 	if btn_nick:
-		btn_nick.custom_minimum_size = Vector2(130, 50)
-		btn_nick.add_theme_font_size_override("font_size", 15)
-	if btn_vestier:
-		btn_vestier.custom_minimum_size = Vector2(145, 50)
-		btn_vestier.add_theme_font_size_override("font_size", 15)
+		var vbox_datos := get_node_or_null("MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft/HBoxPerfil/VBoxDatosPpal") as VBoxContainer
+		if vbox_datos and labelnombre and vbox_datos.get_node_or_null("HBoxNombreNick") == null:
+			var hbox_nn := HBoxContainer.new()
+			hbox_nn.name = "HBoxNombreNick"
+			hbox_nn.add_theme_constant_override("separation", 12)
+			var idx_nom := labelnombre.get_index()
+			vbox_datos.add_child(hbox_nn)
+			vbox_datos.move_child(hbox_nn, idx_nom)
+			labelnombre.reparent(hbox_nn)
+			labelnombre.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			btn_nick.reparent(hbox_nn)
+		btn_nick.text = ""
+		btn_nick.tooltip_text = "Cambiar Nickname"
+		btn_nick.custom_minimum_size = Vector2(120, 120)
+		btn_nick.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var ruta_ico_nick := "res://interfaz/pantallas/perfil/ico_editar_nick.svg"
+		var tex_nick: Texture2D = null
+		if ResourceLoader.exists(ruta_ico_nick):
+			tex_nick = load(ruta_ico_nick) as Texture2D
+		elif FileAccess.file_exists(ruta_ico_nick):
+			var img_svg := Image.new()
+			if img_svg.load_svg_from_buffer(FileAccess.get_file_as_bytes(ruta_ico_nick), 3.0) == OK:
+				tex_nick = ImageTexture.create_from_image(img_svg)
+		if tex_nick:
+			btn_nick.icon = tex_nick
+			btn_nick.expand_icon = true
+			btn_nick.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			btn_nick.add_theme_constant_override("icon_max_width", 76)
+		var hbox_btns_old := get_node_or_null("MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft/HBoxPerfil/VBoxDatosPpal/HBoxBotonesAccion") as Control
+		if hbox_btns_old:
+			hbox_btns_old.visible = false
+	if btn_tarjetas:
+		btn_tarjetas.visible = false
+
+	# Ocultar Certificaciones y Logros (RightCard) y colocar Columna Derecha con Tarjetas + Vestier + Nivel
+	var right_card := get_node_or_null("MainMargin/MainVBox/ColumnsHBox/RightCard") as Control
+	if right_card:
+		right_card.visible = false
+	_crear_preview_jugador_izquierda()
+	_crear_panel_tarjetas_grande()
+	_actualizar_panel_tarjetas_grande()
 	if label_nivel:
 		label_nivel.add_theme_font_size_override("font_size", 20)
 	if label_xp:
@@ -686,10 +765,627 @@ func _on_btn_vestier_pressed() -> void:
 		var modal := packed.instantiate()
 		layer.add_child(modal)
 		if modal.has_signal("vestier_cerrado"):
-			modal.vestier_cerrado.connect(func(_guardado: bool):
+			modal.vestier_cerrado.connect(func(guardado: bool):
 				if is_instance_valid(layer):
 					layer.queue_free()
+				if guardado:
+					_refrescar_apariencia_preview_jugador()
 			)
+
+
+func _process(delta: float) -> void:
+	if is_instance_valid(_pivote_jugador_preview) and not _arrastrando_preview:
+		_pivote_jugador_preview.rotation_degrees.y += delta * 12.0
+
+
+func _crear_preview_jugador_izquierda() -> void:
+	var vbox_left := get_node_or_null("MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft") as VBoxContainer
+	var hbox_perfil := get_node_or_null("MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft/HBoxPerfil") as Control
+	if not vbox_left or not hbox_perfil:
+		return
+	if vbox_left.get_node_or_null("PreviewJugadorFrame") != null:
+		return
+
+	# Ocultar métricas, separadores y footers para dejar solo HBoxPerfil y PreviewJugadorFrame
+	for ch in vbox_left.get_children():
+		if ch != hbox_perfil and ch.name != "PreviewJugadorFrame" and ch is Control:
+			(ch as Control).visible = false
+
+	var frame := PanelContainer.new()
+	frame.name = "PreviewJugadorFrame"
+	frame.custom_minimum_size = Vector2(0, 480)
+	frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	frame.mouse_filter = Control.MOUSE_FILTER_STOP
+	frame.mouse_default_cursor_shape = Control.CURSOR_DRAG
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.06, 0.08, 0.85)
+	sb.set_border_width_all(1)
+	sb.border_color = Color(0.78, 0.81, 0.85, 0.18)
+	sb.set_corner_radius_all(14)
+	frame.add_theme_stylebox_override("panel", sb)
+	frame.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
+			_arrastrando_preview = ev.pressed
+			_ultimo_x_preview = ev.position.x
+		elif ev is InputEventMouseMotion and _arrastrando_preview and is_instance_valid(_pivote_jugador_preview):
+			var dx: float = ev.position.x - _ultimo_x_preview
+			_ultimo_x_preview = ev.position.x
+			_pivote_jugador_preview.rotation_degrees.y += dx * 0.65
+	)
+	vbox_left.add_child(frame)
+	vbox_left.move_child(frame, hbox_perfil.get_index() + 1)
+
+	var svc := SubViewportContainer.new()
+	svc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	svc.stretch = true
+	svc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.add_child(svc)
+
+	var sv := SubViewport.new()
+	sv.own_world_3d = true
+	sv.transparent_bg = true
+	sv.positional_shadow_atlas_size = 0
+	sv.msaa_3d = Viewport.MSAA_DISABLED
+	sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	svc.add_child(sv)
+
+	var env := Environment.new()
+	env.background_mode = Environment.BG_CLEAR_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.78, 0.82, 0.88, 1.0)
+	env.ambient_light_energy = 0.85
+	var we := WorldEnvironment.new()
+	we.environment = env
+	sv.add_child(we)
+
+	var luz := DirectionalLight3D.new()
+	luz.rotation_degrees = Vector3(-35.0, 25.0, 0.0)
+	luz.light_energy = 1.15
+	luz.shadow_enabled = false
+	sv.add_child(luz)
+
+	var cam := Camera3D.new()
+	cam.fov = 38.0
+	cam.position = Vector3(0.0, 0.96, 3.05)
+	sv.add_child(cam)
+	cam.look_at(Vector3(0.0, 0.90, 0.0), Vector3.UP)
+
+	_pivote_jugador_preview = Node3D.new()
+	_pivote_jugador_preview.rotation_degrees.y = 16.0
+	sv.add_child(_pivote_jugador_preview)
+
+	var base_mesh := CylinderMesh.new()
+	base_mesh.top_radius = 0.58
+	base_mesh.bottom_radius = 0.64
+	base_mesh.height = 0.04
+	var base_mat := StandardMaterial3D.new()
+	base_mat.albedo_color = Color(0.07, 0.08, 0.11, 1.0)
+	base_mat.metallic = 0.65
+	base_mat.roughness = 0.3
+	var base_node := MeshInstance3D.new()
+	base_node.mesh = base_mesh
+	base_node.material_override = base_mat
+	base_node.position = Vector3(0.0, -0.02, 0.0)
+	_pivote_jugador_preview.add_child(base_node)
+
+	var ruta_modelo := "res://modelos3d/personajes/Jugador/humano_nuevo.glb"
+	var ruta_selector := "res://modelos3d/personajes/Jugador/SelectorCabello.gd"
+	if ResourceLoader.exists(ruta_modelo):
+		var packed := load(ruta_modelo) as PackedScene
+		if packed:
+			_modelo_jugador_preview = packed.instantiate() as Node3D
+			if _modelo_jugador_preview:
+				if ResourceLoader.exists(ruta_selector):
+					_modelo_jugador_preview.set_script(load(ruta_selector))
+				_modelo_jugador_preview.rotation_degrees.y = 180.0
+				_pivote_jugador_preview.add_child(_modelo_jugador_preview)
+				_refrescar_apariencia_preview_jugador()
+				var ap := _modelo_jugador_preview.find_child("AnimationPlayer", true, false) as AnimationPlayer
+				if ap:
+					for anim_cand in ["Idle", "idle", "T-Pose"]:
+						if ap.has_animation(anim_cand):
+							ap.play(anim_cand)
+							break
+
+
+func _refrescar_apariencia_preview_jugador() -> void:
+	if not is_instance_valid(_modelo_jugador_preview):
+		return
+	var du := get_node_or_null("/root/DatosUsuario")
+	if du and "apariencia_jugador" in du and du.apariencia_jugador is Dictionary:
+		if _modelo_jugador_preview.has_method("aplicar_apariencia"):
+			_modelo_jugador_preview.call("aplicar_apariencia", du.apariencia_jugador.duplicate(true))
+
+
+func _on_avatar_marco_gui_input(ev: InputEvent) -> void:
+	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+		_on_btn_avatar_pressed()
+
+
+func _crear_panel_tarjetas_grande() -> void:
+	var cols := get_node_or_null("MainMargin/MainVBox/ColumnsHBox") as HBoxContainer
+	if not cols:
+		return
+	if is_instance_valid(_panel_tarjetas_grande):
+		return
+
+	var right_col := VBoxContainer.new()
+	right_col.name = "RightColAcciones"
+	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	right_col.add_theme_constant_override("separation", 20)
+	cols.add_child(right_col)
+
+	_panel_tarjetas_grande = PanelContainer.new()
+	_panel_tarjetas_grande.name = "PanelTarjetasGrande"
+	_panel_tarjetas_grande.custom_minimum_size = Vector2(680, 185)
+	_panel_tarjetas_grande.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_panel_tarjetas_grande.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	_panel_tarjetas_grande.mouse_filter = Control.MOUSE_FILTER_STOP
+	_panel_tarjetas_grande.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_panel_tarjetas_grande.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			_on_btn_tarjetas_pressed()
+	)
+
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.07, 0.08, 0.94)
+	sb.set_border_width_all(2)
+	sb.border_color = Color(0.88, 0.68, 0.28, 0.65)
+	sb.set_corner_radius_all(18)
+	sb.shadow_color = Color(0, 0, 0, 0.5)
+	sb.shadow_size = 12
+	_panel_tarjetas_grande.add_theme_stylebox_override("panel", sb)
+	right_col.add_child(_panel_tarjetas_grande)
+
+	_tex_tarjeta_grande = TextureRect.new()
+	_tex_tarjeta_grande.name = "FondoTarjetaActiva"
+	_tex_tarjeta_grande.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_tex_tarjeta_grande.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_tex_tarjeta_grande.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_tex_tarjeta_grande.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_panel_tarjetas_grande.add_child(_tex_tarjeta_grande)
+
+	var velo := ColorRect.new()
+	velo.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	velo.color = Color(0.03, 0.04, 0.05, 0.25)
+	velo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_panel_tarjetas_grande.add_child(velo)
+
+	var mc := MarginContainer.new()
+	mc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mc.add_theme_constant_override("margin_left", 32)
+	mc.add_theme_constant_override("margin_right", 32)
+	mc.add_theme_constant_override("margin_top", 28)
+	mc.add_theme_constant_override("margin_bottom", 28)
+	_panel_tarjetas_grande.add_child(mc)
+
+	var vb := VBoxContainer.new()
+	vb.alignment = BoxContainer.ALIGNMENT_END
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_theme_constant_override("separation", 6)
+	mc.add_child(vb)
+
+	var font_tit := load("res://recursos/fonts/Moderniz.otf") as Font
+	var lbl_t := Label.new()
+	lbl_t.text = "TARJETAS"
+	if font_tit: lbl_t.add_theme_font_override("font", font_tit)
+	lbl_t.add_theme_font_size_override("font_size", 40)
+	lbl_t.add_theme_color_override("font_color", Color(0.96, 0.97, 0.99, 1.0))
+	lbl_t.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
+	lbl_t.add_theme_constant_override("shadow_offset_x", 2)
+	lbl_t.add_theme_constant_override("shadow_offset_y", 2)
+	vb.add_child(lbl_t)
+
+	_lbl_tarjeta_activa = Label.new()
+	_lbl_tarjeta_activa.text = "Toca para elegir tu tarjeta"
+	if font_tit: _lbl_tarjeta_activa.add_theme_font_override("font", font_tit)
+	_lbl_tarjeta_activa.add_theme_font_size_override("font_size", 16)
+	_lbl_tarjeta_activa.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.98))
+	_lbl_tarjeta_activa.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
+	_lbl_tarjeta_activa.add_theme_constant_override("shadow_offset_x", 1)
+	_lbl_tarjeta_activa.add_theme_constant_override("shadow_offset_y", 1)
+	vb.add_child(_lbl_tarjeta_activa)
+
+	# Botón Vestier debajo de Tarjetas, del mismo tamaño (680x185) y con icono grande
+	if btn_vestier:
+		btn_vestier.reparent(right_col)
+		btn_vestier.custom_minimum_size = Vector2(680, 185)
+		btn_vestier.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn_vestier.text = "VESTIER"
+		btn_vestier.add_theme_font_size_override("font_size", 34)
+		var ruta_ico_vestier := "res://interfaz/pantallas/perfil/ico_vestier.svg"
+		if ResourceLoader.exists(ruta_ico_vestier):
+			btn_vestier.icon = load(ruta_ico_vestier) as Texture2D
+			btn_vestier.expand_icon = true
+			btn_vestier.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			btn_vestier.add_theme_constant_override("icon_max_width", 76)
+			btn_vestier.add_theme_constant_override("h_separation", 26)
+		var sb_v := StyleBoxFlat.new()
+		sb_v.bg_color = Color(0.11, 0.09, 0.06, 0.94)
+		sb_v.set_border_width_all(2)
+		sb_v.border_color = Color(0.88, 0.68, 0.28, 0.72)
+		sb_v.set_corner_radius_all(18)
+		sb_v.shadow_color = Color(0, 0, 0, 0.5)
+		sb_v.shadow_size = 12
+		sb_v.content_margin_left = 36
+		sb_v.content_margin_right = 36
+		var sb_v_hov := sb_v.duplicate() as StyleBoxFlat
+		sb_v_hov.bg_color = Color(0.18, 0.14, 0.07, 0.96)
+		sb_v_hov.border_color = Color(0.88, 0.68, 0.28, 0.95)
+		btn_vestier.add_theme_color_override("font_color", Color(0.96, 0.97, 0.99, 1.0))
+		btn_vestier.add_theme_color_override("font_hover_color", Color(0.98, 0.84, 0.45, 1.0))
+		btn_vestier.add_theme_stylebox_override("normal", sb_v)
+		btn_vestier.add_theme_stylebox_override("hover", sb_v_hov)
+		btn_vestier.add_theme_stylebox_override("pressed", sb_v_hov)
+
+	# Panel de Nivel y Experiencia debajo de Vestier, del mismo tamaño (680x185)
+	var panel_xp := PanelContainer.new()
+	panel_xp.name = "PanelNivelExperiencia"
+	panel_xp.custom_minimum_size = Vector2(680, 185)
+	panel_xp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var sb_xp := StyleBoxFlat.new()
+	sb_xp.bg_color = Color(0.06, 0.07, 0.08, 0.94)
+	sb_xp.set_border_width_all(2)
+	sb_xp.border_color = Color(0.78, 0.81, 0.85, 0.24)
+	sb_xp.set_corner_radius_all(18)
+	sb_xp.shadow_color = Color(0, 0, 0, 0.5)
+	sb_xp.shadow_size = 12
+	sb_xp.content_margin_left = 32
+	sb_xp.content_margin_right = 32
+	sb_xp.content_margin_top = 22
+	sb_xp.content_margin_bottom = 22
+	panel_xp.add_theme_stylebox_override("panel", sb_xp)
+	right_col.add_child(panel_xp)
+	# Colocar Nivel y Experiencia arriba de Tarjetas y Vestier
+	right_col.move_child(panel_xp, 0)
+
+	var vbox_xp := get_node_or_null("MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft/VBoxProgreso") as VBoxContainer
+	if vbox_xp:
+		vbox_xp.reparent(panel_xp)
+		vbox_xp.visible = true
+		vbox_xp.alignment = BoxContainer.ALIGNMENT_CENTER
+		vbox_xp.add_theme_constant_override("separation", 14)
+		if label_nivel:
+			label_nivel.add_theme_font_size_override("font_size", 28)
+		if label_xp:
+			label_xp.add_theme_font_size_override("font_size", 20)
+		if progress_bar:
+			progress_bar.custom_minimum_size = Vector2(0, 24)
+
+
+func _actualizar_panel_tarjetas_grande() -> void:
+	if not is_instance_valid(_tex_tarjeta_grande):
+		return
+	var du := get_node_or_null("/root/DatosUsuario")
+	var tid := str(du.tarjeta_id) if (du and "tarjeta_id" in du) else ""
+	var turl := str(du.tarjeta_url) if (du and "tarjeta_url" in du) else ""
+	if turl == "res://recursos/tarjetas/tarjeta_Alpha.jpg" or (turl.is_empty() and tid == "tarjeta_alpha"):
+		turl = "res://recursos/tarjetas/Tarjeta_Aplha.jpg"
+	if turl != "" and ResourceLoader.exists(turl):
+		_tex_tarjeta_grande.texture = load(turl) as Texture2D
+	else:
+		_tex_tarjeta_grande.texture = null
+
+	if is_instance_valid(_lbl_tarjeta_activa):
+		var nom_activa := "Sin tarjeta equipada · Toca para seleccionar"
+		for t in CATALOGO_TARJETAS_PERFIL:
+			if str(t["id"]) == tid:
+				nom_activa = "%s · Toca para cambiar" % str(t["nombre"]).to_upper()
+				break
+		_lbl_tarjeta_activa.text = nom_activa
+
+
+func _crear_boton_tarjetas() -> void:
+	var hbox_btns := get_node_or_null("MainMargin/MainVBox/ColumnsHBox/LeftCard/Margin/VBoxLeft/HBoxPerfil/VBoxDatosPpal/HBoxBotonesAccion") as HBoxContainer
+	if not hbox_btns:
+		return
+	btn_tarjetas = hbox_btns.get_node_or_null("BtnTarjetas") as Button
+	if btn_tarjetas:
+		return
+	btn_tarjetas = Button.new()
+	btn_tarjetas.name = "BtnTarjetas"
+	btn_tarjetas.text = "TARJETAS"
+	btn_tarjetas.tooltip_text = "Elegir tarjeta de perfil adquirida"
+	btn_tarjetas.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var font_tit := load("res://recursos/fonts/Moderniz.otf") as Font
+	if font_tit:
+		btn_tarjetas.add_theme_font_override("font", font_tit)
+
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.08, 0.09, 0.11, 0.78)
+	sb.set_border_width_all(1)
+	sb.border_color = Color(0.88, 0.68, 0.28, 0.55)
+	sb.set_corner_radius_all(10)
+	sb.shadow_color = Color(0, 0, 0, 0.35)
+	sb.shadow_size = 4
+
+	var sb_hov := sb.duplicate() as StyleBoxFlat
+	sb_hov.bg_color = Color(0.18, 0.14, 0.07, 0.92)
+	sb_hov.border_color = Color(0.88, 0.68, 0.28, 0.95)
+
+	btn_tarjetas.add_theme_color_override("font_color", Color(0.95, 0.80, 0.42, 1.0))
+	btn_tarjetas.add_theme_color_override("font_hover_color", Color.WHITE)
+	btn_tarjetas.add_theme_stylebox_override("normal", sb)
+	btn_tarjetas.add_theme_stylebox_override("hover", sb_hov)
+	btn_tarjetas.add_theme_stylebox_override("pressed", sb_hov)
+	hbox_btns.add_child(btn_tarjetas)
+
+
+func _on_btn_tarjetas_pressed() -> void:
+	_play_sfx()
+	_abrir_modal_tarjetas()
+
+
+func _obtener_tarjetas_adquiridas() -> Array[Dictionary]:
+	var cfg := ConfigFile.new()
+	cfg.load(ARCHIVO_COMPRAS_TIENDA)
+	var du := get_node_or_null("/root/DatosUsuario")
+	var id_actual := str(du.tarjeta_id) if (du and "tarjeta_id" in du) else ""
+	var adquiridas: Array[Dictionary] = []
+	for t in CATALOGO_TARJETAS_PERFIL:
+		var tid := str(t["id"])
+		var val_compra = cfg.get_value("compras", tid, null)
+		var tiene_reg := false
+		if val_compra is bool:
+			tiene_reg = val_compra
+		elif val_compra is Dictionary:
+			tiene_reg = not val_compra.is_empty()
+		elif val_compra is int or val_compra is float:
+			tiene_reg = float(val_compra) > 0.0
+		var comprada: bool = tiene_reg or (id_actual == tid)
+		if comprada:
+			adquiridas.append(t)
+	return adquiridas
+
+
+func _abrir_modal_tarjetas() -> void:
+	var prev := get_node_or_null("ModalTarjetasLayer")
+	if prev:
+		prev.queue_free()
+
+	var layer := CanvasLayer.new()
+	layer.name = "ModalTarjetasLayer"
+	layer.layer = 105
+	add_child(layer)
+
+	var backdrop := ColorRect.new()
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.color = Color(0.02, 0.03, 0.04, 0.80)
+	backdrop.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			layer.queue_free()
+	)
+	layer.add_child(backdrop)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(960, 560)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var sb_panel := StyleBoxFlat.new()
+	sb_panel.bg_color = Color(0.06, 0.07, 0.08, 0.96)
+	sb_panel.set_border_width_all(1)
+	sb_panel.border_color = Color(0.78, 0.81, 0.85, 0.24)
+	sb_panel.set_corner_radius_all(16)
+	sb_panel.shadow_color = Color(0, 0, 0, 0.65)
+	sb_panel.shadow_size = 16
+	sb_panel.content_margin_left = 28
+	sb_panel.content_margin_right = 28
+	sb_panel.content_margin_top = 24
+	sb_panel.content_margin_bottom = 24
+	panel.add_theme_stylebox_override("panel", sb_panel)
+	center.add_child(panel)
+
+	var root_vb := VBoxContainer.new()
+	root_vb.add_theme_constant_override("separation", 18)
+	panel.add_child(root_vb)
+
+	var font_tit := load("res://recursos/fonts/Moderniz.otf") as Font
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
+	root_vb.add_child(header)
+
+	var vb_tit := VBoxContainer.new()
+	vb_tit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb_tit.add_theme_constant_override("separation", 4)
+	header.add_child(vb_tit)
+
+	var lbl_eye := Label.new()
+	lbl_eye.text = "COLECCIÓN DE CONDUCTOR"
+	if font_tit: lbl_eye.add_theme_font_override("font", font_tit)
+	lbl_eye.add_theme_font_size_override("font_size", 13)
+	lbl_eye.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.92))
+	vb_tit.add_child(lbl_eye)
+
+	var lbl_tit := Label.new()
+	lbl_tit.text = "MIS TARJETAS"
+	if font_tit: lbl_tit.add_theme_font_override("font", font_tit)
+	lbl_tit.add_theme_font_size_override("font_size", 34)
+	lbl_tit.add_theme_color_override("font_color", Color(0.92, 0.94, 0.96, 1.0))
+	vb_tit.add_child(lbl_tit)
+
+	var btn_quitar := Button.new()
+	btn_quitar.text = "QUITAR TARJETA"
+	btn_quitar.custom_minimum_size = Vector2(180, 48)
+	if font_tit: btn_quitar.add_theme_font_override("font", font_tit)
+	btn_quitar.add_theme_font_size_override("font_size", 13)
+	var sb_q := StyleBoxFlat.new()
+	sb_q.bg_color = Color(0.08, 0.09, 0.11, 0.85)
+	sb_q.set_border_width_all(1)
+	sb_q.border_color = Color(0.78, 0.81, 0.85, 0.22)
+	sb_q.set_corner_radius_all(10)
+	btn_quitar.add_theme_stylebox_override("normal", sb_q)
+	btn_quitar.add_theme_stylebox_override("hover", sb_q)
+	btn_quitar.pressed.connect(func():
+		var du_q := get_node_or_null("/root/DatosUsuario")
+		if du_q:
+			if "tarjeta_id" in du_q: du_q.tarjeta_id = ""
+			if "tarjeta_url" in du_q: du_q.tarjeta_url = ""
+			du_q.save_local()
+		_play_sfx()
+		_actualizar_panel_tarjetas_grande()
+		_abrir_modal_tarjetas()
+	)
+	header.add_child(btn_quitar)
+
+	var btn_cerrar := Button.new()
+	btn_cerrar.text = "CERRAR"
+	btn_cerrar.custom_minimum_size = Vector2(140, 48)
+	if font_tit: btn_cerrar.add_theme_font_override("font", font_tit)
+	btn_cerrar.add_theme_font_size_override("font_size", 14)
+	var sb_c := StyleBoxFlat.new()
+	sb_c.bg_color = Color(0.18, 0.07, 0.07, 0.92)
+	sb_c.set_border_width_all(1)
+	sb_c.border_color = Color(0.78, 0.28, 0.26, 0.95)
+	sb_c.set_corner_radius_all(10)
+	btn_cerrar.add_theme_stylebox_override("normal", sb_c)
+	btn_cerrar.add_theme_stylebox_override("hover", sb_c)
+	btn_cerrar.add_theme_color_override("font_color", Color(0.96, 0.82, 0.82))
+	btn_cerrar.pressed.connect(func(): layer.queue_free())
+	header.add_child(btn_cerrar)
+
+	var sep := HSeparator.new()
+	root_vb.add_child(sep)
+
+	var adquiridas := _obtener_tarjetas_adquiridas()
+	if adquiridas.is_empty():
+		var vb_empty := VBoxContainer.new()
+		vb_empty.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		vb_empty.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb_empty.add_theme_constant_override("separation", 10)
+		root_vb.add_child(vb_empty)
+
+		var lbl_v1 := Label.new()
+		lbl_v1.text = "AÚN NO TIENES TARJETAS ADQUIRIDAS"
+		lbl_v1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		if font_tit: lbl_v1.add_theme_font_override("font", font_tit)
+		lbl_v1.add_theme_font_size_override("font_size", 22)
+		lbl_v1.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
+		vb_empty.add_child(lbl_v1)
+
+		var lbl_v2 := Label.new()
+		lbl_v2.text = "Consíguelas en la Tienda (sección TARJETAS) o en la Ruleta de Premios."
+		lbl_v2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl_v2.add_theme_font_size_override("font_size", 16)
+		lbl_v2.add_theme_color_override("font_color", Color(0.62, 0.66, 0.72, 0.95))
+		vb_empty.add_child(lbl_v2)
+	else:
+		var scroll := ScrollContainer.new()
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		root_vb.add_child(scroll)
+
+		var grid := GridContainer.new()
+		grid.columns = 2
+		grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_theme_constant_override("h_separation", 18)
+		grid.add_theme_constant_override("v_separation", 18)
+		scroll.add_child(grid)
+
+		var du := get_node_or_null("/root/DatosUsuario")
+		var id_eq := str(du.tarjeta_id) if (du and "tarjeta_id" in du) else ""
+
+		for t in adquiridas:
+			var tid := str(t["id"])
+			var truta := str(t["ruta"])
+			var equipada := (id_eq == tid)
+
+			var card := PanelContainer.new()
+			card.custom_minimum_size = Vector2(0, 210)
+			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var sb_card := StyleBoxFlat.new()
+			sb_card.bg_color = Color(0.09, 0.10, 0.12, 0.92)
+			sb_card.set_border_width_all(2 if equipada else 1)
+			sb_card.border_color = Color(0.88, 0.68, 0.28, 0.95) if equipada else Color(0.78, 0.81, 0.85, 0.22)
+			sb_card.set_corner_radius_all(14)
+			sb_card.content_margin_left = 14
+			sb_card.content_margin_right = 14
+			sb_card.content_margin_top = 14
+			sb_card.content_margin_bottom = 14
+			card.add_theme_stylebox_override("panel", sb_card)
+			grid.add_child(card)
+
+			var vb_c := VBoxContainer.new()
+			vb_c.add_theme_constant_override("separation", 10)
+			card.add_child(vb_c)
+
+			var preview_box := PanelContainer.new()
+			preview_box.custom_minimum_size = Vector2(0, 124)
+			preview_box.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+			var sb_pv := StyleBoxFlat.new()
+			sb_pv.bg_color = Color(0.05, 0.06, 0.08, 1.0)
+			sb_pv.set_corner_radius_all(10)
+			preview_box.add_theme_stylebox_override("panel", sb_pv)
+			vb_c.add_child(preview_box)
+
+			if ResourceLoader.exists(truta):
+				var tr := TextureRect.new()
+				tr.texture = load(truta) as Texture2D
+				tr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+				preview_box.add_child(tr)
+
+			var hb_foot := HBoxContainer.new()
+			hb_foot.add_theme_constant_override("separation", 10)
+			vb_c.add_child(hb_foot)
+
+			var vb_info := VBoxContainer.new()
+			vb_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			hb_foot.add_child(vb_info)
+
+			var lbl_n := Label.new()
+			lbl_n.text = str(t["nombre"]).to_upper()
+			if font_tit: lbl_n.add_theme_font_override("font", font_tit)
+			lbl_n.add_theme_font_size_override("font_size", 16)
+			lbl_n.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 1.0) if equipada else Color(0.92, 0.94, 0.96, 1.0))
+			vb_info.add_child(lbl_n)
+
+			var lbl_s := Label.new()
+			lbl_s.text = str(t["sub"])
+			lbl_s.add_theme_font_size_override("font_size", 13)
+			lbl_s.add_theme_color_override("font_color", Color(0.58, 0.62, 0.68, 0.95))
+			vb_info.add_child(lbl_s)
+
+			var btn_sel := Button.new()
+			btn_sel.text = "EQUIPADA" if equipada else "SELECCIONAR"
+			btn_sel.disabled = equipada
+			btn_sel.custom_minimum_size = Vector2(150, 42)
+			if font_tit: btn_sel.add_theme_font_override("font", font_tit)
+			btn_sel.add_theme_font_size_override("font_size", 13)
+			var sb_sel := StyleBoxFlat.new()
+			sb_sel.bg_color = Color(0.18, 0.14, 0.07, 0.94) if not equipada else Color(0.10, 0.22, 0.14, 0.92)
+			sb_sel.set_border_width_all(1)
+			sb_sel.border_color = Color(0.88, 0.68, 0.28, 0.95) if not equipada else Color(0.28, 0.88, 0.54, 0.9)
+			sb_sel.set_corner_radius_all(8)
+			btn_sel.add_theme_stylebox_override("normal", sb_sel)
+			btn_sel.add_theme_stylebox_override("hover", sb_sel)
+			btn_sel.add_theme_stylebox_override("disabled", sb_sel)
+			btn_sel.pressed.connect(func():
+				var du_sel := get_node_or_null("/root/DatosUsuario")
+				if du_sel:
+					if "tarjeta_id" in du_sel: du_sel.tarjeta_id = tid
+					if "tarjeta_url" in du_sel: du_sel.tarjeta_url = truta
+					du_sel.save_local()
+				_play_sfx()
+				_actualizar_panel_tarjetas_grande()
+				_abrir_modal_tarjetas()
+			)
+			hb_foot.add_child(btn_sel)
+
+	panel.modulate.a = 0.0
+	panel.scale = Vector2(0.92, 0.92)
+	panel.pivot_offset = Vector2(480, 280)
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(panel, "modulate:a", 1.0, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(panel, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 func _crear_modal_nick() -> void:
 	# Eliminar modal previo si existe
@@ -699,107 +1395,166 @@ func _crear_modal_nick() -> void:
 
 	var canvas_layer = CanvasLayer.new()
 	canvas_layer.name = "ModalNickLayer"
-	canvas_layer.layer = 100
+	canvas_layer.layer = 105
 	add_child(canvas_layer)
 
 	var backdrop = ColorRect.new()
 	backdrop.name = "Backdrop"
 	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
-	backdrop.color = Color(0, 0, 0, 0.72)
+	backdrop.color = Color(0.02, 0.03, 0.04, 0.80)
+	backdrop.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			canvas_layer.queue_free()
+	)
 	canvas_layer.add_child(backdrop)
 
+	var top_wrap = MarginContainer.new()
+	top_wrap.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_wrap.add_theme_constant_override("margin_left", 160)
+	top_wrap.add_theme_constant_override("margin_right", 160)
+	top_wrap.add_theme_constant_override("margin_top", 38)
+	canvas_layer.add_child(top_wrap)
+
 	var panel = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(460, 240)
-	panel.set_anchors_preset(Control.PRESET_CENTER)
-	panel.pivot_offset = Vector2(230, 120)
-	
+	panel.custom_minimum_size = Vector2(980, 440)
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.pivot_offset = Vector2(490, 0)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+
 	var panel_sb = StyleBoxFlat.new()
-	panel_sb.bg_color = Color(0.08, 0.09, 0.11, 0.95)
+	panel_sb.bg_color = Color(0.06, 0.07, 0.08, 0.97)
 	panel_sb.set_border_width_all(1)
-	panel_sb.border_color = Color(0.88, 0.68, 0.28, 0.8)
-	panel_sb.set_corner_radius_all(14)
-	panel_sb.shadow_size = 12
-	panel_sb.shadow_color = Color(0, 0, 0, 0.6)
+	panel_sb.border_color = Color(0.78, 0.81, 0.85, 0.26)
+	panel_sb.set_corner_radius_all(18)
+	panel_sb.shadow_size = 20
+	panel_sb.shadow_color = Color(0, 0, 0, 0.72)
+	panel_sb.shadow_offset = Vector2(0, 10)
+	panel_sb.content_margin_left = 44
+	panel_sb.content_margin_right = 44
+	panel_sb.content_margin_top = 34
+	panel_sb.content_margin_bottom = 34
 	panel.add_theme_stylebox_override("panel", panel_sb)
-	canvas_layer.add_child(panel)
+	top_wrap.add_child(panel)
 
 	var vbox = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 16)
+	vbox.add_theme_constant_override("separation", 20)
 	panel.add_child(vbox)
 
-	var margin = MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 24)
-	margin.add_theme_constant_override("margin_right", 24)
-	margin.add_theme_constant_override("margin_top", 20)
-	margin.add_theme_constant_override("margin_bottom", 20)
-	panel.remove_child(vbox)
-	panel.add_child(margin)
-	margin.add_child(vbox)
+	var font_tit: Font = load("res://recursos/fonts/Moderniz.otf") if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf") else null
+
+	var vb_hdr = VBoxContainer.new()
+	vb_hdr.add_theme_constant_override("separation", 6)
+	vbox.add_child(vb_hdr)
 
 	var title = Label.new()
-	title.text = "EDITAR NOMBRE DE CONDUCTOR"
+	title.text = "EDITAR NOMBRE"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 1.0))
-	if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf"):
-		title.add_theme_font_override("font", load("res://recursos/fonts/Moderniz.otf"))
-	title.add_theme_font_size_override("font_size", 14)
-	vbox.add_child(title)
+	title.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 1.0))
+	if font_tit: title.add_theme_font_override("font", font_tit)
+	title.add_theme_font_size_override("font_size", 38)
+	vb_hdr.add_child(title)
+
+	var sep = HSeparator.new()
+	vbox.add_child(sep)
 
 	var line_edit = LineEdit.new()
 	line_edit.name = "LineEditNick"
-	line_edit.custom_minimum_size = Vector2(0, 48)
-	line_edit.placeholder_text = "Ingresa tu indicativo..."
+	line_edit.custom_minimum_size = Vector2(0, 82)
+	line_edit.placeholder_text = "Ingresa tu indicativo (mín. 3 letras)..."
 	line_edit.max_length = 16
 	line_edit.text = labelnombre.text if labelnombre else ""
 	line_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	
+	if font_tit: line_edit.add_theme_font_override("font", font_tit)
+
 	var edit_sb = StyleBoxFlat.new()
-	edit_sb.bg_color = Color(0.04, 0.05, 0.06, 0.9)
+	edit_sb.bg_color = Color(0.04, 0.05, 0.06, 0.95)
 	edit_sb.set_border_width_all(1)
-	edit_sb.border_color = Color(0.78, 0.81, 0.85, 0.3)
-	edit_sb.set_corner_radius_all(8)
+	edit_sb.border_color = Color(0.78, 0.81, 0.85, 0.25)
+	edit_sb.set_corner_radius_all(14)
+	edit_sb.content_margin_left = 24
+	edit_sb.content_margin_right = 24
+
+	var edit_focus = edit_sb.duplicate() as StyleBoxFlat
+	edit_focus.set_border_width_all(2)
+	edit_focus.border_color = Color(0.88, 0.68, 0.28, 0.95)
+
 	line_edit.add_theme_stylebox_override("normal", edit_sb)
-	line_edit.add_theme_stylebox_override("focus", edit_sb)
-	line_edit.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 1.0))
-	line_edit.add_theme_font_size_override("font_size", 18)
+	line_edit.add_theme_stylebox_override("focus", edit_focus)
+	line_edit.add_theme_color_override("font_color", Color(0.96, 0.97, 0.99, 1.0))
+	line_edit.add_theme_font_size_override("font_size", 28)
 	vbox.add_child(line_edit)
 
+	var lbl_info = Label.new()
+	lbl_info.text = "%d / 16 caracteres" % line_edit.text.length()
+	lbl_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	lbl_info.add_theme_color_override("font_color", Color(0.56, 0.60, 0.66, 0.92))
+	lbl_info.add_theme_font_size_override("font_size", 15)
+	vbox.add_child(lbl_info)
+	line_edit.text_changed.connect(func(txt: String):
+		var limpio := txt.strip_edges()
+		if limpio.length() < 3:
+			lbl_info.text = "Mínimo 3 caracteres (%d / 16)" % txt.length()
+			lbl_info.add_theme_color_override("font_color", Color(0.88, 0.42, 0.38, 0.95))
+		else:
+			lbl_info.text = "%d / 16 caracteres" % txt.length()
+			lbl_info.add_theme_color_override("font_color", Color(0.28, 0.88, 0.54, 0.95))
+	)
+
 	var btn_hbox = HBoxContainer.new()
-	btn_hbox.add_theme_constant_override("separation", 16)
-	btn_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_hbox.add_theme_constant_override("separation", 20)
 	vbox.add_child(btn_hbox)
 
 	var btn_cancelar = Button.new()
 	btn_cancelar.text = "CANCELAR"
-	btn_cancelar.custom_minimum_size = Vector2(140, 44)
+	btn_cancelar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_cancelar.custom_minimum_size = Vector2(0, 72)
 	btn_cancelar.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if font_tit: btn_cancelar.add_theme_font_override("font", font_tit)
+	btn_cancelar.add_theme_font_size_override("font_size", 22)
 	var sb_cancel = StyleBoxFlat.new()
-	sb_cancel.bg_color = Color(0.18, 0.20, 0.24, 0.8)
-	sb_cancel.set_corner_radius_all(8)
+	sb_cancel.bg_color = Color(0.18, 0.07, 0.07, 0.90)
+	sb_cancel.set_border_width_all(1)
+	sb_cancel.border_color = Color(0.78, 0.28, 0.26, 0.92)
+	sb_cancel.set_corner_radius_all(14)
+	var sb_cancel_hov = sb_cancel.duplicate() as StyleBoxFlat
+	sb_cancel_hov.bg_color = Color(0.28, 0.10, 0.10, 0.96)
 	btn_cancelar.add_theme_stylebox_override("normal", sb_cancel)
-	btn_cancelar.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92, 1.0))
+	btn_cancelar.add_theme_stylebox_override("hover", sb_cancel_hov)
+	btn_cancelar.add_theme_stylebox_override("pressed", sb_cancel_hov)
+	btn_cancelar.add_theme_color_override("font_color", Color(0.96, 0.84, 0.84, 1.0))
 	btn_cancelar.pressed.connect(func(): canvas_layer.queue_free())
 	btn_hbox.add_child(btn_cancelar)
 
 	var btn_guardar = Button.new()
-	btn_guardar.text = "CONFIRMAR"
-	btn_guardar.custom_minimum_size = Vector2(160, 44)
+	btn_guardar.text = "GUARDAR CAMBIOS"
+	btn_guardar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_guardar.custom_minimum_size = Vector2(0, 72)
 	btn_guardar.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if font_tit: btn_guardar.add_theme_font_override("font", font_tit)
+	btn_guardar.add_theme_font_size_override("font_size", 22)
 	var sb_save = StyleBoxFlat.new()
-	sb_save.bg_color = Color(0.88, 0.68, 0.28, 0.95)
-	sb_save.set_corner_radius_all(8)
+	sb_save.bg_color = Color(0.20, 0.15, 0.07, 0.94)
+	sb_save.set_border_width_all(2)
+	sb_save.border_color = Color(0.88, 0.68, 0.28, 0.95)
+	sb_save.set_corner_radius_all(14)
+	var sb_save_hov = sb_save.duplicate() as StyleBoxFlat
+	sb_save_hov.bg_color = Color(0.30, 0.22, 0.09, 0.98)
 	btn_guardar.add_theme_stylebox_override("normal", sb_save)
-	btn_guardar.add_theme_color_override("font_color", Color(0.06, 0.07, 0.08, 1.0))
+	btn_guardar.add_theme_stylebox_override("hover", sb_save_hov)
+	btn_guardar.add_theme_stylebox_override("pressed", sb_save_hov)
+	btn_guardar.add_theme_color_override("font_color", Color(0.98, 0.86, 0.50, 1.0))
 	btn_guardar.pressed.connect(func(): _confirmar_modal_nick(line_edit.text.strip_edges(), canvas_layer))
 	btn_hbox.add_child(btn_guardar)
 
 	# Animación modal
-	panel.scale = Vector2(0.85, 0.85)
+	panel.scale = Vector2(0.92, 0.92)
 	panel.modulate.a = 0.0
-	var tw = create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.tween_property(panel, "scale", Vector2.ONE, 0.25)
-	tw.parallel().tween_property(panel, "modulate:a", 1.0, 0.25)
+	var tw = create_tween().set_parallel(true)
+	tw.tween_property(panel, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(panel, "modulate:a", 1.0, 0.24).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	line_edit.grab_focus()
+	line_edit.caret_column = line_edit.text.length()
 
 func _confirmar_modal_nick(nuevo_nombre: String, modal_layer: CanvasLayer) -> void:
 	if nuevo_nombre.length() < 3:

@@ -242,34 +242,73 @@ func _soltar_item_al_mundo(index: int) -> void:
 				col.disabled = false
 			_mostrar_notificacion_local("Objeto liberado: %s" % it["nombre"])
 
+func _crear_icono_mochila(col: Color) -> ImageTexture:
+	var s := 32
+	var img := Image.create(s, s, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for y in range(4, 28):
+		for x in range(7, 25):
+			var es_asa := (y >= 4 and y <= 8 and (x == 12 or x == 19 or (y == 4 and x >= 12 and x <= 19)))
+			var es_cuerpo := (y >= 8 and y <= 26 and (x == 7 or x == 24 or y == 8 or y == 26))
+			var es_bolsillo := (y >= 16 and y <= 23 and x >= 10 and x <= 21 and (x == 10 or x == 21 or y == 16 or y == 23))
+			var es_hebilla := (y >= 12 and y <= 14 and x >= 14 and x <= 17)
+			if es_asa or es_cuerpo or es_bolsillo or es_hebilla:
+				img.set_pixel(x, y, col)
+	return ImageTexture.create_from_image(img)
+
 func _customizar_boton_toggle(btn: Button) -> void:
-	# Botón circular/holográfico de Inventario flotante
-	var sb_n = StyleBoxFlat.new()
-	sb_n.bg_color = Color(0.04, 0.08, 0.15, 0.85)
-	sb_n.border_width_left = 2
-	sb_n.border_width_top = 2
-	sb_n.border_width_right = 2
-	sb_n.border_width_bottom = 2
-	sb_n.border_color = Color(0.0, 0.8, 1.0, 0.9)
-	sb_n.corner_radius_top_left = 30
-	sb_n.corner_radius_top_right = 30
-	sb_n.corner_radius_bottom_left = 30
-	sb_n.corner_radius_bottom_right = 30
-	sb_n.shadow_size = 8
-	sb_n.shadow_color = Color(0.0, 0.8, 1.0, 0.25)
-	
-	var sb_p = sb_n.duplicate()
-	sb_p.bg_color = Color(0.0, 0.6, 0.8, 1.0)
-	
+	btn.text = ""
+	btn.tooltip_text = "Inventario"
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.anchors_preset = Control.PRESET_TOP_RIGHT
+	btn.anchor_left = 1.0
+	btn.anchor_right = 1.0
+	btn.offset_left = -295.0
+	btn.offset_top = 20.0
+	btn.offset_right = -231.0
+	btn.offset_bottom = 84.0
+	btn.custom_minimum_size = Vector2(56, 48)
+	var ruta_svg := "res://interfaz/hud/mensajeria/ico_inventario.svg"
+	if ResourceLoader.exists(ruta_svg):
+		btn.icon = load(ruta_svg) as Texture2D
+	else:
+		btn.icon = _crear_icono_mochila(Color(0.88, 0.68, 0.28, 1.0))
+	btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn.expand_icon = true
+
+	var sb_n := StyleBoxFlat.new()
+	sb_n.bg_color = Color(0.08, 0.09, 0.11, 0.78)
+	sb_n.set_border_width_all(1)
+	sb_n.border_color = Color(0.78, 0.81, 0.85, 0.22)
+	sb_n.set_corner_radius_all(8)
+	sb_n.set_content_margin_all(8)
+
+	var sb_h := sb_n.duplicate() as StyleBoxFlat
+	sb_h.bg_color = Color(0.14, 0.16, 0.19, 0.90)
+	sb_h.border_color = Color(0.88, 0.68, 0.28, 0.85)
+
+	var sb_p := sb_n.duplicate() as StyleBoxFlat
+	sb_p.bg_color = Color(0.88, 0.68, 0.28, 0.22)
+	sb_p.border_color = Color(0.88, 0.68, 0.28, 1.0)
+
 	btn.add_theme_stylebox_override("normal", sb_n)
-	btn.add_theme_stylebox_override("hover", sb_n)
+	btn.add_theme_stylebox_override("hover", sb_h)
 	btn.add_theme_stylebox_override("pressed", sb_p)
-	btn.add_theme_color_override("font_color", Color(0.0, 0.9, 1.0))
-	btn.add_theme_font_size_override("font_size", 14)
-	
-	var font_path = "res://recursos/fonts/Moderniz.otf"
-	if ResourceLoader.exists(font_path):
-		btn.add_theme_font_override("font", load(font_path))
+	call_deferred("_acoplar_en_dock_superior", btn)
+
+func _acoplar_en_dock_superior(btn: Button) -> void:
+	if not is_instance_valid(btn):
+		return
+	var barra: Control = null
+	var p := get_parent()
+	if p:
+		barra = p.find_child("BarraSuperiorDerecha", true, false) as Control
+	if not barra and get_tree() and get_tree().current_scene:
+		barra = get_tree().current_scene.find_child("BarraSuperiorDerecha", true, false) as Control
+	if barra and btn.get_parent() != barra:
+		btn.get_parent().remove_child(btn)
+		barra.add_child(btn)
+		barra.move_child(btn, 0)
 
 func _customizar_panel_inventario() -> void:
 	# Estilo Glassmorphism con bordes brillantes y sombreado pesado

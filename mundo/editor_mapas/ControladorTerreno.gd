@@ -162,11 +162,11 @@ const FOLLAJE_CATALOGO: Array[Dictionary] = [
 	{
 		"id": "follaje_cesped_fino",
 		"mesh_id": 0,
-		"nombre": "Césped Fino",
-		"categoria": "pastos",
-		"tipo": "Césped 3D / Pradera",
-		"descripcion": "Matas densas de césped verde corto para praderas y bordes.",
-		"tex": "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_cesped_fino.png",
+		"nombre": "Césped Fresco",
+		"categoria": "fresco",
+		"tipo": "Césped 3D / Fresco",
+		"descripcion": "Matas densas y realistas de césped verde vivo para praderas y bordes.",
+		"tex": "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_cesped_fresco.png",
 		"height_offset": 0.25,
 		"density": 12.0,
 		"escala": 95.0
@@ -175,7 +175,7 @@ const FOLLAJE_CATALOGO: Array[Dictionary] = [
 		"id": "follaje_pasto_alto",
 		"mesh_id": 1,
 		"nombre": "Pasto Alto",
-		"categoria": "pastos",
+		"categoria": "fresco",
 		"tipo": "Césped 3D / Potrero",
 		"descripcion": "Brizna alta silvestre ideal para potreros y laderas.",
 		"tex": "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_pasto_alto.png",
@@ -186,11 +186,11 @@ const FOLLAJE_CATALOGO: Array[Dictionary] = [
 	{
 		"id": "follaje_pajonal_seco",
 		"mesh_id": 2,
-		"nombre": "Pajonal Seco",
-		"categoria": "pastos",
-		"tipo": "Césped 3D / Sabana",
-		"descripcion": "Pajonal dorado de sabana seca o páramo alto.",
-		"tex": "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_pajonal_seco.png",
+		"nombre": "Césped Seco",
+		"categoria": "seco",
+		"tipo": "Césped 3D / Seco",
+		"descripcion": "Pajonal seco dorado y oliva realista para sabana o verano.",
+		"tex": "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_cesped_seco.png",
 		"height_offset": 0.38,
 		"density": 8.0,
 		"escala": 115.0
@@ -198,12 +198,12 @@ const FOLLAJE_CATALOGO: Array[Dictionary] = [
 	{
 		"id": "follaje_trebol_flores",
 		"mesh_id": 3,
-		"nombre": "Trébol y Flores",
+		"nombre": "Flores Pradera",
 		"categoria": "flores",
-		"tipo": "Flores 3D / Jardín",
-		"descripcion": "Pasto con florecillas silvestres blancas, amarillas y rosadas.",
-		"tex": "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_trebol_flores.png",
-		"height_offset": 0.28,
+		"tipo": "Flores 3D / Pradera",
+		"descripcion": "Césped verde con flores silvestres amarillas, blancas y violetas.",
+		"tex": "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_flores_pradera.png",
+		"height_offset": 0.32,
 		"density": 9.0,
 		"escala": 105.0
 	},
@@ -211,7 +211,7 @@ const FOLLAJE_CATALOGO: Array[Dictionary] = [
 		"id": "follaje_helecho",
 		"mesh_id": 4,
 		"nombre": "Helecho Andino",
-		"categoria": "arbustos",
+		"categoria": "fresco",
 		"tipo": "Sotobosque 3D / Helecho",
 		"descripcion": "Frondas verdes de helecho para bosques y quebradas.",
 		"tex": "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_helecho.png",
@@ -223,7 +223,7 @@ const FOLLAJE_CATALOGO: Array[Dictionary] = [
 		"id": "follaje_arbusto_bajo",
 		"mesh_id": 5,
 		"nombre": "Arbusto Bajo",
-		"categoria": "arbustos",
+		"categoria": "fresco",
 		"tipo": "Sotobosque 3D / Matorral",
 		"descripcion": "Matorral frondoso bajo para bordes de camino y monte.",
 		"tex": "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_arbusto_bajo.png",
@@ -235,7 +235,7 @@ const FOLLAJE_CATALOGO: Array[Dictionary] = [
 		"id": "follaje_kikuyo_denso",
 		"mesh_id": 6,
 		"nombre": "Kikuyo Esmeralda",
-		"categoria": "pastos",
+		"categoria": "fresco",
 		"tipo": "Césped 3D / Hiperrealista",
 		"descripcion": "Mata espesa de kikuyo andino verde vivo con detalle botánico.",
 		"tex": "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_kikuyo_denso.png",
@@ -247,7 +247,7 @@ const FOLLAJE_CATALOGO: Array[Dictionary] = [
 		"id": "follaje_espiga_dorada",
 		"mesh_id": 7,
 		"nombre": "Espiga Dorada",
-		"categoria": "pastos",
+		"categoria": "seco",
 		"tipo": "Césped 3D / Hiperrealista",
 		"descripcion": "Tallos altos de espiga silvestre dorada y oliva con semillas.",
 		"tex": "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_espiga_dorada.png",
@@ -259,7 +259,7 @@ const FOLLAJE_CATALOGO: Array[Dictionary] = [
 		"id": "follaje_cola_zorro",
 		"mesh_id": 8,
 		"nombre": "Cola de Zorro",
-		"categoria": "pastos",
+		"categoria": "seco",
 		"tipo": "Césped 3D / Hiperrealista",
 		"descripcion": "Macolla de cortadera andina con plumeros blancos sedosos.",
 		"tex": "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_cola_zorro.png",
@@ -283,7 +283,7 @@ const FOLLAJE_CATALOGO: Array[Dictionary] = [
 		"id": "follaje_junco_ribera",
 		"mesh_id": 10,
 		"nombre": "Junco de Ribera",
-		"categoria": "arbustos",
+		"categoria": "fresco",
 		"tipo": "Ribera 3D / Hiperrealista",
 		"descripcion": "Juncos altos verde oscuro ideales para lagos, ríos y humedales.",
 		"tex": "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_junco_ribera.png",
@@ -370,7 +370,9 @@ func aplicar_distancia_renderizado(dist: float, cam: Camera3D = null) -> void:
 	if not is_instance_valid(terrain):
 		return
 	var lods := 6
-	if dist <= 450.0:
+	if dist <= 260.0:
+		lods = 4
+	elif dist <= 480.0:
 		lods = 5
 	elif dist <= 850.0:
 		lods = 6
@@ -379,6 +381,67 @@ func aplicar_distancia_renderizado(dist: float, cam: Camera3D = null) -> void:
 	terrain.mesh_lods = lods
 	if is_instance_valid(cam) and terrain.has_method("set_camera"):
 		terrain.set_camera(cam)
+
+func aplicar_calidad_terreno(calidad: int, follaje_calidad: int, dist_render: float) -> void:
+	if not is_instance_valid(terrain):
+		return
+	# Ajustar LODs del terreno y radio de colisión dinámica según calidad y distancia
+	var lods := 5
+	match calidad:
+		0: lods = 4
+		1: lods = 5
+		2: lods = 6
+		_: lods = 7
+	if dist_render <= 260.0:
+		lods = mini(lods, 4)
+	elif dist_render <= 480.0:
+		lods = mini(lods, 5)
+	terrain.mesh_lods = lods
+
+	if terrain.collision_mode != 0:
+		match calidad:
+			0: terrain.collision_radius = 48
+			1: terrain.collision_radius = 72
+			_: terrain.collision_radius = 96
+
+	# Ajustar follaje (hierba/flores) para evitar overdraw en GPU móvil
+	if terrain.assets and terrain.assets.mesh_list:
+		for i in range(terrain.assets.mesh_list.size()):
+			var ma: Terrain3DMeshAsset = terrain.assets.mesh_list[i]
+			if not ma:
+				continue
+			var base_density := 1.0
+			if i < FOLLAJE_CATALOGO.size():
+				base_density = float(FOLLAJE_CATALOGO[i].get("density", 1.0))
+			var mat_f := ma.material_override as StandardMaterial3D
+			match follaje_calidad:
+				0: # Apagado
+					ma.density = 0.0
+					ma.lod0_range = 0.0
+					ma.cast_shadows = RenderingServer.SHADOW_CASTING_SETTING_OFF
+				1: # Bajo
+					ma.density = base_density * 0.45
+					ma.lod0_range = 35.0
+					ma.cast_shadows = RenderingServer.SHADOW_CASTING_SETTING_OFF
+					if mat_f:
+						mat_f.backlight_enabled = false
+						mat_f.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_DISABLED
+				2: # Medio
+					ma.density = base_density * 0.75
+					ma.lod0_range = 70.0
+					ma.cast_shadows = RenderingServer.SHADOW_CASTING_SETTING_OFF
+					if mat_f:
+						mat_f.backlight_enabled = false
+						mat_f.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_DISABLED
+				_: # Alto
+					ma.density = base_density
+					ma.lod0_range = 128.0
+					ma.cast_shadows = RenderingServer.SHADOW_CASTING_SETTING_ON
+					if mat_f:
+						mat_f.backlight_enabled = true
+						mat_f.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+		if terrain.assets.has_method("update_mesh_list"):
+			terrain.assets.update_mesh_list()
 
 func _construir_assets_terreno() -> Terrain3DAssets:
 	var assets := Terrain3DAssets.new()
@@ -453,7 +516,11 @@ func _crear_textura_terreno(
 	tex_asset.detiling_rotation = 0.15
 
 	var es_movil_o_compat := OS.has_feature("mobile") or OS.get_name() in ["Android", "iOS"] or RenderingServer.get_current_rendering_method() == "gl_compatibility"
-	var tamano_tex: int = 512 if es_movil_o_compat else 1024
+	var sm := get_node_or_null("/root/SettingsManager")
+	var es_bajo_ram := false
+	if sm:
+		es_bajo_ram = bool(sm.get("modo_bajo_ram")) or int(sm.get("current_calidad")) == 0
+	var tamano_tex: int = 256 if (es_movil_o_compat and es_bajo_ram) else (512 if es_movil_o_compat else 1024)
 
 	var tex_albedo := _normalizar_textura(ruta_albedo, fallback_albedo, tamano_tex)
 	if tex_albedo:
@@ -772,7 +839,28 @@ func _aplicar_pincel_en_tiempo_real(pos_mundo: Vector3) -> void:
 				"raycast_height": 10.0
 			}
 			if modo_actual == ModoTerreno.PINTAR_FOLLAJE:
-				terrain.instancer.add_instances(pos_mundo, params_inst)
+				var ctrl_carr = get_parent().find_child("ControladorCarreteras", true, false) if get_parent() else null
+				var zonas_via: Array[Dictionary] = []
+				if ctrl_carr and ctrl_carr.has_method("obtener_puntos_limpieza_carretera_en_radio"):
+					zonas_via = ctrl_carr.obtener_puntos_limpieza_carretera_en_radio(pos_mundo, radio_pincel)
+				var cursor_en_via := false
+				var p_xz := Vector2(pos_mundo.x, pos_mundo.z)
+				for z in zonas_via:
+					var pz := z["pos"] as Vector3
+					var half_w := float(z["ancho"]) * 0.5
+					if p_xz.distance_to(Vector2(pz.x, pz.z)) <= half_w:
+						cursor_en_via = true
+						break
+				if not cursor_en_via:
+					terrain.instancer.add_instances(pos_mundo, params_inst)
+					if not zonas_via.is_empty():
+						for z in zonas_via:
+							var params_limpiar := params_inst.duplicate()
+							params_limpiar["size"] = float(z["ancho"])
+							params_limpiar["strength"] = 1.0
+							params_limpiar["raycast_height"] = 25.0
+							params_limpiar["mesh_asset_ids"] = [follaje_mesh_actual]
+							terrain.instancer.remove_instances(z["pos"] as Vector3, params_limpiar)
 			else:
 				terrain.instancer.remove_instances(pos_mundo, params_inst)
 			terreno_modificado.emit()

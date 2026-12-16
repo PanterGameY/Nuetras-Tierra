@@ -40,12 +40,16 @@ extends Node3D
 ## Asigna aquí los Marker3D / Nodos de los Cocullos Delanteros (ej. Cocullo1, Cocullo2)
 @export var luces_cocullos: Array[NodePath] = []
 
+## Asigna aquí las mallas MeshInstance3D de los faros para iluminarlas por emisión
+@export var mallas_emision: Array[NodePath] = []
+
 var _luces_spot: Array[SpotLight3D] = []
 var _luces_ancho: Array[SpotLight3D] = []
 var _luces_omni: Array[OmniLight3D] = []
 
 var _cocullo_spot: Array[SpotLight3D] = []
 var _cocullo_omni: Array[OmniLight3D] = []
+var _materiales_emision: Array[StandardMaterial3D] = []
 
 var _energia_actual: float = 0.0
 var _energia_cocullo_actual: float = 0.0
@@ -58,8 +62,30 @@ func _ready() -> void:
 		return
 	if crear_luces_automaticas:
 		_crear_luces_por_codigo()
+	_preparar_mallas_emision()
 	_rango_actual = alcance_bajas
 	_actualizar_luces(0.0, 0.0, alcance_bajas, deg_to_rad(-3.2), 36.0)
+
+
+func _preparar_mallas_emision() -> void:
+	_materiales_emision.clear()
+	for path in mallas_emision:
+		if path.is_empty():
+			continue
+		var mi := get_node_or_null(path) as MeshInstance3D
+		if not is_instance_valid(mi) and get_tree() and get_tree().current_scene:
+			var base_name := str(path).get_file()
+			if not base_name.is_empty():
+				mi = get_parent().get_parent().find_child(base_name, true, false) as MeshInstance3D if get_parent() and get_parent().get_parent() else null
+		if not is_instance_valid(mi) or mi.mesh == null or mi.mesh.get_surface_count() == 0:
+			continue
+		var base_mat := mi.get_active_material(0)
+		var mat_em := (base_mat.duplicate() as StandardMaterial3D) if base_mat is StandardMaterial3D else StandardMaterial3D.new()
+		mat_em.emission_enabled = true
+		mat_em.emission = color_luz
+		mat_em.emission_energy_multiplier = 0.0
+		mi.set_surface_override_material(0, mat_em)
+		_materiales_emision.append(mat_em)
 
 func _limpiar_luces_existentes() -> void:
 	for s in _luces_spot: if is_instance_valid(s): s.queue_free()
@@ -119,7 +145,11 @@ func _crear_luces_por_codigo() -> void:
 		spot.spot_range = alcance_bajas
 		spot.spot_angle = 36.0
 		spot.spot_angle_attenuation = 1.15
-		spot.shadow_enabled = true
+		var es_movil := OS.get_name() in ["Android", "iOS"] or OS.has_feature("mobile")
+		var sombras_altas := false
+		if not es_movil and has_node("/root/SettingsManager"):
+			sombras_altas = get_node("/root/SettingsManager").current_sombras >= 2
+		spot.shadow_enabled = sombras_altas
 		spot.shadow_blur = 1.8
 		spot.shadow_bias = 0.08
 		spot.shadow_normal_bias = 1.2
@@ -283,6 +313,12 @@ func _actualizar_luces(energia_faros: float, energia_cocullo: float, rango_obj: 
 		if is_instance_valid(co):
 			co.visible = cocullos_visibles
 			co.light_energy = energia_cocullo * 0.35
+
+	var em_energy: float = energia_faros * 0.25 if faros_visibles else 0.0
+	for mat_em in _materiales_emision:
+		if is_instance_valid(mat_em):
+			mat_em.emission = color_luz
+			mat_em.emission_energy_multiplier = em_energy
 
 func set_conductor_presente(presente: bool) -> void:
 	conductor_presente = presente

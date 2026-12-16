@@ -61,9 +61,21 @@ uniform float wet_scale : hint_range(0.1, 10.0) = 4.0;
 uniform float dust_normal_depth : hint_range(0.0, 2.0) = 0.4;
 uniform float mud_normal_depth : hint_range(0.0, 3.0) = 1.4;
 
+// --- Vinilos Vectoriales 3D Libres (Proyeccion Planar por Capa) ---
+group_uniforms Vinilos_Personalizados;
+uniform bool activar_vinilos = false;
+uniform int vinyl_count = 0;
+uniform sampler2D vinyl_atlas_tex : source_color, filter_linear, repeat_disable;
+uniform sampler2D vinyl_data_tex : filter_nearest, repeat_disable;
+uniform mat4 mesh_to_vehicle = mat4(1.0);
+uniform vec3 vehicle_bounds_min = vec3(-1.0, 0.0, -2.0);
+uniform vec3 vehicle_bounds_size = vec3(2.0, 1.6, 4.0);
+
 varying float v_height;
 varying vec3 v_world_pos;
 varying vec3 v_local_pos;
+varying vec3 v_veh_pos;
+varying vec3 v_veh_norm;
 
 float hash3D(vec3 p) {
 	p = fract(p * vec3(443.8975, 397.2973, 491.1871));
@@ -75,6 +87,8 @@ void vertex() {
 	v_height = VERTEX.y;
 	v_local_pos = VERTEX;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_veh_pos = (mesh_to_vehicle * vec4(VERTEX, 1.0)).xyz;
+	v_veh_norm = normalize(mat3(mesh_to_vehicle) * NORMAL);
 }
 
 vec3 bump_normal(sampler2D tex, vec2 uv, float strength) {
@@ -106,6 +120,43 @@ void fragment() {
 		float flake = step(0.70, hash3D(floor(coord_escamas)));
 		float flake_spec = pow(clamp(dot(n_view, normal_acumulada), 0.0, 1.0), 3.0) * flake * brillo_escamas;
 		albedo_paint += albedo_paint * flake_spec;
+	}
+
+	// 2b. Vinilos vectoriales 3D libres (se deslizan entre superficies verticales, curvas y horizontales)
+	if (activar_vinilos && vinyl_count > 0) {
+		for (int i = 0; i < 24; i++) {
+			if (i >= vinyl_count) {
+				break;
+			}
+			vec4 d0 = texelFetch(vinyl_data_tex, ivec2(i, 0), 0); // pos.xyz, cell_idx
+			vec4 d1 = texelFetch(vinyl_data_tex, ivec2(i, 1), 0); // right.xyz, scale_x
+			vec4 d2 = texelFetch(vinyl_data_tex, ivec2(i, 2), 0); // up.xyz, scale_y
+			vec4 d3 = texelFetch(vinyl_data_tex, ivec2(i, 3), 0); // color.rgba
+
+			vec3 v_pos = d0.xyz;
+			vec3 v_right = d1.xyz;
+			vec3 v_up = d2.xyz;
+			vec3 v_norm = normalize(cross(v_right, v_up));
+			vec3 rel = v_veh_pos - v_pos;
+			float dist_n = dot(rel, v_norm);
+			float facing = dot(v_veh_norm, v_norm);
+			if (abs(dist_n) < 0.65 && facing > 0.15) {
+				float u = dot(rel, v_right) / max(abs(d1.w), 0.02) + 0.5;
+				float v = -dot(rel, v_up) / max(abs(d2.w), 0.02) + 0.5;
+				if (d1.w < 0.0) {
+					u = 1.0 - u;
+				}
+				if (u > 0.01 && u < 0.99 && v > 0.01 && v < 0.99) {
+					int cell = int(round(d0.w));
+					int cx = cell % 4;
+					int cy = cell / 4;
+					vec2 cell_uv = (vec2(float(cx), float(cy)) + vec2(u, v)) * 0.25;
+					float shape_a = texture(vinyl_atlas_tex, cell_uv).a;
+					float edge_fade = smoothstep(0.15, 0.35, facing);
+					albedo_paint = mix(albedo_paint, d3.rgb, shape_a * d3.a * edge_fade);
+				}
+			}
+		}
 	}
 
 	// 3. UVs triplanares para capas de polvo y barro

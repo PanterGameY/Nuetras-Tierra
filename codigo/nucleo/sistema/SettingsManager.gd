@@ -4,12 +4,23 @@ const SAVE_PATH = "user://settings.cfg"
 
 signal modo_pc_cambiado(activo: bool)
 signal trafico_activo_cambiado(activo: bool)
+signal trafico_densidad_cambiada(densidad: int)
 
 var last_scene_path: String = ""
 var _instancia_ui: Node = null
+var current_calidad: int = 1
+var current_cielo_calidad: int = 1
 var current_sombras: int = 2
+var follaje_calidad: int = 2 # 0: Apagado, 1: Bajo, 2: Medio, 3: Alto
+var luces_mapa_activas: bool = true
+var modo_bajo_ram: bool = false
+var occlusion_culling_enabled: bool = true
+var dof_far_enabled: bool = false
+var city_optimizer_enabled: bool = true
+var city_optimizer_dist: float = 200.0
 var modo_pc: bool = false
 var trafico_activo: bool = true
+var trafico_densidad: int = 2 # 0: Apagado, 1: Bajo (4), 2: Medio (8), 3: Alto (12)
 
 func change_to_settings() -> void:
 	if _instancia_ui and is_instance_valid(_instancia_ui):
@@ -74,16 +85,32 @@ func _adaptar_ventana_pc() -> void:
 		if usable.size.x > 0 and usable.size.y > 0:
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
 
+func _es_dispositivo_bajo_ram() -> bool:
+	var mem: Dictionary = OS.get_memory_info()
+	if mem.has("physical"):
+		var phys := int(mem["physical"])
+		# <= 4.5 GB RAM física (típico de móviles de 4 GB)
+		if phys > 0 and phys <= 4831838208:
+			return true
+	return false
+
 func apply_all_settings() -> void:
 	var cfg = ConfigFile.new()
 	var err = cfg.load(SAVE_PATH)
 	
 	if err != OK:
-		print("[SettingsManager] No se pudo cargar settings.cfg (error %d), inicializando con preset Medio." % err)
-		apply_preset(1)
+		var bajo_ram := _es_dispositivo_bajo_ram()
+		var preset_inicial := 0 if bajo_ram else 1
+		print("[SettingsManager] No se pudo cargar settings.cfg (error %d), inicializando con preset %d (bajo_ram=%s)." % [err, preset_inicial, str(bajo_ram)])
+		apply_preset(preset_inicial)
 		var cfg_def := ConfigFile.new()
 		cfg_def.load(SAVE_PATH)
+		if bajo_ram:
+			cfg_def.set_value("graficos", "modo_bajo_ram", true)
+			cfg_def.set_value("juego", "trafico_densidad", 1)
+			cfg_def.save(SAVE_PATH)
 		_apply_audio(cfg_def)
+		_apply_juego(cfg_def)
 		return
 
 	_apply_audio(cfg)
@@ -98,16 +125,22 @@ func apply_preset(preset_idx: int) -> void:
 	cfg.load(SAVE_PATH)
 	
 	match preset_idx:
-		0: # BAJO (Gama baja / móvil modesto)
+		0: # BAJO (Gama baja / móvil 4 GB RAM)
 			cfg.set_value("graficos", "calidad", 0)
-			cfg.set_value("graficos", "cielo_calidad", 2)
+			cfg.set_value("graficos", "cielo_calidad", 0)
 			cfg.set_value("graficos", "sombras", 0)
 			cfg.set_value("graficos", "aa", 0)
-			cfg.set_value("graficos", "render_scale", 60)
+			cfg.set_value("graficos", "render_scale", 55)
 			cfg.set_value("graficos", "fps", 0) # 30 FPS
 			cfg.set_value("graficos", "ssao_enabled", false)
 			cfg.set_value("graficos", "glow_enabled", false)
 			cfg.set_value("graficos", "sdfgi_enabled", false)
+			cfg.set_value("graficos", "dof_far_enabled", false)
+			cfg.set_value("graficos", "follaje_calidad", 1)
+			cfg.set_value("graficos", "luces_mapa", false)
+			cfg.set_value("graficos", "city_optimizer_enabled", true)
+			cfg.set_value("graficos", "city_optimizer_dist", 180.0)
+			cfg.set_value("graficos", "modo_bajo_ram", _es_dispositivo_bajo_ram())
 		1: # MEDIO (Gama media)
 			cfg.set_value("graficos", "calidad", 1)
 			cfg.set_value("graficos", "cielo_calidad", 1)
@@ -118,9 +151,15 @@ func apply_preset(preset_idx: int) -> void:
 			cfg.set_value("graficos", "ssao_enabled", false)
 			cfg.set_value("graficos", "glow_enabled", false)
 			cfg.set_value("graficos", "sdfgi_enabled", false)
+			cfg.set_value("graficos", "dof_far_enabled", false)
+			cfg.set_value("graficos", "follaje_calidad", 2)
+			cfg.set_value("graficos", "luces_mapa", true)
+			cfg.set_value("graficos", "city_optimizer_enabled", true)
+			cfg.set_value("graficos", "city_optimizer_dist", 280.0)
+			cfg.set_value("graficos", "modo_bajo_ram", false)
 		2: # ALTO (Estilo ATS - Optimizado)
 			cfg.set_value("graficos", "calidad", 2)
-			cfg.set_value("graficos", "cielo_calidad", 0)
+			cfg.set_value("graficos", "cielo_calidad", 2)
 			cfg.set_value("graficos", "sombras", 2)
 			cfg.set_value("graficos", "aa", 1)
 			cfg.set_value("graficos", "render_scale", 85)
@@ -128,9 +167,14 @@ func apply_preset(preset_idx: int) -> void:
 			cfg.set_value("graficos", "ssao_enabled", false)
 			cfg.set_value("graficos", "glow_enabled", true)
 			cfg.set_value("graficos", "sdfgi_enabled", false)
+			cfg.set_value("graficos", "follaje_calidad", 3)
+			cfg.set_value("graficos", "luces_mapa", true)
+			cfg.set_value("graficos", "city_optimizer_enabled", true)
+			cfg.set_value("graficos", "city_optimizer_dist", 420.0)
+			cfg.set_value("graficos", "modo_bajo_ram", false)
 		3: # ULTRA (Gama alta / PC)
 			cfg.set_value("graficos", "calidad", 3)
-			cfg.set_value("graficos", "cielo_calidad", 0)
+			cfg.set_value("graficos", "cielo_calidad", 3)
 			cfg.set_value("graficos", "sombras", 3)
 			cfg.set_value("graficos", "aa", 2)
 			cfg.set_value("graficos", "render_scale", 100)
@@ -138,6 +182,11 @@ func apply_preset(preset_idx: int) -> void:
 			cfg.set_value("graficos", "ssao_enabled", true)
 			cfg.set_value("graficos", "glow_enabled", true)
 			cfg.set_value("graficos", "sdfgi_enabled", false)
+			cfg.set_value("graficos", "follaje_calidad", 3)
+			cfg.set_value("graficos", "luces_mapa", true)
+			cfg.set_value("graficos", "city_optimizer_enabled", false)
+			cfg.set_value("graficos", "city_optimizer_dist", 600.0)
+			cfg.set_value("graficos", "modo_bajo_ram", false)
 
 	cfg.save(SAVE_PATH)
 	_apply_graphics(cfg)
@@ -236,6 +285,18 @@ func _apply_graphics(cfg: ConfigFile) -> void:
 	if fps_idx < fps_values.size():
 		Engine.max_fps = fps_values[fps_idx]
 
+	# Cargar variables de optimización y calidad
+	current_calidad = int(cfg.get_value("graficos", "calidad", 1))
+	current_cielo_calidad = int(cfg.get_value("graficos", "cielo_calidad", 1))
+	follaje_calidad = int(cfg.get_value("graficos", "follaje_calidad", 2))
+	luces_mapa_activas = bool(cfg.get_value("graficos", "luces_mapa", current_calidad >= 1))
+	modo_bajo_ram = bool(cfg.get_value("graficos", "modo_bajo_ram", false))
+	occlusion_culling_enabled = bool(cfg.get_value("graficos", "occlusion_culling", true))
+	dof_far_enabled = bool(cfg.get_value("graficos", "dof_far_enabled", false))
+	vp.use_occlusion_culling = occlusion_culling_enabled
+	city_optimizer_enabled = bool(cfg.get_value("graficos", "city_optimizer_enabled", true))
+	city_optimizer_dist = clampf(float(cfg.get_value("graficos", "city_optimizer_dist", 240.0)), 120.0, 1200.0)
+
 	# Modificar Environment (SSAO, Glow, SDFGI) en tiempo real
 	var env = vp.find_world_3d().environment if vp.find_world_3d() else null
 	if env:
@@ -250,9 +311,10 @@ func _apply_graphics(cfg: ConfigFile) -> void:
 	# Aplicar la calidad de cielo guardada
 	var cielo = _find_cielo_sistema(get_tree().root)
 	if cielo:
-		var cielo_calidad = cfg.get_value("graficos", "cielo_calidad", 2)
 		if "perfil_calidad" in cielo:
-			cielo.perfil_calidad = cielo_calidad
+			cielo.perfil_calidad = current_cielo_calidad
+
+	aplicar_optimizaciones_mapa_actual()
 
 func _ensure_audio_buses() -> void:
 	while AudioServer.get_bus_count() < 3:
@@ -428,8 +490,9 @@ func _aplicar_camara_en_arbol(node: Node, cfg_cam: Dictionary) -> void:
 	for child in node.get_children():
 		_aplicar_camara_en_arbol(child, cfg_cam)
 
-func _aplicar_camara_nodo_diferido(node: Node) -> void:
-	if not is_instance_valid(node):
+func _aplicar_camara_nodo_diferido(node_id: int) -> void:
+	var node = instance_from_id(node_id)
+	if not is_instance_valid(node) or not (node is Node):
 		return
 	_aplicar_camara_en_nodo(node, obtener_config_camara())
 
@@ -443,34 +506,70 @@ func _aplicar_modo_pc_en_arbol(node: Node, activo: bool) -> void:
 
 func _apply_juego(cfg: ConfigFile) -> void:
 	var nuevo_trafico: bool = bool(cfg.get_value("juego", "trafico_activo", true))
-	var cambio: bool = (nuevo_trafico != trafico_activo)
+	var nueva_densidad: int = int(cfg.get_value("juego", "trafico_densidad", 2 if nuevo_trafico else 0))
+	if not nuevo_trafico:
+		nueva_densidad = 0
+	var cambio_activo: bool = (nuevo_trafico != trafico_activo)
+	var cambio_densidad: bool = (nueva_densidad != trafico_densidad)
 	trafico_activo = nuevo_trafico
+	trafico_densidad = clampi(nueva_densidad, 0, 3)
 	var tree := get_tree()
 	if tree and is_instance_valid(tree.root):
 		_aplicar_trafico_en_arbol(tree.root, trafico_activo)
-	if cambio:
+	if cambio_activo:
 		trafico_activo_cambiado.emit(trafico_activo)
+	if cambio_densidad:
+		trafico_densidad_cambiada.emit(trafico_densidad)
 
 func set_trafico_activo(activo: bool, guardar: bool = true) -> void:
-	var cambio: bool = (activo != trafico_activo)
-	trafico_activo = activo
+	var nueva_densidad := trafico_densidad
+	if not activo:
+		nueva_densidad = 0
+	elif nueva_densidad <= 0:
+		nueva_densidad = 1 if modo_bajo_ram else 2
+	set_trafico_densidad(nueva_densidad, guardar)
+
+func set_trafico_densidad(densidad: int, guardar: bool = true) -> void:
+	var d := clampi(densidad, 0, 3)
+	var nuevo_activo := (d > 0)
+	var cambio_activo := (nuevo_activo != trafico_activo)
+	var cambio_densidad := (d != trafico_densidad)
+	trafico_densidad = d
+	trafico_activo = nuevo_activo
 	if guardar:
 		var cfg := ConfigFile.new()
 		cfg.load(SAVE_PATH)
-		cfg.set_value("juego", "trafico_activo", activo)
+		cfg.set_value("juego", "trafico_activo", nuevo_activo)
+		cfg.set_value("juego", "trafico_densidad", d)
 		cfg.save(SAVE_PATH)
 	var tree := get_tree()
 	if tree and is_instance_valid(tree.root):
-		_aplicar_trafico_en_arbol(tree.root, activo)
-	if cambio:
-		trafico_activo_cambiado.emit(activo)
+		_aplicar_trafico_en_arbol(tree.root, nuevo_activo)
+	if cambio_activo:
+		trafico_activo_cambiado.emit(nuevo_activo)
+	if cambio_densidad:
+		trafico_densidad_cambiada.emit(d)
 
 func esta_trafico_activo() -> bool:
 	return trafico_activo
 
+func obtener_max_vehiculos_trafico() -> int:
+	if not trafico_activo or trafico_densidad <= 0:
+		return 0
+	var max_v := 8
+	match trafico_densidad:
+		1: max_v = 4
+		2: max_v = 8
+		3: max_v = 12
+	if modo_bajo_ram:
+		max_v = mini(max_v, 4)
+	return max_v
+
 func _aplicar_trafico_en_arbol(node: Node, activo: bool) -> void:
 	if not is_instance_valid(node):
 		return
+	if node.has_method("aplicar_densidad_trafico"):
+		node.call("aplicar_densidad_trafico", trafico_densidad)
 	if node.has_method("aplicar_estado_trafico"):
 		node.call("aplicar_estado_trafico", activo)
 	elif not activo and node.is_in_group("trafico"):
@@ -507,26 +606,35 @@ func _on_node_added(node: Node) -> void:
 
 	if node.has_method("aplicar_modo_pc"):
 		node.call_deferred("aplicar_modo_pc", modo_pc)
+	if node.has_method("aplicar_densidad_trafico"):
+		node.call_deferred("aplicar_densidad_trafico", trafico_densidad)
 	if node.has_method("aplicar_estado_trafico"):
 		node.call_deferred("aplicar_estado_trafico", trafico_activo)
 	if (node.has_method("aplicar_configuracion_camara") and node.get_script() != get_script()) or node.is_in_group("zona_camara") or ("inercia_habilitada" in node and "sensibilidad_pellizco" in node):
-		call_deferred("_aplicar_camara_nodo_diferido", node)
+		call_deferred("_aplicar_camara_nodo_diferido", node.get_instance_id())
 
 	if _es_modo_editor_mapas():
 		return
 
 	if node is Light3D:
 		_configurar_luz_sombras(node, current_sombras)
+		if node.is_in_group("luz_mapa"):
+			node.visible = luces_mapa_activas
+	if node is Camera3D and city_optimizer_enabled:
+		var dist_cam := obtener_distancia_render_efectiva(node.far)
+		if node.far > dist_cam:
+			node.far = dist_cam
 	if node is WorldEnvironment:
 		call_deferred("_aplicar_env_nodo", node)
 	if node.name == "CieloSistema" or node.has_method("clima_despejado"):
-		var cfg = ConfigFile.new()
-		if cfg.load(SAVE_PATH) == OK:
-			var cielo_calidad = cfg.get_value("graficos", "cielo_calidad", 2)
-			if "perfil_calidad" in node:
-				node.perfil_calidad = cielo_calidad
+		if "perfil_calidad" in node:
+			node.perfil_calidad = current_cielo_calidad
 	if node.has_method("aplicar_configuracion_sombras"):
 		node.call("aplicar_configuracion_sombras", current_sombras)
+	if node.has_method("aplicar_calidad_terreno"):
+		node.call_deferred("aplicar_calidad_terreno", current_calidad, follaje_calidad, obtener_distancia_render_efectiva(600.0))
+	if node.has_method("aplicar_distancia_visibilidad"):
+		node.call_deferred("aplicar_distancia_visibilidad", obtener_distancia_render_efectiva(550.0))
 
 func _aplicar_env_nodo(node: Node) -> void:
 	if not is_instance_valid(node) or not (node is WorldEnvironment):
@@ -538,6 +646,25 @@ func _aplicar_env_nodo(node: Node) -> void:
 		var cfg := ConfigFile.new()
 		if cfg.load(SAVE_PATH) == OK:
 			_apply_environment_settings(we.environment, cfg)
+	_aplicar_dof_a_world_env(we)
+
+func _aplicar_dof_a_world_env(we: WorldEnvironment) -> void:
+	if not is_instance_valid(we) or _es_modo_editor_mapas():
+		return
+	var es_compat := RenderingServer.get_current_rendering_method() == "gl_compatibility"
+	var activar := dof_far_enabled and not es_compat
+	var attrs: CameraAttributesPractical = we.camera_attributes as CameraAttributesPractical
+	if activar:
+		if not attrs:
+			attrs = CameraAttributesPractical.new()
+			we.camera_attributes = attrs
+		var dist_ef := obtener_distancia_render_efectiva(600.0)
+		attrs.dof_blur_far_enabled = true
+		attrs.dof_blur_far_distance = clampf(dist_ef * 0.45, 110.0, 220.0)
+		attrs.dof_blur_far_transition = 95.0
+		attrs.dof_blur_amount = 0.08
+	elif attrs:
+		attrs.dof_blur_far_enabled = false
 
 func _find_cielo_sistema(node: Node) -> Node:
 	if node.name == "CieloSistema" or node.has_method("clima_despejado"):
@@ -547,3 +674,48 @@ func _find_cielo_sistema(node: Node) -> Node:
 		if found:
 			return found
 	return null
+
+func obtener_distancia_render_efectiva(dist_base: float = 600.0) -> float:
+	if not city_optimizer_enabled:
+		return dist_base
+	var limite := city_optimizer_dist
+	if modo_bajo_ram:
+		limite = minf(limite, 240.0)
+	return clampf(minf(dist_base, limite), 200.0, 1500.0)
+
+func aplicar_optimizaciones_mapa_actual() -> void:
+	var tree := get_tree()
+	if not tree or not is_instance_valid(tree.root) or _es_modo_editor_mapas():
+		return
+
+	var dist_efectiva := obtener_distancia_render_efectiva(600.0)
+	var escena := tree.current_scene
+
+	# 1. Cámara 3D activa en juego / prueba
+	var vp := get_viewport()
+	if vp:
+		var cam := vp.get_camera_3d()
+		if is_instance_valid(cam):
+			if city_optimizer_enabled:
+				cam.far = dist_efectiva
+			elif is_instance_valid(escena) and "_distancia_renderizado" in escena:
+				cam.far = float(escena.get("_distancia_renderizado"))
+
+	# 2. Luces secundarias de mapa (farolas, estacionamientos, túneles)
+	for luz in tree.get_nodes_in_group("luz_mapa"):
+		if is_instance_valid(luz) and luz is Light3D:
+			(luz as Light3D).visible = luces_mapa_activas
+
+	# 3. Controladores del mapa creado (si existen en escena)
+	if is_instance_valid(escena):
+		for we_n in escena.find_children("*", "WorldEnvironment", true, false):
+			if we_n is WorldEnvironment:
+				_aplicar_dof_a_world_env(we_n as WorldEnvironment)
+		if escena.has_method("aplicar_calidad_cielo_prueba"):
+			escena.call("aplicar_calidad_cielo_prueba", current_cielo_calidad)
+		var ctrl_obj := escena.find_child("ControladorObjetos", true, false)
+		if ctrl_obj and ctrl_obj.has_method("aplicar_distancia_visibilidad"):
+			ctrl_obj.call("aplicar_distancia_visibilidad", dist_efectiva)
+		var ctrl_terr := escena.find_child("ControladorTerreno", true, false)
+		if ctrl_terr and ctrl_terr.has_method("aplicar_calidad_terreno"):
+			ctrl_terr.call("aplicar_calidad_terreno", current_calidad, follaje_calidad, dist_efectiva)

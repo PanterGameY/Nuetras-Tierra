@@ -23,6 +23,7 @@ enum TipoVia {
 	VIA_ADOQUINADA = 7,
 	VIA_RECEBO = 8,
 	CICLOVIA_PEATONAL = 9,
+	CALLE_3_VIAS = 10,
 }
 
 ## Construye toda la red de carriles dentro de `traffic_mgr` a partir de `road_container`.
@@ -113,6 +114,8 @@ static func _velocidad_por_tipo_via(sp: RoadPoint, ep: RoadPoint) -> float:
 			return 40.0
 		TipoVia.CALLE_1_CARRIL, TipoVia.CALLE_2_VIAS:
 			return 52.0
+		TipoVia.CALLE_3_VIAS:
+			return 60.0
 		TipoVia.CARRETERA_NACIONAL, TipoVia.AVENIDA_4_VIAS:
 			return 72.0
 		TipoVia.AUTOPISTA_6_VIAS, TipoVia.DOBLE_CALZADA_8C:

@@ -350,7 +350,7 @@ func _crear_sistema_sonido() -> void:
 	add_child(audio_chillido)
 	
 	if not _stream_chillido:
-		_stream_chillido = load("res://recursos/sonidos_vehiculo/motor/automovil/Carro_Frenando_Efecto_De_Sonido.mp3")
+		_stream_chillido = load("res://recursos/sonidos_vehiculo/motor/automovil/Carro_Frenando_Efecto_de_Sonido.mp3")
 	
 	if _stream_chillido:
 		audio_chillido.stream = _stream_chillido

@@ -145,7 +145,7 @@ func generar_bolsa_de_fletes(cantidad: int = 6) -> void:
 
 		var pago_calculado: float = ((dist_km * 38000.0) + (peso_toneladas * tarifa_base * 36.0) + 280000.0) * factor_pago
 		var pago_final: float = float(int(round(pago_calculado / 5000.0)) * 5000)
-		var exp: int = int(80 + (dist_km * 14.0) + (peso_toneladas * 4.0))
+		var recompensa_exp: int = int(80 + (dist_km * 14.0) + (peso_toneladas * 4.0))
 
 		var contrato: Dictionary = {
 			"id": "FLETE-%03d" % (i + 1),
@@ -164,7 +164,7 @@ func generar_bolsa_de_fletes(cantidad: int = 6) -> void:
 			"distancia_km": dist_km,
 			"pago_cop": pago_final,
 			"pago_formateado": formatear_moneda(pago_final),
-			"recompensa_exp": exp,
+			"recompensa_exp": recompensa_exp,
 			"tiempo_limite_minutos": int(15 + dist_km * 3.5),
 			"remolque_requerido": _obtener_remolque_para_carga(carga_id, cat_licencia),
 			"estado": "DISPONIBLE"
@@ -290,14 +290,14 @@ func iniciar_descarga_mercancia() -> bool:
 
 func _finalizar_fase_descarga() -> void:
 	var pago: float = float(flete_activo.get("pago_cop", 0.0))
-	var exp: int = int(flete_activo.get("recompensa_exp", 0))
+	var recompensa_exp: int = int(flete_activo.get("recompensa_exp", 0))
 	var nombre_c: String = str(flete_activo.get("nombre_carga", "Flete"))
 
 	var datos = get_node_or_null("/root/DatosUsuario")
 	if datos:
 		datos.dinero += pago
 		if datos.has_method("agregar_experiencia"):
-			datos.call("agregar_experiencia", exp)
+			datos.call("agregar_experiencia", recompensa_exp)
 		if datos.has_method("save_local"):
 			datos.call("save_local")
 
@@ -309,8 +309,8 @@ func _finalizar_fase_descarga() -> void:
 		celular.call("registrar_movimiento_nequi", "in", "Pago Flete: " + nombre_c, pago)
 
 	estado_actual = EstadoFlete.COMPLETADO
-	flete_entregado.emit(flete_activo, pago, exp)
-	_notificar("¡Flete entregado! Se abonaron %s a tu cuenta del Banco (+%d EXP)." % [formatear_moneda(pago), exp], "exito")
+	flete_entregado.emit(flete_activo, pago, recompensa_exp)
+	_notificar("¡Flete entregado! Se abonaron %s a tu cuenta del Banco (+%d EXP)." % [formatear_moneda(pago), recompensa_exp], "exito")
 
 	flete_activo.clear()
 	estado_actual = EstadoFlete.DISPONIBLE

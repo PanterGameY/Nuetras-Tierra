@@ -10,7 +10,7 @@ extends Node3D
 # Pitch mínimo del motor (en ralentí o inicio de marcha). Rango acústico natural para evitar distorsión o aliasing.
 @export_range(0.5, 1.2, 0.01) var pitch_min: float = 0.78
 # Pitch máximo del motor al límite de revoluciones.
-@export_range(1.0, 2.0, 0.05) var pitch_max: float = 1.38
+@export_range(1.0, 3.0, 0.05) var pitch_max: float = 1.38
 # Velocidad de subida del pitch general del ralentí cuando aceleras.
 @export_range(1.0, 30.0, 0.5) var suavizado_subida: float = 18.0
 # Velocidad de caída del pitch general del ralentí cuando dejas de acelerar.
@@ -154,6 +154,10 @@ func _asegurar_loop(player: AudioStreamPlayer3D) -> void:
 		wav.loop_begin = 0
 		if wav.loop_end <= 0 and wav.mix_rate > 0:
 			wav.loop_end = int(wav.get_length() * wav.mix_rate)
+	elif player.stream is AudioStreamMP3:
+		(player.stream as AudioStreamMP3).loop = true
+	elif player.stream is AudioStreamOggVorbis:
+		(player.stream as AudioStreamOggVorbis).loop = true
 
 func _generar_tono(freq_inicial: float, freq_final: float, duracion: float, volumen: float = 0.3) -> AudioStreamWAV:
 	var sample_rate = 22050
@@ -483,7 +487,12 @@ func procesar_audio(rpm_norm: float, gas: float, delta: float) -> void:
 		_actualizar_turn(delta)
 		return
 
-	if not _idle.playing:
+	var modo_unico: bool = (sonido_ralenti != null and sonido_ralenti == sonido_aceleracion)
+
+	if modo_unico:
+		if _idle.playing:
+			_idle.stop()
+	elif not _idle.playing:
 		_idle.play()
 	if _power and not _power.playing:
 		_power.play()
@@ -537,13 +546,18 @@ func procesar_audio(rpm_norm: float, gas: float, delta: float) -> void:
 	var gas_efectivo = _gas_suavizado * _gas_cambio
 
 	# === VOLUMEN RALENTÍ: constante en reposo, atenuación ligera (4 dB) al acelerar ===
-	var vol_idle_target: float = vol_ralenti_base - clampf(gas_efectivo * 4.0, 0.0, 4.0)
+	var vol_idle_target: float = -80.0 if modo_unico else (vol_ralenti_base - clampf(gas_efectivo * 4.0, 0.0, 4.0))
 
 	# === VOLUMEN DE ACELERACIÓN: completamente silencioso en ralentí, escala suave con el pedal ===
 	var vol_power_target: float = -60.0
 	var factor_presion_pedal = clampf(gas_efectivo, 0.0, 1.0)
 
-	if factor_presion_pedal > 0.03:
+	if modo_unico:
+		var carga_unica = clampf(factor_presion_pedal * 0.55 + rpm_norm * 0.45, 0.0, 1.0)
+		vol_power_target = lerpf(vol_ralenti_base, vol_aceleracion_max, carga_unica)
+		if _en_cambio:
+			vol_power_target -= 3.5
+	elif factor_presion_pedal > 0.03:
 		# Escala de forma natural con la carga: pedal + RPM
 		# Un toque leve (0.15) produce un sonido bajo (-30 dB); acelerar a fondo (+3 dB)
 		var carga = factor_presion_pedal * 0.70 + (rpm_norm * factor_presion_pedal) * 0.30

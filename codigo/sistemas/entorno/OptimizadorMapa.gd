@@ -55,6 +55,8 @@ func _ready() -> void:
 	if Engine.is_editor_hint():
 		return
 
+	add_to_group("city_optimizer")
+
 	# No necesitamos procesamiento por cuadro; la GPU y el motor C++ hacen todo
 	set_process(false)
 	set_physics_process(false)
@@ -64,6 +66,22 @@ func _ready() -> void:
 
 	# Ejecutar tras cargar la escena completamente
 	call_deferred("_aplicar_optimizacion")
+
+func update_settings_from_config() -> void:
+	var sm := get_node_or_null("/root/SettingsManager")
+	if not sm:
+		return
+	var enabled := bool(sm.get("city_optimizer_enabled"))
+	var dist := float(sm.get("city_optimizer_dist"))
+	if bool(sm.get("modo_bajo_ram")):
+		dist = minf(dist, 220.0)
+	aplicar_visibility_ranges = enabled
+	distancia_arboles = clampf(dist, 90.0, 450.0)
+	distancia_props_medianos = clampf(dist * 0.65, 60.0, 260.0)
+	distancia_props_pequenos = clampf(dist * 0.35, 35.0, 140.0)
+	optimizar_sombras = (int(sm.get("current_sombras")) <= 1) or bool(sm.get("modo_bajo_ram"))
+	if is_inside_tree():
+		call_deferred("_aplicar_optimizacion")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -108,6 +126,12 @@ func _aplicar_optimizacion() -> void:
 	for malla in mallas:
 		# Asegurar visibilidad inicial y modo de proceso activo
 		malla.visible = true
+		malla.visibility_range_begin = 0.0
+		malla.visibility_range_begin_margin = 0.0
+
+		if malla is MultiMeshInstance3D:
+			malla.visibility_range_end = 0.0
+			continue
 
 		var nombre: String = malla.name.to_lower()
 		var padre_nombre: String = malla.get_parent().name.to_lower() if malla.get_parent() else ""

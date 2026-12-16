@@ -56,7 +56,7 @@ var gps_router: Node
 # Estado interno
 var estado_actual: EstadoTrabajo = EstadoTrabajo.INACTIVO
 var mision_activa: Dictionary = {}
-var recompensa_base: float = 200.0
+var recompensa_base: float = 12000.0
 var vehiculo_instanciado: RigidBody3D = null
 
 # Nuevas variables para ruta multipunto
@@ -118,7 +118,10 @@ var jugador_en_zona_entrega: bool = false
 var panel_factura: PanelContainer
 var vbox_factura_items: VBoxContainer
 var label_factura_total: Label
+var label_factura_resumen: Label
 var btn_factura_cobrar: Button
+var btn_factura_anuncio_x2: Button
+var _anuncio_x2_usado: bool = false
 
 # Temporizador de retorno de furgoneta
 var retorno_timer_activo: bool = false
@@ -135,7 +138,32 @@ var caja_salud: float = 100.0
 
 
 
+func _es_fantasma_editor() -> bool:
+	var p: Node = self
+	while p:
+		if "Preview" in p.name or "Fantasma" in p.name:
+			return true
+		p = p.get_parent()
+	return false
+
+
+func _sincronizar_posiciones_fabrica() -> void:
+	if not has_meta("usar_posiciones_locales_fabrica"):
+		return
+	var padre := get_parent() as Node3D
+	if not is_instance_valid(padre):
+		return
+	base_posicion = padre.to_global(Vector3(-5.2, 0.2, 6.6))
+	spawn_vehiculo_posicion = padre.to_global(Vector3(3.9, 0.5, 10.9))
+	spawn_vehiculo_rotacion = Vector3(0.0, padre.global_rotation_degrees.y, 0.0)
+	zona_recogida_posicion = padre.to_global(Vector3(3.5, 0.35, -2.5))
+
+
 func _ready() -> void:
+	if _es_fantasma_editor():
+		return
+	add_to_group("mensajero_sistema")
+	_sincronizar_posiciones_fabrica()
 	gps_linea = get_node_or_null("GPSRutaLinea")
 	gps_router = get_node_or_null("GPSRouter")
 
@@ -145,11 +173,17 @@ func _ready() -> void:
 		gps_router = get_parent().find_child("GPSRouter", true, false)
 
 	if not vehiculo_reparto_scene:
-		vehiculo_reparto_scene = load("res://modelos3d/vehiculos/automoviles/sprinter/sprinter_repartidor.tscn")
+		vehiculo_reparto_scene = load("res://modelos3d/vehiculos/automoviles/toyota-hiace/hiage.tscn")
 		if not vehiculo_reparto_scene:
-			vehiculo_reparto_scene = load("res://modelos3d/vehiculos/automoviles/sprinter/alaris_repartidor.tscn")
+			vehiculo_reparto_scene = load("res://modelos3d/vehiculos/automoviles/sprinter/sprinter_repartidor.tscn")
 
-	# Buscar destinos desde el contenedor configurado (Node3D)
+	_recargar_destinos_dinamicos()
+
+	call_deferred("_crear_zona_base")
+	_crear_ui_notificaciones()
+
+
+func _recargar_destinos_dinamicos() -> void:
 	if is_instance_valid(contenedor_destinos):
 		var hijos = contenedor_destinos.get_children()
 		if not hijos.is_empty():
@@ -158,18 +192,14 @@ func _ready() -> void:
 				if h is Node3D:
 					destinos.append(h.global_position)
 			print("[Mensajero] Se cargaron ", destinos.size(), " destinos desde el contenedor: ", contenedor_destinos.name)
-	else:
-		# Fallback: buscar destinos colocados visualmente por grupo en la escena
-		var destinos_grupo = get_tree().get_nodes_in_group("destinos_mensajero")
-		if not destinos_grupo.is_empty():
-			destinos.clear()
-			for d in destinos_grupo:
-				if d is Node3D:
-					destinos.append(d.global_position)
-			print("[Mensajero] Se cargaron ", destinos.size(), " destinos visuales desde la escena.")
-
-	call_deferred("_crear_zona_base")
-	_crear_ui_notificaciones()
+			return
+	var destinos_grupo = get_tree().get_nodes_in_group("destinos_mensajero")
+	if not destinos_grupo.is_empty():
+		destinos.clear()
+		for d in destinos_grupo:
+			if d is Node3D:
+				destinos.append(d.global_position)
+		print("[Mensajero] Se cargaron ", destinos.size(), " destinos visuales desde la escena.")
 
 
 # ─── Creación y Gestión de Zonas Físicas ────────────────────────────────
@@ -355,9 +385,26 @@ func _limpiar_zona_recogida() -> void:
 		zona_recogida_area.queue_free()
 	zona_recogida_area = null
 
+func _obtener_jugador_local() -> Node3D:
+	var en_mp := multiplayer != null and multiplayer.has_multiplayer_peer()
+	for n in get_tree().get_nodes_in_group("jugador"):
+		if n is Node3D and is_instance_valid(n):
+			if not en_mp or n.is_multiplayer_authority():
+				return n as Node3D
+	return null
+
+
+func _es_jugador_local(body: Node) -> bool:
+	if not is_instance_valid(body) or not body.is_in_group("jugador"):
+		return false
+	if multiplayer and multiplayer.has_multiplayer_peer():
+		return body.is_multiplayer_authority()
+	return true
+
+
 func _on_zona_recogida_body_entered(body: Node3D) -> void:
 	if estado_actual == EstadoTrabajo.CARGANDO:
-		if body.is_in_group("jugador"):
+		if _es_jugador_local(body):
 			var jugador = body
 			if jugador.get("caja_agarrada") == null:
 				# Instanciar la caja y dársela al jugador en las manos
@@ -404,13 +451,13 @@ func _on_zona_recogida_body_entered(body: Node3D) -> void:
 					if es_delicada:
 						_mostrar_notificacion("¡ATENCION! CAJA DELICADA RECOGIDA. CONDUCE CON CUIDADO!")
 					else:
-						_mostrar_notificacion("CAJA RECOGIDA! LLEVALA A LA PARTE TRASERA DEL FURGON.")
+						_mostrar_notificacion("CAJA RECOGIDA! LLEVALA A LA PARTE TRASERA DEL VEHICULO.")
 					
-					# GPS apunta al furgón
+					# GPS apunta al vehiculo
 					if is_instance_valid(vehiculo_instanciado):
-						_actualizar_gps_celular(vehiculo_instanciado.global_position, "Cargar en Furgoneta")
+						_actualizar_gps_celular(vehiculo_instanciado.global_position, "Cargar en Vehiculo")
 			else:
-				_mostrar_notificacion("YA LLEVAS UNA CAJA! CARGALA EN LA FURGONETA.")
+				_mostrar_notificacion("YA LLEVAS UNA CAJA! CARGALA EN EL VEHICULO.")
 
 # Registrar daño por impacto del vehículo (Opción 2)
 func registrar_impacto_vehiculo(fuerza: float) -> void:
@@ -460,7 +507,7 @@ func generar_mision(destino: Vector3) -> void:
 			origen = get_parent().global_transform.origin
 
 	var distancia = origen.distance_to(destino)
-	var pago_entrega = snapped(recompensa_base + (distancia * 2.5), 1.0)
+	var pago_entrega = snapped(recompensa_base + (distancia * 150.0), 100.0)
 	
 	distancia_entrega_actual = distancia
 	pago_entrega_actual = pago_entrega
@@ -471,38 +518,67 @@ func generar_mision(destino: Vector3) -> void:
 		"recompensa": recompensa_acumulada
 	}
 
+func _buscar_hiage_jugador() -> RigidBody3D:
+	var en_mp := multiplayer != null and multiplayer.has_multiplayer_peer()
+	for v in get_tree().get_nodes_in_group("Vehiculo"):
+		if v is RigidBody3D and is_instance_valid(v):
+			if en_mp and not v.is_multiplayer_authority():
+				continue
+			var es_hiage := ("hiage" in v.name.to_lower()) or (v.scene_file_path and "hiage" in v.scene_file_path.to_lower())
+			if es_hiage and v.global_position.distance_to(base_posicion) < 35.0:
+				return v
+	return null
+
+
 func iniciar_trabajo() -> void:
-	if estado_actual != EstadoTrabajo.INACTIVO:
+	if estado_actual != EstadoTrabajo.INACTIVO or _es_fantasma_editor():
 		return
 
-	if not vehiculo_reparto_scene:
-		_mostrar_notificacion("Error: Escena del vehículo de reparto no encontrada.")
-		return
+	_sincronizar_posiciones_fabrica()
+	_recargar_destinos_dinamicos()
 
-	# 1. Spawnear el vehículo
-	vehiculo_instanciado = vehiculo_reparto_scene.instantiate() as RigidBody3D
-	get_tree().current_scene.add_child(vehiculo_instanciado)
-	vehiculo_instanciado.add_to_group("vehiculo")
-	
-	# Ajustar posición al suelo mediante Raycast para evitar que spawnee en el aire
-	var spawn_pos = spawn_vehiculo_posicion
-	var space_state = vehiculo_instanciado.get_world_3d().direct_space_state
-	if space_state:
-		var query = PhysicsRayQueryParameters3D.create(
-			spawn_pos + Vector3(0, 5.0, 0),
-			spawn_pos - Vector3(0, 15.0, 0),
-			4294967295 # Buscar en todas las capas de colisión (suelo, calles, etc.)
+	# 1. Usar Prolet Hiage propia si está en la base, o spawnear una en alquiler
+	var hiage_propia := _buscar_hiage_jugador()
+	if hiage_propia:
+		vehiculo_instanciado = hiage_propia
+		vehiculo_instanciado.set_meta("es_alquiler_mensajero", false)
+	else:
+		if not vehiculo_reparto_scene:
+			_mostrar_notificacion("Error: Escena del vehiculo de reparto no encontrada.")
+			return
+		vehiculo_instanciado = vehiculo_reparto_scene.instantiate() as RigidBody3D
+		vehiculo_instanciado.set_meta("es_alquiler_mensajero", true)
+		if multiplayer and multiplayer.has_multiplayer_peer():
+			vehiculo_instanciado.set_multiplayer_authority(multiplayer.get_unique_id())
+		get_tree().current_scene.add_child(vehiculo_instanciado)
+		vehiculo_instanciado.add_to_group("vehiculo")
+		
+		# Ajustar posición al suelo mediante Raycast para evitar que spawnee en el aire
+		var spawn_pos = spawn_vehiculo_posicion
+		var space_state = vehiculo_instanciado.get_world_3d().direct_space_state
+		if space_state:
+			var query = PhysicsRayQueryParameters3D.create(
+				spawn_pos + Vector3(0, 5.0, 0),
+				spawn_pos - Vector3(0, 15.0, 0),
+				4294967295 # Buscar en todas las capas de colisión (suelo, calles, etc.)
+			)
+			var result = space_state.intersect_ray(query)
+			if result and result.has("position"):
+				spawn_pos.y = result.position.y + 0.15 # Margen pequeño
+		
+		vehiculo_instanciado.global_position = spawn_pos
+		vehiculo_instanciado.global_rotation = Vector3(
+			deg_to_rad(spawn_vehiculo_rotacion.x),
+			deg_to_rad(spawn_vehiculo_rotacion.y),
+			deg_to_rad(spawn_vehiculo_rotacion.z)
 		)
-		var result = space_state.intersect_ray(query)
-		if result and result.has("position"):
-			spawn_pos.y = result.position.y + 0.15 # Margen pequeño
-	
-	vehiculo_instanciado.global_position = spawn_pos
-	vehiculo_instanciado.global_rotation = Vector3(
-		deg_to_rad(spawn_vehiculo_rotacion.x),
-		deg_to_rad(spawn_vehiculo_rotacion.y),
-		deg_to_rad(spawn_vehiculo_rotacion.z)
-	)
+
+	# Garantizar Marker3D EspacioCajas dentro de la Prolet Hiage si no lo trae en la escena
+	if is_instance_valid(vehiculo_instanciado) and not vehiculo_instanciado.find_child("EspacioCajas", true, false):
+		var espacio := Marker3D.new()
+		espacio.name = "EspacioCajas"
+		espacio.position = Vector3(0.0, 0.85, 0.65)
+		vehiculo_instanciado.add_child(espacio)
 
 	# 2. Configurar la lista de entregas multipunto
 	destinos_pendientes = destinos.duplicate()
@@ -565,8 +641,8 @@ func iniciar_trabajo() -> void:
 		visual_ze.position = Vector3(0.0, -1.0, 0.0)
 		visual_ze.rotation_degrees = Vector3(0, 0, 0) # El cilindro con altura 0.05 ya es plano horizontalmente
 		
-	# Ejecutar la cinemática de presentación de inicio del trabajo
-	_ejecutar_cinematica_inicio()
+	# Sin cinematica de camaras: marcar punto de recogida y notificar al jugador
+	_mostrar_notificacion("Turno iniciado (%d paradas). Recoge las cajas en la zona de carga." % total_entregas_mision)
 
 func _siguiente_entrega() -> void:
 	# Actualizar la barra de progreso física en pantalla
@@ -659,10 +735,10 @@ func terminar_y_cobrar() -> void:
 	_resetear_sistema()
 	
 	# Mensaje de pago grande, brillante y satisfactorio al finalizar la misión
-	_mostrar_notificacion("TRABAJO COMPLETADO! RECOMPENSA: +$" + str(int(pago)))
+	_mostrar_notificacion("TRABAJO COMPLETADO! RECOMPENSA: +" + _formatear_cop(pago))
 	
 	# Forzar un sonido de éxito
-	var jugador = get_tree().get_first_node_in_group("jugador")
+	var jugador = _obtener_jugador_local()
 	if jugador and jugador.has_method("play_sound"):
 		jugador.call("play_sound", "recompensa")
 
@@ -678,59 +754,56 @@ func cancelar_trabajo() -> void:
 # ─── Helpers ────────────────────────────────────────────────────────────
 
 func _actualizar_gps_celular(destino: Vector3, texto_ui: String) -> void:
-	# Asegurar instancias válidas del GPS dinámicamente si no se encontraron en _ready()
-	if not is_instance_valid(gps_linea):
-		var jugador = get_tree().get_first_node_in_group("jugador")
-		if jugador:
-			gps_linea = jugador.get_node_or_null("GPSRutaLinea")
-			if not gps_linea:
-				gps_linea = jugador.find_child("GPSRutaLinea", true, false)
-				
+	var jugador = _obtener_jugador_local()
+	if not is_instance_valid(gps_linea) and is_instance_valid(jugador):
+		gps_linea = jugador.get_node_or_null("GPSRutaLinea")
+		if not gps_linea:
+			gps_linea = jugador.find_child("GPSRutaLinea", true, false)
+		if not gps_linea:
+			var gps_script := load("res://codigo/celular/GPSRutaLinea.gd")
+			if gps_script:
+				gps_linea = gps_script.new()
+				gps_linea.name = "GPSRutaLinea"
+				jugador.add_child(gps_linea)
+
 	if not is_instance_valid(gps_router):
 		gps_router = get_tree().current_scene.find_child("GPSRouter", true, false)
 
 	if gps_linea and gps_linea.has_method("set_destination"):
 		gps_linea.set_destination(destino)
-		
-	var ruta_puntos = PackedVector3Array()
-	
-	# 1. Obtenemos los puntos matemáticos del GPSRouter
+
+	var origen_ruta := base_posicion
+	if is_instance_valid(jugador):
+		if jugador.get("_conduciendo") == true and is_instance_valid(jugador.get("_vehiculo_actual")):
+			origen_ruta = (jugador.get("_vehiculo_actual") as Node3D).global_position
+		else:
+			origen_ruta = jugador.global_position
+
+	var ruta_puntos := PackedVector3Array()
 	if gps_router and gps_router.has_method("get_route"):
-		var origen_ruta = base_posicion
-		
-		# Obtener la posición actual del jugador/vehículo como origen real
-		var jugador = get_tree().get_first_node_in_group("jugador")
-		if jugador:
-			if jugador.get("_conduciendo") == true and jugador.get("_vehiculo_actual") != null:
-				origen_ruta = jugador.get("_vehiculo_actual").global_position
-			else:
-				origen_ruta = jugador.global_position
-				
 		ruta_puntos = gps_router.get_route(origen_ruta, destino)
-		
-	# 2. Buscamos el celular
+	if ruta_puntos.is_empty() and is_instance_valid(gps_linea) and gps_linea.has_method("calcular_ruta_inmediata"):
+		ruta_puntos = gps_linea.call("calcular_ruta_inmediata", origen_ruta, destino)
+		gps_linea.set("last_path", ruta_puntos)
+	if ruta_puntos.is_empty():
+		ruta_puntos = PackedVector3Array([origen_ruta, destino])
+
 	var celular = get_tree().get_first_node_in_group("celular")
 	if not celular:
 		celular = get_tree().current_scene.find_child("CelularUI", true, false)
-		
-	# 3. Actualizamos la UI y le enviamos la ruta para que la dibuje
+
 	if celular:
 		if "gps_line" in celular:
 			celular.gps_line = gps_linea
-			
 		var waze_edit = celular.find_child("SearchLineEdit", true, false)
 		if waze_edit:
 			waze_edit.text = texto_ui
-			
-		# ¡AQUÍ ESTÁ LA MAGIA NUEVA! Llamamos a una función en el celular
-		if celular.has_method("trazar_ruta_mapa") and not ruta_puntos.is_empty():
+		if celular.has_method("trazar_ruta_mapa"):
 			celular.trazar_ruta_mapa(ruta_puntos)
-		elif celular.has_method("limpiar_ruta_mapa") and ruta_puntos.is_empty():
-			celular.limpiar_ruta_mapa()
 			
 func _despawnear_vehiculo() -> void:
 	if is_instance_valid(vehiculo_instanciado):
-		var jugador = get_tree().get_first_node_in_group("jugador")
+		var jugador = _obtener_jugador_local()
 		if jugador:
 			# Si el jugador está conduciendo este vehículo, forzar la bajada primero
 			if jugador.get("_vehiculo_actual") == vehiculo_instanciado or vehiculo_instanciado.get("activo") == true:
@@ -768,7 +841,7 @@ func _resetear_sistema() -> void:
 	_limpiar_guias_suelo()
 	
 	# Soltar y borrar la caja que lleva el jugador si canceló/terminó
-	var jugador = get_tree().get_first_node_in_group("jugador")
+	var jugador = _obtener_jugador_local()
 	if jugador and jugador.get("caja_agarrada") != null:
 		var caja = jugador.soltar_caja()
 		if caja:
@@ -782,7 +855,7 @@ func _resetear_sistema() -> void:
 		gps_linea.clear_route()
 
 func _ejecutar_cinematica_inicio() -> void:
-	var jugador = get_tree().get_first_node_in_group("jugador")
+	var jugador = _obtener_jugador_local()
 	if not jugador or not is_instance_valid(vehiculo_instanciado):
 		return
 		
@@ -810,24 +883,9 @@ func _ejecutar_cinematica_inicio() -> void:
 	var right_veh = vehiculo_instanciado.global_transform.basis.x.normalized()
 	var pasos = [
 		{
-			"texto": "TRABAJO DE MENSAJERO INICIADO. AQUI TIENES TU FURGON DE REPARTO.",
-			"cam_pos": veh_pos + forward_veh * 9.0 + Vector3(0.0, 4.5, 0.0),
-			"look_at": veh_pos + Vector3(0.0, 0.8, 0.0)
-		},
-		{
-			"texto": "SUBE A LA FURGONETA PARA CONDUCIR.",
-			"cam_pos": veh_pos + forward_veh * 5.0 + right_veh * 3.5 + Vector3(0.0, 2.0, 0.0),
-			"look_at": veh_pos + Vector3(0.0, 0.8, 0.0)
-		},
-		{
-			"texto": "PRIMERO, VE A PIE AL PUNTO DE RECOGIDA PARA CARGAR LAS CAJAS EN LA PARTE TRASERA DEL FURGON.",
-			"cam_pos": veh_pos - forward_veh * 4.2 + right_veh * 2.0 + Vector3(0.0, 1.8, 0.0),
-			"look_at": veh_pos - forward_veh * 2.0 + Vector3(0.5, 0.5, 0.0)
-		},
-		{
-			"texto": "ABRE TU CELULAR DESDE EL VEHICULO Y SIGUE LA RUTA EN EL GPS (WAZE) PARA ENTREGAR LOS PAQUETES. ¡BUENA SUERTE!",
-			"cam_pos": veh_pos + forward_veh * 9.0 + Vector3(0.0, 4.5, 0.0),
-			"look_at": veh_pos + Vector3(0.0, 0.8, 0.0)
+			"texto": "PROLET HIAGE LISTA. RECOGE LAS CAJAS EN LA ZONA DE CARGA Y SUBELAS A LA FURGONETA.",
+			"cam_pos": veh_pos + forward_veh * 7.5 + right_veh * 3.2 + Vector3(0.0, 3.2, 0.0),
+			"look_at": veh_pos + Vector3(0.0, 0.9, 0.0)
 		}
 	]
 	
@@ -835,7 +893,12 @@ func _ejecutar_cinematica_inicio() -> void:
 
 func _avanzar_tutorial_paso(paso_actual: int, cine_cam: Camera3D, camara_original: Camera3D, jugador: Node3D, pasos: Array) -> void:
 	if paso_actual >= pasos.size():
-		# Finalizar cinemática
+		# Finalizar cinematica y cerrar dialogo introductorio
+		var bm := get_parent()
+		if bm and not bm.has_method("_cerrar_dialogo"):
+			bm = bm.get_node_or_null("BaseMensajero")
+		if bm and bm.has_method("_cerrar_dialogo"):
+			bm.call("_cerrar_dialogo")
 		if is_instance_valid(jugador):
 			jugador.process_mode = Node.PROCESS_MODE_INHERIT
 			jugador.set_meta("cinematic_active", false)
@@ -861,28 +924,27 @@ func _avanzar_tutorial_paso(paso_actual: int, cine_cam: Camera3D, camara_origina
 	else:
 		var tween = create_tween()
 		tween.set_parallel(true)
-		tween.tween_property(cine_cam, "global_position", target_pos, 1.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		tween.tween_property(cine_cam, "global_position", target_pos, 0.55).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		tween.tween_method(func(look_target: Vector3):
 			if is_instance_valid(cine_cam):
 				cine_cam.look_at(look_target, Vector3.UP)
-		, cine_cam.global_position + (-cine_cam.global_transform.basis.z), paso["look_at"], 1.5)
+		, cine_cam.global_position + (-cine_cam.global_transform.basis.z), paso["look_at"], 0.55)
 	
-	# Dibujar la interfaz de diálogo en el CanvasLayer de BaseMensajero (usamos BaseMensajero como cargador)
+	# Buscar BaseMensajero como padre o hermano
 	var base_mensajero = get_parent()
+	if base_mensajero and not base_mensajero.has_method("_dibujar_interfaz_dialogo"):
+		base_mensajero = base_mensajero.get_node_or_null("BaseMensajero")
 	if base_mensajero and base_mensajero.has_method("_dibujar_interfaz_dialogo"):
-		# Limpiar diálogos abiertos anteriormente
 		if base_mensajero.has_method("_cerrar_dialogo"):
 			base_mensajero.call("_cerrar_dialogo")
 			
-		# Creamos una opción con acción que avanza el tutorial al pulsar
 		var avanzar = func():
 			_avanzar_tutorial_paso(paso_actual + 1, cine_cam, camara_original, jugador, pasos)
 			
-		base_mensajero.call("_dibujar_interfaz_dialogo", "TUTORIAL DE MENSAJERO", paso["texto"], [
-			{"texto": "SIGUIENTE", "accion": "avanzar"}
+		base_mensajero.call("_dibujar_interfaz_dialogo", "INICIO DE RUTA", paso["texto"], [
+			{"texto": "ENTENDIDO", "accion": "avanzar"}
 		])
 		
-		# Conectar programáticamente el botón para que ejecute 'avanzar' al pulsar
 		await get_tree().process_frame
 		if is_instance_valid(base_mensajero) and base_mensajero.get("_buttons_box"):
 			var btns = base_mensajero.get("_buttons_box").get_children()
@@ -891,9 +953,8 @@ func _avanzar_tutorial_paso(paso_actual: int, cine_cam: Camera3D, camara_origina
 				if btn:
 					btn.pressed.connect(avanzar)
 	else:
-		# Fallback si BaseMensajero no está estructurado como parent directo
 		_mostrar_notificacion(paso["texto"])
-		var timer = get_tree().create_timer(7.0) # Más tiempo para que puedan leer en fallback
+		var timer = get_tree().create_timer(1.8)
 		var safe_avanzar = func():
 			if is_instance_valid(cine_cam) and is_inside_tree():
 				_avanzar_tutorial_paso(paso_actual + 1, cine_cam, camara_original, jugador, pasos)
@@ -924,78 +985,65 @@ func _crear_ui_notificaciones() -> void:
 	panel_notif.visible = false
 	canvas_notif.add_child(panel_notif)
 	
-	# Configurar el anclaje central superior
-	panel_notif.anchors_preset = Control.PRESET_CENTER_TOP
-	panel_notif.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	# Toast Automotive Glassmorphism deslizable desde la izquierda (debajo del mapa)
+	panel_notif.anchors_preset = Control.PRESET_TOP_LEFT
+	panel_notif.grow_horizontal = Control.GROW_DIRECTION_END
 	
-	# Estilo premium con cristal traslúcido y bordes coloreados
 	var style = StyleBoxFlat.new()
-	style.bg_color = Color(0.03, 0.03, 0.05, 0.95)
-	style.border_color = Color(1.0, 0.65, 0.0, 0.9)
+	style.bg_color = Color(0.06, 0.07, 0.08, 0.90)
+	style.border_color = Color(0.78, 0.81, 0.85, 0.24)
 	style.border_width_left = 4
-	style.border_width_right = 4
-	style.border_width_top = 4
-	style.border_width_bottom = 4
-	style.corner_radius_top_left = 14
-	style.corner_radius_top_right = 14
-	style.corner_radius_bottom_left = 14
-	style.corner_radius_bottom_right = 14
-	style.shadow_color = Color(0, 0, 0, 0.6)
-	style.shadow_size = 16
+	style.border_width_right = 1
+	style.border_width_top = 1
+	style.border_width_bottom = 1
+	style.set_corner_radius_all(10)
+	style.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	style.shadow_size = 12
 	panel_notif.add_theme_stylebox_override("panel", style)
 	
 	var margin = MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 45)
-	margin.add_theme_constant_override("margin_right", 45)
-	margin.add_theme_constant_override("margin_top", 18)
-	margin.add_theme_constant_override("margin_bottom", 18)
+	margin.add_theme_constant_override("margin_left", 18)
+	margin.add_theme_constant_override("margin_right", 20)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_bottom", 12)
 	panel_notif.add_child(margin)
 	
 	label_notif = Label.new()
 	label_notif.text = ""
 	
 	var settings = LabelSettings.new()
-	settings.font_size = 35 # Letra bastante grande para destacar en pantalla!
-	settings.font_color = Color(1.0, 1.0, 1.0)
-	settings.outline_color = Color(0.0, 0.0, 0.0)
-	settings.outline_size = 10
+	settings.font_size = 18
+	settings.font_color = Color(0.95, 0.96, 0.98, 1.0)
+	settings.outline_color = Color(0.04, 0.05, 0.06, 0.85)
+	settings.outline_size = 2
 	
-	# CARGAR FUENTE MODERNIZ SOLICITADA
 	var font_moderniz = load("res://recursos/fonts/Moderniz.otf")
 	if font_moderniz:
 		settings.font = font_moderniz
-		print("[Mensajero] Fuente Moderniz.otf cargada con éxito para notificaciones.")
 	
 	label_notif.label_settings = settings
-	label_notif.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label_notif.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	label_notif.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label_notif.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label_notif.custom_minimum_size = Vector2(850, 0)
+	label_notif.custom_minimum_size = Vector2(360, 0)
 	margin.add_child(label_notif)
 
-	# --- CREAR HUD DE PROGRESO DE MISIÓN (Cristal esmerilado con barra de progreso) ---
-	# --- CREAR HUD DE PROGRESO DE MISIÓN (Cristal esmerilado premium) ---
+	# --- HUD DE PROGRESO DE MISION (Automotive Glassmorphism) ---
 	hud_progreso = PanelContainer.new()
 	hud_progreso.visible = false
-	hud_progreso.custom_minimum_size = Vector2(400, 75)
+	hud_progreso.custom_minimum_size = Vector2(380, 70)
 	hud_progreso.anchors_preset = Control.PRESET_CENTER_TOP
 	hud_progreso.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	canvas_notif.add_child(hud_progreso)
 	
 	var hud_style = StyleBoxFlat.new()
-	hud_style.bg_color = Color(0.04, 0.04, 0.08, 0.88) # Cristal oscuro de alta opacidad
-	hud_style.border_color = Color(0.2, 0.75, 1.0, 0.6) # Celeste neón brillante
-	hud_style.border_width_left = 2
-	hud_style.border_width_top = 2
-	hud_style.border_width_right = 2
-	hud_style.border_width_bottom = 2
-	hud_style.corner_radius_top_left = 14
-	hud_style.corner_radius_top_right = 14
-	hud_style.corner_radius_bottom_left = 14
-	hud_style.corner_radius_bottom_right = 14
+	hud_style.bg_color = Color(0.06, 0.07, 0.08, 0.90)
+	hud_style.border_color = Color(0.78, 0.81, 0.85, 0.24)
+	hud_style.set_border_width_all(1)
+	hud_style.set_corner_radius_all(12)
 	hud_style.set_content_margin_all(12)
-	hud_style.shadow_color = Color(0, 0, 0, 0.4)
-	hud_style.shadow_size = 8
+	hud_style.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	hud_style.shadow_size = 10
 	hud_progreso.add_theme_stylebox_override("panel", hud_style)
 	
 	var vbox = VBoxContainer.new()
@@ -1044,39 +1092,33 @@ func _quitar_tildes(texto: String) -> String:
 	t = t.replace("¡", "").replace("!", "").replace("¿", "").replace("?", "")
 	return t
 
+func _obtener_y_debajo_minimapa() -> float:
+	var root := get_tree().root
+	if root:
+		for nombre_gps in ["PanelGPSHUD", "Minimapa"]:
+			var mm := root.find_child(nombre_gps, true, false) as Control
+			if mm and mm.is_visible_in_tree() and mm.size.y > 10.0 and mm.global_position.x < 500.0 and mm.global_position.y < 400.0:
+				return mm.global_position.y + mm.size.y + 14.0
+	return 280.0
+
 func _mostrar_notificacion(msg: String) -> void:
 	if not label_notif or not panel_notif:
 		print("[Mensajero Fallback] ", msg)
 		return
 		
-	# Quitar tildes y hacer mayúsculas para mejor compatibilidad con la fuente Moderniz
 	var clean_msg = _quitar_tildes(msg).to_upper()
 	label_notif.text = clean_msg
 	panel_notif.visible = true
 	show_timer = 4.5
 	
-	# Dinámicamente colorear el borde según el contexto del mensaje
-	var style = panel_notif.get_theme_stylebox("panel") as StyleBoxFlat
-	if style:
-		if "recogido" in msg or "exito" in msg or "terminado" in msg or "realizadas" in msg:
-			style.border_color = Color(0.15, 0.85, 0.35, 0.95) # Verde éxito
-		elif "Llegaste" in msg or "Bajate" in msg:
-			style.border_color = Color(0.0, 0.7, 1.0, 0.95) # Azul informativo
-		else:
-			style.border_color = Color(1.0, 0.65, 0.0, 0.95) # Naranja alerta/base
-			
-	# Activar animación de deslizamiento y fade-in
 	target_alpha = 1.0
-	target_y_offset = 120.0 if (is_instance_valid(hud_progreso) and hud_progreso.visible) else 35.0
-	
+	target_y_offset = 20.0 # X destino (margen izquierdo)
 	current_alpha = 0.0
-	current_y_offset = -100.0 # Deslizar desde arriba de la pantalla
+	current_y_offset = -430.0 # Deslizar desde fuera por la izquierda
 	panel_notif.modulate.a = 0.0
-	
-	# IMPULSO DE ESCALA (PULSO DE APARICIÓN SATISFACTORIO)
-	current_scale = 1.35
+	current_scale = 1.0
 	target_scale = 1.0
-	panel_notif.scale = Vector2(current_scale, current_scale)
+	panel_notif.scale = Vector2.ONE
 
 func _crear_zona_carga_visual(pos: Vector3) -> void:
 	_limpiar_zona_carga_visual()
@@ -1205,6 +1247,13 @@ func _crear_efecto_satisfaccion(pos: Vector3, color_primario: Color, color_secun
 	get_tree().create_timer(2.0).timeout.connect(func(): if is_instance_valid(particles): particles.queue_free())
 
 func _process(delta: float) -> void:
+	_actualizar_ui_hiage_cajas()
+	if estado_actual == EstadoTrabajo.CARGANDO and is_instance_valid(zona_recogida_area):
+		var jugador_z := _obtener_jugador_local()
+		if is_instance_valid(jugador_z) and jugador_z.get("caja_agarrada") == null and not (jugador_z.has_meta("cinematic_active") and jugador_z.get_meta("cinematic_active")):
+			if zona_recogida_area.overlaps_body(jugador_z):
+				_on_zona_recogida_body_entered(jugador_z)
+
 	if esperando_cliente:
 		tiempo_espera_acumulado += delta
 		var duracion = 3.0 if etapa_entrega == 1 else 2.5
@@ -1219,30 +1268,23 @@ func _process(delta: float) -> void:
 		if retorno_tiempo_restante <= 0.0:
 			_avanzar_etapa_retorno()
 
-	# 1. Animación, escala y desvanecimiento de notificaciones personalizadas gigantes
+	# 1. Animacion de toast Glassmorphism deslizable desde la izquierda debajo del minimapa
 	if is_instance_valid(panel_notif) and panel_notif.visible:
 		show_timer -= delta
 		if show_timer <= 0.0:
 			target_alpha = 0.0
-			target_y_offset = -120.0 # Se desliza completamente hacia arriba fuera de la pantalla
+			target_y_offset = -430.0
 			if current_alpha < 0.05:
 				panel_notif.visible = false
 		else:
-			# Si está activa la notificación, calcular dinámicamente si se desplaza debajo del HUD de progreso
-			target_y_offset = 120.0 if (is_instance_valid(hud_progreso) and hud_progreso.visible) else 35.0
+			target_y_offset = 20.0
+			target_alpha = 1.0
 				
-		current_alpha = lerp(current_alpha, target_alpha, delta * 8.0)
-		current_y_offset = lerp(current_y_offset, target_y_offset, delta * 8.0)
-		current_scale = lerp(current_scale, target_scale, delta * 12.0)
-		
+		current_alpha = lerp(current_alpha, target_alpha, delta * 9.0)
+		current_y_offset = lerp(current_y_offset, target_y_offset, delta * 10.0)
 		panel_notif.modulate.a = current_alpha
-		panel_notif.scale = Vector2(current_scale, current_scale)
-		
-		# Centrar el panel en la pantalla horizontalmente y aplicar posición vertical
-		var screen_width = panel_notif.get_viewport_rect().size.x
-		var panel_width = panel_notif.size.x
-		panel_notif.pivot_offset = panel_notif.size * 0.5
-		panel_notif.global_position = Vector2((screen_width - panel_width) * 0.5, current_y_offset)
+		panel_notif.scale = Vector2.ONE
+		panel_notif.global_position = Vector2(current_y_offset, _obtener_y_debajo_minimapa())
 
 	# 2. Animar el indicador visual de la zona de entrega (aro y prisma flotante)
 	if is_instance_valid(zona_entrega_actual):
@@ -1285,8 +1327,9 @@ func _process(delta: float) -> void:
 	# Centrar dinámicamente el panel de entrega interactivo si está visible
 	if is_instance_valid(panel_entrega_interactivo) and panel_entrega_interactivo.visible:
 		var screen_size = panel_entrega_interactivo.get_viewport_rect().size
-		panel_entrega_interactivo.size = Vector2(400, 150)
-		panel_entrega_interactivo.global_position = Vector2((screen_size.x - 400) * 0.5, screen_size.y - 240)
+		var sz := Vector2(480, 180)
+		panel_entrega_interactivo.size = sz
+		panel_entrega_interactivo.global_position = Vector2((screen_size.x - sz.x) * 0.5, screen_size.y - 240)
 
 	# Centrar dinámicamente el HUD de progreso si está visible
 	if is_instance_valid(hud_progreso) and hud_progreso.visible:
@@ -1296,7 +1339,7 @@ func _process(delta: float) -> void:
 
 	# 3. Lógica de carga y entrega del paquete
 	if is_instance_valid(vehiculo_instanciado):
-		var jugador = get_tree().get_first_node_in_group("jugador")
+		var jugador = _obtener_jugador_local()
 		if jugador:
 			var zona_carga = vehiculo_instanciado.find_child("EspacioCajas", true, false)
 			if not zona_carga:
@@ -1335,7 +1378,7 @@ func _process(delta: float) -> void:
 				if dist_to_dest < 45.0 or player_dist < 30.0:
 					if not cerca_mensaje_mostrado:
 						cerca_mensaje_mostrado = true
-						_mostrar_notificacion("¡Llegaste! Bájate de la furgoneta, ve a la Zona de Carga trasera, agarra el paquete y entrégalo.")
+						_mostrar_notificacion("Llegaste! Bajate del vehiculo, ve a la zona de carga, agarra el paquete y entregalo.")
 				else:
 					# Si se aleja demasiado, permitir que el mensaje se vuelva a mostrar si regresa
 					if dist_to_dest > 60.0 and player_dist > 45.0:
@@ -1351,21 +1394,6 @@ func _process(delta: float) -> void:
 						else:
 							zona_carga_visual.global_position = zc_pos
 							zona_carga_visual.rotate_y(delta * 1.5)
-						
-					# Verificar si el jugador a pie se acerca al marcador de carga para recogerlo
-					conduciendo = jugador.get("_conduciendo") == true
-					if not conduciendo and not tiene_paquete:
-						var player_pos = jugador.global_position
-						if player_pos.distance_to(zc_pos) < 2.2:
-							# Si el vehículo tiene el script Puertas_Mensajero, este se encarga del progreso.
-							# De lo contrario, se recoge inmediatamente para compatibilidad.
-							var tiene_script_puertas = false
-							for child in vehiculo_instanciado.get_children():
-								if child.get_script() and child.get_script().resource_path.ends_with("Puertas_Mensajero.gd"):
-									tiene_script_puertas = true
-									break
-							if not tiene_script_puertas:
-								recoger_paquete()
 
 	# 4. Animar la marca celeste de abordar el vehículo (ZonaEntrada)
 	if is_instance_valid(vehiculo_instanciado):
@@ -1373,7 +1401,7 @@ func _process(delta: float) -> void:
 		if ze:
 			var marca = ze.get_node_or_null("MarcaSubirse")
 			if marca and marca is MeshInstance3D:
-				var jugador = get_tree().get_first_node_in_group("jugador")
+				var jugador = _obtener_jugador_local()
 				var conduciendo = false
 				if jugador and jugador.get("_conduciendo") == true:
 					conduciendo = true
@@ -1393,16 +1421,16 @@ func _process(delta: float) -> void:
 
 func _on_zona_base_body_entered(body: Node3D) -> void:
 	if estado_actual == EstadoTrabajo.INACTIVO:
-		if body.is_in_group("jugador") or body.is_in_group("vehiculo"):
+		if _es_jugador_local(body):
 			iniciar_trabajo()
 	elif estado_actual == EstadoTrabajo.RETORNANDO:
-		if body == vehiculo_instanciado or body.is_in_group("jugador") or body.is_in_group("vehiculo"):
+		if body == vehiculo_instanciado or _es_jugador_local(body):
 			terminar_y_cobrar()
 
 func _on_zona_entrega_body_entered(body: Node3D) -> void:
 	if estado_actual == EstadoTrabajo.ENTREGANDO:
 		if tiene_paquete:
-			if body.is_in_group("jugador"):
+			if _es_jugador_local(body):
 				jugador_en_zona_entrega = true
 				if is_instance_valid(panel_entrega_interactivo):
 					panel_entrega_interactivo.visible = true
@@ -1410,11 +1438,11 @@ func _on_zona_entrega_body_entered(body: Node3D) -> void:
 					progress_bar_entrega.visible = false
 					label_entrega_titulo.text = "TOCA LA PUERTA PARA ENTREGAR"
 		else:
-			if body == vehiculo_instanciado or body.is_in_group("jugador") or body.is_in_group("vehiculo"):
-				_mostrar_notificacion("Bájate del vehículo y recoge el paquete de la Zona de Carga trasera.")
+			if body == vehiculo_instanciado or _es_jugador_local(body):
+				_mostrar_notificacion("Bajate del vehiculo y saca el paquete de la zona de carga.")
 
 func _on_zona_entrega_body_exited(body: Node3D) -> void:
-	if body.is_in_group("jugador"):
+	if _es_jugador_local(body):
 		jugador_en_zona_entrega = false
 		_cancelar_espera_cliente()
 
@@ -1442,7 +1470,7 @@ func recoger_paquete() -> void:
 				caja_salud = visual_caja.get_meta("salud") if visual_caja.has_meta("salud") else caja_salud
 				
 		# Instanciar físicamente la caja y dársela al jugador en las manos
-		var jugador = get_tree().get_first_node_in_group("jugador")
+		var jugador = _obtener_jugador_local()
 		if jugador and jugador.has_method("agarrar_caja"):
 			if caja_escena:
 				var nueva_caja = caja_escena.instantiate()
@@ -1492,94 +1520,92 @@ func _crear_ui_entrega_y_factura() -> void:
 	var font_moderniz = load("res://recursos/fonts/Moderniz.otf")
 	
 	var style_panel = StyleBoxFlat.new()
-	style_panel.bg_color = Color(0.04, 0.04, 0.07, 0.95)
+	style_panel.bg_color = Color(0.06, 0.07, 0.08, 0.93)
 	style_panel.corner_detail = 12
 	style_panel.set_corner_radius_all(14)
-	style_panel.set_content_margin_all(20)
-	style_panel.border_width_left = 2
-	style_panel.border_width_top = 2
-	style_panel.border_width_right = 2
-	style_panel.border_width_bottom = 2
-	style_panel.border_color = Color(0.2, 0.75, 1.0, 0.4)
-	style_panel.shadow_color = Color(0, 0, 0, 0.6)
-	style_panel.shadow_size = 14
+	style_panel.set_content_margin_all(24)
+	style_panel.set_border_width_all(1)
+	style_panel.border_color = Color(0.78, 0.81, 0.85, 0.24)
+	style_panel.shadow_color = Color(0.0, 0.0, 0.0, 0.58)
+	style_panel.shadow_size = 20
 
 	# 1. PANEL DE ENTREGA INTERACTIVO (TOCAR PUERTA)
 	panel_entrega_interactivo = PanelContainer.new()
 	panel_entrega_interactivo.visible = false
-	panel_entrega_interactivo.custom_minimum_size = Vector2(400, 150)
+	panel_entrega_interactivo.custom_minimum_size = Vector2(480, 180)
 	panel_entrega_interactivo.anchors_preset = Control.PRESET_CENTER_BOTTOM
 	panel_entrega_interactivo.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	panel_entrega_interactivo.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	panel_entrega_interactivo.position = Vector2(-200, -220)
+	panel_entrega_interactivo.position = Vector2(-240, -240)
 	panel_entrega_interactivo.add_theme_stylebox_override("panel", style_panel)
 	canvas_notif.add_child(panel_entrega_interactivo)
 	
 	var vbox_entrega = VBoxContainer.new()
-	vbox_entrega.add_theme_constant_override("separation", 12)
+	vbox_entrega.add_theme_constant_override("separation", 14)
 	panel_entrega_interactivo.add_child(vbox_entrega)
 	
 	label_entrega_titulo = Label.new()
 	label_entrega_titulo.text = "TOCA LA PUERTA PARA ENTREGAR"
 	label_entrega_titulo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label_entrega_titulo.add_theme_font_size_override("font_size", 16)
-	label_entrega_titulo.add_theme_color_override("font_color", Color(1.0, 0.85, 0.0))
+	label_entrega_titulo.add_theme_font_size_override("font_size", 20)
+	label_entrega_titulo.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.96))
 	if font_moderniz:
 		label_entrega_titulo.add_theme_font_override("font", font_moderniz)
 	vbox_entrega.add_child(label_entrega_titulo)
 	
 	progress_bar_entrega = ProgressBar.new()
-	progress_bar_entrega.custom_minimum_size = Vector2(300, 24)
+	progress_bar_entrega.custom_minimum_size = Vector2(360, 26)
 	progress_bar_entrega.show_percentage = true
 	progress_bar_entrega.value = 0.0
 	progress_bar_entrega.visible = false
 	
 	var bg_bar = StyleBoxFlat.new()
-	bg_bar.bg_color = Color(0.12, 0.12, 0.16, 1.0)
-	bg_bar.set_corner_radius_all(6)
+	bg_bar.bg_color = Color(0.09, 0.10, 0.12, 0.95)
+	bg_bar.set_corner_radius_all(8)
 	progress_bar_entrega.add_theme_stylebox_override("background", bg_bar)
 	
 	var fill_bar = StyleBoxFlat.new()
-	fill_bar.bg_color = Color(1.0, 0.85, 0.0, 1.0) # Inicialmente amarillo dorado
-	fill_bar.set_corner_radius_all(6)
+	fill_bar.bg_color = Color(0.88, 0.68, 0.28, 0.95)
+	fill_bar.set_corner_radius_all(8)
 	progress_bar_entrega.add_theme_stylebox_override("fill", fill_bar)
 	vbox_entrega.add_child(progress_bar_entrega)
 	
 	btn_tocar_puerta = Button.new()
-	btn_tocar_puerta.text = "TOCAR PUERTA"
-	btn_tocar_puerta.custom_minimum_size = Vector2(300, 50)
+	btn_tocar_puerta.text = ""
+	btn_tocar_puerta.tooltip_text = "Tocar puerta"
+	btn_tocar_puerta.icon = _cargar_icono_svg("ico_tocar_puerta.svg", "puerta", Color(0.88, 0.68, 0.28, 1.0))
+	btn_tocar_puerta.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn_tocar_puerta.expand_icon = true
+	btn_tocar_puerta.custom_minimum_size = Vector2(128, 128)
+	btn_tocar_puerta.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	btn_tocar_puerta.focus_mode = Control.FOCUS_NONE
-	btn_tocar_puerta.add_theme_font_size_override("font_size", 14)
 	
 	var btn_normal = StyleBoxFlat.new()
-	btn_normal.bg_color = Color(0.05, 0.45, 0.7, 0.85)
-	btn_normal.set_corner_radius_all(10)
-	btn_normal.set_content_margin_all(10)
-	btn_normal.border_width_left = 2
-	btn_normal.border_width_top = 2
-	btn_normal.border_width_right = 2
-	btn_normal.border_width_bottom = 2
-	btn_normal.border_color = Color(0.2, 0.85, 1.0, 0.6)
+	btn_normal.bg_color = Color(0.08, 0.09, 0.11, 0.85)
+	btn_normal.set_corner_radius_all(16)
+	btn_normal.set_content_margin_all(18)
+	btn_normal.set_border_width_all(1)
+	btn_normal.border_color = Color(0.78, 0.81, 0.85, 0.28)
+	btn_normal.shadow_color = Color(0.0, 0.0, 0.0, 0.40)
+	btn_normal.shadow_size = 6
 	
 	var btn_hover = btn_normal.duplicate()
-	btn_hover.bg_color = Color(0.07, 0.55, 0.85, 0.95)
-	btn_hover.border_color = Color(0.2, 0.85, 1.0, 0.9)
+	btn_hover.bg_color = Color(0.12, 0.14, 0.17, 0.94)
+	btn_hover.border_color = Color(0.88, 0.68, 0.28, 0.88)
 	
 	var btn_pressed = btn_normal.duplicate()
-	btn_pressed.bg_color = Color(0.02, 0.3, 0.5, 0.95)
+	btn_pressed.bg_color = Color(0.88, 0.68, 0.28, 0.22)
 	
 	btn_tocar_puerta.add_theme_stylebox_override("normal", btn_normal)
 	btn_tocar_puerta.add_theme_stylebox_override("hover", btn_hover)
 	btn_tocar_puerta.add_theme_stylebox_override("pressed", btn_pressed)
-	if font_moderniz:
-		btn_tocar_puerta.add_theme_font_override("font", font_moderniz)
 	btn_tocar_puerta.pressed.connect(_on_btn_tocar_puerta_pressed)
 	vbox_entrega.add_child(btn_tocar_puerta)
 
-	# 2. PANEL DE FACTURA / REPORTE FINAL (GIGANTE)
+	# 2. PANEL DE FACTURA REALISTA (GLASSMORPHISM AUTOMOTRIZ)
 	panel_factura = PanelContainer.new()
 	panel_factura.visible = false
-	panel_factura.custom_minimum_size = Vector2(580, 480) # Factura más grande
+	panel_factura.custom_minimum_size = Vector2(1100, 680)
 	panel_factura.anchors_preset = Control.PRESET_CENTER
 	panel_factura.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	panel_factura.grow_vertical = Control.GROW_DIRECTION_BOTH
@@ -1587,51 +1613,127 @@ func _crear_ui_entrega_y_factura() -> void:
 	canvas_notif.add_child(panel_factura)
 	
 	var vbox_factura = VBoxContainer.new()
-	vbox_factura.add_theme_constant_override("separation", 18)
+	vbox_factura.add_theme_constant_override("separation", 12)
 	panel_factura.add_child(vbox_factura)
-	
+
+	var head_fac = HBoxContainer.new()
+	head_fac.add_theme_constant_override("separation", 16)
+	vbox_factura.add_child(head_fac)
+
+	var vb_emisor := VBoxContainer.new()
+	vb_emisor.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb_emisor.add_theme_constant_override("separation", 4)
+	head_fac.add_child(vb_emisor)
+
 	var lbl_fac_tit = Label.new()
-	lbl_fac_tit.text = "REPORTE DE ENTREGAS"
-	lbl_fac_tit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl_fac_tit.add_theme_font_size_override("font_size", 24) # Título más grande
-	lbl_fac_tit.add_theme_color_override("font_color", Color(1.0, 0.85, 0.0))
+	lbl_fac_tit.text = "MENSAJERIA NUESTRA TIERRA S.A.S."
+	lbl_fac_tit.add_theme_font_size_override("font_size", 32)
+	lbl_fac_tit.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 1.0))
 	if font_moderniz:
 		lbl_fac_tit.add_theme_font_override("font", font_moderniz)
-	vbox_factura.add_child(lbl_fac_tit)
+	vb_emisor.add_child(lbl_fac_tit)
+
+	var lbl_nit = Label.new()
+	lbl_nit.text = "NIT 900.482.119-4 · REGIMEN COMUN · COMPROBANTE DE LIQUIDACION"
+	lbl_nit.add_theme_font_size_override("font_size", 15)
+	lbl_nit.add_theme_color_override("font_color", Color(0.70, 0.74, 0.80, 0.85))
+	if font_moderniz:
+		lbl_nit.add_theme_font_override("font", font_moderniz)
+	vb_emisor.add_child(lbl_nit)
+
+	var badge_fac = PanelContainer.new()
+	var sb_bf = StyleBoxFlat.new()
+	sb_bf.bg_color = Color(0.09, 0.10, 0.12, 0.90)
+	sb_bf.set_border_width_all(1)
+	sb_bf.border_color = Color(0.88, 0.68, 0.28, 0.75)
+	sb_bf.set_corner_radius_all(8)
+	sb_bf.content_margin_left = 16; sb_bf.content_margin_right = 16
+	sb_bf.content_margin_top = 8; sb_bf.content_margin_bottom = 8
+	badge_fac.add_theme_stylebox_override("panel", sb_bf)
+	var lbl_bf = Label.new()
+	lbl_bf.text = "FACTURA N° NT-%d" % (int(Time.get_unix_time_from_system()) % 100000)
+	lbl_bf.add_theme_font_size_override("font_size", 18)
+	lbl_bf.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
+	if font_moderniz:
+		lbl_bf.add_theme_font_override("font", font_moderniz)
+	badge_fac.add_child(lbl_bf)
+	head_fac.add_child(badge_fac)
+
+	var sep_fac = HSeparator.new()
+	sep_fac.modulate = Color(0.78, 0.81, 0.85, 0.24)
+	vbox_factura.add_child(sep_fac)
+
+	label_factura_resumen = Label.new()
+	label_factura_resumen.text = "FECHA: --  ·  PARADAS: 0 / 0"
+	label_factura_resumen.add_theme_font_size_override("font_size", 17)
+	label_factura_resumen.add_theme_color_override("font_color", Color(0.78, 0.81, 0.85, 0.90))
+	if font_moderniz:
+		label_factura_resumen.add_theme_font_override("font", font_moderniz)
+	vbox_factura.add_child(label_factura_resumen)
+
+	var cols_hd := HBoxContainer.new()
+	cols_hd.add_theme_constant_override("separation", 12)
+	vbox_factura.add_child(cols_hd)
+	for col_info in [["CONCEPTO / DESTINATARIO", true], ["ESTADO", false], ["VALOR COP", false]]:
+		var lc := Label.new()
+		lc.text = str(col_info[0])
+		if bool(col_info[1]):
+			lc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		else:
+			lc.custom_minimum_size = Vector2(180, 0)
+			lc.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		lc.add_theme_font_size_override("font_size", 14)
+		lc.add_theme_color_override("font_color", Color(0.60, 0.65, 0.72, 0.85))
+		if font_moderniz:
+			lc.add_theme_font_override("font", font_moderniz)
+		cols_hd.add_child(lc)
 	
 	var scroll = ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(0, 240)
+	scroll.custom_minimum_size = Vector2(0, 280)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox_factura.add_child(scroll)
 	
 	vbox_factura_items = VBoxContainer.new()
-	vbox_factura_items.add_theme_constant_override("separation", 10)
+	vbox_factura_items.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox_factura_items.add_theme_constant_override("separation", 8)
 	scroll.add_child(vbox_factura_items)
+
+	var sep_tot = HSeparator.new()
+	sep_tot.modulate = Color(0.78, 0.81, 0.85, 0.24)
+	vbox_factura.add_child(sep_tot)
 	
 	label_factura_total = Label.new()
-	label_factura_total.text = "TOTAL NETO GANADO: $0"
-	label_factura_total.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label_factura_total.add_theme_font_size_override("font_size", 22) # Total más grande y visible
-	label_factura_total.add_theme_color_override("font_color", Color(0.2, 0.85, 0.35))
+	label_factura_total.text = "TOTAL NETO A PAGAR: $ 0 COP"
+	label_factura_total.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	label_factura_total.add_theme_font_size_override("font_size", 30)
+	label_factura_total.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.98))
 	if font_moderniz:
 		label_factura_total.add_theme_font_override("font", font_moderniz)
 	vbox_factura.add_child(label_factura_total)
+
+	var hb_btns_fac = HBoxContainer.new()
+	hb_btns_fac.add_theme_constant_override("separation", 18)
+	vbox_factura.add_child(hb_btns_fac)
 	
 	btn_factura_cobrar = Button.new()
-	btn_factura_cobrar.text = "ACEPTAR Y COBRAR"
-	btn_factura_cobrar.custom_minimum_size = Vector2(0, 52)
+	btn_factura_cobrar.text = "  ACEPTAR"
+	btn_factura_cobrar.icon = _cargar_icono_svg("ico_aceptar.svg", "check", Color(0.95, 0.96, 0.98, 1.0))
+	btn_factura_cobrar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_factura_cobrar.custom_minimum_size = Vector2(0, 72)
 	btn_factura_cobrar.focus_mode = Control.FOCUS_NONE
-	btn_factura_cobrar.add_theme_font_size_override("font_size", 15)
+	btn_factura_cobrar.add_theme_font_size_override("font_size", 24)
+	btn_factura_cobrar.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 1.0))
 	
 	var btn_cobrar_normal = btn_normal.duplicate()
-	btn_cobrar_normal.bg_color = Color(0.1, 0.6, 0.2, 0.85)
-	btn_cobrar_normal.border_color = Color(0.2, 0.85, 0.35, 0.6)
+	btn_cobrar_normal.bg_color = Color(0.08, 0.09, 0.11, 0.88)
+	btn_cobrar_normal.border_color = Color(0.78, 0.81, 0.85, 0.28)
 	
 	var btn_cobrar_hover = btn_cobrar_normal.duplicate()
-	btn_cobrar_hover.bg_color = Color(0.12, 0.7, 0.25, 0.95)
-	btn_cobrar_hover.border_color = Color(0.2, 0.85, 0.35, 0.9)
+	btn_cobrar_hover.bg_color = Color(0.12, 0.14, 0.17, 0.95)
+	btn_cobrar_hover.border_color = Color(0.78, 0.81, 0.85, 0.55)
 	
 	var btn_cobrar_pressed = btn_cobrar_normal.duplicate()
-	btn_cobrar_pressed.bg_color = Color(0.05, 0.4, 0.1, 0.95)
+	btn_cobrar_pressed.bg_color = Color(0.78, 0.81, 0.85, 0.20)
 	
 	btn_factura_cobrar.add_theme_stylebox_override("normal", btn_cobrar_normal)
 	btn_factura_cobrar.add_theme_stylebox_override("hover", btn_cobrar_hover)
@@ -1639,7 +1741,31 @@ func _crear_ui_entrega_y_factura() -> void:
 	if font_moderniz:
 		btn_factura_cobrar.add_theme_font_override("font", font_moderniz)
 	btn_factura_cobrar.pressed.connect(_on_btn_factura_cobrar_pressed)
-	vbox_factura.add_child(btn_factura_cobrar)
+	hb_btns_fac.add_child(btn_factura_cobrar)
+
+	btn_factura_anuncio_x2 = Button.new()
+	btn_factura_anuncio_x2.text = "  VER ANUNCIO (X2)"
+	btn_factura_anuncio_x2.icon = _cargar_icono_svg("ico_anuncio_x2.svg", "anuncio", Color(0.88, 0.68, 0.28, 1.0))
+	btn_factura_anuncio_x2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_factura_anuncio_x2.custom_minimum_size = Vector2(0, 72)
+	btn_factura_anuncio_x2.focus_mode = Control.FOCUS_NONE
+	btn_factura_anuncio_x2.add_theme_font_size_override("font_size", 24)
+	btn_factura_anuncio_x2.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 1.0))
+
+	var btn_ad_normal = btn_normal.duplicate()
+	btn_ad_normal.bg_color = Color(0.08, 0.09, 0.11, 0.88)
+	btn_ad_normal.border_color = Color(0.88, 0.68, 0.28, 0.82)
+	var btn_ad_hover = btn_ad_normal.duplicate()
+	btn_ad_hover.bg_color = Color(0.14, 0.13, 0.10, 0.96)
+	var btn_ad_pressed = btn_ad_normal.duplicate()
+	btn_ad_pressed.bg_color = Color(0.88, 0.68, 0.28, 0.25)
+	btn_factura_anuncio_x2.add_theme_stylebox_override("normal", btn_ad_normal)
+	btn_factura_anuncio_x2.add_theme_stylebox_override("hover", btn_ad_hover)
+	btn_factura_anuncio_x2.add_theme_stylebox_override("pressed", btn_ad_pressed)
+	if font_moderniz:
+		btn_factura_anuncio_x2.add_theme_font_override("font", font_moderniz)
+	btn_factura_anuncio_x2.pressed.connect(_on_btn_factura_anuncio_x2_pressed)
+	hb_btns_fac.add_child(btn_factura_anuncio_x2)
 
 func _on_btn_tocar_puerta_pressed() -> void:
 	if not esperando_cliente:
@@ -1684,7 +1810,7 @@ func _avanzar_etapa_entrega() -> void:
 			panel_entrega_interactivo.visible = false
 			
 			# Soltar y borrar la caja que lleva el jugador
-			var jugador = get_tree().get_first_node_in_group("jugador")
+			var jugador = _obtener_jugador_local()
 			if jugador and jugador.get("caja_agarrada") != null:
 				var caja = jugador.soltar_caja()
 				if caja:
@@ -1699,9 +1825,11 @@ func _avanzar_etapa_entrega() -> void:
 				"pago": 0.0,
 				"distancia": distancia_entrega_actual
 			})
-			_mostrar_notificacion("NO HAY NADIE EN CASA ENTREGA FALLIDA")
+			_reproducir_sonido_fallo()
+			_mostrar_notificacion("NO HAY NADIE EN CASA. ENTREGA FALLIDA.")
 			tiene_paquete = false
 			cerca_mensaje_mostrado = false
+			_limpiar_zona_entrega()
 			
 			# Completar entrega con fallo con un retraso para poder leer la notificacion
 			entregas_completadas += 1
@@ -1728,7 +1856,7 @@ func _completar_espera_cliente() -> void:
 	panel_entrega_interactivo.visible = false
 	
 	# Soltar y borrar la caja que lleva el jugador
-	var jugador = get_tree().get_first_node_in_group("jugador")
+	var jugador = _obtener_jugador_local()
 	if jugador and jugador.get("caja_agarrada") != null:
 		var caja = jugador.soltar_caja()
 		if caja:
@@ -1756,9 +1884,9 @@ func _completar_espera_cliente() -> void:
 	
 	_crear_efecto_satisfaccion(global_position, Color(0.15, 0.85, 0.35), Color(1.0, 0.9, 0.1))
 	if caja_actual_delicada and caja_salud < 100.0:
-		_mostrar_notificacion("ENTREGA: %s. PAGO CON DESCUENTO POR DAÑO: $%d (SALUD: %d%%)" % [cliente, int(pago), int(caja_salud)])
+		_mostrar_notificacion("ENTREGA: %s. PAGO CON DESCUENTO POR DANO: %s (SALUD: %d%%)" % [cliente, _formatear_cop(pago), int(caja_salud)])
 	else:
-		_mostrar_notificacion("EL CLIENTE " + cliente + " SALIO Y RECIBIO EL PAQUETE. PAGO: $%d" % int(pago))
+		_mostrar_notificacion("EL CLIENTE %s RECIBIO EL PAQUETE. PAGO: %s" % [cliente, _formatear_cop(pago)])
 	
 	var sonido_coche = vehiculo_instanciado.get_node_or_null("Sonido_dual") if is_instance_valid(vehiculo_instanciado) else null
 	if sonido_coche and sonido_coche.has_method("reproducir_claxon"):
@@ -1766,6 +1894,7 @@ func _completar_espera_cliente() -> void:
 		
 	tiene_paquete = false
 	cerca_mensaje_mostrado = false
+	_limpiar_zona_entrega()
 	
 	# Siguiente parada con un retraso para poder leer la notificacion
 	entregas_completadas += 1
@@ -1774,50 +1903,73 @@ func _completar_espera_cliente() -> void:
 	get_tree().create_timer(4.0).timeout.connect(func(): _siguiente_entrega())
 
 func _mostrar_reporte_final() -> void:
+	_anuncio_x2_usado = false
+	if is_instance_valid(btn_factura_anuncio_x2):
+		btn_factura_anuncio_x2.disabled = false
+		btn_factura_anuncio_x2.text = "  VER ANUNCIO (X2)"
+	if is_instance_valid(btn_factura_cobrar):
+		btn_factura_cobrar.disabled = false
+
 	# Limpiar items anteriores
 	for c in vbox_factura_items.get_children():
 		c.queue_free()
 		
 	var font_moderniz = load("res://recursos/fonts/Moderniz.otf")
 	var total_acumulado = 0.0
+	var exitos := 0
 	
 	for item in reporte_ruta:
-		var HBoxPrincipal = VBoxContainer.new() # VBox para soportar doble fila por item
+		var card_item := PanelContainer.new()
+		card_item.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var sb_item := StyleBoxFlat.new()
+		sb_item.bg_color = Color(0.09, 0.10, 0.12, 0.90)
+		sb_item.set_border_width_all(1)
+		sb_item.border_color = Color(0.78, 0.81, 0.85, 0.18)
+		sb_item.set_corner_radius_all(10)
+		sb_item.content_margin_left = 18; sb_item.content_margin_right = 18
+		sb_item.content_margin_top = 12; sb_item.content_margin_bottom = 12
+		card_item.add_theme_stylebox_override("panel", sb_item)
+		vbox_factura_items.add_child(card_item)
+
+		var HBoxPrincipal = VBoxContainer.new()
 		HBoxPrincipal.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		vbox_factura_items.add_child(HBoxPrincipal)
+		HBoxPrincipal.add_theme_constant_override("separation", 6)
+		card_item.add_child(HBoxPrincipal)
 		
 		var hbox = HBoxContainer.new()
 		hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		HBoxPrincipal.add_child(hbox)
 		
 		var lbl_nombre = Label.new()
-		lbl_nombre.text = "PUNTO %d: %s" % [item["punto"], item["cliente"]]
+		lbl_nombre.text = "PUNTO %d · %s" % [item["punto"], item["cliente"]]
 		lbl_nombre.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		lbl_nombre.add_theme_font_size_override("font_size", 17) # Fuentes de items aumentadas
+		lbl_nombre.add_theme_font_size_override("font_size", 20)
+		lbl_nombre.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 1.0))
 		if font_moderniz:
 			lbl_nombre.add_theme_font_override("font", font_moderniz)
 		hbox.add_child(lbl_nombre)
 		
 		var lbl_estado = Label.new()
 		if item["exito"]:
+			exitos += 1
 			lbl_estado.text = "ENTREGADO"
-			lbl_estado.add_theme_color_override("font_color", Color(0.2, 0.85, 0.35))
+			lbl_estado.add_theme_color_override("font_color", Color(0.24, 0.88, 0.48, 1.0))
 		else:
 			lbl_estado.text = "SIN RESPUESTA"
-			lbl_estado.add_theme_color_override("font_color", Color(1.0, 0.2, 0.2))
-		lbl_estado.add_theme_font_size_override("font_size", 16) # Estado aumentado
+			lbl_estado.add_theme_color_override("font_color", Color(0.78, 0.28, 0.26, 0.95))
+		lbl_estado.add_theme_font_size_override("font_size", 18)
 		if font_moderniz:
 			lbl_estado.add_theme_font_override("font", font_moderniz)
 		hbox.add_child(lbl_estado)
 		
 		var lbl_pago = Label.new()
-		lbl_pago.text = "  $%d" % int(item["pago"])
-		lbl_pago.add_theme_font_size_override("font_size", 18) # Pagos aumentados
+		lbl_pago.text = "   " + _formatear_cop(float(item["pago"]))
+		lbl_pago.add_theme_font_size_override("font_size", 22)
+		lbl_pago.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.98))
 		if font_moderniz:
 			lbl_pago.add_theme_font_override("font", font_moderniz)
 		hbox.add_child(lbl_pago)
 		
-		# Fila secundaria con info de salud si el paquete era delicado
 		if item.get("delicada") == true:
 			var hbox_sub = HBoxContainer.new()
 			hbox_sub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1825,21 +1977,20 @@ func _mostrar_reporte_final() -> void:
 			
 			var lbl_delicada_status = Label.new()
 			var salud_int = int(item["salud"])
-			lbl_delicada_status.text = "  -> PAQUETE DELICADO: SALUD AL %d%%" % salud_int
-			lbl_delicada_status.add_theme_font_size_override("font_size", 13)
+			lbl_delicada_status.text = "PAQUETE DELICADO · SALUD AL %d%%" % salud_int
+			lbl_delicada_status.add_theme_font_size_override("font_size", 15)
 			if salud_int == 100:
-				lbl_delicada_status.add_theme_color_override("font_color", Color(0.2, 0.85, 0.35, 0.8)) # Verde tenue
+				lbl_delicada_status.add_theme_color_override("font_color", Color(0.24, 0.88, 0.48, 0.85))
 			elif salud_int > 50:
-				lbl_delicada_status.add_theme_color_override("font_color", Color(1.0, 0.65, 0.0, 0.8)) # Naranja tenue
+				lbl_delicada_status.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.90))
 			else:
-				lbl_delicada_status.add_theme_color_override("font_color", Color(1.0, 0.2, 0.2, 0.8)) # Rojo tenue
+				lbl_delicada_status.add_theme_color_override("font_color", Color(0.78, 0.28, 0.26, 0.95))
 			if font_moderniz:
 				lbl_delicada_status.add_theme_font_override("font", font_moderniz)
 			hbox_sub.add_child(lbl_delicada_status)
 		
-		total_acumulado += item["pago"]
+		total_acumulado += float(item["pago"])
 
-	# Aplicar y mostrar descuento si existiese retraso
 	if descuento_acumulado > 0.0:
 		var hbox_desc = HBoxContainer.new()
 		hbox_desc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1848,32 +1999,101 @@ func _mostrar_reporte_final() -> void:
 		var lbl_desc_name = Label.new()
 		lbl_desc_name.text = "DESCUENTO POR RETRASO"
 		lbl_desc_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		lbl_desc_name.add_theme_font_size_override("font_size", 17)
-		lbl_desc_name.add_theme_color_override("font_color", Color(1.0, 0.2, 0.2))
+		lbl_desc_name.add_theme_font_size_override("font_size", 18)
+		lbl_desc_name.add_theme_color_override("font_color", Color(0.78, 0.28, 0.26, 0.95))
 		if font_moderniz:
 			lbl_desc_name.add_theme_font_override("font", font_moderniz)
 		hbox_desc.add_child(lbl_desc_name)
 		
 		var lbl_desc_val = Label.new()
-		lbl_desc_val.text = "-$%d" % int(descuento_acumulado)
-		lbl_desc_val.add_theme_font_size_override("font_size", 18)
-		lbl_desc_val.add_theme_color_override("font_color", Color(1.0, 0.2, 0.2))
+		lbl_desc_val.text = "-" + _formatear_cop(descuento_acumulado)
+		lbl_desc_val.add_theme_font_size_override("font_size", 20)
+		lbl_desc_val.add_theme_color_override("font_color", Color(0.78, 0.28, 0.26, 0.95))
 		if font_moderniz:
 			lbl_desc_val.add_theme_font_override("font", font_moderniz)
 		hbox_desc.add_child(lbl_desc_val)
 		
 		total_acumulado = max(total_acumulado - descuento_acumulado, 0.0)
-		
-	label_factura_total.text = "TOTAL NETO GANADO: $%d" % int(total_acumulado)
+
+	if is_instance_valid(label_factura_resumen):
+		var fecha_str := Time.get_datetime_string_from_system(false, true)
+		label_factura_resumen.text = "FECHA: %s  ·  PARADAS: %d / %d  ·  IVA: 0%% (EXENTO)" % [fecha_str, exitos, reporte_ruta.size()]
+	label_factura_total.text = "TOTAL NETO A PAGAR: " + _formatear_cop(total_acumulado) + " COP"
 	mision_activa["recompensa"] = total_acumulado
 	panel_factura.visible = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	
-	# Centrar el panel gigante de factura
 	var screen_size = panel_factura.get_viewport_rect().size
-	panel_factura.size = Vector2(580, 480)
-	panel_factura.global_position = (screen_size - panel_factura.size) * 0.5
+	var fac_size := Vector2(minf(1100.0, screen_size.x - 40.0), minf(680.0, screen_size.y - 40.0))
+	panel_factura.size = fac_size
+	panel_factura.global_position = (screen_size - fac_size) * 0.5
 
 func _on_btn_factura_cobrar_pressed() -> void:
+	panel_factura.visible = false
+	retorno_timer_activo = false
+	terminar_y_cobrar()
+
+func _on_btn_factura_anuncio_x2_pressed() -> void:
+	if _anuncio_x2_usado:
+		return
+	var gestor := get_node_or_null("/root/GestorAnuncios")
+	if not gestor or not gestor.has_method("mostrar_recompensado"):
+		_aplicar_bono_x2_y_cobrar()
+		return
+	if is_instance_valid(btn_factura_anuncio_x2):
+		btn_factura_anuncio_x2.disabled = true
+		btn_factura_anuncio_x2.text = "  CARGANDO ANUNCIO..."
+
+	var _on_ok: Callable
+	var _on_sim: Callable
+	var _on_err: Callable
+
+	var _desconectar := func() -> void:
+		if is_instance_valid(gestor):
+			if gestor.has_signal("recompensa_obtenida") and gestor.recompensa_obtenida.is_connected(_on_ok):
+				gestor.recompensa_obtenida.disconnect(_on_ok)
+			if gestor.has_signal("simulacion_ejecutada") and gestor.simulacion_ejecutada.is_connected(_on_sim):
+				gestor.simulacion_ejecutada.disconnect(_on_sim)
+			if gestor.has_signal("anuncio_fallido") and gestor.anuncio_fallido.is_connected(_on_err):
+				gestor.anuncio_fallido.disconnect(_on_err)
+
+	_on_ok = func(_amt: int, _tipo: String) -> void:
+		_desconectar.call()
+		_aplicar_bono_x2_y_cobrar()
+
+	_on_sim = func(formato: String) -> void:
+		if formato == "RECOMPENSADO":
+			_desconectar.call()
+			_aplicar_bono_x2_y_cobrar()
+
+	_on_err = func(formato: String, msg: String) -> void:
+		if formato == "RECOMPENSADO":
+			_desconectar.call()
+			if is_instance_valid(btn_factura_anuncio_x2):
+				btn_factura_anuncio_x2.disabled = false
+				btn_factura_anuncio_x2.text = "  VER ANUNCIO (X2)"
+			_mostrar_notificacion("No se pudo cargar el anuncio: " + msg)
+
+	if gestor.has_signal("recompensa_obtenida"):
+		gestor.recompensa_obtenida.connect(_on_ok)
+	if gestor.has_signal("simulacion_ejecutada"):
+		gestor.simulacion_ejecutada.connect(_on_sim)
+	if gestor.has_signal("anuncio_fallido"):
+		gestor.anuncio_fallido.connect(_on_err)
+	gestor.call("mostrar_recompensado")
+
+func _aplicar_bono_x2_y_cobrar() -> void:
+	if _anuncio_x2_usado:
+		return
+	_anuncio_x2_usado = true
+	var pago_actual := float(mision_activa.get("recompensa", 0.0))
+	var pago_doble := pago_actual * 2.0
+	mision_activa["recompensa"] = pago_doble
+	if is_instance_valid(label_factura_total):
+		label_factura_total.text = "BONO X2 ACTIVADO: " + _formatear_cop(pago_doble)
+	if is_instance_valid(btn_factura_anuncio_x2):
+		btn_factura_anuncio_x2.disabled = true
+		btn_factura_anuncio_x2.text = "  BONO X2 ACTIVADO"
 	panel_factura.visible = false
 	retorno_timer_activo = false
 	terminar_y_cobrar()
@@ -1965,7 +2185,11 @@ func cargar_caja_desde_area(jugador: Node3D, zc_pos: Vector3) -> void:
 			marker_cajas = vehiculo_instanciado.find_child("ZonaCarga", true, false)
 
 	# Colocar caja visual estatica en EspacioCajas directamente
-	_colocar_caja_visual_en_espacio(marker_cajas)
+	var tam_caja: String = str(caja.get_meta("tamano_caja", "")) if is_instance_valid(caja) else ""
+	if tam_caja.is_empty():
+		var tamanos := ["pequena", "mediana", "grande"]
+		tam_caja = tamanos[randi() % tamanos.size()]
+	_colocar_caja_visual_en_espacio(marker_cajas, tam_caja)
 
 	_crear_efecto_satisfaccion(zc_pos, Color(1.0, 0.85, 0.0), Color(0.0, 0.85, 1.0))
 	cajas_cargadas += 1
@@ -1985,10 +2209,19 @@ func cargar_caja_desde_area(jugador: Node3D, zc_pos: Vector3) -> void:
 		_actualizar_gps_celular(base_posicion, "Confirmar Salida con Jefe")
 
 
-func _colocar_caja_visual_en_espacio(marker_cajas: Node3D) -> void:
-	if not marker_cajas or not caja_escena:
+func _colocar_caja_visual_en_espacio(marker_cajas: Node3D, tamano_caja: String = "mediana") -> void:
+	if not marker_cajas:
 		return
-	var visual_caja = caja_escena.instantiate()
+	var ruta_glb := "res://mundo/logistica/mensajero/cajas/caja_%s.glb" % tamano_caja
+	var visual_caja: Node3D = null
+	if ResourceLoader.exists(ruta_glb):
+		var escena_glb := load(ruta_glb) as PackedScene
+		if escena_glb:
+			visual_caja = escena_glb.instantiate() as Node3D
+	if not visual_caja and caja_escena:
+		visual_caja = caja_escena.instantiate() as Node3D
+	if not visual_caja:
+		return
 	
 	# Si la caja actual es delicada, aplicar estilo visual aquí también
 	if caja_actual_delicada:
@@ -2030,6 +2263,10 @@ func _colocar_caja_visual_en_espacio(marker_cajas: Node3D) -> void:
 	visual_caja.rotation = Vector3.ZERO
 	cajas_visuales_instanciadas.append(visual_caja)
 
+var _hiage_ui_layer: CanvasLayer = null
+var _hiage_btn_accion: Button = null
+
+
 func _inicializar_zona_carga_furgon() -> void:
 	cajas_visuales_instanciadas.clear()
 	if not is_instance_valid(vehiculo_instanciado):
@@ -2042,23 +2279,216 @@ func _inicializar_zona_carga_furgon() -> void:
 		marker_cajas = vehiculo_instanciado.find_child("ZonaCarga", true, false)
 		
 	if marker_cajas:
-		# 1. Crear Area3D dinámica de colisión
 		area_carga_dinamica = Area3D.new()
 		area_carga_dinamica.collision_layer = 0
 		area_carga_dinamica.collision_mask = 4294967295
 		
 		var collision = CollisionShape3D.new()
 		var box_shape = BoxShape3D.new()
-		box_shape.size = Vector3(2.2, 2.0, 2.2)
+		box_shape.size = Vector3(2.8, 2.4, 3.2)
 		collision.shape = box_shape
 		area_carga_dinamica.add_child(collision)
 		
 		marker_cajas.add_child(area_carga_dinamica)
-		area_carga_dinamica.position = Vector3.ZERO
-		
-		# Conectar señal de entrada
+		area_carga_dinamica.position = Vector3(0.0, 0.0, 1.2)
 		area_carga_dinamica.body_entered.connect(_on_zona_carga_dinamica_body_entered)
 
+	_asegurar_ui_hiage_cajas()
+
+
+func _formatear_cop(valor: float) -> String:
+	var entero: int = int(round(absf(valor)))
+	var texto: String = str(entero)
+	var longitud: int = texto.length()
+	var out: String = ""
+	for i in range(longitud):
+		out = texto[longitud - 1 - i] + out
+		if i < longitud - 1 and (i + 1) % 3 == 0:
+			out = "." + out
+	return "$ " + out
+
+func _cargar_icono_svg(archivo_svg: String, fallback_tipo: String, fallback_col: Color) -> Texture2D:
+	var ruta := "res://interfaz/hud/mensajeria/" + archivo_svg
+	if ResourceLoader.exists(ruta):
+		var tex := load(ruta) as Texture2D
+		if tex:
+			return tex
+	return _crear_icono_ui(fallback_tipo, fallback_col)
+
+func _crear_icono_ui(tipo: String, col: Color) -> ImageTexture:
+	var s := 32
+	var img := Image.create(s, s, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	if tipo == "caja":
+		for y in range(7, 26):
+			for x in range(5, 27):
+				if x == 5 or x == 26 or y == 7 or y == 25 or y == 13 or (x >= 14 and x <= 17 and y <= 16):
+					img.set_pixel(x, y, col)
+	elif tipo == "puerta":
+		for y in range(4, 28):
+			for x in range(8, 24):
+				if x == 8 or x == 23 or y == 4 or y == 27 or (x >= 18 and x <= 20 and y >= 15 and y <= 17):
+					img.set_pixel(x, y, col)
+	elif tipo == "check":
+		for i in range(7):
+			for t in range(-1, 2):
+				img.set_pixel(7 + i, 16 + i + t, col)
+		for i in range(13):
+			for t in range(-1, 2):
+				img.set_pixel(13 + i, 22 - i + t, col)
+	elif tipo == "anuncio":
+		for y in range(6, 26):
+			for x in range(4, 28):
+				if x == 4 or x == 27 or y == 6 or y == 25:
+					img.set_pixel(x, y, col)
+		for i in range(8):
+			for y in range(11 + i / 2, 21 - i / 2):
+				img.set_pixel(12 + i, y, col)
+	return ImageTexture.create_from_image(img)
+
+func _baul_esta_abierto() -> bool:
+	if not is_instance_valid(vehiculo_instanciado):
+		return false
+	if "_baul_abierto" in vehiculo_instanciado:
+		return bool(vehiculo_instanciado.get("_baul_abierto")) or bool(vehiculo_instanciado.get("probar_baul_abierto"))
+	return true
+
+func _asegurar_ui_hiage_cajas() -> void:
+	if is_instance_valid(_hiage_ui_layer):
+		return
+	_hiage_ui_layer = CanvasLayer.new()
+	_hiage_ui_layer.layer = 60
+	_hiage_ui_layer.visible = false
+	add_child(_hiage_ui_layer)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	center.offset_top = -210
+	center.offset_bottom = -80
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hiage_ui_layer.add_child(center)
+
+	_hiage_btn_accion = Button.new()
+	_hiage_btn_accion.text = ""
+	_hiage_btn_accion.tooltip_text = "Cargar o sacar caja"
+	_hiage_btn_accion.custom_minimum_size = Vector2(128, 128)
+	_hiage_btn_accion.focus_mode = Control.FOCUS_NONE
+	_hiage_btn_accion.icon = _cargar_icono_svg("ico_cargar_caja.svg", "caja", Color(0.88, 0.68, 0.28, 1.0))
+	_hiage_btn_accion.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hiage_btn_accion.expand_icon = true
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.08, 0.09, 0.11, 0.88)
+	sb.set_border_width_all(1)
+	sb.border_color = Color(0.78, 0.81, 0.85, 0.28)
+	sb.set_corner_radius_all(16)
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	sb.shadow_size = 6
+	sb.set_content_margin_all(20)
+	var sb_h := sb.duplicate() as StyleBoxFlat
+	sb_h.bg_color = Color(0.12, 0.14, 0.17, 0.95)
+	sb_h.border_color = Color(0.88, 0.68, 0.28, 0.88)
+	_hiage_btn_accion.add_theme_stylebox_override("normal", sb)
+	_hiage_btn_accion.add_theme_stylebox_override("hover", sb_h)
+	_hiage_btn_accion.pressed.connect(_on_hiage_btn_accion_pressed)
+	center.add_child(_hiage_btn_accion)
+
+
+func _reproducir_sonido_fallo() -> void:
+	var sr := 22050
+	var dur := 0.42
+	var samples := int(sr * dur)
+	var data := PackedByteArray()
+	data.resize(samples * 2)
+	for i in range(samples):
+		var t := float(i) / float(sr)
+		var freq := 210.0 if t < 0.18 else 155.0
+		var gap := 0.0 if (t >= 0.17 and t <= 0.21) else 1.0
+		var env := (1.0 - t / dur) * gap
+		var val := int(clampf(sin(TAU * freq * t) * env * 0.45, -1.0, 1.0) * 32767.0)
+		data.encode_s16(i * 2, val)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sr
+	wav.data = data
+	var p := AudioStreamPlayer.new()
+	p.stream = wav
+	add_child(p)
+	p.play()
+	p.finished.connect(func(): if is_instance_valid(p): p.queue_free())
+
+
+func _actualizar_ui_hiage_cajas() -> void:
+	if not is_instance_valid(_hiage_ui_layer) or not is_instance_valid(_hiage_btn_accion):
+		return
+	if not is_instance_valid(vehiculo_instanciado) or (estado_actual != EstadoTrabajo.CARGANDO and estado_actual != EstadoTrabajo.ENTREGANDO):
+		_hiage_ui_layer.visible = false
+		return
+
+	var jugador := _obtener_jugador_local()
+	if not is_instance_valid(jugador) or not jugador.visible:
+		_hiage_ui_layer.visible = false
+		return
+
+	var punto_trasero := vehiculo_instanciado.to_global(Vector3(0.0, 0.8, 2.2))
+	if jugador.global_position.distance_to(punto_trasero) > 3.2:
+		_hiage_ui_layer.visible = false
+		return
+
+	var tiene_caja_mano: bool = jugador.get("caja_agarrada") != null
+	var baul_abierto := _baul_esta_abierto()
+	var col_ico := Color(0.88, 0.68, 0.28, 1.0) if baul_abierto else Color(0.65, 0.68, 0.74, 0.65)
+	if estado_actual == EstadoTrabajo.CARGANDO and tiene_caja_mano:
+		_hiage_btn_accion.icon = _cargar_icono_svg("ico_cargar_caja.svg", "caja", col_ico)
+		_hiage_btn_accion.modulate = Color(1, 1, 1, 1) if baul_abierto else Color(0.6, 0.6, 0.6, 0.75)
+		_hiage_btn_accion.tooltip_text = "Cargar caja" if baul_abierto else "Abre el baul para cargar"
+		_hiage_ui_layer.visible = true
+	elif estado_actual == EstadoTrabajo.ENTREGANDO and not tiene_paquete and not tiene_caja_mano:
+		_hiage_btn_accion.icon = _cargar_icono_svg("ico_sacar_caja.svg", "caja", col_ico)
+		_hiage_btn_accion.modulate = Color(1, 1, 1, 1) if baul_abierto else Color(0.6, 0.6, 0.6, 0.75)
+		_hiage_btn_accion.tooltip_text = "Sacar paquete" if baul_abierto else "Abre el baul para sacar"
+		_hiage_ui_layer.visible = true
+	elif estado_actual == EstadoTrabajo.ENTREGANDO and tiene_paquete and tiene_caja_mano:
+		_hiage_btn_accion.icon = _cargar_icono_svg("ico_guardar_caja.svg", "check", col_ico)
+		_hiage_btn_accion.modulate = Color(1, 1, 1, 1) if baul_abierto else Color(0.6, 0.6, 0.6, 0.75)
+		_hiage_btn_accion.tooltip_text = "Guardar caja en vehiculo" if baul_abierto else "Abre el baul para guardar"
+		_hiage_ui_layer.visible = true
+	else:
+		_hiage_ui_layer.visible = false
+
+
+func _on_hiage_btn_accion_pressed() -> void:
+	var jugador := _obtener_jugador_local()
+	if not is_instance_valid(jugador) or not is_instance_valid(vehiculo_instanciado):
+		return
+	if not _baul_esta_abierto():
+		_mostrar_notificacion("Abre la puerta del baul primero para mover las cajas.")
+		return
+	if estado_actual == EstadoTrabajo.CARGANDO and jugador.get("caja_agarrada") != null:
+		var zc := vehiculo_instanciado.to_global(Vector3(0.0, 0.8, 1.5))
+		cargar_caja_desde_area(jugador, zc)
+	elif estado_actual == EstadoTrabajo.ENTREGANDO and not tiene_paquete and jugador.get("caja_agarrada") == null:
+		if not cajas_visuales_instanciadas.is_empty():
+			var ultima: Node3D = cajas_visuales_instanciadas.pop_back() as Node3D
+			if is_instance_valid(ultima):
+				ultima.queue_free()
+		if caja_escena:
+			var nueva_caja: Node3D = caja_escena.instantiate() as Node3D
+			if jugador.has_method("agarrar_caja"):
+				jugador.call("agarrar_caja", nueva_caja)
+			tiene_paquete = true
+			_mostrar_notificacion("PAQUETE SACADO DEL VEHICULO. ENTREGALO EN LA PUERTA DE LA CASA.")
+			if not destinos_pendientes.is_empty():
+				_actualizar_gps_celular(destinos_pendientes[0], "Entregar en Puerta")
+	elif estado_actual == EstadoTrabajo.ENTREGANDO and tiene_paquete and jugador.get("caja_agarrada") != null:
+		var caja_devuelta = jugador.soltar_caja()
+		if is_instance_valid(caja_devuelta):
+			caja_devuelta.queue_free()
+		var marker_cajas: Node3D = vehiculo_instanciado.find_child("EspacioCajas", true, false)
+		if marker_cajas:
+			_colocar_caja_visual_en_espacio(marker_cajas, "mediana")
+		tiene_paquete = false
+		_mostrar_notificacion("CAJA GUARDADA NUEVAMENTE EN EL VEHICULO.")
+	_actualizar_ui_hiage_cajas()
+
 func _on_zona_carga_dinamica_body_entered(_body: Node3D) -> void:
-	# Carga automática desactivada. El jugador debe usar el botón de la UI "SOLTAR CAJA".
-	pass
+	_actualizar_ui_hiage_cajas()

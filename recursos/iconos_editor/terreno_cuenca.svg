@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- Cuenca excavada -->
+  <ellipse cx="32" cy="26" rx="22" ry="11" fill="#ffffff" fill-opacity="0.12" stroke="#ffffff" stroke-width="2.4"/>
+  <path d="M10 26 Q10 50 32 50 Q54 50 54 26" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+  <ellipse cx="32" cy="28" rx="12" ry="5.5" stroke="#ffffff" stroke-opacity="0.55" stroke-width="1.8"/>
+  <path d="M20 40 Q32 45 44 40" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.8" stroke-linecap="round"/>
+</svg>

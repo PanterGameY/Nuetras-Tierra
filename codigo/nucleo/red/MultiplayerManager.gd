@@ -11,7 +11,7 @@ extends Node
 const PLAYER_SCENE: String = "res://modelos3d/personajes/Jugador/JugadorVoxel.tscn"
 const VEHICLE_SCENE: String = "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn"
 const VEHICLE_SCENE_FALLBACK: String = "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn"
-const MAX_JUGADORES: int = 5
+const MAX_JUGADORES: int = 6
 
 # Coordenadas base en el parqueadero principal (junto al remolque carpado)
 const BASE_PLAYER_POS := Vector3(30.4923, 0.95, 786.3555)
@@ -82,6 +82,10 @@ func _ready() -> void:
 	if not raiz:
 		return
 
+	var net_sig = get_node_or_null("/root/Network")
+	if net_sig and net_sig.has_signal("lista_jugadores_actualizada") and not net_sig.lista_jugadores_actualizada.is_connected(_on_lista_jugadores_red_actualizada):
+		net_sig.lista_jugadores_actualizada.connect(_on_lista_jugadores_red_actualizada)
+
 	_configurar_contenedores(raiz)
 	_ocultar_nodos_default(raiz)
 	_crear_hud_multijugador(raiz)
@@ -110,10 +114,16 @@ func _ready() -> void:
 		if not es_dedicado:
 			_asignar_y_spawnear_peer.call_deferred(1)
 
-		# Si ya existen clientes conectados que llegaron antes de que el Host cargara la escena,
-		# enviarles una solicitud para que anuncien su presencia
-		for p in multiplayer.get_peers():
-			solicitar_listo_a_peer.rpc_id(p)
+		# Esperar brevemente a que los clientes terminen de cambiar a esta escena antes de consultar
+		# para evitar errores "Node not found: EditorMapas/MultiplayerManager" durante la pantalla de carga.
+		var t_srv := get_tree().create_timer(2.0)
+		t_srv.timeout.connect(func() -> void:
+			if not is_inside_tree() or not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+				return
+			for p in multiplayer.get_peers():
+				if _buscar_entidad("Jugador_" + str(p)) == null:
+					solicitar_listo_a_peer.rpc_id(p)
+		)
 	else:
 		# Somos Cliente: iniciar ciclo de handshake robusto con el Host
 		_iniciar_handshake_cliente()
@@ -395,13 +405,14 @@ func peer_listo(nombre_cliente: String = "", modelo_vehiculo: String = "", apari
 	if _slots_ocupados.size() >= MAX_JUGADORES and not _slots_ocupados.has(peer_id):
 		return
 
-	if nombre_cliente.strip_edges() != "":
+	var nom_cli := nombre_cliente.strip_edges()
+	if nom_cli != "" and nom_cli != "Jugador" and nom_cli != "Conductor":
 		var net = get_node_or_null("/root/Network")
 		if net:
-			net.nombres_jugadores[peer_id] = nombre_cliente.strip_edges()
+			net.nombres_jugadores[peer_id] = nom_cli
 		var red = get_node_or_null("/root/RedManager")
 		if red:
-			red.nombres_jugadores[peer_id] = nombre_cliente.strip_edges()
+			red.nombres_jugadores[peer_id] = nom_cli
 
 	# 1. Sincronizar lista completa de nombres al cliente entrante
 	var net_node = get_node_or_null("/root/Network")
@@ -438,7 +449,8 @@ func peer_listo(nombre_cliente: String = "", modelo_vehiculo: String = "", apari
 
 @rpc("authority", "call_local", "reliable")
 func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: String = "", modelo_vehiculo: String = "") -> void:
-	var nombre_mostrar = nombre_jugador if nombre_jugador != "" else _obtener_nombre_jugador(peer_id)
+	var nom_param := nombre_jugador.strip_edges()
+	var nombre_mostrar := nom_param if (nom_param != "" and nom_param != "Jugador") else _obtener_nombre_jugador(peer_id)
 
 	if type == "player":
 		var node_name = "Jugador_" + str(peer_id)
@@ -509,8 +521,13 @@ func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: Str
 		# CRÍTICO: Asignar autoridad ANTES de add_child()
 		vehicle.set_multiplayer_authority(peer_id)
 		vehicle.position = pos_veh_segura
-		if es_veh_local and vehicle is RigidBody3D:
-			(vehicle as RigidBody3D).freeze = true
+		if vehicle is RigidBody3D:
+			var rb := vehicle as RigidBody3D
+			if es_veh_local:
+				rb.freeze = true
+			else:
+				rb.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+				rb.freeze = true
 
 		_add_synchronizer(vehicle, peer_id, {
 			".:global_position": SceneReplicationConfig.REPLICATION_MODE_ALWAYS,
@@ -809,6 +826,10 @@ func spawn_trailer_red(peer_id: int, ruta_trailer: String, pos: Vector3, rot_y: 
 	trailer.set_multiplayer_authority(peer_id)
 	trailer.position = pos
 	trailer.rotation = Vector3(0.0, rot_y, 0.0)
+	if trailer is RigidBody3D and peer_id != multiplayer.get_unique_id():
+		var rb_tr := trailer as RigidBody3D
+		rb_tr.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+		rb_tr.freeze = true
 	_trailers_activos[peer_id] = {"ruta": ruta, "pos": pos, "rot_y": rot_y}
 	_add_synchronizer(trailer, peer_id, {
 		".:global_position": SceneReplicationConfig.REPLICATION_MODE_ALWAYS,
@@ -825,7 +846,7 @@ func _add_synchronizer(node: Node, authority: int, properties: Dictionary) -> vo
 	sync.name = "Sync"
 	sync.set_multiplayer_authority(authority)
 	sync.replication_interval = 0.05 # 20 Hz fluido sin saturar CPU ni canal WebRTC
-	sync.delta_interval = 0.05
+	sync.delta_interval = 0.10
 	var replication_config = SceneReplicationConfig.new()
 	for prop in properties.keys():
 		var mode = properties[prop]
@@ -860,18 +881,41 @@ func _agregar_etiqueta_nombre_3d(target: Node3D, texto: String, offset: Vector3)
 		lbl.font = load("res://recursos/fonts/Moderniz.otf")
 	target.add_child(lbl)
 
+func _on_lista_jugadores_red_actualizada(_nombres: Dictionary) -> void:
+	_actualizar_etiquetas_nombres_en_mundo()
+
+func _actualizar_etiquetas_nombres_en_mundo() -> void:
+	if is_instance_valid(_contenedor_jugadores):
+		for child in _contenedor_jugadores.get_children():
+			if child.name.begins_with("Jugador_"):
+				var pid := int(child.name.trim_prefix("Jugador_"))
+				var lbl := child.get_node_or_null("NombreJugador3D") as Label3D
+				if lbl:
+					lbl.text = _obtener_nombre_jugador(pid).to_upper()
+	if is_instance_valid(_contenedor_vehiculos):
+		for child in _contenedor_vehiculos.get_children():
+			if child.name.begins_with("Vehiculo_"):
+				var pid := int(child.name.trim_prefix("Vehiculo_"))
+				var lbl := child.get_node_or_null("NombreJugador3D") as Label3D
+				if lbl:
+					lbl.text = "🚛 " + _obtener_nombre_jugador(pid).to_upper()
+
 func _obtener_nombre_jugador(peer_id: int) -> String:
-	if peer_id == multiplayer.get_unique_id():
+	if is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer() and peer_id == multiplayer.get_unique_id():
 		var datos = get_node_or_null("/root/DatosUsuario")
 		if datos and "nombre_usuario" in datos and String(datos.nombre_usuario).strip_edges() != "":
 			return String(datos.nombre_usuario).strip_edges()
-	var pm = get_node_or_null("/root/PlayersManager")
-	if pm and pm.has_method("obtener_nombre"):
-		return pm.obtener_nombre(peer_id)
 	var net = get_node_or_null("/root/Network")
 	if net and "nombres_jugadores" in net and net.nombres_jugadores.has(peer_id):
-		return String(net.nombres_jugadores[peer_id])
-	return "CONDUCTOR #" + str(peer_id)
+		var nom_net := String(net.nombres_jugadores[peer_id]).strip_edges()
+		if nom_net != "" and not nom_net.begins_with("JUGADOR "):
+			return nom_net
+	var pm = get_node_or_null("/root/PlayersManager")
+	if pm and pm.has_method("obtener_nombre"):
+		var nom_pm := String(pm.obtener_nombre(peer_id)).strip_edges()
+		if nom_pm != "" and not nom_pm.begins_with("CONDUCTOR #"):
+			return nom_pm
+	return "Jugador"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # HUD DE ESTADO MULTIJUGADOR Y NOTIFICACIONES EN PANTALLA

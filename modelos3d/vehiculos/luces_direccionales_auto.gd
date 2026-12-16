@@ -17,6 +17,12 @@ extends Node3D
 		if is_node_ready():
 			_crear_luces_por_codigo()
 
+## Asigna aquí las mallas MeshInstance3D de las direccionales IZQUIERDAS para iluminarlas por emisión
+@export var mallas_izquierda: Array[NodePath] = []
+
+## Asigna aquí las mallas MeshInstance3D de las direccionales DERECHAS para iluminarlas por emisión
+@export var mallas_derecha: Array[NodePath] = []
+
 @export_group("Configuración Visual")
 ## Color del destello (Ámbar / Naranja oficial)
 @export var color_direccional: Color = Color(1.0, 0.55, 0.0, 1.0):
@@ -38,10 +44,13 @@ extends Node3D
 
 var _direccional_izq_lights: Array[Light3D] = []
 var _direccional_der_lights: Array[Light3D] = []
+var _materiales_emision_izq: Array[StandardMaterial3D] = []
+var _materiales_emision_der: Array[StandardMaterial3D] = []
 
 var _parpadeando_izq: bool = false
 var _parpadeando_der: bool = false
 var _estacionarias_activas: bool = false
+var conductor_presente: bool = false
 
 var _blink_timer: float = 0.0
 var _energia_dir_izq: float = 0.0
@@ -58,7 +67,30 @@ func _ready() -> void:
 		_autodetectar_rutas_inspector()
 
 	_crear_luces_por_codigo()
+	_preparar_mallas_emision(mallas_izquierda, _materiales_emision_izq)
+	_preparar_mallas_emision(mallas_derecha, _materiales_emision_der)
 	_actualizar_luces(0.0, 0.0)
+
+
+func _preparar_mallas_emision(paths: Array[NodePath], destino: Array[StandardMaterial3D]) -> void:
+	destino.clear()
+	for path in paths:
+		if path.is_empty():
+			continue
+		var mi := get_node_or_null(path) as MeshInstance3D
+		if not is_instance_valid(mi) and get_parent() and get_parent().get_parent():
+			var base_name := str(path).get_file()
+			if not base_name.is_empty():
+				mi = get_parent().get_parent().find_child(base_name, true, false) as MeshInstance3D
+		if not is_instance_valid(mi) or mi.mesh == null or mi.mesh.get_surface_count() == 0:
+			continue
+		var base_mat := mi.get_active_material(0)
+		var mat_em := (base_mat.duplicate() as StandardMaterial3D) if base_mat is StandardMaterial3D else StandardMaterial3D.new()
+		mat_em.emission_enabled = true
+		mat_em.emission = color_direccional
+		mat_em.emission_energy_multiplier = 0.0
+		mi.set_surface_override_material(0, mat_em)
+		destino.append(mat_em)
 
 func _autodetectar_rutas_inspector() -> void:
 	luces_izquierda.clear()
@@ -168,9 +200,13 @@ func _physics_process(delta: float) -> void:
 	if Engine.is_editor_hint():
 		return
 
-	var q_down := Input.is_physical_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_Q) or Input.is_action_pressed("inclin-izq")
-	var e_down := Input.is_physical_key_pressed(KEY_E) or Input.is_key_pressed(KEY_E) or Input.is_action_pressed("inclin-der")
-	var c_down := Input.is_physical_key_pressed(KEY_C) or Input.is_key_pressed(KEY_C) or Input.is_action_pressed("crouch")
+	var q_down := false
+	var e_down := false
+	var c_down := false
+	if conductor_presente:
+		q_down = Input.is_physical_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_Q) or Input.is_action_pressed("inclin-izq")
+		e_down = Input.is_physical_key_pressed(KEY_E) or Input.is_key_pressed(KEY_E) or Input.is_action_pressed("inclin-der")
+		c_down = Input.is_physical_key_pressed(KEY_C) or Input.is_key_pressed(KEY_C) or Input.is_action_pressed("crouch")
 
 	if q_down and not _key_q_was_pressed:
 		toggle_direccional_izquierda()
@@ -213,7 +249,20 @@ func _actualizar_luces(dir_izq: float, dir_der: float) -> void:
 			if l_der is SpotLight3D: l_der.light_energy = dir_der
 			elif l_der is OmniLight3D: l_der.light_energy = dir_der * 0.20
 
+	var em_izq: float = dir_izq * 3.0 if dir_izq > 0.01 else 0.0
+	for m_izq in _materiales_emision_izq:
+		if is_instance_valid(m_izq):
+			m_izq.emission = color_direccional
+			m_izq.emission_energy_multiplier = em_izq
+
+	var em_der: float = dir_der * 3.0 if dir_der > 0.01 else 0.0
+	for m_der in _materiales_emision_der:
+		if is_instance_valid(m_der):
+			m_der.emission = color_direccional
+			m_der.emission_energy_multiplier = em_der
+
 func set_conductor_presente(presente: bool) -> void:
+	conductor_presente = presente
 	if not presente:
 		_parpadeando_izq = false
 		_parpadeando_der = false

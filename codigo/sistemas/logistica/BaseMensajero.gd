@@ -32,6 +32,8 @@ var _canvas_layer: CanvasLayer = null
 var _ui_box: PanelContainer = null
 var _text_label: RichTextLabel = null
 var _buttons_box: BoxContainer = null
+var _mesh_estacionamiento: MeshInstance3D = null
+var _lbl_estacionamiento: Label3D = null
 
 func _ready() -> void:
 	if not mensajero_node:
@@ -46,29 +48,29 @@ func _ready() -> void:
 		
 		# 1. Label3D flotante
 		var label3d = Label3D.new()
-		label3d.text = "OFICINA DE MENSAJERIA"
+		label3d.text = "RECEPCION MENSAJERIA"
 		label3d.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		label3d.font_size = 72
-		label3d.outline_size = 18
-		label3d.modulate = Color(0.0, 0.85, 1.0) # Celeste neón muy brillante
-		label3d.position = Vector3(0, 2.3, 0)
+		label3d.font_size = 56
+		label3d.outline_size = 14
+		label3d.modulate = Color(0.92, 0.74, 0.32)
+		label3d.position = Vector3(0, 2.2, 0)
 		area_dialogo.add_child(label3d)
 		
-		# 2. Marca cyan neón circular en el suelo
+		# 2. Marca ámbar instrumental circular en el suelo
 		var visual_floor = MeshInstance3D.new()
 		var ring = CylinderMesh.new()
-		ring.top_radius = 1.6
-		ring.bottom_radius = 1.6
+		ring.top_radius = 1.3
+		ring.bottom_radius = 1.3
 		ring.height = 0.03
 		ring.radial_segments = 32
 		
 		var mat = StandardMaterial3D.new()
 		mat.shading_mode = StandardMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = Color(0.0, 0.85, 1.0, 0.45)
+		mat.albedo_color = Color(0.88, 0.68, 0.28, 0.42)
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		mat.emission_enabled = true
-		mat.emission = Color(0.0, 0.85, 1.0)
-		mat.emission_energy_multiplier = 5.0
+		mat.emission = Color(0.88, 0.68, 0.28)
+		mat.emission_energy_multiplier = 2.0
 		
 		visual_floor.mesh = ring
 		visual_floor.material_override = mat
@@ -77,9 +79,67 @@ func _ready() -> void:
 
 	if area_vehiculo:
 		area_vehiculo.body_entered.connect(_on_vehiculo_body_entered)
+		area_vehiculo.body_exited.connect(_on_vehiculo_body_exited)
+		_crear_visual_estacionamiento()
+
+
+func _es_jugador_local(body: Node) -> bool:
+	if not is_instance_valid(body) or not body.is_in_group("jugador"):
+		return false
+	if multiplayer and multiplayer.has_multiplayer_peer():
+		return body.is_multiplayer_authority()
+	return true
+
+
+func _crear_visual_estacionamiento() -> void:
+	if not area_vehiculo:
+		return
+	_mesh_estacionamiento = MeshInstance3D.new()
+	_mesh_estacionamiento.name = "VisualEstacionamiento"
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(4.4, 6.0)
+	_mesh_estacionamiento.mesh = plane
+	_mesh_estacionamiento.position = Vector3(0.0, -0.96, 0.0)
+
+	var shader_res = load("res://shaders/marco_zona_suelo.gdshader")
+	if shader_res:
+		var mat := ShaderMaterial.new()
+		mat.shader = shader_res
+		mat.set_shader_parameter("line_color", Color(0.88, 0.68, 0.28, 0.92))
+		mat.set_shader_parameter("line_thickness", 0.06)
+		mat.set_shader_parameter("corner_radius", 0.15)
+		mat.set_shader_parameter("trail_speed", 2.5)
+		mat.set_shader_parameter("pulse_speed", 1.8)
+		mat.set_shader_parameter("es_circulo", false)
+		_mesh_estacionamiento.material_override = mat
+	else:
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = Color(0.88, 0.68, 0.28, 0.45)
+		_mesh_estacionamiento.material_override = mat
+	area_vehiculo.add_child(_mesh_estacionamiento)
+
+	_lbl_estacionamiento = Label3D.new()
+	_lbl_estacionamiento.text = "P · ESTACIONAMIENTO REPARTO"
+	_lbl_estacionamiento.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_lbl_estacionamiento.font_size = 48
+	_lbl_estacionamiento.outline_size = 12
+	_lbl_estacionamiento.modulate = Color(0.92, 0.74, 0.32)
+	_lbl_estacionamiento.position = Vector3(0.0, 1.8, 0.0)
+	area_vehiculo.add_child(_lbl_estacionamiento)
+
+
+func _actualizar_color_estacionamiento(estacionado: bool) -> void:
+	var col := Color(0.20, 0.85, 0.35, 0.95) if estacionado else Color(0.88, 0.68, 0.28, 0.92)
+	if is_instance_valid(_mesh_estacionamiento) and _mesh_estacionamiento.material_override is ShaderMaterial:
+		(_mesh_estacionamiento.material_override as ShaderMaterial).set_shader_parameter("line_color", col)
+	if is_instance_valid(_lbl_estacionamiento):
+		_lbl_estacionamiento.modulate = col
+		_lbl_estacionamiento.text = "VEHICULO ESTACIONADO" if estacionado else "P · ESTACIONAMIENTO REPARTO"
 
 func _on_dialogo_body_entered(body: Node3D) -> void:
-	if body.is_in_group("jugador"):
+	if _es_jugador_local(body):
 		jugador_cerca = body
 		
 		# Evitar abrir automáticamente el diálogo si el jugador está ocupado cargando o en ruta de entrega
@@ -102,11 +162,18 @@ func _on_vehiculo_body_entered(body: Node3D) -> void:
 	var vehiculo_trabajo = mensajero_node.get("vehiculo_instanciado")
 	var estado_actual = mensajero_node.get("estado_actual")
 	
-	# Estado 4 es EstadoTrabajo.RETORNANDO
-	if body == vehiculo_trabajo and estado_actual == 4:
-		# En lugar de cobrar automáticamente al pisar, notificar al jugador que vaya a hablar con logística
-		if mensajero_node.has_method("_mostrar_notificacion"):
-			mensajero_node.call("_mostrar_notificacion", "Furgo estacionado. Baja del vehiculo y ve a cobrar con el Jefe de Logistica.")
+	if body == vehiculo_trabajo:
+		_actualizar_color_estacionamiento(true)
+		if estado_actual == 4 and mensajero_node.has_method("_mostrar_notificacion"):
+			mensajero_node.call("_mostrar_notificacion", "Vehiculo estacionado. Baja del vehiculo y reclama tu pago en Recepcion.")
+
+
+func _on_vehiculo_body_exited(body: Node3D) -> void:
+	if not is_instance_valid(mensajero_node):
+		return
+	var vehiculo_trabajo = mensajero_node.get("vehiculo_instanciado")
+	if body == vehiculo_trabajo:
+		_actualizar_color_estacionamiento(false)
 
 
 # ─── Lógica de Diálogos y UI ────────────────────────────────────────────
@@ -127,37 +194,36 @@ func _mostrar_opciones_dialogo() -> void:
 
 	match estado:
 		0: # INACTIVO
-			texto_dialogo = "Ey, conductor. Justo a tiempo. Tengo el almacen reventado de paquetes y necesito alguien de confianza al volante. ¿Estas listo para salir a ruta o vine a interrumpirte el descanso?"
+			texto_dialogo = "Centro de despacho listo. Inicia tu turno de reparto."
 			opciones = [
-				{"texto": "Listo. Dame la ruta.", "accion": "elegir_ruta"},
-				{"texto": "¿Cuanto pagan?", "accion": "preguntar_pago"},
-				{"texto": "Hoy no puedo, Jefe.", "accion": "cerrar"}
+				{"texto": "COMENZAR A TRABAJAR", "accion": "iniciar_aleatorio"},
+				{"texto": "DE QUE TRATA EL TRABAJO", "accion": "info_trabajo"}
 			]
 		1: # CARGANDO
 			var total = mensajero_node.get("total_entregas_mision")
 			var cargadas = mensajero_node.get("cajas_cargadas")
-			texto_dialogo = "El furgo no se carga solo, conductor. Faltan %d cajas. Llevas %d de %d. Apurate antes de que el turno se acabe." % [total - cargadas, cargadas, total]
+			texto_dialogo = "Carga en progreso: %d / %d cajas en tu vehiculo." % [cargadas, total]
 			opciones = [
-				{"texto": "Ya casi termino.", "accion": "cerrar"},
-				{"texto": "Dejalo, cancelo la ruta. (-$50)", "accion": "cancelar"}
+				{"texto": "CONTINUAR", "accion": "cerrar"},
+				{"texto": "CANCELAR RUTA (-$ 15.000)", "accion": "cancelar"}
 			]
 		2: # LISTO_PARA_PARTIR
-			texto_dialogo = "Todo el cargamento esta dentro. Ruta validada, papeles en orden. Solo falta que tu apretes el acelerador. ¿Salimos o te quedas aqui mirando?"
+			texto_dialogo = "Cargamento completo y asegurado en el vehiculo. Confirmar salida?"
 			opciones = [
-				{"texto": "Confirmo salida. Voy.", "accion": "confirmar_salida"},
-				{"texto": "Dame un segundo.", "accion": "cerrar"}
+				{"texto": "CONFIRMAR SALIDA", "accion": "confirmar_salida"},
+				{"texto": "ESPERAR", "accion": "cerrar"}
 			]
 		3: # ENTREGANDO
-			texto_dialogo = "Oye, ¿que haces aqui? Todavia tienes paquetes afuera esperando. Mira el GPS y termina lo que empezaste."
+			texto_dialogo = "Tienes entregas pendientes en el GPS."
 			opciones = [
-				{"texto": "Voy de una.", "accion": "cerrar"},
-				{"texto": "Mejor lo cancelo. (-$50)", "accion": "cancelar"}
+				{"texto": "SEGUIR RUTA", "accion": "cerrar"},
+				{"texto": "CANCELAR RUTA (-$ 15.000)", "accion": "cancelar"}
 			]
 		4: # RETORNANDO
-			texto_dialogo = "Buen trabajo, conductor. Todas las entregas completas. Deja el furgo en su lugar y ven a cobrar tu tajada. Te lo ganaste."
+			texto_dialogo = "Todas las entregas completadas. Reclama tu pago."
 			opciones = [
-				{"texto": "Cobrar y entregar el furgo.", "accion": "cobrar"},
-				{"texto": "Espera, ya vengo.", "accion": "cerrar"}
+				{"texto": "RECLAMAR PAGO", "accion": "cobrar"},
+				{"texto": "CERRAR", "accion": "cerrar"}
 			]
 
 	_dibujar_interfaz_dialogo(npc_nombre, texto_dialogo, opciones)
@@ -166,210 +232,115 @@ func _dibujar_interfaz_dialogo(nombre_npc: String, mensaje: String, opciones: Ar
 	_cerrar_dialogo()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
-	var nombre_limpio = _quitar_tildes(nombre_npc)
-	var mensaje_limpio = _quitar_tildes(mensaje)
-
-	# ── Cargar fuente Moderniz ────────────────────────────────────────────
 	var font_path = "res://recursos/fonts/Moderniz.otf"
-	var moderniz: Font = null
-	if ResourceLoader.exists(font_path):
-		moderniz = load(font_path)
+	var moderniz: Font = load(font_path) if ResourceLoader.exists(font_path) else null
 
-	# ── Canvas ───────────────────────────────────────────────────────────
 	_canvas_layer = CanvasLayer.new()
 	_canvas_layer.layer = 120
 	add_child(_canvas_layer)
 
-	# ── Raiz pantalla completa ────────────────────────────────────────────
-	var root_ctrl = Control.new()
-	root_ctrl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_canvas_layer.add_child(root_ctrl)
+	var backdrop = ColorRect.new()
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.color = Color(0.02, 0.03, 0.04, 0.52)
+	_canvas_layer.add_child(backdrop)
 
-	# ── Dimmer zona superior ──────────────────────────────────────────────
-	var dimmer = ColorRect.new()
-	dimmer.anchor_left   = 0.0
-	dimmer.anchor_top    = 0.0
-	dimmer.anchor_right  = 1.0
-	dimmer.anchor_bottom = 0.36
-	dimmer.offset_left   = 0
-	dimmer.offset_top    = 0
-	dimmer.offset_right  = 0
-	dimmer.offset_bottom = 0
-	dimmer.color = Color(0.0, 0.0, 0.0, 0.55)
-	dimmer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root_ctrl.add_child(dimmer)
+	var center = CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_canvas_layer.add_child(center)
 
-	# ── Panel principal ───────────────────────────────────────────────────
 	_ui_box = PanelContainer.new()
-	_ui_box.anchor_left   = 0.0
-	_ui_box.anchor_top    = 0.36
-	_ui_box.anchor_right  = 1.0
-	_ui_box.anchor_bottom = 1.0
-	_ui_box.offset_left   = 0
-	_ui_box.offset_top    = 0
-	_ui_box.offset_right  = 0
-	_ui_box.offset_bottom = 0
-
+	_ui_box.custom_minimum_size = Vector2(1120, 680)
 	var bg_style = StyleBoxFlat.new()
-	bg_style.bg_color = Color(0.03, 0.03, 0.06, 0.97)
-	bg_style.border_width_top = 4
-	bg_style.border_color = Color(0.95, 0.76, 0.0, 1.0)
-	bg_style.set_content_margin_all(0)
+	bg_style.bg_color = Color(0.06, 0.07, 0.08, 0.92)
+	bg_style.set_border_width_all(1)
+	bg_style.border_color = Color(0.78, 0.81, 0.85, 0.24)
+	bg_style.set_corner_radius_all(16)
+	bg_style.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	bg_style.shadow_size = 22
+	bg_style.content_margin_left = 36
+	bg_style.content_margin_right = 36
+	bg_style.content_margin_top = 30
+	bg_style.content_margin_bottom = 30
 	_ui_box.add_theme_stylebox_override("panel", bg_style)
-	root_ctrl.add_child(_ui_box)
+	center.add_child(_ui_box)
 
-	# ── Layout vertical principal ─────────────────────────────────────────
 	var main_vbox = VBoxContainer.new()
-	main_vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	main_vbox.add_theme_constant_override("separation", 0)
+	main_vbox.add_theme_constant_override("separation", 20)
 	_ui_box.add_child(main_vbox)
 
-	# ── HEADER — nombre del NPC ───────────────────────────────────────────
-	var header = Panel.new()
-	header.custom_minimum_size = Vector2(0, 92)
-	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var header_style = StyleBoxFlat.new()
-	header_style.bg_color = Color(0.06, 0.05, 0.02, 1.0)
-	header_style.border_width_bottom = 3
-	header_style.border_color = Color(0.95, 0.76, 0.0, 0.70)
-	header_style.set_content_margin_all(0)
-	header.add_theme_stylebox_override("panel", header_style)
-	main_vbox.add_child(header)
-
-	var gold_bar = ColorRect.new()
-	gold_bar.anchor_left   = 0.0
-	gold_bar.anchor_top    = 0.15
-	gold_bar.anchor_right  = 0.0
-	gold_bar.anchor_bottom = 0.85
-	gold_bar.offset_left   = 0
-	gold_bar.offset_right  = 8
-	gold_bar.offset_top    = 0
-	gold_bar.offset_bottom = 0
-	gold_bar.color = Color(0.95, 0.76, 0.0, 1.0)
-	gold_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	header.add_child(gold_bar)
+	# Header
+	var header_hb = HBoxContainer.new()
+	header_hb.add_theme_constant_override("separation", 16)
+	main_vbox.add_child(header_hb)
 
 	var npc_name_lbl = Label.new()
-	npc_name_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	npc_name_lbl.offset_left  = 26
-	npc_name_lbl.offset_right = -16
-	npc_name_lbl.text = nombre_limpio
-	npc_name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	npc_name_lbl.vertical_alignment   = VERTICAL_ALIGNMENT_CENTER
+	npc_name_lbl.text = nombre_npc.to_upper()
+	npc_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	npc_name_lbl.add_theme_font_size_override("font_size", 40)
-	npc_name_lbl.add_theme_color_override("font_color", Color(0.95, 0.76, 0.0))
-	npc_name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	npc_name_lbl.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 1.0))
 	if moderniz:
 		npc_name_lbl.add_theme_font_override("font", moderniz)
-	header.add_child(npc_name_lbl)
+	header_hb.add_child(npc_name_lbl)
 
-	# ── TEXTO DEL DIALOGO ─────────────────────────────────────────────────
-	var text_margin = MarginContainer.new()
-	text_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	text_margin.add_theme_constant_override("margin_left",   32)
-	text_margin.add_theme_constant_override("margin_right",  32)
-	text_margin.add_theme_constant_override("margin_top",    24)
-	text_margin.add_theme_constant_override("margin_bottom", 16)
-	main_vbox.add_child(text_margin)
-
-	_text_label = RichTextLabel.new()
-	_text_label.bbcode_enabled  = true
-	_text_label.scroll_active   = false
-	_text_label.fit_content     = false
-	_text_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_text_label.size_flags_vertical   = Control.SIZE_EXPAND_FILL
-	_text_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_text_label.add_theme_color_override("default_color", Color(0.93, 0.93, 0.97))
-	_text_label.add_theme_font_size_override("normal_font_size", 40)
+	var badge = PanelContainer.new()
+	var sb_b = StyleBoxFlat.new()
+	sb_b.bg_color = Color(0.88, 0.68, 0.28, 0.14)
+	sb_b.set_border_width_all(1)
+	sb_b.border_color = Color(0.88, 0.68, 0.28, 0.92)
+	sb_b.set_corner_radius_all(8)
+	sb_b.content_margin_left = 16; sb_b.content_margin_right = 16
+	sb_b.content_margin_top = 8; sb_b.content_margin_bottom = 8
+	badge.add_theme_stylebox_override("panel", sb_b)
+	var badge_lbl = Label.new()
+	badge_lbl.text = "MENSAJERIA · DESPACHO"
+	badge_lbl.add_theme_font_size_override("font_size", 18)
+	badge_lbl.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
 	if moderniz:
-		_text_label.add_theme_font_override("normal_font", moderniz)
-	_text_label.text = mensaje_limpio
-	text_margin.add_child(_text_label)
+		badge_lbl.add_theme_font_override("font", moderniz)
+	badge.add_child(badge_lbl)
+	header_hb.add_child(badge)
 
-	# ── SEPARADOR DORADO ─────────────────────────────────────────────────
-	var sep = ColorRect.new()
-	sep.color = Color(0.95, 0.76, 0.0, 0.30)
-	sep.custom_minimum_size = Vector2(0, 3)
+	var btn_x = _crear_boton_glass("X", true, moderniz)
+	btn_x.custom_minimum_size = Vector2(56, 48)
+	btn_x.add_theme_font_size_override("font_size", 22)
+	btn_x.pressed.connect(dialog_accion_cerrar)
+	header_hb.add_child(btn_x)
+
+	var sep = HSeparator.new()
+	sep.modulate = Color(0.78, 0.81, 0.85, 0.22)
 	main_vbox.add_child(sep)
 
-	# ── OPCIONES — botones separados con caja y borde ─────────────────────
-	var btn_margin = MarginContainer.new()
-	btn_margin.add_theme_constant_override("margin_left",   18)
-	btn_margin.add_theme_constant_override("margin_right",  18)
-	btn_margin.add_theme_constant_override("margin_top",    18)
-	btn_margin.add_theme_constant_override("margin_bottom", 18)
-	main_vbox.add_child(btn_margin)
+	_text_label = RichTextLabel.new()
+	_text_label.bbcode_enabled = true
+	_text_label.fit_content = true
+	_text_label.scroll_active = false
+	_text_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_text_label.add_theme_color_override("default_color", Color(0.84, 0.87, 0.91, 0.95))
+	_text_label.add_theme_font_size_override("normal_font_size", 26)
+	if moderniz:
+		_text_label.add_theme_font_override("normal_font", moderniz)
+	_text_label.text = mensaje
+	main_vbox.add_child(_text_label)
 
 	var options_vbox = VBoxContainer.new()
 	options_vbox.add_theme_constant_override("separation", 14)
 	options_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_margin.add_child(options_vbox)
+	main_vbox.add_child(options_vbox)
 	_buttons_box = options_vbox
 
-	# Normal: caja oscura dorada, texto gold
-	var sb_n = StyleBoxFlat.new()
-	sb_n.bg_color                    = Color(0.07, 0.06, 0.02, 1.0)
-	sb_n.border_width_left           = 2
-	sb_n.border_width_top            = 2
-	sb_n.border_width_right          = 2
-	sb_n.border_width_bottom         = 2
-	sb_n.border_color                = Color(0.95, 0.76, 0.0, 0.60)
-	sb_n.corner_radius_top_left      = 12
-	sb_n.corner_radius_top_right     = 12
-	sb_n.corner_radius_bottom_left   = 12
-	sb_n.corner_radius_bottom_right  = 12
-	sb_n.content_margin_left         = 28
-	sb_n.content_margin_right        = 28
-	sb_n.content_margin_top          = 0
-	sb_n.content_margin_bottom       = 0
-
-	# Hover: relleno dorado completo, texto negro
-	var sb_h = StyleBoxFlat.new()
-	sb_h.bg_color                    = Color(0.95, 0.76, 0.0, 1.0)
-	sb_h.border_width_left           = 2
-	sb_h.border_width_top            = 2
-	sb_h.border_width_right          = 2
-	sb_h.border_width_bottom         = 2
-	sb_h.border_color                = Color(1.0, 0.92, 0.30, 1.0)
-	sb_h.corner_radius_top_left      = 12
-	sb_h.corner_radius_top_right     = 12
-	sb_h.corner_radius_bottom_left   = 12
-	sb_h.corner_radius_bottom_right  = 12
-	sb_h.content_margin_left         = 28
-	sb_h.content_margin_right        = 28
-	sb_h.content_margin_top          = 0
-	sb_h.content_margin_bottom       = 0
-
-	var sb_p = sb_h.duplicate()
-	sb_p.bg_color = Color(1.0, 0.88, 0.10, 1.0)
-
-	var sb_foc = StyleBoxFlat.new()
-	sb_foc.bg_color = Color(0.0, 0.0, 0.0, 0.0)
-	sb_foc.set_content_margin_all(0)
-
 	for opcion in opciones:
-		var btn = Button.new()
-		btn.text = _quitar_tildes(opcion["texto"])
-		btn.alignment = HORIZONTAL_ALIGNMENT_CENTER
-		btn.flat = false
-		btn.custom_minimum_size = Vector2(0, 88)
-		btn.add_theme_font_size_override("font_size", 36)
-		btn.add_theme_color_override("font_color",         Color(0.95, 0.76, 0.0))
-		btn.add_theme_color_override("font_hover_color",   Color(0.04, 0.04, 0.06))
-		btn.add_theme_color_override("font_pressed_color", Color(0.10, 0.08, 0.0))
-		btn.add_theme_stylebox_override("normal",  sb_n)
-		btn.add_theme_stylebox_override("hover",   sb_h)
-		btn.add_theme_stylebox_override("pressed", sb_p)
-		btn.add_theme_stylebox_override("focus",   sb_foc)
-		btn.mouse_filter = Control.MOUSE_FILTER_STOP
-		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if moderniz:
-			btn.add_theme_font_override("font", moderniz)
+		var action: String = str(opcion["accion"])
+		var es_cerrar := action in ["cerrar", "cancelar", "mostrar_bienvenida"]
+		var btn = _crear_boton_glass(str(opcion["texto"]), es_cerrar, moderniz)
+		btn.custom_minimum_size = Vector2(0, 74)
+		btn.add_theme_font_size_override("font_size", 26)
 
-		var action = opcion["accion"]
 		if action == "iniciar":
 			btn.pressed.connect(dialog_accion_iniciar)
+		elif action == "iniciar_aleatorio":
+			btn.pressed.connect(dialog_accion_iniciar_aleatoria)
+		elif action == "info_trabajo":
+			btn.pressed.connect(dialog_accion_info_trabajo)
 		elif action == "confirmar_salida":
 			btn.pressed.connect(dialog_accion_confirmar_salida)
 		elif action == "cobrar":
@@ -378,55 +349,75 @@ func _dibujar_interfaz_dialogo(nombre_npc: String, mensaje: String, opciones: Ar
 			btn.pressed.connect(dialog_accion_cancelar)
 		elif action == "cerrar":
 			btn.pressed.connect(dialog_accion_cerrar)
-		elif action == "elegir_ruta":
-			btn.pressed.connect(dialog_accion_elegir_ruta)
-		elif action == "preguntar_pago":
-			btn.pressed.connect(dialog_accion_preguntar_pago)
 		elif action == "mostrar_bienvenida":
 			btn.pressed.connect(_mostrar_opciones_dialogo)
-		elif action == "iniciar_corta":
-			btn.pressed.connect(func(): dialog_accion_iniciar_personalizada(2))
-		elif action == "iniciar_media":
-			btn.pressed.connect(func(): dialog_accion_iniciar_personalizada(4))
-		elif action == "iniciar_larga":
-			btn.pressed.connect(func(): dialog_accion_iniciar_personalizada(7))
 
 		options_vbox.add_child(btn)
 
+	_animar_entrada_modal(backdrop, _ui_box)
+
+
+func _crear_boton_glass(texto: String, es_rojo: bool, fuente: Font) -> Button:
+	var btn = Button.new()
+	btn.text = texto
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 1.0))
+	if fuente:
+		btn.add_theme_font_override("font", fuente)
+
+	var acento := Color(0.78, 0.28, 0.26, 0.95) if es_rojo else Color(0.88, 0.68, 0.28, 0.92)
+	var sb_n = StyleBoxFlat.new()
+	sb_n.bg_color = Color(0.08, 0.09, 0.11, 0.78)
+	sb_n.set_border_width_all(1)
+	sb_n.border_color = Color(0.78, 0.81, 0.85, 0.22)
+	sb_n.set_corner_radius_all(10)
+	sb_n.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
+	sb_n.shadow_size = 5
+
+	var sb_h = sb_n.duplicate() as StyleBoxFlat
+	sb_h.bg_color = Color(0.14, 0.16, 0.19, 0.92)
+	sb_h.border_color = acento
+
+	btn.add_theme_stylebox_override("normal", sb_n)
+	btn.add_theme_stylebox_override("hover", sb_h)
+	btn.add_theme_stylebox_override("pressed", sb_h)
+	return btn
+
+
+func _animar_entrada_modal(backdrop: ColorRect, panel: PanelContainer) -> void:
+	backdrop.modulate.a = 0.0
+	panel.modulate.a = 0.0
+	panel.pivot_offset = panel.custom_minimum_size * 0.5
+	panel.scale = Vector2(0.92, 0.92)
+	var tw = create_tween().set_parallel(true)
+	tw.tween_property(backdrop, "modulate:a", 1.0, 0.25).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(panel, "modulate:a", 1.0, 0.25).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(panel, "scale", Vector2.ONE, 0.30).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
 
 # ─── Eventos de Botones ─────────────────────────────────────────────────
-# Opciones interactivas del Jefe de Logistica
-func dialog_accion_elegir_ruta() -> void:
+func dialog_accion_info_trabajo() -> void:
+	var resumen := "1. Recoge las cajas en la zona de carga y subelas a tu vehiculo.\n2. Sigue el GPS hasta cada casa y entrega la caja en la puerta.\n3. Al completar las paradas asignadas, regresa a la fabrica para cobrar."
 	var opciones = [
-		{"texto": "Express — 2 paradas", "accion": "iniciar_corta"},
-		{"texto": "Estandar — 4 paradas", "accion": "iniciar_media"},
-		{"texto": "Ruta Pesada — 7 paradas", "accion": "iniciar_larga"},
-		{"texto": "Espera, vuelvo.", "accion": "mostrar_bienvenida"}
+		{"texto": "COMENZAR A TRABAJAR", "accion": "iniciar_aleatorio"},
+		{"texto": "VOLVER", "accion": "mostrar_bienvenida"}
 	]
-	_dibujar_interfaz_dialogo("JEFE DE LOGISTICA", "Elige tu carga para hoy. Mas paradas, mas plata. Pero el tiempo corre y la ciudad no espera.", opciones)
+	_dibujar_interfaz_dialogo("TRABAJO DE MENSAJERO", resumen, opciones)
 
-func dialog_accion_preguntar_pago() -> void:
-	var opciones = [
-		{"texto": "Me convence. Dame la ruta.", "accion": "elegir_ruta"},
-		{"texto": "Mejor en otro momento.", "accion": "cerrar"}
-	]
-	_dibujar_interfaz_dialogo("JEFE DE LOGISTICA", "Base: $200 por ruta completa. Mas $2.50 por cada metro que recorras en la ciudad. Haz bien el trabajo y el efectivo llega solo. ¿Te animas?", opciones)
-
-func dialog_accion_iniciar_personalizada(cant_entregas: int) -> void:
+func dialog_accion_iniciar_aleatoria() -> void:
 	if is_instance_valid(mensajero_node):
-		mensajero_node.set("min_entregas_por_ruta", cant_entregas)
-		mensajero_node.set("max_entregas_por_ruta", cant_entregas)
-		dialog_accion_iniciar()
+		mensajero_node.set("min_entregas_por_ruta", 2)
+		mensajero_node.set("max_entregas_por_ruta", 6)
+	dialog_accion_iniciar()
 
 func dialog_accion_iniciar() -> void:
+	_cerrar_dialogo()
 	if is_instance_valid(mensajero_node):
 		if area_vehiculo:
 			mensajero_node.set("spawn_vehiculo_posicion", area_vehiculo.global_position)
 			mensajero_node.set("base_posicion", area_vehiculo.global_position)
 		if mensajero_node.has_method("iniciar_trabajo"):
 			mensajero_node.call("iniciar_trabajo")
-			
-		_cerrar_dialogo()
 
 func dialog_accion_cobrar() -> void:
 	if is_instance_valid(mensajero_node) and mensajero_node.has_method("terminar_y_cobrar"):
@@ -442,7 +433,7 @@ func dialog_accion_cancelar() -> void:
 	if is_instance_valid(mensajero_node) and mensajero_node.has_method("cancelar_trabajo"):
 		mensajero_node.call("cancelar_trabajo")
 		_cerrar_dialogo() # Esto ya no bloquea el mouse
-		_dibujar_interfaz_dialogo("JEFE DE LOGISTICA", "Ruta cancelada. Se descontaron $50 de tu pago. La proxima, piensalo dos veces antes de arrancar.", [
+		_dibujar_interfaz_dialogo("JEFE DE LOGISTICA", "Ruta cancelada. Se descontaron $ 15.000 de tu pago. La proxima, piensalo dos veces antes de arrancar.", [
 			{"texto": "Entendido, Jefe.", "accion": "cerrar"}
 		])
 

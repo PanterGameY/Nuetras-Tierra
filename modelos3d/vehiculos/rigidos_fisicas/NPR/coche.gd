@@ -242,6 +242,7 @@ func _ready() -> void:
 		return
 
 	add_to_group("vehiculo")
+	collision_mask |= 4 # Colisión física con tráfico IA (capa 3)
 
 	_pos_objetivo = global_position
 	_rot_objetivo = global_rotation
@@ -1181,12 +1182,15 @@ func activar_camara(id: int) -> void:
 	if _local_cameras.size() == 0:
 		return
 	_active_camera_idx = clamp(id, 0, _local_cameras.size() - 1)
-	for i in range(_local_cameras.size()):
-		var cam = _local_cameras[i]
-		if cam is Camera3D:
-			cam.current = (i == _active_camera_idx)
+	if not Engine.get_meta("dron_camara_activa", false):
+		for i in range(_local_cameras.size()):
+			var cam = _local_cameras[i]
+			if cam is Camera3D:
+				cam.current = (i == _active_camera_idx)
 
 func _force_make_current(id: int) -> void:
+	if Engine.get_meta("dron_camara_activa", false):
+		return
 	if camera_manager:
 		return
 	_collect_local_cameras()

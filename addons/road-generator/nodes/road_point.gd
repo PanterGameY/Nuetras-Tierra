@@ -145,6 +145,13 @@ const DEFAULT_LANE_WIDTH: float = 4.0
 ## Determines how the geometry will center itself around the RoadPoint origin
 @export var alignment: Alignment: get = _get_alignment, set = _set_alignment
 
+## Desplaza lateralmente toda la sección transversal en metros.[br][br]
+## Valores positivos mueven la vía hacia su borde izquierdo, valores negativos
+## hacia el borde derecho. Se interpola a lo largo de cada [RoadSegment], de modo
+## que permite que la ampliación o reducción de carriles ocurra por un solo lado
+## (p. ej. un carril extra que aparece solo a la derecha).
+@export var lane_bias := 0.0: get = _get_lane_bias, set = _set_lane_bias
+
 ## Defines the thickness in meters of the underside part of the road.[br][br]
 ##
 ## A value of -1 indicates the thickness of the RoadRoadContainer will be used, or the
@@ -464,6 +471,18 @@ func _set_alignment(value: Alignment) -> void:
 	if value == alignment:
 		return
 	alignment = value
+	if not is_instance_valid(container):
+		return  # Might not be initialized yet.
+	emit_transform()
+
+func _get_lane_bias() -> float:
+	return lane_bias
+
+
+func _set_lane_bias(value: float) -> void:
+	if is_equal_approx(value, lane_bias):
+		return
+	lane_bias = value
 	if not is_instance_valid(container):
 		return  # Might not be initialized yet.
 	emit_transform()

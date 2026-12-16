@@ -831,11 +831,29 @@ func _construir_vista_galeria() -> void:
 	var scroll_g := ScrollContainer.new()
 	scroll_g.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll_g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll_g.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll_g.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	scroll_g.follow_focus = false
+	scroll_g.scroll_deadzone = 14
+	var drag_g := {"activo": false, "y_ini": 0.0, "scroll_ini": 0}
+	scroll_g.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
+			if ev.pressed:
+				drag_g["activo"] = true
+				drag_g["y_ini"] = ev.position.y
+				drag_g["scroll_ini"] = scroll_g.scroll_vertical
+			else:
+				drag_g["activo"] = false
+		elif ev is InputEventMouseMotion and bool(drag_g["activo"]):
+			var dy := float(ev.position.y) - float(drag_g["y_ini"])
+			scroll_g.scroll_vertical = maxi(0, int(drag_g["scroll_ini"]) - int(round(dy)))
+	)
 	vbox.add_child(scroll_g)
 
 	_grid_galeria = GridContainer.new()
 	_grid_galeria.columns = 2
 	_grid_galeria.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_grid_galeria.mouse_filter = Control.MOUSE_FILTER_PASS
 	_grid_galeria.add_theme_constant_override("h_separation", 22)
 	_grid_galeria.add_theme_constant_override("v_separation", 22)
 	scroll_g.add_child(_grid_galeria)
@@ -863,11 +881,13 @@ func _poblar_grid_galeria() -> void:
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card.clip_contents = true
+		card.mouse_filter = Control.MOUSE_FILTER_PASS
 		_estilar_panel(card, Color(0.07, 0.08, 0.10, 0.94), C_BORDER_FROST, 16, 0)
 		grid.add_child(card)
 
 		var vb_root := VBoxContainer.new()
 		vb_root.add_theme_constant_override("separation", 0)
+		vb_root.mouse_filter = Control.MOUSE_FILTER_PASS
 		card.add_child(vb_root)
 
 		var portada_url: String = str(item.get("portada_url", ""))
@@ -876,17 +896,20 @@ func _poblar_grid_galeria() -> void:
 		var marco_portada := Control.new()
 		marco_portada.custom_minimum_size = Vector2(0, 260)
 		marco_portada.clip_contents = true
+		marco_portada.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vb_root.add_child(marco_portada)
 
 		var bg_ph := ColorRect.new()
 		bg_ph.set_anchors_preset(Control.PRESET_FULL_RECT)
 		bg_ph.color = Color(0.05, 0.06, 0.08, 1.0)
+		bg_ph.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		marco_portada.add_child(bg_ph)
 
 		var tex_portada := TextureRect.new()
 		tex_portada.set_anchors_preset(Control.PRESET_FULL_RECT)
 		tex_portada.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tex_portada.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		tex_portada.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		marco_portada.add_child(tex_portada)
 
 		var lbl_sin_img := Label.new()
@@ -896,6 +919,7 @@ func _poblar_grid_galeria() -> void:
 		lbl_sin_img.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		lbl_sin_img.add_theme_font_size_override("font_size", 20)
 		lbl_sin_img.add_theme_color_override("font_color", Color(0.78, 0.81, 0.85, 0.28))
+		lbl_sin_img.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		if _fuente: lbl_sin_img.add_theme_font_override("font", _fuente)
 		marco_portada.add_child(lbl_sin_img)
 
@@ -919,18 +943,21 @@ func _poblar_grid_galeria() -> void:
 		# Badge de categoría arriba izquierda
 		var pill_cat := PanelContainer.new()
 		pill_cat.position = Vector2(14, 14)
+		pill_cat.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_estilar_panel(pill_cat, Color(0.06, 0.07, 0.09, 0.86), C_AMBER, 8, 6)
 		marco_portada.add_child(pill_cat)
 		var lbl_cat := Label.new()
 		lbl_cat.text = cat_it.to_upper()
 		lbl_cat.add_theme_font_size_override("font_size", 15)
 		lbl_cat.add_theme_color_override("font_color", C_AMBER_BRIGHT)
+		lbl_cat.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		if _fuente_bold: lbl_cat.add_theme_font_override("font", _fuente_bold)
 		elif _fuente: lbl_cat.add_theme_font_override("font", _fuente)
 		pill_cat.add_child(lbl_cat)
 
 		# Pill de peso abajo derecha
 		var pill_stats := PanelContainer.new()
+		pill_stats.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pill_stats.anchor_left = 1.0
 		pill_stats.anchor_right = 1.0
 		pill_stats.anchor_top = 1.0
@@ -963,6 +990,7 @@ func _poblar_grid_galeria() -> void:
 		# Cuerpo inferior con márgenes compactos y CreatoDisplay para textos
 		var mc := MarginContainer.new()
 		mc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		mc.mouse_filter = Control.MOUSE_FILTER_PASS
 		mc.add_theme_constant_override("margin_left", 18)
 		mc.add_theme_constant_override("margin_right", 18)
 		mc.add_theme_constant_override("margin_top", 8)
@@ -970,6 +998,7 @@ func _poblar_grid_galeria() -> void:
 		vb_root.add_child(mc)
 
 		var vb := VBoxContainer.new()
+		vb.mouse_filter = Control.MOUSE_FILTER_PASS
 		vb.add_theme_constant_override("separation", 6)
 		mc.add_child(vb)
 
@@ -1022,14 +1051,17 @@ func _poblar_grid_galeria() -> void:
 		vb.add_child(lbl_d)
 
 		var btn_jugar := Button.new()
-		var en_bib: bool = _repo_comunidad != null and _repo_comunidad.mapa_ya_descargado(str(item.get("id_mapa", "")))
-		btn_jugar.text = "▶   JUGAR (EN BIBLIOTECA)" if en_bib else ("⬇   DESCARGAR  •  %d" % PRECIO_MAPA_ESMERALDAS)
-		if not en_bib and _tex_esmeralda:
+		var id_mapa_btn: String = str(item.get("id_mapa", ""))
+		var en_bib: bool = _repo_comunidad != null and _repo_comunidad.mapa_ya_descargado(id_mapa_btn)
+		var comprado_nube: bool = not en_bib and _repo_comunidad != null and _repo_comunidad.mapa_ya_comprado(id_mapa_btn)
+		btn_jugar.text = "▶   JUGAR (EN BIBLIOTECA)" if en_bib else ("⬇   RE-DESCARGAR (COMPRADO)" if comprado_nube else ("⬇   DESCARGAR  •  %d" % PRECIO_MAPA_ESMERALDAS))
+		if not en_bib and not comprado_nube and _tex_esmeralda:
 			btn_jugar.icon = _tex_esmeralda
 			btn_jugar.expand_icon = true
 			btn_jugar.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		btn_jugar.custom_minimum_size = Vector2(0, 72)
 		btn_jugar.focus_mode = Control.FOCUS_NONE
+		btn_jugar.mouse_filter = Control.MOUSE_FILTER_PASS
 		btn_jugar.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		if _fuente: btn_jugar.add_theme_font_override("font", _fuente)
 		else: _aplicar_fuente_bold(btn_jugar)
@@ -1061,7 +1093,18 @@ func _poblar_grid_galeria() -> void:
 		btn_jugar.add_theme_stylebox_override("pressed", sb_p)
 		var it_copy := item
 		var btn_ref := btn_jugar
+		var scroll_ref := grid.get_parent() as ScrollContainer
+		var drag_btn := {"ini": Vector2.ZERO, "scroll_ini": 0}
+		btn_jugar.button_down.connect(func():
+			drag_btn["ini"] = get_viewport().get_mouse_position() if get_viewport() else Vector2.ZERO
+			drag_btn["scroll_ini"] = scroll_ref.scroll_vertical if is_instance_valid(scroll_ref) else 0
+		)
 		btn_jugar.pressed.connect(func():
+			var pos_fin := get_viewport().get_mouse_position() if get_viewport() else Vector2.ZERO
+			var d_px: float = pos_fin.distance_to(drag_btn["ini"])
+			var d_sc: int = absi((scroll_ref.scroll_vertical if is_instance_valid(scroll_ref) else 0) - int(drag_btn["scroll_ini"]))
+			if d_px >= 24.0 or d_sc >= 16:
+				return
 			if en_bib:
 				var res_b: Dictionary = _repo_comunidad.preparar_mapa_para_jugar(it_copy)
 				_mostrar_toast(str(res_b.get("mensaje", "")))

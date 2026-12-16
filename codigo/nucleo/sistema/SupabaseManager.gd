@@ -8,6 +8,10 @@ signal sesion_refrescada(exito: bool)
 signal perfil_cargado(perfil: Dictionary)
 signal perfil_guardado(ok: bool)
 signal comunidad_actualizada(jugadores: Array, ok: bool)
+signal busqueda_jugadores_completada(resultados: Array, ok: bool)
+signal amigos_actualizados(amigos: Array, solicitudes_recibidas: Array, solicitudes_enviadas: Array, ok: bool)
+signal solicitud_amistad_resultado(ok: bool, mensaje: String, amigo_id: String)
+signal solicitud_respondida(ok: bool, accion: String, amigo_id: String)
 
 const SUPABASE_URL := "https://hndlwmvezampajbmpqae.supabase.co"
 const SUPABASE_KEY := "sb_publishable_Cw95N8YDQNhc4zDGTE__Yg_C_Xj0IP4"
@@ -374,6 +378,7 @@ func _aplicar_datos_usuario(usr: Dictionary) -> void:
 			du.nivel = 0
 			du.vehiculos_comprados = {}
 			du.vehiculos_personalizados = {}
+			du.mapas_comprados = []
 			du.remolques_activos = {}
 			du.id_usuario = ""
 			du.id_publico_numero = 0
@@ -457,6 +462,7 @@ func guardar_perfil(campos: Dictionary = {}) -> void:
 			"pase_elite_dias_reclamados": int(du.pase_elite_dias_reclamados),
 			"vehiculos_comprados": du.vehiculos_comprados,
 			"vehiculos_personalizados": du.vehiculos_personalizados,
+			"mapas_comprados": du.mapas_comprados,
 			"licencias": {
 				"automovil": bool(du.licencia_automovil),
 				"camion": bool(du.licencia_camion),
@@ -632,6 +638,8 @@ func _sincronizar_perfil_a_datos_usuario(p: Dictionary) -> void:
 		du.vehiculos_comprados = p["vehiculos_comprados"]
 	if p.has("vehiculos_personalizados") and p["vehiculos_personalizados"] is Dictionary:
 		du.vehiculos_personalizados = p["vehiculos_personalizados"]
+	if p.has("mapas_comprados") and p["mapas_comprados"] is Array and "mapas_comprados" in du:
+		du.mapas_comprados = p["mapas_comprados"]
 	if p.has("licencias") and p["licencias"] is Dictionary:
 		var lic: Dictionary = p["licencias"]
 		du.licencia_automovil = bool(lic.get("automovil", false))
@@ -749,3 +757,258 @@ func _extraer_parametro_url(url_o_ruta: String, clave: String) -> String:
 		if kv.size() == 2 and kv[0] == clave:
 			return kv[1].uri_decode()
 	return ""
+
+
+# ── Sistema de Amigos y Búsqueda de Jugadores (Supabase REST) ────────────────
+
+func _es_uuid_valido(texto: String) -> bool:
+	var s := texto.strip_edges()
+	if s.length() != 36:
+		return false
+	return s[8] == "-" and s[13] == "-" and s[18] == "-" and s[23] == "-"
+
+
+func buscar_jugadores(consulta: String) -> void:
+	var q := consulta.strip_edges()
+	if q.is_empty():
+		busqueda_jugadores_completada.emit([], true)
+		return
+
+	var filtro := ""
+	if _es_uuid_valido(q):
+		filtro = "id=eq.%s" % q.uri_encode()
+	else:
+		var q_limpio := q.replace("*", "").replace("(", "").replace(")", "").replace(",", "")
+		if q_limpio.is_empty():
+			busqueda_jugadores_completada.emit([], true)
+			return
+		filtro = "nombre=ilike.*%s*" % q_limpio.uri_encode()
+
+	var url := "%s/rest/v1/perfiles?%s&select=id,nombre,nivel,discord_usuario,proveedor,avatar_url,actualizado_en&limit=25" % [SUPABASE_URL, filtro]
+	var bearer := access_token if esta_autenticado() else SUPABASE_KEY
+	var headers := [
+		"apikey: " + SUPABASE_KEY,
+		"Authorization: Bearer " + bearer
+	]
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(_res: int, status: int, _hdrs: PackedStringArray, resp_body: PackedByteArray):
+		http.queue_free()
+		if status < 200 or status >= 300:
+			busqueda_jugadores_completada.emit([], false)
+			return
+		var json = JSON.parse_string(resp_body.get_string_from_utf8())
+		if json is Array:
+			busqueda_jugadores_completada.emit(json, true)
+		else:
+			busqueda_jugadores_completada.emit([], false)
+	)
+	if http.request(url, headers, HTTPClient.METHOD_GET) != OK:
+		http.queue_free()
+		busqueda_jugadores_completada.emit([], false)
+
+
+func obtener_amigos_y_solicitudes() -> void:
+	if not esta_autenticado() or user_id.is_empty():
+		amigos_actualizados.emit([], [], [], false)
+		return
+
+	var uid_enc := user_id.uri_encode()
+	var url := "%s/rest/v1/amigos?or=(usuario_id.eq.%s,amigo_id.eq.%s)&select=id,usuario_id,amigo_id,estado,creado_en&order=creado_en.desc&limit=100" % [
+		SUPABASE_URL, uid_enc, uid_enc
+	]
+	var headers := [
+		"apikey: " + SUPABASE_KEY,
+		"Authorization: Bearer " + access_token
+	]
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(_res: int, status: int, _hdrs: PackedStringArray, resp_body: PackedByteArray):
+		http.queue_free()
+		if status == 401 and not refresh_token.is_empty():
+			refrescar_sesion()
+			amigos_actualizados.emit([], [], [], false)
+			return
+		if status < 200 or status >= 300:
+			amigos_actualizados.emit([], [], [], false)
+			return
+		var rows = JSON.parse_string(resp_body.get_string_from_utf8())
+		if not (rows is Array):
+			amigos_actualizados.emit([], [], [], false)
+			return
+		_enriquecer_lista_amigos(rows)
+	)
+	if http.request(url, headers, HTTPClient.METHOD_GET) != OK:
+		http.queue_free()
+		amigos_actualizados.emit([], [], [], false)
+
+
+func _enriquecer_lista_amigos(rows: Array) -> void:
+	var ids_otros: Array[String] = []
+	for r in rows:
+		if not (r is Dictionary):
+			continue
+		var u1 := str(r.get("usuario_id", ""))
+		var u2 := str(r.get("amigo_id", ""))
+		var otro := u2 if u1 == user_id else u1
+		if not otro.is_empty() and not ids_otros.has(otro):
+			ids_otros.append(otro)
+
+	if ids_otros.is_empty():
+		amigos_actualizados.emit([], [], [], true)
+		return
+
+	var lista_in := ",".join(ids_otros)
+	var url := "%s/rest/v1/perfiles?id=in.(%s)&select=id,nombre,nivel,discord_usuario,proveedor,avatar_url,actualizado_en" % [
+		SUPABASE_URL, lista_in.uri_encode()
+	]
+	var headers := [
+		"apikey: " + SUPABASE_KEY,
+		"Authorization: Bearer " + access_token
+	]
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(_res: int, status: int, _hdrs: PackedStringArray, resp_body: PackedByteArray):
+		http.queue_free()
+		var perfiles_map: Dictionary = {}
+		if status >= 200 and status < 300:
+			var json = JSON.parse_string(resp_body.get_string_from_utf8())
+			if json is Array:
+				for p in json:
+					if p is Dictionary and p.has("id"):
+						perfiles_map[str(p["id"])] = p
+
+		var amigos: Array = []
+		var recibidas: Array = []
+		var enviadas: Array = []
+
+		for r in rows:
+			if not (r is Dictionary):
+				continue
+			var reg_id := str(r.get("id", ""))
+			var u1 := str(r.get("usuario_id", ""))
+			var u2 := str(r.get("amigo_id", ""))
+			var estado := str(r.get("estado", "pendiente"))
+			var otro_id := u2 if u1 == user_id else u1
+			var perfil: Dictionary = perfiles_map.get(otro_id, {})
+			var entry := {
+				"registro_id": reg_id,
+				"id": otro_id,
+				"nombre": str(perfil.get("nombre", "Conductor")).strip_edges(),
+				"nivel": int(perfil.get("nivel", 0)),
+				"discord": str(perfil.get("discord_usuario", "")).strip_edges(),
+				"provider": str(perfil.get("proveedor", "")).strip_edges(),
+				"avatar_url": str(perfil.get("avatar_url", "")).strip_edges(),
+				"estado": estado,
+				"es_saliente": (u1 == user_id)
+			}
+			if entry["nombre"].is_empty():
+				entry["nombre"] = "Conductor"
+			if estado == "aceptado":
+				amigos.append(entry)
+			elif u2 == user_id:
+				recibidas.append(entry)
+			else:
+				enviadas.append(entry)
+
+		amigos_actualizados.emit(amigos, recibidas, enviadas, true)
+	)
+	if http.request(url, headers, HTTPClient.METHOD_GET) != OK:
+		http.queue_free()
+		amigos_actualizados.emit([], [], [], false)
+
+
+func enviar_solicitud_amistad(amigo_id: String) -> void:
+	var target_id := amigo_id.strip_edges()
+	if not esta_autenticado() or user_id.is_empty():
+		solicitud_amistad_resultado.emit(false, "Inicia sesión para agregar amigos.", target_id)
+		return
+	if target_id.is_empty() or target_id == user_id or not _es_uuid_valido(target_id):
+		solicitud_amistad_resultado.emit(false, "ID de jugador inválido.", target_id)
+		return
+
+	var url := "%s/rest/v1/amigos" % SUPABASE_URL
+	var headers := [
+		"apikey: " + SUPABASE_KEY,
+		"Authorization: Bearer " + access_token,
+		"Content-Type: application/json",
+		"Prefer: return=minimal"
+	]
+	var payload := {
+		"usuario_id": user_id,
+		"amigo_id": target_id,
+		"estado": "pendiente"
+	}
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(_res: int, status: int, _hdrs: PackedStringArray, resp_body: PackedByteArray):
+		http.queue_free()
+		if status >= 200 and status < 300:
+			solicitud_amistad_resultado.emit(true, "Solicitud de amistad enviada.", target_id)
+			obtener_amigos_y_solicitudes()
+		elif status == 409:
+			solicitud_amistad_resultado.emit(false, "Ya existe una solicitud o amistad con este jugador.", target_id)
+		else:
+			var err_txt := resp_body.get_string_from_utf8()
+			solicitud_amistad_resultado.emit(false, "No se pudo enviar la solicitud (%d)." % status, target_id)
+			if not err_txt.is_empty():
+				print("[SupabaseManager] Error solicitud amistad: ", err_txt)
+	)
+	if http.request(url, headers, HTTPClient.METHOD_POST, JSON.stringify(payload)) != OK:
+		http.queue_free()
+		solicitud_amistad_resultado.emit(false, "Error de red al enviar solicitud.", target_id)
+
+
+func aceptar_solicitud_amistad(registro_id: String, amigo_id: String) -> void:
+	if not esta_autenticado() or registro_id.is_empty():
+		solicitud_respondida.emit(false, "aceptar", amigo_id)
+		return
+	var url := "%s/rest/v1/amigos?id=eq.%s" % [SUPABASE_URL, registro_id.uri_encode()]
+	var headers := [
+		"apikey: " + SUPABASE_KEY,
+		"Authorization: Bearer " + access_token,
+		"Content-Type: application/json",
+		"Prefer: return=minimal"
+	]
+	var payload := {"estado": "aceptado"}
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(_res: int, status: int, _hdrs: PackedStringArray, _resp_body: PackedByteArray):
+		http.queue_free()
+		var ok := status >= 200 and status < 300
+		solicitud_respondida.emit(ok, "aceptar", amigo_id)
+		if ok:
+			obtener_amigos_y_solicitudes()
+	)
+	if http.request(url, headers, HTTPClient.METHOD_PATCH, JSON.stringify(payload)) != OK:
+		http.queue_free()
+		solicitud_respondida.emit(false, "aceptar", amigo_id)
+
+
+func rechazar_o_eliminar_amistad(registro_id: String, amigo_id: String) -> void:
+	if not esta_autenticado() or registro_id.is_empty():
+		solicitud_respondida.emit(false, "eliminar", amigo_id)
+		return
+	var url := "%s/rest/v1/amigos?id=eq.%s" % [SUPABASE_URL, registro_id.uri_encode()]
+	var headers := [
+		"apikey: " + SUPABASE_KEY,
+		"Authorization: Bearer " + access_token
+	]
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(_res: int, status: int, _hdrs: PackedStringArray, _resp_body: PackedByteArray):
+		http.queue_free()
+		var ok := status >= 200 and status < 300
+		solicitud_respondida.emit(ok, "eliminar", amigo_id)
+		if ok:
+			obtener_amigos_y_solicitudes()
+	)
+	if http.request(url, headers, HTTPClient.METHOD_DELETE) != OK:
+		http.queue_free()
+		solicitud_respondida.emit(false, "eliminar", amigo_id)

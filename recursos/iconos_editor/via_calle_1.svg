@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- Calle de un solo carril -->
+  <rect x="22" y="8" width="20" height="48" rx="3" fill="#ffffff" fill-opacity="0.16" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Bordillos -->
+  <line x1="26" y1="10" x2="26" y2="54" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.6"/>
+  <line x1="38" y1="10" x2="38" y2="54" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.6"/>
+  <!-- Flecha de sentido -->
+  <path d="M32 44 V25 M27 30 L32 25 L37 30" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

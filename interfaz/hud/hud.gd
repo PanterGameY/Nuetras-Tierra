@@ -18,8 +18,47 @@ var _ultimo_minuto: int = -1
 
 func _ready() -> void:
 	layer = 80
+	_crear_boton_chat_hud()
 	await get_tree().process_frame
 	_conectar_jugador()
+
+
+func _crear_boton_chat_hud() -> void:
+	var btn := Button.new()
+	btn.name = "BtnChatPie"
+	btn.text = ""
+	btn.tooltip_text = "Chat Global y Privado"
+	btn.custom_minimum_size = Vector2(54, 54)
+	btn.offset_left = 370.0
+	btn.offset_top = 18.0
+	btn.offset_right = 424.0
+	btn.offset_bottom = 72.0
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.055, 0.065, 0.078, 0.72)
+	sb.border_color = Color(0.88, 0.68, 0.28, 0.55)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(12)
+	sb.shadow_color = Color(0, 0, 0, 0.34)
+	sb.shadow_size = 8
+	btn.add_theme_stylebox_override("normal", sb)
+	var sb_h := sb.duplicate() as StyleBoxFlat
+	sb_h.bg_color = Color(0.14, 0.12, 0.08, 0.90)
+	sb_h.border_color = Color(1.0, 0.80, 0.40, 0.95)
+	btn.add_theme_stylebox_override("hover", sb_h)
+	btn.add_theme_stylebox_override("pressed", sb_h)
+	btn.add_theme_color_override("icon_normal_color", Color(0.88, 0.68, 0.28, 0.95))
+	var ms := get_node_or_null("/root/MenuSystem")
+	if ms and ms.has_method("crear_icono_chat"):
+		btn.icon = ms.crear_icono_chat(28)
+		btn.expand_icon = true
+		btn.add_theme_constant_override("icon_max_width", 28)
+	btn.pressed.connect(func() -> void:
+		var m := get_node_or_null("/root/MenuSystem")
+		if m and m.has_method("abrir_chat"):
+			m.abrir_chat()
+	)
+	add_child(btn)
 
 
 func _conectar_jugador() -> void:

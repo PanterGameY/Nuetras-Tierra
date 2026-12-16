@@ -31,6 +31,8 @@ const ANIM_CORRER = "corriendo2"
 const ANIM_SALTAR = "Saltar Corriendo"
 const ANIM_AGACHARSE = "Agacharse"
 const ANIM_CONDUCIR = "Conducir"
+const ANIM_CARGAR_IDLE = "IdleCargarCaja"
+const ANIM_CARGAR_CAMINAR = "CaminarCargarCaja"
 
 @export_group("Nodos")
 @export var spring_arm_path: NodePath = ^"SpringArm3D"
@@ -244,7 +246,7 @@ func _ready():
 	anim_player = _buscar_nodo_tipo(self, "AnimationPlayer")
 	if anim_player:
 		anim_player.playback_default_blend_time = BLEND_LOCOMOCION
-		for nombre_loop in [ANIM_IDLE, ANIM_CAMINAR, ANIM_CORRER, "CaminarAgachado", "GirarIzq", "GirarDer", ANIM_CONDUCIR]:
+		for nombre_loop in [ANIM_IDLE, ANIM_CAMINAR, ANIM_CORRER, "CaminarAgachado", "GirarIzq", "GirarDer", ANIM_CONDUCIR, ANIM_CARGAR_IDLE, ANIM_CARGAR_CAMINAR]:
 			if anim_player.has_animation(nombre_loop):
 				var anim_res := anim_player.get_animation(nombre_loop)
 				if anim_res:
@@ -302,6 +304,7 @@ func _ready():
 	# Evitar que el jugador absorba velocidades de cuerpos cinemáticos (tráfico) y salga despedido
 	platform_on_leave = CharacterBody3D.PLATFORM_ON_LEAVE_DO_NOTHING
 	platform_floor_layers = 1
+	collision_mask |= 4 # Detectar tráfico IA (capa 3) sin pisarlo como plataforma
 	
 	_pos_objetivo = global_position
 	_rot_y_objetivo = rotation.y
@@ -674,7 +677,14 @@ func _physics_process(delta: float) -> void:
 			if mano_der_ik and mano_der_ik.is_running():
 				mano_der_ik.stop()
 		else:
-			caja_agarrada.position = caja_offset_pos
+			var delta_y_caja: float = -_agachado_t * 0.48
+			if _skeleton:
+				var spine_idx: int = _buscar_hueso(["Spine2", "mixamorig_Spine2", "Spine", "mixamorig_Spine", "Hips", "mixamorig_Hips"])
+				if spine_idx >= 0:
+					var pose_y: float = (_skeleton.global_transform * _skeleton.get_bone_global_pose(spine_idx)).origin.y
+					var rest_y: float = (_skeleton.global_transform * _skeleton.get_bone_global_rest(spine_idx)).origin.y
+					delta_y_caja = clampf(pose_y - rest_y, -0.65, 0.25)
+			caja_agarrada.position = caja_offset_pos + Vector3(0.0, delta_y_caja, 0.0)
 			caja_agarrada.rotation_degrees = caja_offset_rot
 			
 			if mano_izq_ik:
@@ -787,7 +797,8 @@ func _physics_process(delta: float) -> void:
 			var fwd_dir = Vector3(-sin(_camara_yaw), 0, -cos(_camara_yaw)).normalized()
 			velocity += fwd_dir * (impulso_salto_fwd * 2.0 * delta)
 	
-	if _accion_just_pressed(["jump"]) and _coyote_timer > 0:
+	var en_cinematica: bool = has_meta("cinematic_active") and bool(get_meta("cinematic_active"))
+	if not en_cinematica and _accion_just_pressed(["jump"]) and _coyote_timer > 0:
 		_recien_bajado_timer = 0.0
 		velocity.y = v_salto
 		# Impulso para compensar animaciones con desplazamiento (Root Motion)
@@ -801,13 +812,24 @@ func _physics_process(delta: float) -> void:
 	var idir = _get_idir()
 	var fwd = Vector3(-sin(_camara_yaw), 0, -cos(_camara_yaw))
 	var side = Vector3(cos(_camara_yaw), 0, -sin(_camara_yaw))
+	var cam_vp := get_viewport().get_camera_3d() if get_viewport() else null
+	var usando_camara_externa := is_instance_valid(cam_vp) and cam_vp != _camera and cam_vp != _camara_1p
+	if usando_camara_externa:
+		var cf := -cam_vp.global_transform.basis.z
+		cf.y = 0.0
+		if cf.length_squared() > 0.0001:
+			fwd = cf.normalized()
+		var cs := cam_vp.global_transform.basis.x
+		cs.y = 0.0
+		if cs.length_squared() > 0.0001:
+			side = cs.normalized()
 	var dir = (side * idir.x + fwd * -idir.y).normalized()
 	
 	var run = (_accion_presionada(["run"]) or Input.is_key_pressed(KEY_SHIFT)) and idir.length() > 0.1 and not _agachado and not is_instance_valid(caja_agarrada)
 	var v_obj = v_agachado if _agachado else (v_correr if run else v_caminar)
 	var f_acc = control_aire if _en_aire else 1.0
 	
-	if _primera_persona:
+	if _primera_persona and not usando_camara_externa:
 		rotation.y = lerp_angle(rotation.y, _camara_yaw, delta * LERP_ROTACION_1P)
 		_vel_horizontal = _vel_horizontal.lerp(dir * v_obj, delta * aceleracion * f_acc)
 	elif dir.length() > 0.01:
@@ -1045,18 +1067,22 @@ func _set_primera_persona(v):
 	# Si el jugador está dentro de un vehículo, solo guardar la preferencia sin tocar cámaras del camión
 	if _conduciendo:
 		return
+	var dron_activo: bool = Engine.get_meta("dron_camara_activa", false)
 	var cam_activa: Camera3D = get_camara_activa()
 	if is_instance_valid(cam_activa):
 		cam_activa.fov = fov_base
-		cam_activa.make_current()
+		if not dron_activo:
+			cam_activa.make_current()
 	if _camera:
 		_camera.fov = fov_base
 	if _camara_1p:
 		_camara_1p.fov = fov_base
 	if _cabeza:
-		_cabeza.visible = not activar_1p
+		_cabeza.visible = true if dron_activo else (not activar_1p)
 	if _modelo and not _conduciendo:
-		if activar_1p and not is_instance_valid(caja_agarrada):
+		if dron_activo:
+			_modelo.show()
+		elif activar_1p and not is_instance_valid(caja_agarrada):
 			_modelo.hide()
 		elif not activar_1p:
 			_modelo.show()
@@ -1074,6 +1100,12 @@ func alternar_primera_persona() -> bool:
 
 func _subir_al_vehiculo(v):
 	if not is_instance_valid(v):
+		return
+	if is_instance_valid(caja_agarrada) and not caja_agarrada.name.to_lower().contains("tableta"):
+		for m in get_tree().get_nodes_in_group("mensajero_sistema"):
+			if m.has_method("_mostrar_notificacion"):
+				m.call("_mostrar_notificacion", "No puedes subir al vehiculo con una caja en las manos.")
+				break
 		return
 	if _entrando_vehiculo or (_conduciendo and _vehiculo_actual == v):
 		return
@@ -1171,6 +1203,10 @@ func _iniciar_secuencia_entrada_vehiculo(v: Node3D) -> void:
 	_entrando_vehiculo = true
 	velocity = Vector3.ZERO
 	_vel_horizontal = Vector3.ZERO
+	if _collision_shape:
+		_collision_shape.disabled = true
+	if is_instance_valid(v) and v is PhysicsBody3D:
+		add_collision_exception_with(v)
 	if _agachado:
 		_set_agachado(false)
 	if item_en_mano_ctrl:
@@ -1185,7 +1221,7 @@ func _iniciar_secuencia_entrada_vehiculo(v: Node3D) -> void:
 	var dist_puerta := Vector2(punto_entrada.x - global_position.x, punto_entrada.z - global_position.z).length()
 	var dur_acercar := clampf(dist_puerta / 2.2, 0.25, 0.60)
 
-	# Paso 1: Acomodarse suavemente al lado de la puerta mirando hacia la manija
+	# Paso 1: Acomodarse suavemente al lado de la puerta mirando hacia la manija sin empujar la física del vehículo
 	_reproducir_anim(ANIM_CAMINAR if dist_puerta > 0.18 else ANIM_IDLE, 0.14)
 	var tw_pos := create_tween().set_parallel(true).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tw_pos.tween_property(self, "global_position", punto_entrada, dur_acercar)
@@ -1196,6 +1232,8 @@ func _iniciar_secuencia_entrada_vehiculo(v: Node3D) -> void:
 
 	if not is_instance_valid(v):
 		_entrando_vehiculo = false
+		if _collision_shape:
+			_collision_shape.disabled = false
 		return
 
 	# Paso 2: Animación expresiva de llevar la mano a la manija y abrir la puerta
@@ -1272,6 +1310,8 @@ func _salir_del_vehiculo():
 		v.bajar_jugador()
 	if not gestionado_por_gv:
 		if _collision_shape: _collision_shape.disabled = false
+		if is_instance_valid(v) and v is PhysicsBody3D:
+			remove_collision_exception_with(v)
 		_verificar_seguridad_mapa(true)
 	_recien_bajado_timer = 1.0 # Previene animaciones de caída/salto temporalmente (tiempo de seguridad)
 	_reproducir_anim(ANIM_IDLE)
@@ -1281,6 +1321,10 @@ func salir_del_vehiculo():
 
 ## Llamado por GestorVehiculos al descender del vehiculo para restaurar la camara 1P limpia
 func restaurar_camara_salida_vehiculo() -> void:
+	if is_instance_valid(_vehiculo_actual) and _vehiculo_actual is PhysicsBody3D:
+		remove_collision_exception_with(_vehiculo_actual)
+	if _collision_shape:
+		_collision_shape.disabled = false
 	_conduciendo = false
 	_vehiculo_actual = null
 	_asiento_cache = null
@@ -1289,7 +1333,8 @@ func restaurar_camara_salida_vehiculo() -> void:
 	var cam_activa: Camera3D = get_camara_activa()
 	if is_instance_valid(cam_activa):
 		cam_activa.fov = fov_base
-		cam_activa.make_current()
+		if not Engine.get_meta("dron_camara_activa", false):
+			cam_activa.make_current()
 	mostrar_interfaz_pie()
 	if item_en_mano_ctrl:
 		if is_instance_valid(cam_activa):
@@ -1592,6 +1637,11 @@ func _manterner_en_vehiculo(v):
 func _reproducir_anim(n, b = BLEND_LOCOMOCION, speed: float = 1.0):
 	if not anim_player or _anim_lock:
 		return
+	if is_instance_valid(caja_agarrada) and not caja_agarrada.name.to_lower().contains("tableta"):
+		if n == ANIM_IDLE and anim_player.has_animation(ANIM_CARGAR_IDLE):
+			n = ANIM_CARGAR_IDLE
+		elif (n == ANIM_CAMINAR or n == ANIM_CORRER) and anim_player.has_animation(ANIM_CARGAR_CAMINAR):
+			n = ANIM_CARGAR_CAMINAR
 	if n == ANIM_IDLE:
 		if _anim_actual != ANIM_IDLE:
 			if anim_player.has_animation(ANIM_IDLE):
@@ -1607,6 +1657,8 @@ func _reproducir_anim(n, b = BLEND_LOCOMOCION, speed: float = 1.0):
 		_anim_actual = n
 
 func _get_idir():
+	if has_meta("cinematic_active") and get_meta("cinematic_active"):
+		return Vector2.ZERO
 	# Preferir la API nueva del UIPie
 	if ui_pie and ui_pie.has_method("get_joystick_direction"):
 		var d = ui_pie.get_joystick_direction()

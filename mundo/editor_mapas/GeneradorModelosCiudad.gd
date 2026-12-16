@@ -144,6 +144,14 @@ static func obtener_catalogo() -> Array[Dictionary]:
 			"tamano": Vector3(16.0, 2.5, 16.0),
 			"desc": "Espacio público con fuente y bancas."
 		},
+		{
+			"id": "fabrica_mensajeria",
+			"nombre": "Fábrica Mensajería",
+			"categoria": Categoria.SERVICIOS,
+			"icono": "📦",
+			"tamano": Vector3(30.0, 8.6, 31.2),
+			"desc": "Centro de distribución para el trabajo de mensajero con Prolet Hiage."
+		},
 
 		# VEGETACIÓN (MODELOS OFICIALES DE LA ESCENA DE MAPA)
 		{
@@ -279,6 +287,8 @@ static func crear_instancia_objeto(id_modelo: String) -> Node3D:
 			_construir_estacion_bomberos(nodo_raiz)
 		"plaza_parque":
 			_construir_plaza_parque(nodo_raiz)
+		"fabrica_mensajeria":
+			_construir_fabrica_mensajeria(nodo_raiz)
 		"arbol_sabanero", "arbol_roble_3d", "arbol_palmera", "arbol_alto_silvestre", "arbol_frondoso", "arboleda_grupo":
 			var path_tscn := "res://modelos3d/mapa/arboles/%s.tscn" % id_modelo
 			if ResourceLoader.exists(path_tscn):
@@ -982,3 +992,180 @@ static func _construir_garaje_variacion(raiz: StaticBody3D, id_modelo: String) -
 	zona.add_to_group("zona_garaje_prueba")
 	_agregar_colision_caja(zona, tam_zona, pos_zona)
 	raiz.add_child(zona)
+
+
+static func _construir_fabrica_mensajeria(raiz: StaticBody3D) -> void:
+	var ruta_glb := "res://modelos3d/mapa/fabrica_mensajeria.glb"
+	if ResourceLoader.exists(ruta_glb):
+		var escena := load(ruta_glb) as PackedScene
+		if escena:
+			var modelo := escena.instantiate()
+			modelo.name = "ModeloFabricaMensajeria"
+			raiz.add_child(modelo)
+			_aplicar_albedo_fabrica_en_godot(modelo)
+
+	# Colisión del suelo completo de la fábrica y patio vehicular (cubre X=[-13.5..16.5], Z=[-10.2..21.0])
+	_agregar_colision_caja(raiz, Vector3(30.0, 0.25, 31.2), Vector3(1.5, -0.08, 5.4))
+
+	# Colisiones físicas de muros (dejando abierta la bahía de carga y el patio)
+	_agregar_colision_caja(raiz, Vector3(18.0, 6.4, 0.5), Vector3(0.0, 3.2, -8.9))
+	_agregar_colision_caja(raiz, Vector3(0.5, 6.4, 13.8), Vector3(-8.8, 3.2, -2.0))
+	_agregar_colision_caja(raiz, Vector3(0.5, 6.4, 13.8), Vector3(8.8, 3.2, -2.0))
+	_agregar_colision_caja(raiz, Vector3(7.6, 6.4, 0.6), Vector3(-5.0, 3.2, 4.8))
+	_agregar_colision_caja(raiz, Vector3(18.6, 0.3, 14.6), Vector3(0.0, 0.15, -2.0))
+
+	# Colisiones del cerramiento perimetral ampliado (acceso vehicular X=[1.0..13.0] y peatonal X=[-6.2..-3.8] abiertos)
+	_agregar_colision_caja(raiz, Vector3(0.35, 2.5, 31.2), Vector3(-13.5, 1.25, 5.4))
+	_agregar_colision_caja(raiz, Vector3(0.35, 2.5, 31.2), Vector3(16.5, 1.25, 5.4))
+	_agregar_colision_caja(raiz, Vector3(30.0, 2.5, 0.35), Vector3(1.5, 1.25, -10.2))
+	_agregar_colision_caja(raiz, Vector3(7.3, 2.5, 0.35), Vector3(-9.85, 1.25, 21.0))
+	_agregar_colision_caja(raiz, Vector3(4.8, 2.5, 0.35), Vector3(-1.4, 1.25, 21.0))
+	_agregar_colision_caja(raiz, Vector3(3.5, 2.5, 0.35), Vector3(14.75, 1.25, 21.0))
+
+	# Acera exterior frontal y puntos de conexión a carretera cercana (salida vehicular X=[1..13], Z=23.6)
+	_agregar_colision_caja(raiz, Vector3(30.0, 0.16, 2.6), Vector3(1.5, 0.08, 22.3))
+
+	var pt_con := Marker3D.new()
+	pt_con.name = "PuntoConexionCarretera"
+	pt_con.position = Vector3(7.0, 0.0, 23.6)
+	raiz.add_child(pt_con)
+
+	var pt_izq := Marker3D.new()
+	pt_izq.name = "PuntoConexionIzq"
+	pt_izq.position = Vector3(1.0, 0.0, 23.6)
+	raiz.add_child(pt_izq)
+
+	var pt_der := Marker3D.new()
+	pt_der.name = "PuntoConexionDer"
+	pt_der.position = Vector3(13.0, 0.0, 23.6)
+	raiz.add_child(pt_der)
+
+	# Instanciar árboles del proyecto en las esquinas exteriores del patio (sin tapar la recepción)
+	var ruta_arbol := "res://modelos3d/mapa/arboles/arbol_frondoso.tscn"
+	if not ResourceLoader.exists(ruta_arbol):
+		ruta_arbol = "res://modelos3d/mapa/arboles/arbol_sabanero.tscn"
+	if ResourceLoader.exists(ruta_arbol):
+		var esc_arbol := load(ruta_arbol) as PackedScene
+		if esc_arbol:
+			var pos_arboles := [Vector3(-11.4, 0.0, 14.0), Vector3(14.2, 0.0, 14.0)]
+			for i_arb in range(pos_arboles.size()):
+				var arb := esc_arbol.instantiate() as Node3D
+				if arb:
+					arb.name = "ArbolPatio_%d" % i_arb
+					arb.position = pos_arboles[i_arb]
+					arb.scale = Vector3(0.45, 0.45, 0.45)
+					arb.rotation.y = 1.1 * float(i_arb)
+					raiz.add_child(arb)
+
+	# Instanciar cajas reales del proyecto (estibas, banda transportadora y racks)
+	var escenas_cajas: Array[PackedScene] = []
+	for ruta_c in [
+		"res://mundo/logistica/mensajero/cajas/caja_grande.glb",
+		"res://mundo/logistica/mensajero/cajas/caja_mediana.glb",
+		"res://mundo/logistica/mensajero/cajas/caja_pequena.glb",
+		"res://mundo/logistica/mensajero/caja.tscn"
+	]:
+		if ResourceLoader.exists(ruta_c):
+			var sc_c := load(ruta_c) as PackedScene
+			if sc_c:
+				escenas_cajas.append(sc_c)
+
+	if not escenas_cajas.is_empty():
+		var cont_cajas := Node3D.new()
+		cont_cajas.name = "CajasDecorativas"
+		raiz.add_child(cont_cajas)
+
+		var _spawn_caja_deco := func(idx_esc: int, pos: Vector3, rot_y: float, escala: Vector3) -> void:
+			var sc := escenas_cajas[idx_esc % escenas_cajas.size()]
+			var c_inst := sc.instantiate() as Node3D
+			if not c_inst:
+				return
+			if c_inst is RigidBody3D:
+				(c_inst as RigidBody3D).freeze = true
+				var col_c := c_inst.find_child("CollisionShape3D", true, false)
+				if col_c:
+					col_c.disabled = true
+			c_inst.position = pos
+			c_inst.rotation.y = rot_y
+			c_inst.scale = escala
+			cont_cajas.add_child(c_inst)
+
+		# Estibas de la zona de recogida
+		for i_est in range(3):
+			var xc := 1.0 + float(i_est) * 2.4
+			_spawn_caja_deco.call(0, Vector3(xc - 0.28, 0.44, -2.5), 0.08 * float(i_est), Vector3.ONE)
+			_spawn_caja_deco.call(1, Vector3(xc + 0.30, 0.44, -2.58), -0.15, Vector3.ONE)
+			_spawn_caja_deco.call(2, Vector3(xc - 0.22, 0.90, -2.46), 0.22, Vector3.ONE)
+			_spawn_caja_deco.call(3, Vector3(xc + 0.26, 0.80, -2.54), 0.1, Vector3(1.15, 1.4, 1.15))
+
+		# Banda transportadora
+		for i_b in range(3):
+			_spawn_caja_deco.call(i_b + 1, Vector3(-6.3 + float(i_b) * 1.8, 1.21, -4.8), 0.05 * float(i_b), Vector3.ONE)
+
+		# Racks traseros (3 niveles)
+		var niveles_y := [0.40, 2.00, 3.60]
+		for lvl in range(niveles_y.size()):
+			for i_r in range(9):
+				var xr := -6.2 + float(i_r) * 1.55
+				_spawn_caja_deco.call(lvl + i_r, Vector3(xr, niveles_y[lvl], -8.1), 0.0, Vector3(1.15, 1.15, 1.15))
+
+	# Áreas de interacción para BaseMensajero (Oficina y Bahía Hiage)
+	var area_dialogo := Area3D.new()
+	area_dialogo.name = "AreaDialogo"
+	area_dialogo.position = Vector3(-5.8, 1.0, 7.6)
+	_agregar_colision_caja(area_dialogo, Vector3(3.6, 2.5, 2.8), Vector3.ZERO)
+	raiz.add_child(area_dialogo)
+
+	var area_vehiculo := Area3D.new()
+	area_vehiculo.name = "AreaVehiculo"
+	area_vehiculo.position = Vector3(3.9, 1.0, 10.9)
+	_agregar_colision_caja(area_vehiculo, Vector3(4.8, 3.0, 6.2), Vector3.ZERO)
+	raiz.add_child(area_vehiculo)
+
+	var script_mensajero = preload("res://codigo/sistemas/logistica/Mensajero.gd")
+	var mensajero: Node3D = script_mensajero.new()
+	mensajero.name = "Mensajero"
+	mensajero.set_meta("usar_posiciones_locales_fabrica", true)
+	raiz.add_child(mensajero)
+
+	var script_base = preload("res://codigo/sistemas/logistica/BaseMensajero.gd")
+	var base_m: Node3D = script_base.new()
+	base_m.name = "BaseMensajero"
+	base_m.set("mensajero_node", mensajero)
+	base_m.set("area_dialogo", area_dialogo)
+	base_m.set("area_vehiculo", area_vehiculo)
+	raiz.add_child(base_m)
+
+	var script_tal = preload("res://codigo/sistemas/interactivos/TalanqueraAutomatica.gd")
+	var talanquera: Node3D = script_tal.new()
+	talanquera.name = "TalanqueraAutomatica"
+	raiz.add_child(talanquera)
+
+
+static func _aplicar_albedo_fabrica_en_godot(modelo: Node) -> void:
+	var ruta_atlas := "res://modelos3d/mapa/texturas/fabrica_atlas_albedo.jpg"
+	if not ResourceLoader.exists(ruta_atlas):
+		return
+	var tex_atlas := load(ruta_atlas) as Texture2D
+	if not tex_atlas:
+		return
+
+	var pila: Array[Node] = [modelo]
+	while not pila.is_empty():
+		var cur: Node = pila.pop_back()
+		for h in cur.get_children():
+			pila.append(h)
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			if not mi.mesh:
+				continue
+			for s in range(mi.mesh.get_surface_count()):
+				var mat := mi.get_active_material(s)
+				if mat is StandardMaterial3D:
+					var sm := mat as StandardMaterial3D
+					var nom := sm.resource_name
+					if nom.begins_with("PBR_Fabrica_") and nom != "PBR_Fabrica_Asfalto":
+						var sm_copia := sm.duplicate() as StandardMaterial3D
+						sm_copia.albedo_texture = tex_atlas
+						sm_copia.normal_enabled = false
+						mi.set_surface_override_material(s, sm_copia)

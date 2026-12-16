@@ -32,8 +32,11 @@ func cambiar_escena(ruta_destino: String) -> void:
 		get_tree().change_scene_to_file(ruta_destino)
 var avatar_path: String = ""
 var avatar_texture: Texture2D = null
+var tarjeta_id: String = ""
+var tarjeta_url: String = ""
 var vehiculos_personalizados : Dictionary = {}
 var vehiculos_comprados : Dictionary = {}
+var mapas_comprados : Array = []
 var remolques_activos : Dictionary = {}
 var tutorial_completado : bool = true
 var tutorial_celular_completado : bool = false
@@ -251,8 +254,11 @@ func _ejecutar_guardado_disco() -> bool:
 	cfg.set_value("usuario", "esmeraldas", esmeraldas)
 	cfg.set_value("usuario", "dinero", dinero)
 	cfg.set_value("usuario", "avatar_path", avatar_path)
+	cfg.set_value("usuario", "tarjeta_id", tarjeta_id)
+	cfg.set_value("usuario", "tarjeta_url", tarjeta_url)
 	cfg.set_value("usuario", "vehiculos_personalizados", vehiculos_personalizados)
 	cfg.set_value("usuario", "vehiculos_comprados", vehiculos_comprados)
+	cfg.set_value("usuario", "mapas_comprados", mapas_comprados)
 	cfg.set_value("usuario", "remolques_activos", remolques_activos)
 	cfg.set_value("usuario", "tutorial_completado", tutorial_completado)
 	cfg.set_value("usuario", "tutorial_celular_completado", tutorial_celular_completado)
@@ -285,6 +291,11 @@ func _ejecutar_guardado_disco() -> bool:
 	var err: int = cfg.save(LOCAL_SAVE_PATH)
 	if err == OK:
 		print("[DatosUsuario] Guardado local en:", LOCAL_SAVE_PATH)
+		if has_node("/root/AntiCheat"):
+			var ac := get_node("/root/AntiCheat")
+			if ac:
+				ac.autorizar_cambio_economia("save_local")
+				ac.firmar_datos_usuario(_snapshot_estado_integridad())
 		if has_node("/root/SupabaseManager"):
 			var sb := get_node("/root/SupabaseManager")
 			if sb and sb.has_method("esta_autenticado") and sb.esta_autenticado() and sb.has_method("programar_guardado_perfil"):
@@ -310,8 +321,12 @@ func load_local() -> bool:
 			esmeraldas = int(cfg.get_value("usuario", "esmeraldas", 0))
 			dinero = float(cfg.get_value("usuario", "dinero", 0.0))
 			avatar_path = str(cfg.get_value("usuario", "avatar_path", ""))
+			tarjeta_id = str(cfg.get_value("usuario", "tarjeta_id", ""))
+			tarjeta_url = str(cfg.get_value("usuario", "tarjeta_url", ""))
 			vehiculos_personalizados = cfg.get_value("usuario", "vehiculos_personalizados", {})
 			vehiculos_comprados = cfg.get_value("usuario", "vehiculos_comprados", {})
+			var mc_raw = cfg.get_value("usuario", "mapas_comprados", [])
+			mapas_comprados = mc_raw if mc_raw is Array else []
 			remolques_activos = cfg.get_value("usuario", "remolques_activos", {})
 			tutorial_completado = bool(cfg.get_value("usuario", "tutorial_completado", true))
 			tutorial_celular_completado = bool(cfg.get_value("usuario", "tutorial_celular_completado", false))
@@ -376,11 +391,31 @@ func load_local() -> bool:
 			if firebase_uid != "" and (nombre_usuario == "" or nombre_usuario.strip_edges() == ""):
 				nombre_usuario = generar_nombre_aleatorio()
 				save_local()
+			if has_node("/root/AntiCheat"):
+				var ac := get_node("/root/AntiCheat")
+				if ac:
+					ac.verificar_datos_usuario_guardados(_snapshot_estado_integridad())
+					ac.sincronizar_desde_datos_usuario()
 			return true
 		else:
 			printerr("[DatosUsuario] Error leyendo archivo local:", err)
 			return false
 	return false
+
+
+func _snapshot_estado_integridad() -> Dictionary:
+	return {
+		"dinero": dinero,
+		"esmeraldas": esmeraldas,
+		"experiencia": experiencia,
+		"nivel": nivel,
+		"pase_elite_activo": pase_elite_activo,
+		"vehiculos_comprados": vehiculos_comprados,
+		"mapas_comprados": mapas_comprados,
+		"licencia_c1": licencia_c1,
+		"licencia_c2": licencia_c2,
+		"licencia_c3": licencia_c3,
+	}
 
 
 func _pick_first_non_empty(candidates: Array) -> String:

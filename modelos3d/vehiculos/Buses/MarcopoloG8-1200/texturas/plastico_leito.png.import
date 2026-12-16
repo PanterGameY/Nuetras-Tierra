@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cdp5od2s38xl8"
-path="res://.godot/imported/plastico_leito.png-1179a09beba49fa4d459e77f43fd07fd.ctex"
+path.s3tc="res://.godot/imported/plastico_leito.png-1179a09beba49fa4d459e77f43fd07fd.s3tc.ctex"
+path.etc2="res://.godot/imported/plastico_leito.png-1179a09beba49fa4d459e77f43fd07fd.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://modelos3d/vehiculos/Buses/MarcopoloG8-1200/texturas/plastico_leito.png"
-dest_files=["res://.godot/imported/plastico_leito.png-1179a09beba49fa4d459e77f43fd07fd.ctex"]
+dest_files=["res://.godot/imported/plastico_leito.png-1179a09beba49fa4d459e77f43fd07fd.s3tc.ctex", "res://.godot/imported/plastico_leito.png-1179a09beba49fa4d459e77f43fd07fd.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -23,7 +25,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=false
+mipmaps/generate=true
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""

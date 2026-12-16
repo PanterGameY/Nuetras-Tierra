@@ -27,17 +27,20 @@ var route_index: int = 0
 var network_manager: TrafficNetworkManager3D = null
 var raycast_front: RayCast3D = null
 var raycast_long: RayCast3D = null
+var _sensor_tick: int = 0
+var _cached_obstacle_factor: float = 1.0
 
 func _ready() -> void:
+	_sensor_tick = randi() % 3
 	_setup_sensors()
 
 func _setup_sensors() -> void:
-	# Sensor corto (parada de emergencia)
+	# Sensor corto (parada de emergencia) — actualizado bajo demanda para ahorrar física
 	raycast_front = RayCast3D.new()
 	raycast_front.name = "RayCastEmergencia"
 	raycast_front.position = Vector3(0.0, 0.8, 0.0)
 	raycast_front.target_position = Vector3(0.0, 0.0, -safe_distance)
-	raycast_front.enabled = true
+	raycast_front.enabled = false
 	add_child(raycast_front)
 
 	# Sensor largo (desaceleración progresiva en carretera)
@@ -45,7 +48,7 @@ func _setup_sensors() -> void:
 	raycast_long.name = "RayCastPreventivo"
 	raycast_long.position = Vector3(0.0, 0.8, 0.0)
 	raycast_long.target_position = Vector3(0.0, 0.0, -long_detection_distance)
-	raycast_long.enabled = true
+	raycast_long.enabled = false
 	add_child(raycast_long)
 
 func setup_vehicle(manager: TrafficNetworkManager3D, start_lane: TrafficLane3D) -> void:
@@ -122,24 +125,37 @@ func _es_obstaculo_valido(col: Object) -> bool:
 	return false
 
 func _check_obstacles() -> float:
+	_sensor_tick += 1
+	var intervalo := 3 if (OS.get_name() in ["Android", "iOS"] or OS.has_feature("mobile")) else 2
+	if (_sensor_tick % intervalo) != 0:
+		return _cached_obstacle_factor
+
 	# 1. Parada de emergencia (RayCast corto)
-	if raycast_front and raycast_front.is_colliding():
-		var col = raycast_front.get_collider()
-		if _es_obstaculo_valido(col):
-			return 0.0
+	if raycast_front:
+		raycast_front.force_raycast_update()
+		if raycast_front.is_colliding():
+			var col = raycast_front.get_collider()
+			if _es_obstaculo_valido(col):
+				_cached_obstacle_factor = 0.0
+				return 0.0
 
 	# 2. Semáforo en intersección
 	if current_lane and (current_lane.get_total_length() - current_distance) < safe_distance:
 		if _current_intersection and not _current_intersection.can_lane_proceed(current_lane):
+			_cached_obstacle_factor = 0.0
 			return 0.0
 
 	# 3. Frenado progresivo a distancia (RayCast largo 26m)
-	if raycast_long and raycast_long.is_colliding():
-		var col_long = raycast_long.get_collider()
-		if _es_obstaculo_valido(col_long):
-			var dist = global_position.distance_to(raycast_long.get_collision_point())
-			return clampf((dist - safe_distance) / maxf(long_detection_distance - safe_distance, 1.0), 0.0, 0.85)
+	if raycast_long:
+		raycast_long.force_raycast_update()
+		if raycast_long.is_colliding():
+			var col_long = raycast_long.get_collider()
+			if _es_obstaculo_valido(col_long):
+				var dist = global_position.distance_to(raycast_long.get_collision_point())
+				_cached_obstacle_factor = clampf((dist - safe_distance) / maxf(long_detection_distance - safe_distance, 1.0), 0.0, 0.85)
+				return _cached_obstacle_factor
 
+	_cached_obstacle_factor = 1.0
 	return 1.0
 
 func _on_lane_completed() -> void:

@@ -382,6 +382,8 @@ static func _registrar_modelos_integrados() -> void:
 				sec = "04_Servicios_Publicos"; sub = "Seguridad_Emergencias"
 			"plaza_parque":
 				sec = "04_Servicios_Publicos"; sub = "Gobierno_Comunitario"
+			"fabrica_mensajeria":
+				sec = "04_Servicios_Publicos"; sub = "Trabajos_Mensajero"
 			_:
 				sec = "01_Residencial"; sub = "General"
 		var it = {

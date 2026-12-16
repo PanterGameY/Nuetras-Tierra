@@ -190,6 +190,26 @@ func _ready() -> void:
 	_configurar_capa_parpadeo()
 
 
+var _factor_radio_vehiculo: float = 1.0
+var _factor_altura_vehiculo: float = 1.0
+
+
+func ajustar_escala_vehiculo(factor_radio: float, factor_altura: float = 1.0) -> void:
+	_factor_radio_vehiculo = clampf(factor_radio, 0.42, 1.35)
+	_factor_altura_vehiculo = clampf(factor_altura, 0.55, 1.25)
+	_radio_base_activo = _limitar_flotante(radio_orbita * _factor_radio_vehiculo, 1.5, 50.0)
+	_radio_efectivo_actual = _radio_base_activo
+	_altura_base_activa = altura_camara * _factor_altura_vehiculo
+	_altura_mirada_activa = altura_puesto_mirada * _factor_altura_vehiculo
+	if _nodo_objetivo:
+		var pos_target: Vector3 = _nodo_objetivo.global_transform.origin
+		var px: float = cos(_angulo_rad) * _radio_efectivo_actual * excentricidad_eje_x
+		var pz: float = sin(_angulo_rad) * _radio_efectivo_actual * excentricidad_eje_z
+		global_transform.origin = _resolver_colision(pos_target, pos_target + Vector3(px, _altura_base_activa, pz))
+		_posicion_mirada_actual = pos_target + Vector3(0.0, _altura_mirada_activa, 0.0)
+		look_at(_posicion_mirada_actual, Vector3.UP)
+
+
 func _configurar_capa_parpadeo() -> void:
 	if Engine.is_editor_hint():
 		return
@@ -217,9 +237,9 @@ func activar_corte_cinematografico() -> void:
 		{"radio": 11.8, "altura": 1.15, "mirada": 0.80, "fov": 47.0}  # Perspectiva general de estudio
 	]
 	var toma = tomas_predefinidas[_rng.randi() % tomas_predefinidas.size()]
-	var radio_azar: float = toma["radio"]
-	var altura_azar: float = toma["altura"]
-	var mirada_azar: float = toma["mirada"]
+	var radio_azar: float = float(toma["radio"]) * _factor_radio_vehiculo
+	var altura_azar: float = float(toma["altura"]) * _factor_altura_vehiculo
+	var mirada_azar: float = float(toma["mirada"]) * _factor_altura_vehiculo
 	var fov_azar: float = toma["fov"]
 	var angulo_azar: float = _rng.randf_range(0.0, TAU)
 	girar_sentido_horario = _rng.randf() > 0.5

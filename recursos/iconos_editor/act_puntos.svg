@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- Polígono con nodos editables -->
+  <path d="M14 48 L24 22 L42 16 L50 40" stroke="#ffffff" stroke-width="2.4" stroke-opacity="0.65" stroke-linejoin="round" stroke-linecap="round"/>
+  <g fill="#17191D" stroke="#ffffff" stroke-width="2.4">
+    <rect x="10" y="44" width="8" height="8" rx="1.6"/>
+    <rect x="20" y="18" width="8" height="8" rx="1.6"/>
+    <rect x="38" y="12" width="8" height="8" rx="1.6"/>
+    <rect x="46" y="36" width="8" height="8" rx="1.6"/>
+  </g>
+</svg>
