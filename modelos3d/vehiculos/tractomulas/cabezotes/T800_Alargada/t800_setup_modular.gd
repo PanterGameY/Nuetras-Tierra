@@ -49,6 +49,8 @@ var _ultimo_estado_sombras: int = -1
 
 func _ready() -> void:
 	_coche = _buscar_vehiculo_raiz()
+	if is_instance_valid(_coche):
+		_alinear_plumillas_al_parabrisas()
 	if is_instance_valid(_coche) and not Engine.is_editor_hint():
 		_cam_interna = _coche.find_child("Cam_Interna", true, false) as Camera3D
 		_motor = _coche.get_node_or_null("Motor")
@@ -60,6 +62,21 @@ func _ready() -> void:
 		call_deferred("_activar_raytrace_en_vehiculo")
 		call_deferred("_conectar_ruedas_a_fisicas")
 		call_deferred("_reconectar_enganche")
+
+
+func _alinear_plumillas_al_parabrisas() -> void:
+	if not is_instance_valid(_coche):
+		return
+	var p_der := _coche.find_child("Limpiaparabrisas_Der", true, false) as Node3D
+	if p_der:
+		p_der.position = Vector3(0.18, 2.2057, -3.460)
+		p_der.basis = Basis.from_euler(Vector3(deg_to_rad(18.8), deg_to_rad(-5.2), deg_to_rad(2.2)), EULER_ORDER_YXZ)
+	var p_izq := _coche.find_child("Limpiaparabrisas_Izq", true, false) as Node3D
+	if p_izq:
+		p_izq.position = Vector3(-0.18, 2.2057, -3.460)
+		p_izq.basis = Basis.from_euler(Vector3(deg_to_rad(18.8), deg_to_rad(5.2), deg_to_rad(-2.2)), EULER_ORDER_YXZ)
+	if not Engine.is_editor_hint() and _coche.has_method("recalibrar_plumillas_base"):
+		_coche.call("recalibrar_plumillas_base")
 
 
 func _process(delta: float) -> void:

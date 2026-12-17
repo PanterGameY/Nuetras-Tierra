@@ -674,6 +674,8 @@ func _get_gv() -> Node:
 # LIMPIAPARABRISAS (PLUMILLAS)
 # ════════════════════════════════════════════════════════════════════
 
+@export var barrido_limpiaparabrisas_deg: float = 58.0
+
 var _plumilla_izq: Node3D = null
 var _plumilla_der: Node3D = null
 var _plumilla_izq_base_quat: Quaternion = Quaternion.IDENTITY
@@ -685,9 +687,13 @@ var _plumilla_fase: float = 0.0
 func _inicializar_plumillas() -> void:
 	_plumilla_izq = find_child("Limpiaparabrisas_Izq", true, false) as Node3D
 	_plumilla_der = find_child("Limpiaparabrisas_Der", true, false) as Node3D
-	if _plumilla_izq:
+	recalibrar_plumillas_base()
+
+
+func recalibrar_plumillas_base() -> void:
+	if is_instance_valid(_plumilla_izq):
 		_plumilla_izq_base_quat = _plumilla_izq.quaternion
-	if _plumilla_der:
+	if is_instance_valid(_plumilla_der):
 		_plumilla_der_base_quat = _plumilla_der.quaternion
 
 
@@ -708,7 +714,7 @@ func _actualizar_plumillas(delta: float) -> void:
 		else:
 			_plumilla_fase = 0.0
 
-	var ang := (0.5 - 0.5 * cos(_plumilla_fase)) * deg_to_rad(72.0)
+	var ang := (0.5 - 0.5 * cos(_plumilla_fase)) * deg_to_rad(barrido_limpiaparabrisas_deg)
 	if is_instance_valid(_plumilla_izq):
 		_plumilla_izq.quaternion = _plumilla_izq_base_quat * Quaternion(Vector3.BACK, -ang)
 	if is_instance_valid(_plumilla_der):

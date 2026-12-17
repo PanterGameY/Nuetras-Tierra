@@ -10,3 +10,6 @@ Always maintain UI/UX design consistency by following the Design System document
 - **Mobile Readability**: Main panels minimum `1100x680` px. Typography hierarchy with `Moderniz.otf`: Titles `36-48px`, buttons `24-32px`, descriptions `22-28px`, telemetry `14-24px`.
 - **Button Styling**: Glass buttons (`Color(0.08, 0.09, 0.11, 0.78)`), corner radius of `8-12px`, with amber or crimson pressed states and soft drop shadows (`shadow_size: 4-6px`).
 - **Soft Transitions**: Modal dialogs and apps fade and scale in using Tweens (`scale` 0.92 to 1.0, `modulate:a` 0.0 to 1.0) over `0.25 - 0.35s` (`TRANS_BACK` / `TRANS_CUBIC`, `EASE_OUT`).
+
+## Rendering Rule
+- **NEVER change renderer to Vulkan (`forward_plus`)**: Keep `renderer/rendering_method` and `renderer/rendering_method.mobile` in `project.godot` off Vulkan (`forward_plus`); preserve `"mobile"` / `"gl_compatibility"` and `rendering_device/driver/fallback_to_opengl3=true`.

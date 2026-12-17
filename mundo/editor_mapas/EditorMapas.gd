@@ -79,6 +79,8 @@ var _modo_mover_objeto: bool = false
 var _arrastrando_camara: bool = false
 var _pos_toque_pantalla_anterior: Vector2 = Vector2.ZERO
 var _en_modo_multijugador: bool = false
+var _pintando_zona_roja: bool = false
+var _snap_zona_roja_antes: Array = []
 
 func _ready() -> void:
 	controlador_equipamiento = ControladorEquipamientoVias.new()
@@ -421,9 +423,33 @@ func _conectar_senales_ui() -> void:
 		controlador_objetos.establecer_densidad_dispersion(d)
 	)
 	ui_editor.borrar_dispersion_vegetacion_solicitado.connect(func():
+		if controlador_objetos and _es_zona_roja_arboleda_activa():
+			var antes_zr: Array = controlador_objetos.serializar_zonas_rojas()
+			var borradas_zr: int = controlador_objetos.borrar_zona_roja_en_radio(_pos_impacto_terreno, controlador_objetos.radio_pincel_dispersion)
+			if borradas_zr > 0:
+				_registrar_diff_categoria("Borrar zona roja de arboleda", "zonas_rojas_arboleda", antes_zr, controlador_objetos.serializar_zonas_rojas())
+				ui_editor.actualizar_contador_zona_roja(controlador_objetos.obtener_cantidad_zonas_rojas())
+				ui_editor.mostrar_notificacion("Borradas %d marcas de zona roja." % borradas_zr)
+			else:
+				ui_editor.mostrar_notificacion("Acerca el cursor a una zona roja para borrarla.")
+			return
+		var antes_disp = _capturar_estado_categoria("vegetacion_multimesh")
 		var borradas = controlador_objetos.borrar_vegetacion_en_radio(_pos_impacto_terreno, controlador_objetos.radio_pincel_dispersion)
+		if borradas > 0:
+			_registrar_diff_categoria("Borrar vegetación", "vegetacion_multimesh", antes_disp, _capturar_estado_categoria("vegetacion_multimesh"))
 		ui_editor.mostrar_notificacion("Borrados %d árboles en radio." % borradas)
 	)
+	if ui_editor.has_signal("zona_roja_arboleda_alternada"):
+		ui_editor.zona_roja_arboleda_alternada.connect(func(act: bool):
+			if controlador_objetos:
+				controlador_objetos.alternar_modo_zona_roja_arboleda(act)
+			_actualizar_visibilidad_cursores()
+			ui_editor.mostrar_notificacion("Zona Roja activa: toca o arrastra para marcar dónde aparecerá la arboleda." if act else "Zona Roja desactivada.")
+		)
+	if ui_editor.has_signal("pintar_zona_roja_arboleda_solicitado"):
+		ui_editor.pintar_zona_roja_arboleda_solicitado.connect(_on_pintar_zona_roja_arboleda)
+	if ui_editor.has_signal("limpiar_zona_roja_arboleda_solicitado"):
+		ui_editor.limpiar_zona_roja_arboleda_solicitado.connect(_on_limpiar_zona_roja_arboleda)
 	ui_editor.snap_cuadricula_alternado.connect(func(act):
 		controlador_objetos.snap_cuadricula_activo = act
 		ui_editor.mostrar_notificacion("Snap a cuadrícula: " + ("ACTIVADO" if act else "DESACTIVADO"))
@@ -746,6 +772,18 @@ func _conectar_senales_ui() -> void:
 		controlador_equipamiento.limpiar_seleccion_tramo()
 		ui_editor.mostrar_notificacion("Selección de tramo cancelada.")
 	)
+	if ui_editor.has_signal("quitar_reductor_solicitado"):
+		ui_editor.quitar_reductor_solicitado.connect(func():
+			if not controlador_equipamiento or not _impacto_valido:
+				ui_editor.mostrar_notificacion("Apunta cerca de un policía acostado para quitarlo.")
+				return
+			_guardar_snapshot_vias()
+			if controlador_equipamiento.eliminar_reductor_cercano(_pos_impacto_terreno, 8.0):
+				_marcar_cambios_sin_guardar()
+				ui_editor.mostrar_notificacion("✓ Policía acostado eliminado.")
+			else:
+				ui_editor.mostrar_notificacion("No hay ningún policía acostado cerca del cursor.")
+		)
 	controlador_equipamiento.tramo_seleccionado_cambiado.connect(func(_hay_tramo, datos):
 		if _subherramienta_activa == "equipamiento_vias":
 			ui_editor.mostrar_panel_equipamiento_vias(datos)
@@ -1383,6 +1421,8 @@ func _on_categoria_cambiada(cat: String) -> void:
 	if cat != "ciudad" and cat != "vegetacion":
 		controlador_objetos.deseleccionar_objeto()
 		controlador_objetos.limpiar_preview_pendiente()
+		controlador_objetos.alternar_modo_zona_roja_arboleda(false)
+		_pintando_zona_roja = false
 		ui_editor.ocultar_panel_edicion_objeto()
 		ui_editor.ocultar_panel_variaciones_garaje()
 		_arrastrando_objeto = null
@@ -1543,6 +1583,12 @@ func _on_subherramienta_seleccionada(id_herramienta: String) -> void:
 					ui_editor.actualizar_boton_modo_conectar(false)
 					ui_editor.mostrar_panel_equipamiento_vias({"paso": 0})
 					ui_editor.mostrar_notificacion("Modo Aceras y Bermas: Toca el punto donde INICIA el tramo.")
+				"reductor_velocidad":
+					controlador_carreteras.desactivar_modo_conexion()
+					controlador_carreteras.finalizar_tramo_actual()
+					controlador_carreteras.actualizar_cursor_via(Vector3.ZERO, false)
+					ui_editor.actualizar_boton_modo_conectar(false)
+					ui_editor.mostrar_notificacion("Policía Acostado: toca sobre una carretera para instalarlo.")
 				"demoler":
 					controlador_carreteras.desactivar_modo_conexion()
 					controlador_carreteras.finalizar_tramo_actual()
@@ -1554,10 +1600,15 @@ func _on_subherramienta_seleccionada(id_herramienta: String) -> void:
 			if id_herramienta == "follaje":
 				controlador_objetos.modo_demolicion = false
 				controlador_objetos.modo_pincel_dispersion = false
+				controlador_objetos.alternar_modo_zona_roja_arboleda(false)
+				_pintando_zona_roja = false
 				controlador_objetos.deseleccionar_objeto()
 				if controlador_terreno:
 					controlador_terreno.establecer_follaje_pintura(ui_editor._follaje_pintura_activo if ui_editor else "follaje_cesped_fino")
 			else:
+				if id_herramienta != "arboleda_grupo":
+					controlador_objetos.alternar_modo_zona_roja_arboleda(false)
+					_pintando_zona_roja = false
 				controlador_objetos.seleccionar_objeto(id_herramienta)
 		"spawn":
 			match id_herramienta:
@@ -1604,16 +1655,80 @@ func _on_rotar_objeto_solicitado() -> void:
 func _es_herramienta_follaje() -> bool:
 	return _categoria_activa == "vegetacion" and _subherramienta_activa == "follaje"
 
+func _es_zona_roja_arboleda_activa() -> bool:
+	return _categoria_activa == "vegetacion" and _subherramienta_activa == "arboleda_grupo" and controlador_objetos != null and controlador_objetos.modo_zona_roja_arboleda
+
+func _marcar_una_zona_roja_con_undo(pos_mundo: Vector3) -> void:
+	if not controlador_objetos:
+		return
+	var antes_zr: Array = controlador_objetos.serializar_zonas_rojas()
+	if controlador_objetos.agregar_marca_zona_roja(pos_mundo):
+		var despues_zr: Array = controlador_objetos.serializar_zonas_rojas()
+		_registrar_diff_categoria("Marcar zona roja de arboleda", "zonas_rojas_arboleda", antes_zr, despues_zr)
+		if ui_editor:
+			ui_editor.actualizar_contador_zona_roja(controlador_objetos.obtener_cantidad_zonas_rojas())
+
+func _on_pintar_zona_roja_arboleda() -> void:
+	if not controlador_objetos:
+		return
+	if controlador_objetos.obtener_cantidad_zonas_rojas() <= 0:
+		if ui_editor:
+			ui_editor.mostrar_notificacion("Marca primero una zona roja en el terreno para pintar la arboleda.")
+		return
+	var antes_veg: Dictionary = controlador_objetos.serializar_vegetacion_multimesh()
+	var antes_zr: Array = controlador_objetos.serializar_zonas_rojas()
+	var cant := controlador_objetos.pintar_arboleda_en_zonas_rojas()
+	if cant <= 0:
+		if ui_editor:
+			ui_editor.mostrar_notificacion("No se pudo pintar la arboleda en esa zona.")
+		return
+	var despues_veg: Dictionary = controlador_objetos.serializar_vegetacion_multimesh()
+	var despues_zr: Array = controlador_objetos.serializar_zonas_rojas()
+	if not _ignorar_registro_undo:
+		_undo_redo.create_action("Pintar arboleda en zona roja")
+		_undo_redo.add_do_method(func():
+			controlador_objetos.deserializar_vegetacion_multimesh(despues_veg)
+			controlador_objetos.deserializar_zonas_rojas(despues_zr)
+			if ui_editor:
+				ui_editor.actualizar_contador_zona_roja(controlador_objetos.obtener_cantidad_zonas_rojas())
+		)
+		_undo_redo.add_undo_method(func():
+			controlador_objetos.deserializar_vegetacion_multimesh(antes_veg)
+			controlador_objetos.deserializar_zonas_rojas(antes_zr)
+			if ui_editor:
+				ui_editor.actualizar_contador_zona_roja(controlador_objetos.obtener_cantidad_zonas_rojas())
+		)
+		_undo_redo.commit_action(false)
+		_marcar_cambios_sin_guardar()
+		if colab_manager and colab_manager.sesion_activa:
+			colab_manager.notificar_cambio_categoria("objetos", "Pintó arboleda en zona roja")
+	if ui_editor:
+		ui_editor.actualizar_contador_zona_roja(controlador_objetos.obtener_cantidad_zonas_rojas())
+		ui_editor.mostrar_notificacion("✓ Arboleda pintada (%d grupos) en la zona roja." % cant)
+
+func _on_limpiar_zona_roja_arboleda() -> void:
+	if not controlador_objetos or controlador_objetos.obtener_cantidad_zonas_rojas() <= 0:
+		return
+	var antes_zr: Array = controlador_objetos.serializar_zonas_rojas()
+	controlador_objetos.limpiar_zonas_rojas()
+	_registrar_diff_categoria("Limpiar zona roja de arboleda", "zonas_rojas_arboleda", antes_zr, controlador_objetos.serializar_zonas_rojas())
+	if ui_editor:
+		ui_editor.actualizar_contador_zona_roja(0)
+		ui_editor.mostrar_notificacion("Zona roja limpiada.")
+
 func _actualizar_visibilidad_cursores() -> void:
 	var modo_pincel: bool = (_modo_camara_movil == "")
 	var en_follaje: bool = _es_herramienta_follaje()
 	var en_terreno = modo_pincel and ((_categoria_activa == "terreno" and _subherramienta_activa != "lotes") or en_follaje)
-	var en_vias = modo_pincel and (_categoria_activa == "vias") and (_subherramienta_activa != "demoler")
+	var en_vias = modo_pincel and (_categoria_activa == "vias") and not (_subherramienta_activa in ["demoler", "reductor_velocidad"])
 	var en_objetos = modo_pincel and (_categoria_activa in ["ciudad", "vegetacion"]) and not en_follaje
 	var en_spawn = modo_pincel and (_categoria_activa == "spawn")
 	
 	controlador_terreno.actualizar_cursor(_pos_impacto_terreno, _impacto_valido and en_terreno)
 	controlador_carreteras.actualizar_cursor_via(_pos_impacto_terreno, _impacto_valido and en_vias)
+	if controlador_equipamiento:
+		var en_reductor: bool = modo_pincel and (_categoria_activa == "vias") and (_subherramienta_activa == "reductor_velocidad")
+		controlador_equipamiento.actualizar_cursor_reductor(_pos_impacto_terreno, _impacto_valido and en_reductor)
 	var mostrar_puntos_via: bool = (_modo_camara_movil == "seleccionar") or (_categoria_activa == "vias" and _subherramienta_activa in ["conectar_vias", "equipamiento_vias", "demoler"])
 	controlador_carreteras.establecer_visibilidad_manejadores_curva(mostrar_puntos_via)
 	controlador_objetos.modo_auto_casas = modo_pincel and (_categoria_activa == "ciudad" and _subherramienta_activa == "auto_casas")
@@ -1745,6 +1860,11 @@ func _unhandled_input(event: InputEvent) -> void:
 						controlador_objetos.fijar_preview_pendiente(_pos_impacto_terreno)
 				elif _categoria_activa == "terreno" and _subherramienta_activa == "lotes":
 					_manejar_click_lote(event.position)
+				elif _es_zona_roja_arboleda_activa() and _impacto_valido and not controlador_objetos.modo_demolicion:
+					_pintando_zona_roja = true
+					_snap_zona_roja_antes = controlador_objetos.serializar_zonas_rojas()
+					if controlador_objetos.agregar_marca_zona_roja(_pos_impacto_terreno) and ui_editor:
+						ui_editor.actualizar_contador_zona_roja(controlador_objetos.obtener_cantidad_zonas_rojas())
 				elif (_categoria_activa == "terreno" or _es_herramienta_follaje()) and _impacto_valido:
 					controlador_terreno.comenzar_trazo(_pos_impacto_terreno)
 			
@@ -1799,6 +1919,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			controlador_zonificacion.pintar_en_posicion(_pos_impacto_terreno)
 		elif _categoria_activa in ["ciudad", "vegetacion"] and controlador_objetos.modo_demolicion and _puntero_presionado and _impacto_valido:
 			controlador_objetos.demoler_en_radio(_pos_impacto_terreno, 6.0)
+		elif _pintando_zona_roja and _es_zona_roja_arboleda_activa() and _puntero_presionado and _impacto_valido:
+			if controlador_objetos.agregar_marca_zona_roja(_pos_impacto_terreno) and ui_editor:
+				ui_editor.actualizar_contador_zona_roja(controlador_objetos.obtener_cantidad_zonas_rojas())
 		elif controlador_objetos and controlador_objetos.modo_mover_objeto_libre and is_instance_valid(controlador_objetos.objeto_seleccionado) and _puntero_presionado and _impacto_valido:
 			controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
 		elif _categoria_activa == "ciudad" and _puntero_presionado and _impacto_valido and not controlador_objetos.modo_demolicion and not (_subherramienta_activa in ["auto_casas", "zonificar"]) and not is_instance_valid(controlador_objetos.objeto_seleccionado):
@@ -1860,6 +1983,11 @@ func _unhandled_input(event: InputEvent) -> void:
 						_ejecutar_accion_colocar()
 					elif _categoria_activa == "terreno" and _subherramienta_activa == "lotes":
 						_manejar_click_lote(event.position)
+					elif _es_zona_roja_arboleda_activa() and _impacto_valido and not controlador_objetos.modo_demolicion:
+						_pintando_zona_roja = true
+						_snap_zona_roja_antes = controlador_objetos.serializar_zonas_rojas()
+						if controlador_objetos.agregar_marca_zona_roja(_pos_impacto_terreno) and ui_editor:
+							ui_editor.actualizar_contador_zona_roja(controlador_objetos.obtener_cantidad_zonas_rojas())
 					elif (_categoria_activa == "terreno" or _es_herramienta_follaje()) and _impacto_valido:
 						controlador_terreno.comenzar_trazo(_pos_impacto_terreno)
 				
@@ -1917,6 +2045,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			controlador_zonificacion.pintar_en_posicion(_pos_impacto_terreno)
 		elif _categoria_activa in ["ciudad", "vegetacion"] and controlador_objetos.modo_demolicion and _impacto_valido:
 			controlador_objetos.demoler_en_radio(_pos_impacto_terreno, 6.0)
+		elif _pintando_zona_roja and _es_zona_roja_arboleda_activa() and _impacto_valido:
+			if controlador_objetos.agregar_marca_zona_roja(_pos_impacto_terreno) and ui_editor:
+				ui_editor.actualizar_contador_zona_roja(controlador_objetos.obtener_cantidad_zonas_rojas())
 		elif controlador_objetos and controlador_objetos.modo_mover_objeto_libre and is_instance_valid(controlador_objetos.objeto_seleccionado) and _impacto_valido:
 			controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
 		elif _categoria_activa == "ciudad" and _impacto_valido and not controlador_objetos.modo_demolicion and not (_subherramienta_activa in ["auto_casas", "zonificar"]) and not is_instance_valid(controlador_objetos.objeto_seleccionado):
@@ -1981,16 +2112,24 @@ func _iniciar_arrastre_objeto(obj: Node3D, eje: Vector3) -> void:
 		_offset_arrastre_libre = Vector3.ZERO
 
 func _finalizar_interaccion_puntero() -> void:
-	var estaba_editando := _puntero_presionado or _arrastrando_objeto != null or _arrastrando_punto_carretera or _arrastrando_esquina_parqueo or _arrastrando_punto_concreto or _arrastrando_punto_gasolinera or _arrastrando_rotonda
+	var estaba_editando := _puntero_presionado or _pintando_zona_roja or _arrastrando_objeto != null or _arrastrando_punto_carretera or _arrastrando_esquina_parqueo or _arrastrando_punto_concreto or _arrastrando_punto_gasolinera or _arrastrando_rotonda
 	_puntero_presionado = false
 	_arrastrando_camara = false
+	if _pintando_zona_roja:
+		_pintando_zona_roja = false
+		if controlador_objetos:
+			var snap_despues: Array = controlador_objetos.serializar_zonas_rojas()
+			_registrar_diff_categoria("Marcar zona roja de arboleda", "zonas_rojas_arboleda", _snap_zona_roja_antes, snap_despues)
+			if ui_editor:
+				ui_editor.actualizar_contador_zona_roja(controlador_objetos.obtener_cantidad_zonas_rojas())
+		_snap_zona_roja_antes = []
 	if _toque_via_pendiente:
 		var ejecutar_tap := not _camara_arrastrada_via and _impacto_valido and _categoria_activa == "vias"
 		_toque_via_pendiente = false
 		_camara_arrastrada_via = false
 		if ejecutar_tap and controlador_carreteras:
-			if _subherramienta_activa in ["cruce_4", "cruce_t", "equipamiento_vias", "modificar_vias", "dividir", "demoler"] or controlador_objetos.modo_demolicion:
-				if _subherramienta_activa != "demoler":
+			if _subherramienta_activa in ["cruce_4", "cruce_t", "equipamiento_vias", "modificar_vias", "dividir", "demoler", "reductor_velocidad"] or controlador_objetos.modo_demolicion:
+				if not (_subherramienta_activa in ["demoler", "reductor_velocidad"]):
 					controlador_carreteras.actualizar_cursor_via(_pos_impacto_terreno, true)
 				_ejecutar_accion_colocar()
 			else:
@@ -2535,7 +2674,7 @@ func _verificar_seleccion_en_click() -> bool:
 				else:
 					ui_editor.mostrar_notificacion(str(res_conf.get("mensaje", "No se pudo demoler el tramo.")))
 				return true
-		if controlador_carreteras.modo_conectar_activo or _subherramienta_activa == "demoler" or controlador_objetos.modo_demolicion:
+		if controlador_carreteras.modo_conectar_activo or _subherramienta_activa in ["demoler", "reductor_velocidad"] or controlador_objetos.modo_demolicion:
 			return false
 
 		# 1. Si ya hay un cruce seleccionado, procesar herramientas de Conectores / Prioridad o clic en ramales
@@ -2585,6 +2724,8 @@ func _verificar_seleccion_en_click() -> bool:
 			ui_editor.ocultar_panel_edicion_punto_via()
 
 	elif _categoria_activa in ["ciudad", "vegetacion"]:
+		if _es_zona_roja_arboleda_activa() and not is_instance_valid(controlador_objetos.objeto_seleccionado) and not controlador_objetos.modo_demolicion:
+			return false
 		var ray_orig := camara_editor.proyectar_rayo_origen(_pos_puntero_pantalla)
 		var ray_dir := camara_editor.proyectar_rayo_direccion(_pos_puntero_pantalla)
 
@@ -2630,11 +2771,13 @@ func _ejecutar_accion_colocar() -> void:
 		return
 	
 	if _subherramienta_activa == "reductor_velocidad":
+		_guardar_snapshot_vias()
 		var ok = controlador_equipamiento.colocar_reductor_en_posicion_mundo(_pos_impacto_terreno)
 		if ok:
-			ui_editor.mostrar_notificacion("¡Resalto vial colocado y vinculado a la carretera!")
+			_marcar_cambios_sin_guardar()
+			ui_editor.mostrar_notificacion("¡Policía acostado instalado sobre la vía!")
 		else:
-			ui_editor.mostrar_notificacion("⚠️ Toca sobre una carretera existente para instalar el resalto.")
+			ui_editor.mostrar_notificacion("⚠️ Toca sobre una carretera existente para instalar el policía acostado.")
 		return
 		
 	match _categoria_activa:
@@ -2708,6 +2851,11 @@ func _ejecutar_accion_colocar() -> void:
 					ui_editor.mostrar_notificacion("Elemento demolido")
 				else:
 					ui_editor.mostrar_notificacion("No se encontró ningún elemento en ese punto")
+			elif _es_zona_roja_arboleda_activa():
+				if controlador_objetos.obtener_cantidad_zonas_rojas() > 0:
+					_on_pintar_zona_roja_arboleda()
+				else:
+					_marcar_una_zona_roja_con_undo(_pos_impacto_terreno)
 			elif controlador_objetos.modo_pincel_dispersion:
 				var antes_disp = _capturar_estado_categoria("vegetacion_multimesh")
 				var cant = controlador_objetos.dispersar_vegetacion(_pos_impacto_terreno)
@@ -3870,6 +4018,8 @@ func _capturar_estado_categoria(cat: String) -> Variant:
 			return controlador_objetos.serializar_objetos() if controlador_objetos else []
 		"vegetacion_multimesh":
 			return controlador_objetos.serializar_vegetacion_multimesh() if controlador_objetos else {}
+		"zonas_rojas_arboleda":
+			return controlador_objetos.serializar_zonas_rojas() if controlador_objetos else []
 		"muros":
 			return controlador_muros.serializar_muros() if controlador_muros else []
 		"estacionamientos":
@@ -3890,6 +4040,11 @@ func _aplicar_estado_categoria(cat: String, estado) -> void:
 		"vegetacion_multimesh":
 			if controlador_objetos and estado is Dictionary:
 				controlador_objetos.deserializar_vegetacion_multimesh(estado)
+		"zonas_rojas_arboleda":
+			if controlador_objetos and estado is Array:
+				controlador_objetos.deserializar_zonas_rojas(estado)
+				if ui_editor:
+					ui_editor.actualizar_contador_zona_roja(controlador_objetos.obtener_cantidad_zonas_rojas())
 		"muros":
 			if controlador_muros and estado is Array:
 				controlador_muros.deserializar_muros(estado)

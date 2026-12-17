@@ -242,6 +242,8 @@ func _es_via_o_suelo_estatico(col: Object) -> bool:
 func asegurar_vehiculo_sobre_mapa(vehiculo: RigidBody3D, pos_segura: Vector3) -> Vector3:
 	if not is_instance_valid(vehiculo) or not vehiculo.is_inside_tree():
 		return pos_segura
+	if vehiculo.freeze or bool(vehiculo.get_meta("_teletransportando_spawn", false)):
+		return vehiculo.global_position
 
 	var pos := vehiculo.global_position
 	var necesita_chequeo := (pos.y < -1.5) or (vehiculo.linear_velocity.y < -6.0) or (Engine.get_physics_frames() % 10 == 0)

@@ -66,12 +66,15 @@ enum TipoEje {
 	set(val):
 		probar_giro_editor = val
 		rotacion_actual = val
-		_actualizar_transform(0.016)
+		if _inicializado:
+			_actualizar_transform(0.016)
 
 ## Pulsa esta casilla para capturar la pose actual como reposo original si recolocas el volante
 @export var recalibrar_pose_original: bool = false:
 	set(val):
 		if val:
+			if not _inicializado:
+				return
 			_pose_original_guardada = false
 			_asegurar_pose_base()
 			rotacion_actual = 0.0
@@ -105,6 +108,7 @@ enum TipoEje {
 @export var volante_ui: Node
 
 var rotacion_actual: float = 0.0
+var _inicializado: bool = false
 var _pose_original_guardada: bool = false
 var _transform_base: Transform3D
 var _tiempo_vibracion: float = 0.0
@@ -115,6 +119,7 @@ var _rotacion_ui_activa: bool = false
 var _rotacion_ui_valor: float = 0.0
 
 func _ready() -> void:
+	_inicializado = true
 	_pose_original_guardada = false
 	_asegurar_pose_base()
 	_buscar_dependencias()
@@ -146,6 +151,8 @@ func _obtener_vector_eje_activo() -> Vector3:
 	return Vector3(0, 0, 1)
 
 func _recalcular_eje_y_actualizar() -> void:
+	if not _inicializado:
+		return
 	_asegurar_pose_base()
 	_actualizar_transform(0.016)
 
@@ -287,6 +294,8 @@ func _vehiculo_encendido() -> bool:
 	return true
 
 func _actualizar_transform(delta: float) -> void:
+	if not _inicializado:
+		return
 	_asegurar_pose_base()
 
 	var angulo_final_rad: float = rotacion_actual * PI * steering_wheel_ratio
@@ -314,8 +323,6 @@ func _actualizar_transform(delta: float) -> void:
 		# Rotación en el espacio del vehículo / padre
 		var q_rot := Quaternion(eje_dir, angulo_total)
 		self.transform.basis = Basis(q_rot) * _transform_base.basis
-
-	self.transform.origin = _transform_base.origin
 
 func _on_tween_retorno_step(v: float) -> void:
 	rotacion_actual = v

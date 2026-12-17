@@ -42,13 +42,19 @@ var _flechas_gizmo: Array[Dictionary] = [] # {"nodo": Node3D, "eje_local": Vecto
 var _objetos_en_escena: Array[Node3D] = []
 var _objeto_resaltado_demolicion: Node3D = null
 var _preview_anillo_dispersion: MeshInstance3D = null
+var _mat_anillo_dispersion: StandardMaterial3D = null
 
 # ── PINCEL DISPERSOR DE VEGETACIÓN (MULTIMESH SCATTER BRUSH) ─────────
 var modo_pincel_dispersion: bool = false
+var modo_zona_roja_arboleda: bool = false
 var radio_pincel_dispersion: float = 14.0
 var densidad_pincel_dispersion: int = 4
 var controlador_terreno: Node = null
 var _contenedor_multimesh: Node3D = null
+var _contenedor_zonas_rojas: Node3D = null
+var _zonas_rojas_arboleda: Array[Dictionary] = [] # {"pos": Vector3, "radio": float, "nodo": MeshInstance3D}
+var _mat_zona_roja: StandardMaterial3D = null
+var _mat_zona_roja_borde: StandardMaterial3D = null
 var _multimeshes_por_modelo: Dictionary = {} # id_modelo -> MultiMeshInstance3D
 var _transforms_por_modelo: Dictionary = {}  # id_modelo -> Array[Transform3D]
 var _base_transforms_por_modelo: Dictionary = {} # id_modelo -> Transform3D
@@ -61,6 +67,10 @@ func _ready() -> void:
 	_contenedor_multimesh = Node3D.new()
 	_contenedor_multimesh.name = "ContenedorMultiMesh_Vegetacion"
 	add_child(_contenedor_multimesh)
+	
+	_contenedor_zonas_rojas = Node3D.new()
+	_contenedor_zonas_rojas.name = "ContenedorZonasRojas_Arboleda"
+	add_child(_contenedor_zonas_rojas)
 	
 	_crear_preview_fantasma()
 	_crear_marcador_demolicion()
@@ -76,11 +86,11 @@ func _crear_anillo_dispersion() -> void:
 	torus.rings = 48
 	torus.ring_segments = 6
 	_preview_anillo_dispersion.mesh = torus
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.88, 0.68, 0.28, 0.85)
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_preview_anillo_dispersion.material_override = mat
+	_mat_anillo_dispersion = StandardMaterial3D.new()
+	_mat_anillo_dispersion.albedo_color = Color(0.88, 0.68, 0.28, 0.85)
+	_mat_anillo_dispersion.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mat_anillo_dispersion.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_preview_anillo_dispersion.material_override = _mat_anillo_dispersion
 	_preview_anillo_dispersion.scale = Vector3(radio_pincel_dispersion, 1.0, radio_pincel_dispersion)
 	_preview_anillo_dispersion.visible = false
 	add_child(_preview_anillo_dispersion)
@@ -590,16 +600,18 @@ func actualizar_cursor_objeto(pos_mundo: Vector3, visible_en_pantalla: bool) -> 
 		_marcador_demolicion.visible = false
 
 	if _preview_anillo_dispersion:
-		_preview_anillo_dispersion.visible = visible_en_pantalla and (modo_pincel_dispersion or modo_auto_casas)
+		_preview_anillo_dispersion.visible = visible_en_pantalla and (modo_pincel_dispersion or modo_auto_casas or modo_zona_roja_arboleda)
 		if _preview_anillo_dispersion.visible:
 			_preview_anillo_dispersion.global_position = pos_mundo + Vector3(0, 0.25, 0)
 			var r_anillo := radio_auto_casas if modo_auto_casas else radio_pincel_dispersion
 			_preview_anillo_dispersion.scale = Vector3(r_anillo, 1.0, r_anillo)
+			if _mat_anillo_dispersion:
+				_mat_anillo_dispersion.albedo_color = Color(0.95, 0.22, 0.20, 0.92) if modo_zona_roja_arboleda else Color(0.88, 0.68, 0.28, 0.85)
 		
 	if not _preview_fantasma:
 		return
 		
-	_preview_fantasma.visible = (visible_en_pantalla or preview_pendiente_activa) and (not modo_auto_casas)
+	_preview_fantasma.visible = (visible_en_pantalla or preview_pendiente_activa) and (not modo_auto_casas) and (not modo_zona_roja_arboleda)
 	if _preview_fantasma.visible:
 		var pos_ref := pos_preview_pendiente if preview_pendiente_activa else pos_mundo
 		var xf_snap := calcular_transform_snap(pos_ref)
@@ -1542,6 +1554,7 @@ func generar_cuadra_casas(pos_centro: Vector3, seccion_id: String = "01_Residenc
 func limpiar_todos_los_objetos() -> void:
 	objeto_seleccionado = null
 	limpiar_vegetacion_multimesh()
+	limpiar_zonas_rojas()
 	for obj in _objetos_en_escena:
 		if is_instance_valid(obj):
 			obj.queue_free()
@@ -1660,20 +1673,322 @@ func deserializar_objetos(lista: Array) -> void:
 func alternar_modo_dispersion(activo: bool) -> void:
 	modo_pincel_dispersion = activo
 	if _preview_anillo_dispersion:
-		_preview_anillo_dispersion.visible = activo and not modo_demolicion
+		_preview_anillo_dispersion.visible = (activo or modo_zona_roja_arboleda) and not modo_demolicion
 
 func establecer_radio_dispersion(r: float) -> void:
-	radio_pincel_dispersion = clampf(r, 4.0, 45.0)
+	radio_pincel_dispersion = clampf(r, 4.0, 60.0)
 	if _preview_anillo_dispersion:
 		_preview_anillo_dispersion.scale = Vector3(radio_pincel_dispersion, 1.0, radio_pincel_dispersion)
 
 func establecer_densidad_dispersion(d: int) -> void:
-	densidad_pincel_dispersion = clampi(d, 1, 15)
+	densidad_pincel_dispersion = clampi(d, 1, 40)
+
+func alternar_modo_zona_roja_arboleda(activo: bool) -> void:
+	modo_zona_roja_arboleda = activo
+	if _mat_anillo_dispersion:
+		_mat_anillo_dispersion.albedo_color = Color(0.95, 0.22, 0.20, 0.92) if activo else Color(0.88, 0.68, 0.28, 0.85)
+	if _preview_anillo_dispersion:
+		_preview_anillo_dispersion.visible = (activo or modo_pincel_dispersion or modo_auto_casas) and not modo_demolicion
+	if _preview_fantasma and activo:
+		_preview_fantasma.visible = false
+
+func _asegurar_recursos_zona_roja() -> void:
+	if not is_instance_valid(_contenedor_zonas_rojas):
+		_contenedor_zonas_rojas = Node3D.new()
+		_contenedor_zonas_rojas.name = "ContenedorZonasRojas_Arboleda"
+		add_child(_contenedor_zonas_rojas)
+	if not _mat_zona_roja:
+		_mat_zona_roja = StandardMaterial3D.new()
+		_mat_zona_roja.albedo_color = Color(0.92, 0.16, 0.16, 0.36)
+		_mat_zona_roja.emission_enabled = true
+		_mat_zona_roja.emission = Color(0.95, 0.18, 0.15)
+		_mat_zona_roja.emission_energy_multiplier = 0.65
+		_mat_zona_roja.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_mat_zona_roja.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_mat_zona_roja.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if not _mat_zona_roja_borde:
+		_mat_zona_roja_borde = StandardMaterial3D.new()
+		_mat_zona_roja_borde.albedo_color = Color(1.0, 0.24, 0.22, 0.88)
+		_mat_zona_roja_borde.emission_enabled = true
+		_mat_zona_roja_borde.emission = Color(1.0, 0.24, 0.22)
+		_mat_zona_roja_borde.emission_energy_multiplier = 0.90
+		_mat_zona_roja_borde.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_mat_zona_roja_borde.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_mat_zona_roja_borde.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+func _muestrear_altura_terreno_segura(pos: Vector3) -> float:
+	if controlador_terreno and controlador_terreno.has_method("obtener_altura"):
+		var h: float = float(controlador_terreno.obtener_altura(pos))
+		if not is_nan(h) and not is_inf(h):
+			return h
+	return pos.y
+
+func _crear_mesh_zona_roja_disco(centro: Vector3, radio: float) -> MeshInstance3D:
+	_asegurar_recursos_zona_roja()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	const SEGS := 24
+	const RINGS := 3
+	var y_offset := 0.22
+	var cy := _muestrear_altura_terreno_segura(centro) + y_offset
+	var v_centro := Vector3(centro.x, cy, centro.z)
+
+	var anillos: Array = []
+	for r_idx in range(1, RINGS + 1):
+		var frac := float(r_idx) / float(RINGS)
+		var rad := radio * frac
+		var pts_ring: Array[Vector3] = []
+		for s in range(SEGS):
+			var ang := TAU * float(s) / float(SEGS)
+			var px := centro.x + cos(ang) * rad
+			var pz := centro.z + sin(ang) * rad
+			var py := _muestrear_altura_terreno_segura(Vector3(px, cy, pz)) + y_offset
+			pts_ring.append(Vector3(px, py, pz))
+		anillos.append(pts_ring)
+
+	# Anillo interior desde centro
+	var r0: Array = anillos[0]
+	for s in range(SEGS):
+		var s_next := (s + 1) % SEGS
+		st.add_vertex(v_centro)
+		st.add_vertex(r0[s])
+		st.add_vertex(r0[s_next])
+
+	# Anillos concéntricos exteriores
+	for r_idx in range(1, RINGS):
+		var inner_r: Array = anillos[r_idx - 1]
+		var outer_r: Array = anillos[r_idx]
+		for s in range(SEGS):
+			var s_next := (s + 1) % SEGS
+			st.add_vertex(inner_r[s])
+			st.add_vertex(outer_r[s])
+			st.add_vertex(outer_r[s_next])
+			st.add_vertex(inner_r[s])
+			st.add_vertex(outer_r[s_next])
+			st.add_vertex(inner_r[s_next])
+
+	var mi := MeshInstance3D.new()
+	mi.name = "ZonaRojaArboledaDisco"
+	mi.mesh = st.commit()
+	mi.material_override = _mat_zona_roja
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	# Borde rojo nítido perimetral
+	var st_b := SurfaceTool.new()
+	st_b.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var borde_in := maxf(radio - 0.45, radio * 0.94)
+	var outer_ring: Array = anillos[RINGS - 1]
+	for s in range(SEGS):
+		var s_next := (s + 1) % SEGS
+		var ang0 := TAU * float(s) / float(SEGS)
+		var ang1 := TAU * float(s_next) / float(SEGS)
+		var p_in0 := Vector3(centro.x + cos(ang0) * borde_in, 0.0, centro.z + sin(ang0) * borde_in)
+		p_in0.y = _muestrear_altura_terreno_segura(p_in0) + y_offset + 0.04
+		var p_in1 := Vector3(centro.x + cos(ang1) * borde_in, 0.0, centro.z + sin(ang1) * borde_in)
+		p_in1.y = _muestrear_altura_terreno_segura(p_in1) + y_offset + 0.04
+		var p_out0: Vector3 = (outer_ring[s] as Vector3) + Vector3(0.0, 0.04, 0.0)
+		var p_out1: Vector3 = (outer_ring[s_next] as Vector3) + Vector3(0.0, 0.04, 0.0)
+		st_b.add_vertex(p_in0); st_b.add_vertex(p_out0); st_b.add_vertex(p_out1)
+		st_b.add_vertex(p_in0); st_b.add_vertex(p_out1); st_b.add_vertex(p_in1)
+
+	var mi_borde := MeshInstance3D.new()
+	mi_borde.name = "BordeZonaRoja"
+	mi_borde.mesh = st_b.commit()
+	mi_borde.material_override = _mat_zona_roja_borde
+	mi_borde.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.add_child(mi_borde)
+
+	_contenedor_zonas_rojas.add_child(mi)
+	return mi
+
+func agregar_marca_zona_roja(pos_mundo: Vector3, radio_override: float = -1.0) -> bool:
+	var rad := clampf(radio_override if radio_override > 0.0 else radio_pincel_dispersion, 4.0, 60.0)
+	var pos := pos_mundo
+	pos.y = _muestrear_altura_terreno_segura(pos)
+
+	var min_sep := maxf(2.5, rad * 0.34)
+	var min_sep2 := min_sep * min_sep
+	for z in _zonas_rojas_arboleda:
+		var zp: Vector3 = z["pos"]
+		var d2 := Vector2(zp.x - pos.x, zp.z - pos.z).length_squared()
+		if d2 < min_sep2 and absf(float(z["radio"]) - rad) < 2.0:
+			return false
+
+	var mi := _crear_mesh_zona_roja_disco(pos, rad)
+	_zonas_rojas_arboleda.append({"pos": pos, "radio": rad, "nodo": mi})
+	return true
+
+func borrar_zona_roja_en_radio(pos_mundo: Vector3, radio: float) -> int:
+	var borradas := 0
+	var kept: Array[Dictionary] = []
+	for z in _zonas_rojas_arboleda:
+		var zp: Vector3 = z["pos"]
+		var zr := float(z["radio"])
+		var r_hit := maxf(radio, zr * 0.6)
+		var d2 := Vector2(zp.x - pos_mundo.x, zp.z - pos_mundo.z).length_squared()
+		if d2 <= r_hit * r_hit:
+			var nodo = z.get("nodo")
+			if is_instance_valid(nodo):
+				(nodo as Node).queue_free()
+			borradas += 1
+		else:
+			kept.append(z)
+	_zonas_rojas_arboleda = kept
+	return borradas
+
+func limpiar_zonas_rojas() -> void:
+	for z in _zonas_rojas_arboleda:
+		var nodo = z.get("nodo")
+		if is_instance_valid(nodo):
+			(nodo as Node).queue_free()
+	_zonas_rojas_arboleda.clear()
+
+func obtener_cantidad_zonas_rojas() -> int:
+	return _zonas_rojas_arboleda.size()
+
+func serializar_zonas_rojas() -> Array:
+	var salida: Array = []
+	for z in _zonas_rojas_arboleda:
+		var zp: Vector3 = z["pos"]
+		salida.append([
+			snappedf(zp.x, 0.01),
+			snappedf(zp.y, 0.01),
+			snappedf(zp.z, 0.01),
+			snappedf(float(z["radio"]), 0.1)
+		])
+	return salida
+
+func deserializar_zonas_rojas(lista: Array) -> void:
+	limpiar_zonas_rojas()
+	for it in lista:
+		if it is Array and it.size() >= 4:
+			var pos := Vector3(float(it[0]), float(it[1]), float(it[2]))
+			var rad := clampf(float(it[3]), 4.0, 60.0)
+			var mi := _crear_mesh_zona_roja_disco(pos, rad)
+			_zonas_rojas_arboleda.append({"pos": pos, "radio": rad, "nodo": mi})
+
+func _punto_en_zonas_rojas(x: float, z: float, margen_borde: float = 0.0) -> bool:
+	for zona in _zonas_rojas_arboleda:
+		var zp: Vector3 = zona["pos"]
+		var zr := float(zona["radio"])
+		var r_util := maxf(zr - margen_borde, zr * 0.45) if margen_borde > 0.0 else zr
+		var dx := x - zp.x
+		var dz := z - zp.z
+		if (dx * dx + dz * dz) <= (r_util * r_util):
+			return true
+	return false
+
+func pintar_arboleda_en_zonas_rojas() -> int:
+	if _zonas_rojas_arboleda.is_empty():
+		return 0
+
+	var min_x := INF
+	var max_x := -INF
+	var min_z := INF
+	var max_z := -INF
+	var sum_r := 0.0
+	const MARGEN_BORDE := 3.9
+	for zona in _zonas_rojas_arboleda:
+		var zp: Vector3 = zona["pos"]
+		var zr := float(zona["radio"])
+		min_x = minf(min_x, zp.x - zr)
+		max_x = maxf(max_x, zp.x + zr)
+		min_z = minf(min_z, zp.z - zr)
+		max_z = maxf(max_z, zp.z + zr)
+		sum_r += zr
+
+	var avg_r := maxf(sum_r / float(_zonas_rojas_arboleda.size()), 4.0)
+	var bbox_w := maxf(max_x - min_x, 1.0)
+	var bbox_h := maxf(max_z - min_z, 1.0)
+
+	# Estimar área real de la unión de zonas rojas y recolectar puntos dentro del margen
+	const PROBES := 240
+	var inside_count := 0
+	for _i in range(PROBES):
+		var px := randf_range(min_x, max_x)
+		var pz := randf_range(min_z, max_z)
+		if _punto_en_zonas_rojas(px, pz, MARGEN_BORDE):
+			inside_count += 1
+
+	var area_bbox := bbox_w * bbox_h
+	var area_union := area_bbox * (float(inside_count) / float(PROBES))
+	var area_disco_ref := PI * avg_r * avg_r
+	var factor_area := maxf(area_union / maxf(area_disco_ref, 1.0), 1.0)
+	var objetivo_total := clampi(int(round(float(densidad_pincel_dispersion) * factor_area)), densidad_pincel_dispersion, 160)
+
+	# Usar el árbol unitario centrado de arboleda_grupo para que toda copa quede dentro del círculo
+	var id_mod := "arboleda_unidad"
+	var mmi := _obtener_o_crear_multimesh(id_mod)
+	if not mmi:
+		return 0
+
+	var arr: Array = _transforms_por_modelo.get(id_mod, [])
+	var colocadas := 0
+	var nuevas_pos: Array[Vector2] = []
+	var espaciado := clampf(sqrt(maxf(area_union, area_disco_ref) / float(maxi(objetivo_total, 1))) * 0.55, 2.2, 6.5)
+	var espaciado2 := espaciado * espaciado
+	var intentos := 0
+	var max_intentos := objetivo_total * 18
+
+	while colocadas < objetivo_total and intentos < max_intentos:
+		intentos += 1
+		var px := randf_range(min_x, max_x)
+		var pz := randf_range(min_z, max_z)
+		if not _punto_en_zonas_rojas(px, pz, MARGEN_BORDE):
+			continue
+		# Mantener espaciado en la primera mitad de intentos para rellenar parejo todo el círculo
+		if intentos < objetivo_total * 10:
+			var muy_cerca := false
+			for prev in nuevas_pos:
+				var dx := px - prev.x
+				var dz := pz - prev.y
+				if (dx * dx + dz * dz) < espaciado2:
+					muy_cerca = true
+					break
+			if muy_cerca:
+				continue
+		var pos_inst := Vector3(px, _muestrear_altura_terreno_segura(Vector3(px, 0.0, pz)), pz)
+		var rot_y := randf_range(0.0, TAU)
+		var escala := randf_range(0.85, 1.08)
+		var t := Transform3D()
+		t = t.scaled(Vector3.ONE * escala)
+		t = t.rotated(Vector3.UP, rot_y)
+		t.origin = pos_inst
+		arr.append(t)
+		nuevas_pos.append(Vector2(px, pz))
+		colocadas += 1
+
+	# Respaldo determinista dentro de los círculos si el muestreo no llenó objetivo_total
+	while colocadas < objetivo_total and not _zonas_rojas_arboleda.is_empty():
+		var zona: Dictionary = _zonas_rojas_arboleda[colocadas % _zonas_rojas_arboleda.size()]
+		var zp: Vector3 = zona["pos"]
+		var zr := float(zona["radio"])
+		var r_util := maxf(zr - MARGEN_BORDE, zr * 0.45)
+		var ang := randf_range(0.0, TAU)
+		var dist := sqrt(randf()) * r_util
+		var px := zp.x + cos(ang) * dist
+		var pz := zp.z + sin(ang) * dist
+		var pos_inst := Vector3(px, _muestrear_altura_terreno_segura(Vector3(px, 0.0, pz)), pz)
+		var t := Transform3D()
+		t = t.scaled(Vector3.ONE * randf_range(0.85, 1.08))
+		t = t.rotated(Vector3.UP, randf_range(0.0, TAU))
+		t.origin = pos_inst
+		arr.append(t)
+		colocadas += 1
+
+	_transforms_por_modelo[id_mod] = arr
+	_actualizar_buffer_multimesh(id_mod)
+	limpiar_zonas_rojas()
+	return colocadas
 
 func dispersar_vegetacion(pos_centro: Vector3, id_modelo_override: String = "") -> int:
-	var id_mod = id_modelo_override if id_modelo_override != "" else id_objeto_seleccionado
+	var id_mod: String = id_modelo_override if id_modelo_override != "" else id_objeto_seleccionado
 	if id_mod == "":
 		id_mod = "arbol_sabanero"
+	var usar_unidad_arboleda: bool = (id_mod == "arboleda_grupo")
+	if usar_unidad_arboleda:
+		id_mod = "arboleda_unidad"
 		
 	var mmi = _obtener_o_crear_multimesh(id_mod)
 	if not mmi:
@@ -1681,10 +1996,11 @@ func dispersar_vegetacion(pos_centro: Vector3, id_modelo_override: String = "") 
 		
 	var arr: Array = _transforms_por_modelo.get(id_mod, [])
 	var colocadas: int = 0
+	var r_disp := maxf(radio_pincel_dispersion - 3.9, radio_pincel_dispersion * 0.45) if usar_unidad_arboleda else radio_pincel_dispersion
 	
 	for i in range(densidad_pincel_dispersion):
 		var angulo = randf_range(0.0, TAU)
-		var dist = sqrt(randf()) * radio_pincel_dispersion
+		var dist = sqrt(randf()) * r_disp
 		var offset_xz = Vector2(cos(angulo), sin(angulo)) * dist
 		var pos_inst := Vector3(pos_centro.x + offset_xz.x, pos_centro.y, pos_centro.z + offset_xz.y)
 		
@@ -1693,7 +2009,7 @@ func dispersar_vegetacion(pos_centro: Vector3, id_modelo_override: String = "") 
 			pos_inst.y = controlador_terreno.obtener_altura(pos_inst)
 			
 		var rot_y = randf_range(0.0, TAU)
-		var escala = randf_range(0.85, 1.25)
+		var escala = randf_range(0.85, 1.08) if usar_unidad_arboleda else randf_range(0.85, 1.25)
 		
 		var t := Transform3D()
 		t = t.scaled(Vector3.ONE * escala)

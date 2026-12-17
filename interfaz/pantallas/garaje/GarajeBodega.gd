@@ -75,12 +75,27 @@ var editando: bool = false
 @onready var ui_canvas_layer: CanvasLayer = $CanvasLayer
 
 func _ready() -> void:
+	_reiniciar_input_vehiculo_en_garaje()
 	_cargar_bodega()
 	_cargar_ultimo_vehiculo()
 	_crear_camara_orbital()
 	_crear_zona_tactil()
 	_cargar_menu_personalizacion()
 	_cargar_biblioteca_ui()
+
+func _reiniciar_input_vehiculo_en_garaje() -> void:
+	var iv := get_node_or_null("/root/InputVehiculo")
+	if not iv:
+		return
+	iv.set("conduciendo", false)
+	iv.set("motor_encendido", false)
+	iv.set("gas", 0.0)
+	iv.set("freno", 0.0)
+	iv.set("direccion", 0.0)
+	if iv.has_method("set_marcha_enum"):
+		iv.call("set_marcha_enum", 2) # NEUTRO
+	elif "marcha_actual" in iv:
+		iv.set("marcha_actual", 2)
 
 func _process(delta: float) -> void:
 	# Controles de teclado opcionales para rotar la cámara (PC)
@@ -164,6 +179,7 @@ func _cargar_ultimo_vehiculo() -> void:
 		if (id_vehiculo_actual == "T800_A" or id_vehiculo_actual == "T800_Alargada") and ("T800" in vehiculo_default.name):
 			vehiculo_activo = vehiculo_default
 		else:
+			_silenciar_audios_recursivo(vehiculo_default)
 			vehiculo_default.queue_free()
 			vehiculo_activo = null
 
@@ -173,6 +189,8 @@ func _cargar_ultimo_vehiculo() -> void:
 			var escena_veh = load(ruta_escena)
 			if escena_veh:
 				vehiculo_activo = escena_veh.instantiate()
+				_silenciar_audios_recursivo(vehiculo_activo)
+				vehiculo_activo.process_mode = Node.PROCESS_MODE_DISABLED
 				bodega_inst.add_child(vehiculo_activo)
 				vehiculo_activo.transform.origin = spawn_pos
 				vehiculo_activo.rotation = spawn_rot
@@ -193,6 +211,7 @@ func _cargar_ultimo_vehiculo() -> void:
 	vehiculo_dentro = vehiculo_activo
 	_apagar_luces_vehiculo_taller(vehiculo_activo)
 	_desactivar_logica_vehiculo_garaje(vehiculo_activo)
+	call_deferred("_desactivar_logica_vehiculo_garaje", vehiculo_activo)
 
 	if not ("T800" in id_vehiculo_actual or "Hiage" in id_vehiculo_actual or "Hiace" in id_vehiculo_actual):
 		call_deferred("_posicionar_vehiculo_en_piso", vehiculo_activo)
@@ -231,6 +250,7 @@ func cambiar_vehiculo(nombre_nuevo: String) -> void:
 
 	# Eliminar vehículo previo
 	if vehiculo_activo and is_instance_valid(vehiculo_activo):
+		_silenciar_audios_recursivo(vehiculo_activo)
 		vehiculo_activo.queue_free()
 		vehiculo_activo = null
 
@@ -239,6 +259,8 @@ func cambiar_vehiculo(nombre_nuevo: String) -> void:
 		var escena_veh = load(ruta_escena)
 		if escena_veh:
 			vehiculo_activo = escena_veh.instantiate()
+			_silenciar_audios_recursivo(vehiculo_activo)
+			vehiculo_activo.process_mode = Node.PROCESS_MODE_DISABLED
 			bodega_inst.add_child(vehiculo_activo)
 			vehiculo_activo.transform.origin = spawn_pos
 			vehiculo_activo.rotation = spawn_rot
@@ -260,6 +282,7 @@ func cambiar_vehiculo(nombre_nuevo: String) -> void:
 	vehiculo_dentro = vehiculo_activo
 	_apagar_luces_vehiculo_taller(vehiculo_activo)
 	_desactivar_logica_vehiculo_garaje(vehiculo_activo)
+	call_deferred("_desactivar_logica_vehiculo_garaje", vehiculo_activo)
 	if not ("T800" in id_vehiculo_actual or "Hiage" in id_vehiculo_actual or "Hiace" in id_vehiculo_actual):
 		call_deferred("_posicionar_vehiculo_en_piso", vehiculo_activo)
 	_vincular_customizer()
@@ -644,17 +667,42 @@ func salir_al_menu_principal() -> void:
 func set_selection_mode(enabled: bool) -> void:
 	selection_mode = enabled
 
+func _silenciar_nodo_audio(n: Node) -> void:
+	if n is AudioStreamPlayer3D or n is AudioStreamPlayer or n is AudioStreamPlayer2D:
+		n.set("autoplay", false)
+		n.call("stop")
+		n.set("stream_paused", true)
+		n.set("volume_db", -80.0)
+		n.process_mode = Node.PROCESS_MODE_DISABLED
+
+func _silenciar_audios_recursivo(raiz: Node) -> void:
+	if not is_instance_valid(raiz):
+		return
+	var cola: Array[Node] = [raiz]
+	while not cola.is_empty():
+		var n: Node = cola.pop_back()
+		_silenciar_nodo_audio(n)
+		if n.has_method("detener_todos_los_sonidos"):
+			n.call("detener_todos_los_sonidos")
+		if n.has_method("activar_reversa"):
+			n.call("activar_reversa", false)
+		if n.name == "Sonidos" or n.name == "SonidoChoqueVehiculo" or n.name == "Motor":
+			n.set_process(false)
+			n.set_physics_process(false)
+			n.process_mode = Node.PROCESS_MODE_DISABLED
+		for h in n.get_children():
+			cola.append(h)
+
 func _desactivar_logica_vehiculo_garaje(vehiculo: Node) -> void:
 	if not is_instance_valid(vehiculo):
 		return
 	vehiculo.process_mode = Node.PROCESS_MODE_DISABLED
+	_silenciar_audios_recursivo(vehiculo)
 	for n in vehiculo.find_children("*", "", true, false):
 		if n is Camera3D:
 			n.current = false
-		elif n is Light3D:
+		elif n is Light3D and not ("Neon" in n.name):
 			n.visible = false
-		elif n is AudioStreamPlayer3D or n is AudioStreamPlayer:
-			n.stop()
 
 
 func _posicionar_vehiculo_en_piso(vehiculo: Node3D) -> void:

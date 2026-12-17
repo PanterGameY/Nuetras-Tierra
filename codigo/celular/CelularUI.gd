@@ -6443,6 +6443,14 @@ func _crear_tarjeta_servicio_mecanico(data: Dictionary, modal: Control) -> Contr
 # ═════════════════════════════════════════════════════════════════════════════
 
 func _obtener_vehiculo_local_tableta() -> Node3D:
+	var jug := _obtener_jugador_local_tableta()
+	if jug and "_vehiculo_actual" in jug:
+		var v_jug = jug.get("_vehiculo_actual")
+		if is_instance_valid(v_jug) and v_jug is Node3D:
+			return v_jug as Node3D
+	var gv := get_node_or_null("/root/GestorVehiculos")
+	if gv and "vehiculo_actual" in gv and is_instance_valid(gv.vehiculo_actual):
+		return gv.vehiculo_actual as Node3D
 	if has_node("/root/InputVehiculo"):
 		var iv = get_node("/root/InputVehiculo")
 		if "vehiculo_actual" in iv and is_instance_valid(iv.vehiculo_actual):
@@ -6454,7 +6462,7 @@ func _obtener_vehiculo_local_tableta() -> Node3D:
 		var v_mp := cs.find_child("Vehiculo_" + str(multiplayer.get_unique_id()), true, false) as Node3D
 		if v_mp:
 			return v_mp
-	for nm in ["T800_A", "T800_Alargada"]:
+	for nm in ["T800_A", "T800_A_Prueba", "T800_Alargada"]:
 		var found := cs.find_child(nm, true, false) as Node3D
 		if found:
 			return found
@@ -6476,14 +6484,67 @@ func _obtener_jugador_local_tableta() -> Node3D:
 		pl = cs.find_child("Jugador", true, false) as Node3D
 	return pl
 
+func _calcular_altura_suelo_spawn(cs: Node, pos: Vector3, excluir: Array[RID] = []) -> float:
+	var mejor_y: float = pos.y
+	var encontro := false
+	if cs:
+		var ctrl_terr := cs.find_child("ControladorTerreno", true, false)
+		if ctrl_terr and "terrain" in ctrl_terr and is_instance_valid(ctrl_terr.terrain) and ctrl_terr.terrain.data:
+			var h_t: float = ctrl_terr.terrain.data.get_height(pos)
+			if not is_nan(h_t) and not is_inf(h_t):
+				mejor_y = h_t
+				encontro = true
+		if cs is Node3D and (cs as Node3D).get_world_3d():
+			var space := (cs as Node3D).get_world_3d().direct_space_state
+			if space:
+				var q := PhysicsRayQueryParameters3D.create(
+					Vector3(pos.x, pos.y + 2.5, pos.z),
+					Vector3(pos.x, pos.y - 12.0, pos.z),
+					1,
+					excluir
+				)
+				var res := space.intersect_ray(q)
+				if not res.is_empty():
+					var ray_y: float = (res["position"] as Vector3).y
+					if not encontro or ray_y > mejor_y:
+						mejor_y = ray_y
+						encontro = true
+	return mejor_y
+
+func _teletransportar_cuerpo_spawn(cuerpo: Node3D, xf_destino: Transform3D, tp_token: int) -> void:
+	if not is_instance_valid(cuerpo):
+		return
+	var dest_pos := xf_destino.origin
+	cuerpo.set_meta("_teletransportando_spawn", true)
+	cuerpo.set_meta("_spawn_tp_token", tp_token)
+	cuerpo.set_meta("_pos_segura_mapa", dest_pos)
+	if "_pos_segura_mapa" in cuerpo:
+		cuerpo.set("_pos_segura_mapa", dest_pos)
+	if "_pos_objetivo" in cuerpo:
+		cuerpo.set("_pos_objetivo", dest_pos)
+	if cuerpo is RigidBody3D:
+		var rb := cuerpo as RigidBody3D
+		rb.freeze = true
+		rb.linear_velocity = Vector3.ZERO
+		rb.angular_velocity = Vector3.ZERO
+		rb.global_transform = xf_destino
+		var rid := rb.get_rid()
+		if rid.is_valid():
+			PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_TRANSFORM, xf_destino)
+			PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3.ZERO)
+			PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3.ZERO)
+	else:
+		cuerpo.global_transform = xf_destino
+
 func _volver_al_spawn_rapido() -> void:
 	var cs := get_tree().current_scene if get_tree() else null
 	var spawn_pos := Vector3(30.4923, 1.0, 786.3555)
-	var veh_pos := spawn_pos + Vector3(3.6, 0.45, -2.5)
+	var veh_xf := Transform3D(Basis.IDENTITY, spawn_pos + Vector3(3.6, 0.45, -2.5))
 	var encontro_en_escena := false
+	var es_multi: bool = is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer()
 
 	var slot_idx := 0
-	if is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer():
+	if es_multi:
 		var pm := get_node_or_null("/root/PlayersManager")
 		if pm and pm.has_method("obtener_slot"):
 			slot_idx = clampi(int(pm.call("obtener_slot", multiplayer.get_unique_id())), 0, 4)
@@ -6497,76 +6558,109 @@ func _volver_al_spawn_rapido() -> void:
 			marker_v = cs.get_node_or_null("PuntosSpawn/PuntosVehiculos/SpawnVehiculo1") as Node3D
 		if marker_p:
 			spawn_pos = marker_p.global_position
-			veh_pos = marker_v.global_position if marker_v else (spawn_pos + Vector3(3.6, 0.45, -2.5))
+			if marker_v:
+				veh_xf = Transform3D(marker_v.global_transform.basis.orthonormalized(), marker_v.global_position)
+			else:
+				veh_xf = Transform3D(Basis.IDENTITY, spawn_pos + Vector3(3.6, 0.45, -2.5))
 			encontro_en_escena = true
 		else:
 			var ctrl_sp := cs.find_child("ControladorSpawn", true, false)
 			if ctrl_sp and ctrl_sp.has_method("obtener_transform_spawn"):
 				var xf: Transform3D = ctrl_sp.call("obtener_transform_spawn")
+				var basis_sp := xf.basis.orthonormalized()
+				var right := basis_sp.x.normalized()
+				var fwd := -basis_sp.z.normalized()
 				var offsets_x := [0.0, 8.0, -8.0, 16.0, -16.0]
-				var off_x: float = offsets_x[slot_idx] if (is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer()) else 0.0
-				spawn_pos = xf.origin + Vector3(off_x, 0.0, 0.0)
-				veh_pos = spawn_pos + Vector3(3.6, 0.45, -2.5)
+				var off_x: float = offsets_x[slot_idx] if es_multi else 0.0
+				var base_origin := xf.origin + right * off_x
+				veh_xf = Transform3D(basis_sp, base_origin)
+				spawn_pos = base_origin - right * 2.6 - fwd * 2.2
 				encontro_en_escena = true
 
 	if not encontro_en_escena and Engine.has_meta("nt_mp_spawn_pos"):
 		var sp_meta: Variant = Engine.get_meta("nt_mp_spawn_pos")
 		if sp_meta is Vector3:
 			var offsets_x := [0.0, 8.0, -8.0, 16.0, -16.0]
-			var off_x: float = offsets_x[slot_idx] if (is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer()) else 0.0
-			spawn_pos = (sp_meta as Vector3) + Vector3(off_x, 0.0, 0.0)
-			veh_pos = spawn_pos + Vector3(3.6, 0.45, -2.5)
-
-	if cs:
-		var ctrl_terr := cs.find_child("ControladorTerreno", true, false)
-		if ctrl_terr and "terrain" in ctrl_terr and is_instance_valid(ctrl_terr.terrain) and ctrl_terr.terrain.data:
-			var h_p: float = ctrl_terr.terrain.data.get_height(spawn_pos)
-			if not is_nan(h_p) and not is_inf(h_p):
-				spawn_pos.y = maxf(spawn_pos.y, h_p + 0.35)
-			var h_v: float = ctrl_terr.terrain.data.get_height(veh_pos)
-			if not is_nan(h_v) and not is_inf(h_v):
-				veh_pos.y = maxf(veh_pos.y, h_v + 0.45)
+			var off_x: float = offsets_x[slot_idx] if es_multi else 0.0
+			var base_meta := (sp_meta as Vector3) + Vector3(off_x, 0.0, 0.0)
+			veh_xf = Transform3D(Basis.IDENTITY, base_meta)
+			spawn_pos = base_meta + Vector3(-2.6, 0.0, 2.2)
 
 	var veh := _obtener_vehiculo_local_tableta()
 	var jug := _obtener_jugador_local_tableta()
 	var remolque: RigidBody3D = null
+	var excluir_rids: Array[RID] = []
+	if veh is CollisionObject3D:
+		excluir_rids.append((veh as CollisionObject3D).get_rid())
+	if jug is CollisionObject3D:
+		excluir_rids.append((jug as CollisionObject3D).get_rid())
 
 	if veh:
 		var hitch := veh.find_child("Enganche", true, false)
 		if hitch and "conectado" in hitch and hitch.conectado and hitch.get("enganche_remoto"):
 			if hitch.has_method("_buscar_cuerpo"):
 				remolque = hitch.call("_buscar_cuerpo", hitch.enganche_remoto) as RigidBody3D
-		if veh is RigidBody3D:
-			var rb := veh as RigidBody3D
-			rb.freeze = true
-			rb.linear_velocity = Vector3.ZERO
-			rb.angular_velocity = Vector3.ZERO
-			rb.rotation = Vector3.ZERO
-			rb.global_position = veh_pos
-		else:
-			veh.global_position = veh_pos
-			veh.rotation = Vector3.ZERO
+				if is_instance_valid(remolque):
+					excluir_rids.append(remolque.get_rid())
+
+	spawn_pos.y = _calcular_altura_suelo_spawn(cs, spawn_pos, excluir_rids) + 0.35
+	veh_xf.origin.y = _calcular_altura_suelo_spawn(cs, veh_xf.origin, excluir_rids) + 0.45
+
+	if cs:
+		var ctrl_terr := cs.find_child("ControladorTerreno", true, false)
+		if ctrl_terr and "terrain" in ctrl_terr and is_instance_valid(ctrl_terr.terrain):
+			var objetivo_terr: Node3D = veh if is_instance_valid(veh) else jug
+			if is_instance_valid(objetivo_terr):
+				ctrl_terr.terrain.set("collision_target", objetivo_terr)
+
+	var tp_token := Time.get_ticks_msec()
+	if veh:
+		_teletransportar_cuerpo_spawn(veh, veh_xf, tp_token)
 
 	if is_instance_valid(remolque):
-		remolque.freeze = true
-		remolque.linear_velocity = Vector3.ZERO
-		remolque.angular_velocity = Vector3.ZERO
-		remolque.rotation = Vector3.ZERO
-		remolque.global_position = veh_pos + Vector3(0.0, 0.0, 9.5)
+		var atras := veh_xf.basis.z.normalized()
+		var rem_pos := veh_xf.origin + atras * 9.5
+		rem_pos.y = _calcular_altura_suelo_spawn(cs, rem_pos, excluir_rids) + 0.45
+		_teletransportar_cuerpo_spawn(remolque, Transform3D(veh_xf.basis, rem_pos), tp_token)
 
-	if jug and not (jug.get("_conduciendo") == true):
+	if jug:
+		var conduciendo: bool = (jug.get("_conduciendo") == true)
+		var dest_jug: Vector3 = veh_xf.origin + Vector3(0.0, 1.2, 0.0) if (conduciendo and veh) else spawn_pos
 		if jug is CharacterBody3D:
 			(jug as CharacterBody3D).velocity = Vector3.ZERO
-		jug.global_position = spawn_pos + Vector3(0.0, 0.45, 0.0)
+		if "_vel_horizontal" in jug:
+			jug.set("_vel_horizontal", Vector3.ZERO)
+		if "_ultima_pos_segura" in jug:
+			jug.set("_ultima_pos_segura", dest_jug)
+		if "_tiene_pos_segura" in jug:
+			jug.set("_tiene_pos_segura", not conduciendo)
+		if "_spawn_estabilizar_timer" in jug:
+			jug.set("_spawn_estabilizar_timer", 0.85)
+		if "_pos_objetivo" in jug:
+			jug.set("_pos_objetivo", dest_jug)
+		jug.global_position = dest_jug
 
 	if get_tree():
 		get_tree().create_timer(0.65, true).timeout.connect(func():
-			if is_instance_valid(veh) and veh is RigidBody3D:
-				(veh as RigidBody3D).freeze = false
-				(veh as RigidBody3D).linear_velocity = Vector3.ZERO
-			if is_instance_valid(remolque):
-				remolque.freeze = false
-				remolque.linear_velocity = Vector3.ZERO
+			for cuerpo in [veh, remolque]:
+				if is_instance_valid(cuerpo):
+					if int(cuerpo.get_meta("_spawn_tp_token", 0)) != tp_token:
+						continue
+					cuerpo.remove_meta("_teletransportando_spawn")
+					cuerpo.remove_meta("_spawn_tp_token")
+					cuerpo.set_meta("_pos_segura_mapa", cuerpo.global_position)
+					if "_pos_segura_mapa" in cuerpo:
+						cuerpo.set("_pos_segura_mapa", cuerpo.global_position)
+					if cuerpo is RigidBody3D:
+						var rb := cuerpo as RigidBody3D
+						rb.linear_velocity = Vector3.ZERO
+						rb.angular_velocity = Vector3.ZERO
+						rb.sleeping = false
+						var rid := rb.get_rid()
+						if rid.is_valid():
+							PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3.ZERO)
+							PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3.ZERO)
+						rb.freeze = false
 		, CONNECT_ONE_SHOT)
 
 	notificar("¡Has vuelto al punto de Spawn!", "exito")

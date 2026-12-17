@@ -85,6 +85,7 @@ signal conectar_vias_solicitado()
 signal deshacer_punto_via_solicitado()
 signal rehacer_solicitado()
 signal nivelar_terreno_vias_solicitado()
+signal quitar_reductor_solicitado()
 signal alternar_modo_spawn_solicitado()
 signal guardar_mapa_solicitado()
 signal colab_online_solicitado()
@@ -111,6 +112,9 @@ signal modo_dispersion_vegetacion_alternado(activo: bool)
 signal radio_dispersion_vegetacion_cambiado(radio: float)
 signal densidad_dispersion_vegetacion_cambiada(densidad: int)
 signal borrar_dispersion_vegetacion_solicitado()
+signal zona_roja_arboleda_alternada(activo: bool)
+signal pintar_zona_roja_arboleda_solicitado()
+signal limpiar_zona_roja_arboleda_solicitado()
 signal punto_via_tipo_cambiado(tipo: int)
 signal punto_via_peralte_cambiado(grados: float)
 signal punto_via_altura_cambiada(altura: float)
@@ -454,6 +458,11 @@ var _preview_veg_tex: TextureRect = null
 var _preview_veg_nombre: Label = null
 var _preview_veg_desc: Label = null
 var _dict_botones_especie: Dictionary = {}
+var _zona_roja_arboleda_activa: bool = false
+var _cantidad_zonas_rojas_arboleda: int = 0
+var _btn_pintar_zona_roja: Button = null
+var _btn_limpiar_zona_roja: Button = null
+var _lbl_estado_zona_roja: Label = null
 var _muro_activo: String = "muro_ladrillo"
 var _muro_filtro_cat: String = "urbano"
 var _muro_escala_altura: float = 1.0
@@ -1747,7 +1756,7 @@ func _actualizar_panel_contextual(categoria: String, subherramienta: String) -> 
 		_carriles_via_sel = int(MAPA_HERRAMIENTA_CARRILES[subherramienta])
 		_actualizar_estilos_panel_carriles()
 	if _btn_flotante_rotonda:
-		var mostrar_btn_via: bool = (categoria == "vias") and (subherramienta in ["rotonda", "calle_1", "calle_2", "calle_3", "nacional", "avenida_4", "autopista_6", "doble_8", "adoquin", "recebo", "trocha", "ciclovia", "cruce_4", "cruce_t", "dividir"])
+		var mostrar_btn_via: bool = (categoria == "vias") and (subherramienta in ["rotonda", "calle_1", "calle_2", "calle_3", "nacional", "avenida_4", "autopista_6", "doble_8", "adoquin", "recebo", "trocha", "ciclovia", "cruce_4", "cruce_t", "dividir", "reductor_velocidad"])
 		var mostrar_btn_muro: bool = (categoria == "muros")
 		var mostrar_btn_fin_parqueo: bool = (categoria == "parqueo") and _parqueo_hay_seleccion and (not _parqueo_finalizado)
 		var mostrar_btn_parqueo: bool = (categoria == "parqueo") and (subherramienta in ["parqueo_crear", "parqueo_nivelar", "parqueo_borrar"]) and (not mostrar_btn_fin_parqueo)
@@ -1830,6 +1839,9 @@ func _actualizar_panel_contextual(categoria: String, subherramienta: String) -> 
 			if subherramienta == "rotonda":
 				_btn_flotante_rotonda.text = "＋ ROTONDA"
 				ico_id = "via_rotonda"
+			elif subherramienta == "reductor_velocidad":
+				_btn_flotante_rotonda.text = "＋ POLICÍA ACOSTADO"
+				ico_id = "via_equipamiento"
 			elif subherramienta in ["cruce_4", "cruce_t"]:
 				_btn_flotante_rotonda.text = "＋ CRUCE"
 				ico_id = "via_" + subherramienta
@@ -3479,6 +3491,8 @@ func _construir_vista_vias_general(tipo_via: String) -> void:
 				lbl_desc.text = "Toca un tramo de vía existente para insertar un nodo."
 			elif tipo_via == "conectar":
 				lbl_desc.text = "Toca dos extremos de vía para unirlos automáticamente."
+			elif tipo_via == "reductor_velocidad":
+				lbl_desc.text = "Toca cualquier carretera para instalar el policía acostado 3D realista."
 			elif tipo_via == "nivelar":
 				lbl_desc.text = "Ajusta el terreno bajo todas las carreteras."
 			else:
@@ -3518,6 +3532,11 @@ func _construir_vista_vias_general(tipo_via: String) -> void:
 			var btn_conectar: Button = crear_btn_vias.call("Conectar", "via_conectar", true, 180.0, 106.0, 48)
 			btn_conectar.pressed.connect(func(): conectar_vias_solicitado.emit())
 			hbox_misc.add_child(btn_conectar)
+		elif tipo_via == "reductor_velocidad":
+			var btn_quitar_red: Button = crear_btn_vias.call("Quitar cercano", "act_demoler", false, 196.0, 106.0, 44)
+			btn_quitar_red.tooltip_text = "Elimina el policía acostado más cercano al cursor."
+			btn_quitar_red.pressed.connect(func(): quitar_reductor_solicitado.emit())
+			hbox_misc.add_child(btn_quitar_red)
 		elif tipo_via == "nivelar":
 			hbox_misc.add_child(crear_slider_vias.call("Altura de puente", 1.5, 10.0, _umbral_puente_vias, " m", 0.5, func(v: float):
 				_umbral_puente_vias = v
@@ -4081,6 +4100,9 @@ func _actualizar_preview_especie_vegetacion() -> void:
 
 func _construir_vista_vegetacion() -> void:
 	_dict_botones_especie.clear()
+	_btn_pintar_zona_roja = null
+	_btn_limpiar_zona_roja = null
+	_lbl_estado_zona_roja = null
 
 	var vbox_veg := VBoxContainer.new()
 	vbox_veg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4170,6 +4192,9 @@ func _construir_vista_vegetacion() -> void:
 			if d_px < 24.0 and d_sc < 16:
 				_arboles_scroll_x = scroll_carr.scroll_horizontal
 				_especie_vegetacion_activa = sp_id
+				if sp_id != "arboleda_grupo" and _zona_roja_arboleda_activa:
+					_zona_roja_arboleda_activa = false
+					zona_roja_arboleda_alternada.emit(false)
 				_subherramienta_activa = sp_id
 				_id_item_activo = sp_id
 				_actualizar_estilo_botones_herramientas()
@@ -4311,7 +4336,11 @@ func _construir_vista_vegetacion() -> void:
 		var act_md: bool = (_modo_dispersion_activo == es_d)
 		btn_md.modulate = Color.WHITE if act_md else Color(0.68, 0.72, 0.78, 0.75)
 		btn_md.pressed.connect(func():
+			if _zona_roja_arboleda_activa:
+				_zona_roja_arboleda_activa = false
+				zona_roja_arboleda_alternada.emit(false)
 			if _modo_dispersion_activo == es_d:
+				_actualizar_panel_contextual(_categoria_activa, _especie_vegetacion_activa)
 				return
 			_arboles_modo_previo = _modo_dispersion_activo
 			_modo_dispersion_activo = es_d
@@ -4340,7 +4369,7 @@ func _construir_vista_vegetacion() -> void:
 
 	var btn_borrar := Button.new()
 	btn_borrar.text = ""
-	btn_borrar.tooltip_text = "Borrar en radio"
+	btn_borrar.tooltip_text = "Borrar zona roja en radio" if (_especie_vegetacion_activa == "arboleda_grupo" and _zona_roja_arboleda_activa) else "Borrar en radio"
 	btn_borrar.custom_minimum_size = Vector2(82, 82)
 	btn_borrar.icon = _cargar_icono_svg("act_demoler")
 	btn_borrar.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -4351,6 +4380,98 @@ func _construir_vista_vegetacion() -> void:
 		borrar_dispersion_vegetacion_solicitado.emit()
 	)
 	hbox_bot.add_child(btn_borrar)
+
+	# ── FILA 3 (SOLO PARA ARBOLEDA): MARCAR ZONA ROJA Y PINTAR MANUALMENTE ──
+	if _especie_vegetacion_activa == "arboleda_grupo":
+		var panel_zr := PanelContainer.new()
+		panel_zr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		panel_zr.custom_minimum_size = Vector2(0, 56)
+		_estilar_panel_glass(
+			panel_zr,
+			Color(0.14, 0.06, 0.06, 0.92) if _zona_roja_arboleda_activa else Color(0.08, 0.09, 0.11, 0.90),
+			Color(0.88, 0.28, 0.26, 0.85) if _zona_roja_arboleda_activa else Color(0.78, 0.81, 0.85, 0.22),
+			10.0,
+			8.0
+		)
+		vbox_veg.add_child(panel_zr)
+
+		var hbox_zr := HBoxContainer.new()
+		hbox_zr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hbox_zr.add_theme_constant_override("separation", 10)
+		panel_zr.add_child(hbox_zr)
+
+		var btn_zr := Button.new()
+		btn_zr.text = "ZONA ROJA: ACTIVA" if _zona_roja_arboleda_activa else "ZONA ROJA"
+		btn_zr.custom_minimum_size = Vector2(180, 40)
+		btn_zr.add_theme_font_size_override("font_size", 16)
+		if _fuente_ui:
+			btn_zr.add_theme_font_override("font", _fuente_ui)
+		_estilar_boton(
+			btn_zr,
+			Color(0.36, 0.09, 0.09, 0.96) if _zona_roja_arboleda_activa else Color(0.12, 0.10, 0.12, 0.92),
+			Color(0.95, 0.30, 0.28, 0.98) if _zona_roja_arboleda_activa else Color(0.78, 0.28, 0.26, 0.65),
+			10.0
+		)
+		btn_zr.pressed.connect(func():
+			_zona_roja_arboleda_activa = not _zona_roja_arboleda_activa
+			if _zona_roja_arboleda_activa and _modo_camara_movil != "":
+				_alternar_modo_camara_movil("")
+			zona_roja_arboleda_alternada.emit(_zona_roja_arboleda_activa)
+			_actualizar_panel_contextual(_categoria_activa, _especie_vegetacion_activa)
+		)
+		hbox_zr.add_child(btn_zr)
+
+		_lbl_estado_zona_roja = Label.new()
+		_lbl_estado_zona_roja.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_lbl_estado_zona_roja.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_lbl_estado_zona_roja.clip_text = true
+		_lbl_estado_zona_roja.add_theme_font_size_override("font_size", 15)
+		_lbl_estado_zona_roja.add_theme_color_override("font_color", Color(0.96, 0.78, 0.76) if _zona_roja_arboleda_activa else COLOR_TEXTO_SEC)
+		if _fuente_ui:
+			_lbl_estado_zona_roja.add_theme_font_override("font", _fuente_ui)
+		hbox_zr.add_child(_lbl_estado_zona_roja)
+
+		_btn_pintar_zona_roja = Button.new()
+		_btn_pintar_zona_roja.custom_minimum_size = Vector2(148, 40)
+		_btn_pintar_zona_roja.add_theme_font_size_override("font_size", 16)
+		if _fuente_ui:
+			_btn_pintar_zona_roja.add_theme_font_override("font", _fuente_ui)
+		_btn_pintar_zona_roja.pressed.connect(func():
+			pintar_zona_roja_arboleda_solicitado.emit()
+		)
+		hbox_zr.add_child(_btn_pintar_zona_roja)
+
+		_btn_limpiar_zona_roja = Button.new()
+		_btn_limpiar_zona_roja.text = "LIMPIAR"
+		_btn_limpiar_zona_roja.custom_minimum_size = Vector2(104, 40)
+		_btn_limpiar_zona_roja.add_theme_font_size_override("font_size", 15)
+		if _fuente_ui:
+			_btn_limpiar_zona_roja.add_theme_font_override("font", _fuente_ui)
+		_estilar_boton(_btn_limpiar_zona_roja, Color(0.18, 0.08, 0.08, 0.94), Color(0.78, 0.28, 0.26, 0.90), 10.0)
+		_btn_limpiar_zona_roja.pressed.connect(func():
+			limpiar_zona_roja_arboleda_solicitado.emit()
+		)
+		hbox_zr.add_child(_btn_limpiar_zona_roja)
+
+		actualizar_contador_zona_roja(_cantidad_zonas_rojas_arboleda)
+
+func actualizar_contador_zona_roja(cantidad: int) -> void:
+	_cantidad_zonas_rojas_arboleda = maxi(cantidad, 0)
+	if is_instance_valid(_btn_pintar_zona_roja):
+		_btn_pintar_zona_roja.text = ("PINTAR (%d)" % _cantidad_zonas_rojas_arboleda) if _cantidad_zonas_rojas_arboleda > 0 else "PINTAR"
+		if _cantidad_zonas_rojas_arboleda > 0:
+			_estilar_boton(_btn_pintar_zona_roja, Color(0.24, 0.17, 0.06, 0.96), COLOR_AMARILLO_SEL, 10.0)
+		else:
+			_estilar_boton(_btn_pintar_zona_roja, COLOR_PANEL_SEC, COLOR_BORDE, 10.0)
+	if is_instance_valid(_btn_limpiar_zona_roja):
+		_btn_limpiar_zona_roja.visible = (_cantidad_zonas_rojas_arboleda > 0)
+	if is_instance_valid(_lbl_estado_zona_roja):
+		if _cantidad_zonas_rojas_arboleda > 0:
+			_lbl_estado_zona_roja.text = "Zonas marcadas: %d — pulsa PINTAR cuando quieras" % _cantidad_zonas_rojas_arboleda
+		elif _zona_roja_arboleda_activa:
+			_lbl_estado_zona_roja.text = "Toca o arrastra en el suelo para marcar la zona roja"
+		else:
+			_lbl_estado_zona_roja.text = "Activa ZONA ROJA para seleccionar dónde va la arboleda"
 
 # H2. Muros y Cercas Modulares (Blender Atlas PBR)
 const _ControladorMurosRef = preload("res://mundo/editor_mapas/ControladorMuros.gd")
@@ -5923,7 +6044,8 @@ func _refrescar_grid_herramientas(cat_id: String) -> void:
 				vbox_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				var secs_vias: Array = [
 					{"id": "vias", "nom": "Vías", "ico": "via_calle_2"},
-					{"id": "rotondas", "nom": "Rotondas", "ico": "via_rotonda"}
+					{"id": "rotondas", "nom": "Rotondas", "ico": "via_rotonda"},
+					{"id": "accesorios", "nom": "Accesorios", "ico": "via_equipamiento"}
 				]
 				for sec: Dictionary in secs_vias:
 					var s_id: String = sec["id"]
@@ -5951,6 +6073,10 @@ func _refrescar_grid_herramientas(cat_id: String) -> void:
 						_seccion_vias_library = s_id
 						_refrescar_grid_herramientas("vias")
 						_mostrar_panel_carriles_via(s_id == "vias")
+						if s_id == "accesorios" and not (_subherramienta_activa in ["reductor_velocidad", "equipamiento_vias"]):
+							_seleccionar_subherramienta("reductor_velocidad")
+						elif s_id == "rotondas" and _subherramienta_activa != "rotonda":
+							_seleccionar_subherramienta("rotonda")
 					)
 					vbox_tabs.add_child(btn_sec)
 				_box_herramientas.add_child(vbox_tabs)
@@ -5960,6 +6086,11 @@ func _refrescar_grid_herramientas(cat_id: String) -> void:
 				"rotondas":
 					lista_tools = [
 						{"id": "rotonda", "nombre": "Rotonda", "ico": "via_rotonda", "desc": "Coloca una rotonda con salidas configurables"}
+					]
+				"accesorios":
+					lista_tools = [
+						{"id": "reductor_velocidad", "nombre": "Policía Acostado", "ico": "via_equipamiento", "sec": "Reductores", "desc": "Coloca un policía acostado realista sobre cualquier carretera"},
+						{"id": "equipamiento_vias", "nombre": "Equipar Tramo", "ico": "via_equipamiento", "sec": "Tramo Vial", "desc": "Instala aceras, bermas, postes, pasos peatonales y más"}
 					]
 				_:
 					lista_tools = [
@@ -6224,6 +6355,9 @@ func _seleccionar_subherramienta(tool_id: String) -> void:
 	_id_item_activo = tool_id
 	if _categoria_activa == "vegetacion" and tool_id != "follaje":
 		_especie_vegetacion_activa = tool_id
+	if (_categoria_activa != "vegetacion" or _especie_vegetacion_activa != "arboleda_grupo" or tool_id == "follaje") and _zona_roja_arboleda_activa:
+		_zona_roja_arboleda_activa = false
+		zona_roja_arboleda_alternada.emit(false)
 
 	_actualizar_estilo_botones_herramientas()
 	if tool_id == "pintar":
@@ -7010,6 +7144,9 @@ func mostrar_notificacion(texto: String) -> void:
 # ── 8. MÉTODOS PÚBLICOS DE COMPATIBILIDAD CON EditorMapas.gd ─────────
 func seleccionar_categoria(cat_id: String) -> void:
 	_categoria_activa = cat_id
+	if cat_id != "vegetacion" and _zona_roja_arboleda_activa:
+		_zona_roja_arboleda_activa = false
+		zona_roja_arboleda_alternada.emit(false)
 	categoria_cambiada.emit(cat_id)
 
 	for c_id in _dict_botones_categoria:
@@ -7287,6 +7424,8 @@ func actualizar_estado_boton_colocar(categoria: String, subherramienta: String =
 						_btn_colocar_grande.text = "📍 Toca Punto A (Inicio)"
 				elif subherramienta in ["cruce_4", "cruce_t"]:
 					_btn_colocar_grande.text = "＋ Colocar Cruce"
+				elif subherramienta == "reductor_velocidad":
+					_btn_colocar_grande.text = "＋ Policía Acostado"
 				elif _snap_conexion or _origen_conexion_fijado:
 					_btn_colocar_grande.text = "☍ Conectar Vías Aquí"
 				elif _sobre_cruce_existente:
@@ -8621,6 +8760,7 @@ func _obtener_metadatos_herramienta(categoria: String, subherramienta: String) -
 		"prioridad_cruce": {"titulo": "Prioridad de Paso", "icono": "via_prioridad"},
 		"nivelar": {"titulo": "Nivelar Terreno", "icono": "act_nivelar"},
 		"equipamiento_vias": {"titulo": "Equipamiento de Vía", "icono": "via_equipamiento"},
+		"reductor_velocidad": {"titulo": "Policía Acostado", "icono": "via_equipamiento"},
 		"muro_colocar": {"titulo": "Trazar Muro", "icono": "act_colocar"},
 		"muro_finalizar": {"titulo": "Finalizar Muro", "icono": "act_aplicar"},
 		"muro_deshacer": {"titulo": "Deshacer Punto", "icono": "act_deshacer"},

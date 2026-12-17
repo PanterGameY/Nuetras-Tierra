@@ -13,6 +13,10 @@ enum Categoria {
 	MOBILIARIO
 }
 
+static var _cache_malla_arboleda_unidad: ArrayMesh = null
+static var _cache_mat_arboleda_unidad: Material = null
+static var _cache_xf_arboleda_unidad: Transform3D = Transform3D(Basis(Vector3(1.0, 0.0, 0.0), Vector3(0.0, 0.0, 1.0), Vector3(0.0, -1.0, 0.0)), Vector3(0.0, 3.688, 0.0))
+
 static func obtener_catalogo() -> Array[Dictionary]:
 	return [
 		# ZONAS Y CHECKPOINTS LOGÍSTICOS (No son edificaciones, son áreas funcionales)
@@ -299,6 +303,8 @@ static func crear_instancia_objeto(id_modelo: String) -> Node3D:
 					inst.set_meta("id_modelo", id_modelo)
 					return inst
 			_construir_arbol_roble(nodo_raiz)
+		"arboleda_unidad":
+			return _crear_instancia_arboleda_unidad()
 		"arbol_roble":
 			return crear_instancia_objeto("arbol_sabanero")
 		"arbol_pino":
@@ -1169,3 +1175,63 @@ static func _aplicar_albedo_fabrica_en_godot(modelo: Node) -> void:
 						sm_copia.albedo_texture = tex_atlas
 						sm_copia.normal_enabled = false
 						mi.set_surface_override_material(s, sm_copia)
+
+static func _crear_instancia_arboleda_unidad() -> Node3D:
+	if _cache_malla_arboleda_unidad == null:
+		var path_tscn := "res://modelos3d/mapa/arboles/arboleda_grupo.tscn"
+		if ResourceLoader.exists(path_tscn):
+			var scn := load(path_tscn) as PackedScene
+			if scn:
+				var temp := scn.instantiate()
+				var mi_src := temp.find_child("MallaArbol", true, false) as MeshInstance3D
+				if mi_src and mi_src.mesh is ArrayMesh:
+					var mesh_arr := mi_src.mesh as ArrayMesh
+					_cache_xf_arboleda_unidad = mi_src.transform
+					_cache_mat_arboleda_unidad = mi_src.get_active_material(0)
+					var mdt := MeshDataTool.new()
+					if mdt.create_from_surface(mesh_arr, 0) == OK:
+						var st := SurfaceTool.new()
+						st.begin(Mesh.PRIMITIVE_TRIANGLES)
+						var agrego := false
+						for f in range(mdt.get_face_count()):
+							var i0 := mdt.get_face_vertex(f, 0)
+							var i1 := mdt.get_face_vertex(f, 1)
+							var i2 := mdt.get_face_vertex(f, 2)
+							var v0 := mdt.get_vertex(i0)
+							var v1 := mdt.get_vertex(i1)
+							var v2 := mdt.get_vertex(i2)
+							if absf(v0.x) < 3.8 and absf(v0.y) < 3.8 and absf(v1.x) < 3.8 and absf(v1.y) < 3.8 and absf(v2.x) < 3.8 and absf(v2.y) < 3.8:
+								for vi in [i0, i1, i2]:
+									st.set_normal(mdt.get_vertex_normal(vi))
+									st.set_uv(mdt.get_vertex_uv(vi))
+									st.add_vertex(mdt.get_vertex(vi))
+								agrego = true
+						if agrego:
+							_cache_malla_arboleda_unidad = st.commit()
+				temp.free()
+
+	if _cache_malla_arboleda_unidad == null:
+		return crear_instancia_objeto("arbol_palmera")
+
+	var cuerpo := StaticBody3D.new()
+	cuerpo.name = "Objeto_arboleda_unidad"
+	cuerpo.set_meta("id_modelo", "arboleda_unidad")
+
+	var mi := MeshInstance3D.new()
+	mi.name = "MallaArbol"
+	mi.transform = _cache_xf_arboleda_unidad
+	mi.mesh = _cache_malla_arboleda_unidad
+	if _cache_mat_arboleda_unidad:
+		mi.set_surface_override_material(0, _cache_mat_arboleda_unidad)
+	cuerpo.add_child(mi)
+
+	var col := CollisionShape3D.new()
+	col.name = "ColisionTronco"
+	var cyl := CylinderShape3D.new()
+	cyl.height = 5.0
+	cyl.radius = 1.2
+	col.shape = cyl
+	col.position = Vector3(0.0, 2.5, 0.0)
+	cuerpo.add_child(col)
+
+	return cuerpo

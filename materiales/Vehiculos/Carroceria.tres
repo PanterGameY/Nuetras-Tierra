@@ -2,6 +2,7 @@
 
 [ext_resource type="Shader" uid="uid://cbpnwivjhgyeq" path="res://materiales/Vehiculos/Carroceria.gdshader" id="1_s3a1b"]
 [ext_resource type="Texture2D" uid="uid://0ufq3cunspp6" path="res://materiales/Vehiculos/reflejo_entorno_360.png" id="2_env"]
+[ext_resource type="Texture2D" uid="uid://c1onwxdqj7npv" path="res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/textures/T800_raytrace_bake.png" id="3_ii1n8"]
 
 [sub_resource type="FastNoiseLite" id="FastNoiseLite_s3a1b"]
 seed = -7
@@ -58,11 +59,12 @@ shader_parameter/vinyl_count = 0
 shader_parameter/mesh_to_vehicle = Projection(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
 shader_parameter/vehicle_bounds_min = Vector3(-1, 0, -2)
 shader_parameter/vehicle_bounds_size = Vector3(2, 1.6, 4)
-shader_parameter/activar_raytrace_falso = false
-shader_parameter/bake_dir_weights = Vector3(0.34, 0.33, 0.33)
-shader_parameter/bake_sun_local = Vector3(0, 0.72, -0.7)
-shader_parameter/bake_shadow_strength = 0.78
-shader_parameter/bake_ao_strength = 0.85
-shader_parameter/bake_gi_strength = 0.28
+shader_parameter/activar_raytrace_falso = true
+shader_parameter/raytrace_bake_tex = ExtResource("3_ii1n8")
+shader_parameter/bake_dir_weights = Vector3(0.333333, 0.333333, 0.333334)
+shader_parameter/bake_sun_local = Vector3(3.821371e-15, 1, 4.371139e-08)
+shader_parameter/bake_shadow_strength = 0.94
+shader_parameter/bake_ao_strength = 0.98
+shader_parameter/bake_gi_strength = 0.18
 shader_parameter/bake_sky_color = Color(0.55, 0.72, 0.95, 1)
 shader_parameter/bake_ground_color = Color(0.18, 0.15, 0.12, 1)

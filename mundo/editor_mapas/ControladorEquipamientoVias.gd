@@ -5,6 +5,8 @@ const RoadSegment = preload("res://addons/road-generator/nodes/road_segment.gd")
 
 const TUNEL_UMBRAL_AUTO: float = 12.0
 const TUNEL_UMBRAL_TECHO: float = 6.2
+const RUTA_MODELO_REDUCTOR: String = "res://modelos3d/mapa/accesorios/policia_acostado.glb"
+const REDUCTOR_ANCHO_BASE_M: float = 7.0
 
 ## ControladorEquipamientoVias.gd
 ## Administra la selección de tramos de carreteras (de Punto A a Punto B) y la generación
@@ -77,6 +79,9 @@ var _mat_resaltado: StandardMaterial3D = null
 
 # Contenedor raíz donde residen todas las geometrías generadas
 var _contenedor_equipamiento: Node3D = null
+var _escena_reductor_cache: PackedScene = null
+var _escena_reductor_intentada: bool = false
+var _cursor_reductor: Node3D = null
 
 # Registro de elementos creados por clave canónica de tramo ("P1__P2") -> Array[Node3D]
 var _nodos_por_clave_segmento: Dictionary = {}
@@ -1335,85 +1340,172 @@ func _generar_reductor_en_segmento(seg: RoadSegment) -> void:
 	var clen = curve.get_baked_length()
 	if clen < 4.0:
 		return
-		
-	var sp = seg.start_point
-	var w_left = _obtener_offset_borde_calzada(seg, sp, true)
-	var w_right = _obtener_offset_borde_calzada(seg, sp, false)
-	var ancho_total = w_left + w_right
-	
-	var nodo_grupo := Node3D.new()
-	nodo_grupo.name = "ReductorVelocidad_%s" % seg.name
-	_contenedor_equipamiento.add_child(nodo_grupo)
-	_registrar_nodo_segmento(seg, nodo_grupo)
-	
-	# Punto central del tramo vial
-	var s = clen * 0.5
-	var c = seg.to_global(curve.sample_baked(s))
-	var fwd = (seg.to_global(curve.sample_baked(minf(s + 0.5, clen))) - c).normalized()
+	_construir_nodo_reductor_en_segmento(seg, clen * 0.5, false)
+
+func _obtener_escena_reductor() -> PackedScene:
+	if not _escena_reductor_intentada:
+		_escena_reductor_intentada = true
+		if ResourceLoader.exists(RUTA_MODELO_REDUCTOR):
+			var res = ResourceLoader.load(RUTA_MODELO_REDUCTOR)
+			if res is PackedScene:
+				_escena_reductor_cache = res
+	return _escena_reductor_cache
+
+func _crear_instancia_visual_reductor(ancho_total: float, es_cursor: bool = false) -> Node3D:
+	var escala_x := clampf(ancho_total / REDUCTOR_ANCHO_BASE_M, 0.35, 3.0)
+	var escena := _obtener_escena_reductor()
+	if escena:
+		var inst := escena.instantiate()
+		if inst is Node3D:
+			var n3 := inst as Node3D
+			n3.scale = Vector3(escala_x, 1.0, 1.0)
+			if es_cursor:
+				var mat_cur := StandardMaterial3D.new()
+				mat_cur.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				mat_cur.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mat_cur.albedo_color = Color(0.95, 0.72, 0.16, 0.58)
+				mat_cur.no_depth_test = true
+				_aplicar_material_cursor_recursivo(n3, mat_cur)
+			else:
+				_configurar_sombras_reductor_recursivo(n3)
+			return n3
+
+	# Respaldo procedural si no existe el .glb
+	var mi := MeshInstance3D.new()
+	var prism := BoxMesh.new()
+	prism.size = Vector3(ancho_total, 0.10, 1.0)
+	mi.mesh = prism
+	mi.position = Vector3(0.0, 0.05, 0.0)
+	var mat_resalto := StandardMaterial3D.new()
+	mat_resalto.albedo_color = Color(0.95, 0.72, 0.16, 0.58) if es_cursor else Color(0.92, 0.75, 0.12)
+	if es_cursor:
+		mat_resalto.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat_resalto.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	else:
+		mat_resalto.roughness = 0.55
+	mi.material_override = mat_resalto
+	return mi
+
+func _aplicar_material_cursor_recursivo(nodo: Node, mat: Material) -> void:
+	if nodo is MeshInstance3D:
+		var mi := nodo as MeshInstance3D
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for h in nodo.get_children():
+		_aplicar_material_cursor_recursivo(h, mat)
+
+func _configurar_sombras_reductor_recursivo(nodo: Node) -> void:
+	if nodo is MeshInstance3D:
+		(nodo as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for h in nodo.get_children():
+		_configurar_sombras_reductor_recursivo(h)
+
+func _crear_colision_reductor(ancho_total: float) -> CollisionShape3D:
+	var col := CollisionShape3D.new()
+	var shape := ConvexPolygonShape3D.new()
+	var hw := maxf(ancho_total * 0.5, 1.2)
+	# Perfil convexo curvo (0.11m alto, 1.0m largo) para amortiguación realista sin pared vertical
+	var perfil: Array[Vector2] = [
+		Vector2(-0.50, 0.00),
+		Vector2(-0.36, 0.032),
+		Vector2(-0.18, 0.088),
+		Vector2(0.00, 0.110),
+		Vector2(0.18, 0.088),
+		Vector2(0.36, 0.032),
+		Vector2(0.50, 0.00)
+	]
+	var pts := PackedVector3Array()
+	for p in perfil:
+		pts.append(Vector3(-hw, p.y, p.x))
+		pts.append(Vector3(hw, p.y, p.x))
+	shape.points = pts
+	col.shape = shape
+	return col
+
+func _calcular_pose_reductor_en_segmento(seg: RoadSegment, s_offset: float) -> Dictionary:
+	var curve := _obtener_curva_segmento(seg)
+	if not curve:
+		return {}
+	var clen := curve.get_baked_length()
+	if clen < 1.0:
+		return {}
+	var s_clamped := clampf(s_offset, 0.35, maxf(0.35, clen - 0.35))
+	var c := seg.to_global(curve.sample_baked(s_clamped)) if seg.is_inside_tree() else (seg.position + curve.sample_baked(s_clamped))
+	var s_prev := maxf(0.0, s_clamped - 0.45)
+	var s_next := minf(clen, s_clamped + 0.45)
+	var p_prev := seg.to_global(curve.sample_baked(s_prev)) if seg.is_inside_tree() else (seg.position + curve.sample_baked(s_prev))
+	var p_next := seg.to_global(curve.sample_baked(s_next)) if seg.is_inside_tree() else (seg.position + curve.sample_baked(s_next))
+	var fwd := (p_next - p_prev).normalized()
 	if fwd.is_zero_approx() or absf(fwd.dot(Vector3.UP)) > 0.95:
 		fwd = Vector3.FORWARD
-	var right_vec = Vector3.UP.cross(fwd).normalized()
+	var right_vec := Vector3.UP.cross(fwd).normalized()
 	if right_vec.is_zero_approx():
 		right_vec = Vector3.RIGHT
-		
+	var up_vec := fwd.cross(right_vec).normalized()
+	var basis_sb := Basis(right_vec, up_vec, fwd).orthonormalized()
+
+	var sp := seg.start_point
+	var ep := seg.end_point if is_instance_valid(seg.end_point) else sp
+	var t_seg := clampf(s_clamped / maxf(clen, 0.001), 0.0, 1.0)
+	var w_left_a := _obtener_offset_borde_calzada(seg, sp, true)
+	var w_right_a := _obtener_offset_borde_calzada(seg, sp, false)
+	var w_left_b := _obtener_offset_borde_calzada(seg, ep, true)
+	var w_right_b := _obtener_offset_borde_calzada(seg, ep, false)
+	var ancho_total := lerpf(w_left_a + w_right_a, w_left_b + w_right_b, t_seg)
+
+	# Ajustar Y al plano físico de la calzada si hay colisión de carretera
+	var pos_final := c
+	if is_inside_tree():
+		var world := get_world_3d()
+		if world and world.direct_space_state:
+			var params := PhysicsRayQueryParameters3D.create(c + Vector3(0.0, 1.5, 0.0), c - Vector3(0.0, 1.5, 0.0), 1)
+			var hit := world.direct_space_state.intersect_ray(params)
+			if not hit.is_empty():
+				pos_final.y = float((hit["position"] as Vector3).y) - 0.002
+
+	return {
+		"transform": Transform3D(basis_sb, pos_final),
+		"ancho_total": maxf(ancho_total, 2.8),
+		"s_offset": s_clamped
+	}
+
+func _construir_nodo_reductor_en_segmento(seg: RoadSegment, s_offset: float, es_manual: bool) -> Node3D:
+	var pose := _calcular_pose_reductor_en_segmento(seg, s_offset)
+	if pose.is_empty():
+		return null
+	var xf: Transform3D = pose["transform"]
+	var ancho_total: float = float(pose["ancho_total"])
+	var s_clamped: float = float(pose["s_offset"])
+	var clave_seg := _obtener_clave_segmento(seg)
+
+	var nodo_grupo := Node3D.new()
+	nodo_grupo.name = "ReductorVelocidad_%s_%d" % [seg.name, int(round(s_clamped * 10.0))]
+	nodo_grupo.set_meta("subtipo_equip", "ReductorVelocidad")
+	nodo_grupo.set_meta("clave_seg", clave_seg)
+	nodo_grupo.set_meta("es_reductor_manual", es_manual)
+	nodo_grupo.set_meta("s_offset", s_clamped)
+	nodo_grupo.add_to_group("reductores_velocidad")
+	_contenedor_equipamiento.add_child(nodo_grupo)
+	_registrar_nodo_segmento(seg, nodo_grupo)
+
 	var body := StaticBody3D.new()
 	body.name = "ResaltoFisico"
+	body.collision_layer = 1
+	body.collision_mask = 0
 	nodo_grupo.add_child(body)
-	body.global_position = c
-	
-	# Malla del resalto reflectivo
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	
-	var mat_resalto := StandardMaterial3D.new()
-	mat_resalto.albedo_color = Color(0.96, 0.78, 0.12) # Amarillo tránsito reflectivo
-	mat_resalto.roughness = 0.50
-	mat_resalto.metallic = 0.10
-	mat_resalto.cull_mode = BaseMaterial3D.CULL_DISABLED
-	
-	var h_apex = 0.08 # 8cm de elevación
-	var semi_l = 0.45 # 90cm de ancho longitudinal
-	var pasos_ancho = 16
-	var dt_w = ancho_total / float(pasos_ancho)
-	var x_start = -w_left
-	
-	for i in range(pasos_ancho):
-		var xl0 = x_start + i * dt_w
-		var xl1 = x_start + (i + 1) * dt_w
-		
-		var p0_left = right_vec * xl0
-		var p1_left = right_vec * xl1
-		
-		var v_b0 = p0_left - fwd * semi_l
-		var v_b1 = p1_left - fwd * semi_l
-		var v_c0 = p0_left + Vector3(0, h_apex, 0)
-		var v_c1 = p1_left + Vector3(0, h_apex, 0)
-		var v_f0 = p0_left + fwd * semi_l
-		var v_f1 = p1_left + fwd * semi_l
-		
-		# Rampa frontal
-		var norm_up = (Vector3.UP * 0.85 - fwd * 0.15).normalized()
-		_agregar_quad_con_normal(st, v_b0, v_b1, v_c1, v_c0, norm_up)
-		
-		# Rampa trasera
-		var norm_down = (Vector3.UP * 0.85 + fwd * 0.15).normalized()
-		_agregar_quad_con_normal(st, v_c0, v_c1, v_f1, v_f0, norm_down)
-		
-	st.generate_normals()
-	
-	var mi := MeshInstance3D.new()
-	mi.name = "MallaResalto"
-	mi.mesh = st.commit()
-	mi.material_override = mat_resalto
-	body.add_child(mi)
-	
-	# Colisión física para respuesta de amortiguación
-	var col := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(ancho_total, h_apex, semi_l * 1.8)
-	col.shape = box
-	col.position = Vector3(0, h_apex * 0.5, 0)
+	if body.is_inside_tree():
+		body.global_transform = xf
+	else:
+		body.transform = xf
+
+	var visual := _crear_instancia_visual_reductor(ancho_total, false)
+	visual.name = "ModeloPoliciaAcostado"
+	body.add_child(visual)
+
+	var col := _crear_colision_reductor(ancho_total)
+	col.name = "ColisionResalto"
 	body.add_child(col)
+	return nodo_grupo
 
 # ── MÉTODOS DE LIMPIEZA Y REGISTRO ───────────────────────────────────
 
@@ -1565,10 +1657,20 @@ func _readaptar_equipamiento_tramo() -> void:
 			arboles_seleccionados = old_arb
 			modo_distribucion_arboles = old_m
 			
-		# 5. Si tenía reductores de velocidad activos
+		# 5. Si tenía reductores de velocidad activos (por tramo o manuales)
 		if cfg.get("reductor_activo", false):
 			_limpiar_subtipo_en_segmento(seg, "ReductorVelocidad")
 			_generar_reductor_en_segmento(seg)
+		for clave_reg in _registro_equipamiento_serializable.keys():
+			var entry_r: Dictionary = _registro_equipamiento_serializable[clave_reg]
+			var c_seg := _obtener_clave_segmento(seg)
+			var match_seg := (c_seg == "%s__%s" % [str(entry_r.get("inicio", "")), str(entry_r.get("fin", ""))] or c_seg == "%s__%s" % [str(entry_r.get("fin", "")), str(entry_r.get("inicio", ""))])
+			if match_seg and entry_r.has("reductores_s") and entry_r["reductores_s"] is Array:
+				if not cfg.get("reductor_activo", false):
+					_limpiar_subtipo_en_segmento(seg, "ReductorVelocidad")
+				for s_val in entry_r["reductores_s"]:
+					_construir_nodo_reductor_en_segmento(seg, float(s_val), true)
+				break
 			
 		# 6. Si tenía puentes / viaductos activos
 		if cfg.get("puente_activo", false):
@@ -1620,10 +1722,20 @@ func _readaptar_complementos_en_segmentos(segmentos: Array[RoadSegment]) -> void
 			arboles_seleccionados = old_arb
 			modo_distribucion_arboles = old_m
 			
-		# 5. Si tenía reductores de velocidad activos
+		# 5. Si tenía reductores de velocidad activos (por tramo o manuales)
 		if cfg.get("reductor_activo", false):
 			_limpiar_subtipo_en_segmento(seg, "ReductorVelocidad")
 			_generar_reductor_en_segmento(seg)
+		for clave_reg in _registro_equipamiento_serializable.keys():
+			var entry_r: Dictionary = _registro_equipamiento_serializable[clave_reg]
+			var c_seg := _obtener_clave_segmento(seg)
+			var match_seg := (c_seg == "%s__%s" % [str(entry_r.get("inicio", "")), str(entry_r.get("fin", ""))] or c_seg == "%s__%s" % [str(entry_r.get("fin", "")), str(entry_r.get("inicio", ""))])
+			if match_seg and entry_r.has("reductores_s") and entry_r["reductores_s"] is Array:
+				if not cfg.get("reductor_activo", false):
+					_limpiar_subtipo_en_segmento(seg, "ReductorVelocidad")
+				for s_val in entry_r["reductores_s"]:
+					_construir_nodo_reductor_en_segmento(seg, float(s_val), true)
+				break
 			
 		# 6. Si tenía puentes / viaductos activos
 		if cfg.get("puente_activo", false):
@@ -2806,23 +2918,19 @@ func actualizar_puentes_y_tuneles_automaticos() -> void:
 
 	sincronizar_tuneles_shader()
 
-func colocar_reductor_en_posicion_mundo(pos_mundo: Vector3) -> bool:
+func _buscar_segmento_mas_cercano(pos_mundo: Vector3, max_dist: float = 12.0) -> Dictionary:
 	if not road_container:
-		return false
-	_inicializar_contenedor_equipamiento()
-	
+		return {}
 	var mejor_seg: RoadSegment = null
-	var mejor_dist: float = 12.0
+	var mejor_dist: float = max_dist
 	var mejor_s: float = 0.0
-	
 	var segs = road_container.get_segments() if road_container.has_method('get_segments') else []
 	for seg in segs:
 		if not seg or not is_instance_valid(seg):
 			continue
 		var curve = _obtener_curva_segmento(seg)
-		if not curve or curve.get_baked_length() < 3.0:
+		if not curve or curve.get_baked_length() < 2.0:
 			continue
-			
 		var local_pos = seg.to_local(pos_mundo)
 		var s_offset = curve.get_closest_offset(local_pos)
 		var pt_curve = seg.to_global(curve.sample_baked(s_offset))
@@ -2831,62 +2939,118 @@ func colocar_reductor_en_posicion_mundo(pos_mundo: Vector3) -> bool:
 			mejor_dist = d
 			mejor_seg = seg
 			mejor_s = s_offset
-			
 	if not mejor_seg:
-		return false
-		
-	var curve = _obtener_curva_segmento(mejor_seg)
-	var clen = curve.get_baked_length()
-	var sp = mejor_seg.start_point
-	var w_left = _obtener_offset_borde_calzada(mejor_seg, sp, true)
-	var w_right = _obtener_offset_borde_calzada(mejor_seg, sp, false)
-	var ancho_total = w_left + w_right
-	
-	var nodo_grupo := Node3D.new()
-	nodo_grupo.name = "ReductorVelocidad_%s_%.0f" % [mejor_seg.name, mejor_s]
-	_contenedor_equipamiento.add_child(nodo_grupo)
-	_registrar_nodo_segmento(mejor_seg, nodo_grupo)
-	
-	var c = mejor_seg.to_global(curve.sample_baked(mejor_s))
-	var fwd = (mejor_seg.to_global(curve.sample_baked(minf(mejor_s + 0.5, clen))) - c).normalized()
-	if fwd.is_zero_approx() or absf(fwd.dot(Vector3.UP)) > 0.95:
-		fwd = Vector3.FORWARD
-	var right_vec = Vector3.UP.cross(fwd).normalized()
-	
-	var sb := StaticBody3D.new()
-	sb.name = "ResaltoFisico"
-	nodo_grupo.add_child(sb)
-	var basis_sb := Basis()
-	basis_sb.x = right_vec
-	basis_sb.y = Vector3.UP
-	basis_sb.z = fwd
-	var xf_sb := Transform3D(basis_sb.orthonormalized(), c + Vector3(0, 0.04, 0))
-	if sb.is_inside_tree():
-		sb.global_transform = xf_sb
+		return {}
+	return {"segmento": mejor_seg, "s_offset": mejor_s, "distancia": mejor_dist}
+
+func actualizar_cursor_reductor(pos_mundo: Vector3, visible_en_pantalla: bool) -> void:
+	if not visible_en_pantalla:
+		if is_instance_valid(_cursor_reductor):
+			_cursor_reductor.visible = false
+		return
+	var info := _buscar_segmento_mas_cercano(pos_mundo, 14.0)
+	if info.is_empty():
+		if is_instance_valid(_cursor_reductor):
+			_cursor_reductor.visible = false
+		return
+	var seg: RoadSegment = info["segmento"]
+	var s_offset: float = float(info["s_offset"])
+	var pose := _calcular_pose_reductor_en_segmento(seg, s_offset)
+	if pose.is_empty():
+		if is_instance_valid(_cursor_reductor):
+			_cursor_reductor.visible = false
+		return
+	var ancho_total: float = float(pose["ancho_total"])
+	if not is_instance_valid(_cursor_reductor):
+		_cursor_reductor = Node3D.new()
+		_cursor_reductor.name = "CursorPreviewReductor"
+		var vis := _crear_instancia_visual_reductor(ancho_total, true)
+		vis.name = "VisualCursor"
+		_cursor_reductor.add_child(vis)
+		add_child(_cursor_reductor)
 	else:
-		sb.transform = xf_sb
-	
-	# Malla del resalto con franjas amarillo reflectivo y asfalto
-	var mi := MeshInstance3D.new()
-	var prism := BoxMesh.new()
-	prism.size = Vector3(ancho_total, 0.09, 0.9)
-	mi.mesh = prism
-	
-	var mat_resalto := StandardMaterial3D.new()
-	mat_resalto.albedo_color = Color(0.92, 0.75, 0.12)
-	mat_resalto.roughness = 0.55
-	mi.material_override = mat_resalto
-	sb.add_child(mi)
-	
-	# Colisión física real
-	var col := CollisionShape3D.new()
-	var box_col := BoxShape3D.new()
-	box_col.size = Vector3(ancho_total, 0.09, 0.9)
-	col.shape = box_col
-	sb.add_child(col)
-	
+		var vis_ant := _cursor_reductor.get_node_or_null("VisualCursor")
+		if vis_ant is Node3D:
+			(vis_ant as Node3D).scale.x = clampf(ancho_total / REDUCTOR_ANCHO_BASE_M, 0.35, 3.0)
+	_cursor_reductor.visible = true
+	var xf_cur := (pose["transform"] as Transform3D).translated_local(Vector3(0.0, 0.015, 0.0))
+	if _cursor_reductor.is_inside_tree():
+		_cursor_reductor.global_transform = xf_cur
+	else:
+		_cursor_reductor.transform = xf_cur
+
+func colocar_reductor_en_posicion_mundo(pos_mundo: Vector3) -> bool:
+	if not road_container:
+		return false
+	_inicializar_contenedor_equipamiento()
+
+	var info := _buscar_segmento_mas_cercano(pos_mundo, 14.0)
+	if info.is_empty():
+		return false
+
+	var mejor_seg: RoadSegment = info["segmento"]
+	var mejor_s: float = float(info["s_offset"])
+	var nodo := _construir_nodo_reductor_en_segmento(mejor_seg, mejor_s, true)
+	if not nodo:
+		return false
+	_registrar_reductor_manual_serializable(mejor_seg, float(nodo.get_meta("s_offset", mejor_s)))
 	equipamiento_actualizado.emit()
 	return true
+
+func eliminar_reductor_cercano(pos_mundo: Vector3, radio: float = 6.0) -> bool:
+	if not is_instance_valid(_contenedor_equipamiento):
+		return false
+	var mejor_nodo: Node3D = null
+	var mejor_dist: float = radio
+	for h in _contenedor_equipamiento.get_children():
+		if not is_instance_valid(h) or not (h is Node3D):
+			continue
+		var es_red := str(h.get_meta("subtipo_equip", "")) == "ReductorVelocidad" or str(h.name).begins_with("ReductorVelocidad")
+		if not es_red:
+			continue
+		var body := h.get_node_or_null("ResaltoFisico") as Node3D
+		var p_nodo := body.global_position if is_instance_valid(body) else (h as Node3D).global_position
+		var d := pos_mundo.distance_to(p_nodo)
+		if d < mejor_dist:
+			mejor_dist = d
+			mejor_nodo = h as Node3D
+	if not mejor_nodo:
+		return false
+
+	var s_val: float = float(mejor_nodo.get_meta("s_offset", -1.0))
+	var clave_seg: String = str(mejor_nodo.get_meta("clave_seg", ""))
+	if s_val >= 0.0:
+		for clave_reg in _registro_equipamiento_serializable.keys():
+			var entry: Dictionary = _registro_equipamiento_serializable[clave_reg]
+			var seg_match := (clave_seg == "" or "%s__%s" % [str(entry.get("inicio", "")), str(entry.get("fin", ""))] == clave_seg or "%s__%s" % [str(entry.get("fin", "")), str(entry.get("inicio", ""))] == clave_seg)
+			if not seg_match:
+				continue
+			if entry.has("reductores_s") and entry["reductores_s"] is Array:
+				var arr: Array = entry["reductores_s"]
+				for idx in range(arr.size() - 1, -1, -1):
+					if absf(float(arr[idx]) - s_val) < 0.8:
+						arr.remove_at(idx)
+						break
+	_contenedor_equipamiento.remove_child(mejor_nodo)
+	mejor_nodo.queue_free()
+	equipamiento_actualizado.emit()
+	return true
+
+func _registrar_reductor_manual_serializable(seg: RoadSegment, s_offset: float) -> void:
+	if not is_instance_valid(seg) or not is_instance_valid(seg.start_point) or not is_instance_valid(seg.end_point):
+		return
+	var clave := "%s->%s" % [seg.start_point.name, seg.end_point.name]
+	if not _registro_equipamiento_serializable.has(clave):
+		_registro_equipamiento_serializable[clave] = {
+			"inicio": seg.start_point.name,
+			"fin": seg.end_point.name,
+			"items": [],
+			"reductores_s": []
+		}
+	var entry: Dictionary = _registro_equipamiento_serializable[clave]
+	if not entry.has("reductores_s") or not (entry["reductores_s"] is Array):
+		entry["reductores_s"] = []
+	entry["reductores_s"].append(s_offset)
 
 # ── NUEVOS EQUIPAMIENTOS: CEBRAS, SEÑALES, SEMÁFOROS, PRESETS Y SERIALIZACIÓN ──
 
@@ -3307,8 +3471,15 @@ func serializar_equipamiento() -> Array:
 
 func deserializar_equipamiento(datos: Array) -> void:
 	_registro_equipamiento_serializable.clear()
+	if is_instance_valid(_contenedor_equipamiento):
+		for h in _contenedor_equipamiento.get_children():
+			if is_instance_valid(h):
+				_contenedor_equipamiento.remove_child(h)
+				h.queue_free()
+	_nodos_por_clave_segmento.clear()
 	if not road_container or not is_instance_valid(road_container) or datos.is_empty():
 		return
+	_inicializar_contenedor_equipamiento()
 	for entry in datos:
 		if not (entry is Dictionary): continue
 		var rp_a := road_container.get_node_or_null(str(entry.get("inicio", ""))) as RoadPoint
@@ -3337,3 +3508,7 @@ func deserializar_equipamiento(datos: Array) -> void:
 				TipoEquipamiento.SEMAFORO: aplicar_semaforos(segs)
 				TipoEquipamiento.OJOS_DE_GATO: aplicar_ojos_de_gato(segs, lado)
 			_registrar_equipamiento_serializable(segs, tipo, lado, val)
+		for s_val in entry.get("reductores_s", []):
+			var s_off := float(s_val)
+			if _construir_nodo_reductor_en_segmento(seg, s_off, true):
+				_registrar_reductor_manual_serializable(seg, s_off)
