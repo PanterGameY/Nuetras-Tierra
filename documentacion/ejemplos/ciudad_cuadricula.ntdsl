@@ -1,0 +1,71 @@
+# Ciudad en cuadricula — avenidas, calles, lotes, alumbrado y zonas verdes
+mapa "Ciudad Cuadricula"
+autor "NuestraTierra"
+hora 16.5
+
+# Inicio en el acceso sur de la avenida central
+spawn 0 1.0 -145 0
+
+# Avenida central (N-S) de 4 vias con bulevar verde
+via avenida_4 0 0 -160 0 0 160 asfalto verde
+
+# Avenidas transversales (E-O) partidas alrededor de la avenida central
+via avenida_4 -150 0 -90 -14 0 -90 asfalto verde
+via avenida_4 14 0 -90 150 0 -90 asfalto verde
+via avenida_4 -150 0 90 -14 0 90 asfalto verde
+via avenida_4 14 0 90 150 0 90 asfalto verde
+
+# Calles secundarias N-S entre las dos avenidas transversales
+via calle_2 -84 0 -70 -84 0 70 asfalto
+via calle_2 84 0 -70 84 0 70 asfalto
+
+# Calles secundarias E-O partidas en cada cruce
+via calle_2 -150 0 -36 -94 0 -36 asfalto
+via calle_2 -74 0 -36 -14 0 -36 asfalto
+via calle_2 14 0 -36 74 0 -36 asfalto
+via calle_2 94 0 -36 150 0 -36 asfalto
+via calle_2 -150 0 36 -94 0 36 asfalto
+via calle_2 -74 0 36 -14 0 36 asfalto
+via calle_2 14 0 36 74 0 36 asfalto
+via calle_2 94 0 36 150 0 36 asfalto
+
+# Edificios residenciales frente a la avenida central
+fila "edificio_residencial" -32 -22 -32 22 3 0 90
+fila "edificio_residencial" 32 -22 32 22 3 0 -90
+
+# Casas y comercios en la segunda fila de manzanas
+fila "casa_moderna" -58 -20 -58 20 3 0 90
+fila "tienda_barrio" 58 -20 58 20 3 0 -90
+
+# Equipamientos urbanos entre las calles secundarias
+objeto "hospital" -32 0 59 90 1.0
+objeto "centro_comercial" 32 0 59 -90 1.0
+gasolinera -62 58 24 22 2 4 5.2 0
+parqueo 62 58 26 22 0 true true 0
+
+# Viviendas en el Norte y Sur de la ciudad
+fila "casa_moderna" -32 114 -32 132 2 0 90
+fila "casa_suburbana" 32 114 32 132 2 0 -90
+fila "casa_suburbana" -32 -130 -32 -112 2 0 90
+fila "casa_moderna" 32 -130 32 -112 2 0 -90
+
+# Semaforos en las esquinas de los cruces principales
+objeto "semaforo" -12 0 -78 0 1.0
+objeto "semaforo" 12 0 -102 180 1.0
+objeto "semaforo" -12 0 102 0 1.0
+objeto "semaforo" 12 0 78 180 1.0
+
+# Alumbrado publico de la avenida central
+fila "poste_luz" -11 -150 -11 150 12 0 0
+fila "poste_luz" 11 -150 11 150 12 0 180
+
+# Zonificacion
+lote residencial -32 122 26 28 0 true 0
+lote residencial 32 122 26 28 0 true 0
+lote industrial -120 -45 34 30 0 false 0
+lote comercial 120 -45 34 28 0 false 0
+
+# Lago y bosques en la periferia
+agua -120 0 0 18 3.5 0
+bosque "arbol_sabanero" 120 10 20 18 0
+bosque "arbol_pino" -118 60 18 16 0

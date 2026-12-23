@@ -235,8 +235,19 @@ void fragment() {
     METALLIC  = metallic;
     SPECULAR  = specular_str;
 
-    // ── Emision minima ────────────────────────────────────────────────
-    // Solo un brillo de borde fisico muy sutil, sin refraccion de pantalla
-    float rim_glow = pow(fresnel, 3.5) * 0.07;
-    EMISSION = mix(base_col * rim_glow, crack_white * 0.12, crack_mask);
+    // ── Reflexión falsa de cielo/horizonte + brillo solar (0 SSR costoso) ──
+    vec3 refl_v = reflect(-normalize(VIEW), N);
+    vec3 refl_w = normalize((INV_VIEW_MATRIX * vec4(refl_v, 0.0)).xyz);
+    float sky_h = clamp(refl_w.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 col_suelo_r = vec3(0.18, 0.17, 0.15);
+    vec3 col_horiz_r = vec3(0.76, 0.85, 0.96);
+    vec3 col_cenit_r = vec3(0.28, 0.50, 0.82);
+    vec3 sky_refl = mix(col_suelo_r, mix(col_horiz_r, col_cenit_r, smoothstep(0.48, 0.95, sky_h)), smoothstep(0.42, 0.56, sky_h));
+    // Sutil destello solar en el vidrio (sin luz dinámica extra)
+    vec3 sun_dir_w = normalize(vec3(0.32, 0.72, -0.62));
+    float sun_glint = pow(max(dot(refl_w, sun_dir_w), 0.0), 48.0) * 0.55;
+    float clean_glass = (1.0 - dirt_mask * 0.85) * (1.0 - crack_mask) * (1.0 - cond * 0.7);
+    float refl_str = clamp((0.12 + fresnel * 0.85) * clean_glass, 0.0, 0.72);
+    float rim_glow = pow(fresnel, 3.0) * 0.10;
+    EMISSION = mix(base_col * rim_glow + (sky_refl * refl_str * 0.42) + vec3(1.0, 0.96, 0.88) * (sun_glint * clean_glass), crack_white * 0.12, crack_mask);
 }

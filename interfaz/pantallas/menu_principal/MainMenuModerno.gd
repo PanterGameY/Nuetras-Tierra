@@ -27,6 +27,7 @@ const ESCENA_CONFIG := "res://interfaz/pantallas/configuraciones/configuraciones
 const ESCENA_PERFIL := "res://interfaz/pantallas/perfil/Perfil_Menu.tscn"
 const ESCENA_EDITOR_MAPAS := "res://mundo/editor_mapas/HubEditorMapas.tscn"
 const SCRIPT_COMUNIDAD_MODAL := preload("res://interfaz/pantallas/menu_principal/ComunidadModal.gd")
+const SCRIPT_TUTORIAL_MENU := preload("res://interfaz/pantallas/menu_principal/TutorialMenuPrincipal.gd")
 const MENU_MUSIC_PATH := "res://recursos/Musica/Aire-de-son.mp3"
 
 # ── Tokens de diseño (diseño.md) ───────────────────────────────────────
@@ -71,7 +72,9 @@ var _timer_presencia: Timer = null
 @onready var btn_misiones: Button = $LeftNav/VBox/BtnMisiones
 @onready var btn_comunidad: Button = $LeftNav/VBox/BtnComunidad
 @onready var btn_soporte: Button = $LeftNav/VBox/BtnSoporte
+var btn_misiones_menu: Button = null
 var btn_chat: Button = null
+var _soporte_layer: CanvasLayer = null
 
 @onready var avatar_perfil: TextureRect = $PerfilPanel/VBox/HBoxAvatar/AvatarMarco/Lienzo/Avatar
 @onready var avatar_inicial: Label = $PerfilPanel/VBox/HBoxAvatar/AvatarMarco/Lienzo/LabelInicial
@@ -113,6 +116,7 @@ func _ready() -> void:
 			fondo_3d.gui_input.connect(_on_fondo_gui_input)
 
 	_reorganizar_perfil_superior_izquierda()
+	_crear_boton_misiones_menu()
 	_crear_boton_chat_menu()
 	_estilizar_controles()
 	_actualizar_label_version()
@@ -141,6 +145,66 @@ func _ready() -> void:
 	if sb and sb.has_signal("perfil_cargado") and not sb.perfil_cargado.is_connected(_on_perfil_nube_cargado):
 		sb.perfil_cargado.connect(_on_perfil_nube_cargado)
 	_iniciar_presencia_ligera()
+	_verificar_onboarding_inicial()
+
+func _verificar_onboarding_inicial() -> void:
+	if not DatosUsuario or not ("onboarding_menu_completado" in DatosUsuario):
+		return
+	if bool(DatosUsuario.onboarding_menu_completado):
+		return
+	# Esperar a que termine la animacion de entrada para obtener los rectangulos reales de cada boton
+	await get_tree().create_timer(0.65).timeout
+	if not is_inside_tree() or not visible:
+		return
+	if bool(DatosUsuario.onboarding_menu_completado):
+		return
+	var target_perfil: Control = _perfil_root if is_instance_valid(_perfil_root) else perfil_panel
+	var target_misiones: Control = btn_misiones_menu if is_instance_valid(btn_misiones_menu) else btn_misiones
+	var pasos: Array = [
+		{
+			"control": target_perfil,
+			"titulo": "TU PERFIL",
+			"descripcion": "AQUI VES TU NOMBRE, NIVEL Y EXPERIENCIA. TOCALO PARA PERSONALIZAR TU IDENTIDAD."
+		},
+		{
+			"control": barra_divisas,
+			"titulo": "ECONOMIA",
+			"descripcion": "CONSULTA TU DINERO Y TUS ESMERALDAS PARA COMPRAR Y MEJORAR DENTRO DEL JUEGO."
+		},
+		{
+			"control": btn_garaje,
+			"titulo": "GARAJE",
+			"descripcion": "ADMINISTRA TUS VEHICULOS Y PERSONALIZA SU APARIENCIA, INTERIOR Y ACCESORIOS."
+		},
+		{
+			"control": btn_tienda,
+			"titulo": "TIENDA",
+			"descripcion": "CONSIGUE ARTICULOS, ACCESORIOS, MONEDA Y CONTENIDO EXCLUSIVO."
+		},
+		{
+			"control": btn_pase_elite,
+			"titulo": "PASE ELITE",
+			"descripcion": "RECLAMA RECOMPENSAS DIARIAS Y PREMIOS EXCLUSIVOS DE CADA TEMPORADA."
+		},
+		{
+			"control": target_misiones,
+			"titulo": "MISIONES DIARIAS",
+			"descripcion": "COMPLETA RETOS TODOS LOS DIAS PARA GANAR DINERO, EXPERIENCIA Y RECOMPENSAS."
+		},
+		{
+			"control": btn_multijugador,
+			"titulo": "CONVOY ONLINE",
+			"descripcion": "UNETE A SALAS ACTIVAS O CONDUCE CON OTROS JUGADORES EN TIEMPO REAL."
+		},
+		{
+			"control": btn_editor_mapas,
+			"titulo": "EDITOR DE MAPAS",
+			"descripcion": "CREA, EDITA Y COMPARTE TUS PROPIAS RUTAS CON LA COMUNIDAD."
+		}
+	]
+	var tutorial := SCRIPT_TUTORIAL_MENU.new()
+	add_child(tutorial)
+	tutorial.iniciar(pasos)
 
 func _actualizar_label_version() -> void:
 	var lbl_beta := get_node_or_null("TopBar/VBoxLogotipo/HBoxBeta/BetaPill/LabelBeta") as Label
@@ -412,7 +476,7 @@ func _estilizar_controles() -> void:
 
 
 func _botones_nav() -> Array:
-	return [btn_tienda, btn_garaje, btn_pase_elite, btn_misiones, btn_comunidad, btn_chat, btn_soporte]
+	return [btn_tienda, btn_garaje, btn_pase_elite, btn_misiones_menu, btn_misiones, btn_comunidad, btn_chat, btn_soporte]
 
 
 func _todos_los_botones() -> Array:
@@ -1063,6 +1127,7 @@ func _conectar_botones() -> void:
 	if btn_tienda: btn_tienda.pressed.connect(_on_tienda_pressed)
 	if btn_garaje: btn_garaje.pressed.connect(_on_garaje_nav_pressed)
 	if btn_pase_elite: btn_pase_elite.pressed.connect(_on_pase_elite_pressed)
+	if btn_misiones_menu: btn_misiones_menu.pressed.connect(_on_misiones_menu_pressed)
 	if btn_misiones: btn_misiones.pressed.connect(_on_misiones_pressed)
 	if btn_comunidad: btn_comunidad.pressed.connect(_on_comunidad_pressed)
 	if btn_chat: btn_chat.pressed.connect(_on_chat_pressed)
@@ -1134,6 +1199,32 @@ func _on_pase_elite_pressed() -> void:
 		get_tree().change_scene_to_file(ESCENA_PASE_ELITE)
 	else:
 		_mostrar_toast("PASE ELITE NO DISPONIBLE")
+
+
+func _on_misiones_menu_pressed() -> void:
+	if ResourceLoader.exists(ESCENA_MISIONES):
+		if DatosUsuario:
+			DatosUsuario.cambiar_escena(ESCENA_MISIONES)
+		else:
+			get_tree().change_scene_to_file(ESCENA_MISIONES)
+	else:
+		_mostrar_toast("MISIONES NO DISPONIBLE")
+
+
+func _crear_boton_misiones_menu() -> void:
+	if not is_instance_valid(btn_misiones) or not ResourceLoader.exists(ESCENA_MISIONES):
+		return
+	var parent_vbox := btn_misiones.get_parent()
+	if not is_instance_valid(parent_vbox):
+		return
+	btn_misiones_menu = btn_misiones.duplicate() as Button
+	btn_misiones_menu.name = "BtnMisionesMenu"
+	btn_misiones_menu.tooltip_text = "Ver misiones diarias y progreso"
+	parent_vbox.add_child(btn_misiones_menu)
+	parent_vbox.move_child(btn_misiones_menu, btn_misiones.get_index())
+	var lbl := _label_de(btn_misiones_menu)
+	if lbl:
+		lbl.text = "MISIONES"
 
 
 func _on_misiones_pressed() -> void:
@@ -1208,7 +1299,220 @@ func _iniciar_presencia_ligera() -> void:
 
 
 func _on_soporte_pressed() -> void:
-	_mostrar_toast("AYUDA: MODULO EN PREPARACION")
+	_abrir_modal_soporte()
+
+
+func _abrir_modal_soporte() -> void:
+	if is_instance_valid(_soporte_layer):
+		_soporte_layer.queue_free()
+	_soporte_layer = CanvasLayer.new()
+	_soporte_layer.name = "ModalSoporteLayer"
+	_soporte_layer.layer = 110
+	add_child(_soporte_layer)
+
+	var fondo := ColorRect.new()
+	fondo.color = Color(0.02, 0.03, 0.04, 0.78)
+	fondo.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	fondo.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			_cerrar_modal_soporte()
+	)
+	_soporte_layer.add_child(fondo)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_soporte_layer.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(1100, 680)
+	panel.add_theme_stylebox_override("panel", _crear_estilo(Color(0.06, 0.07, 0.08, 0.94), Color(0.78, 0.81, 0.85, 0.24), 14, 1, 14))
+	center.add_child(panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 36)
+	margin.add_theme_constant_override("margin_right", 36)
+	margin.add_theme_constant_override("margin_top", 28)
+	margin.add_theme_constant_override("margin_bottom", 28)
+	panel.add_child(margin)
+
+	var root_vb := VBoxContainer.new()
+	root_vb.add_theme_constant_override("separation", 20)
+	margin.add_child(root_vb)
+
+	var header := HBoxContainer.new()
+	root_vb.add_child(header)
+
+	var title_vb := VBoxContainer.new()
+	title_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title_vb)
+
+	var lbl_t := Label.new()
+	lbl_t.text = "AYUDA Y SOPORTE"
+	lbl_t.add_theme_font_override("font", FONT)
+	lbl_t.add_theme_font_size_override("font_size", 38)
+	lbl_t.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	title_vb.add_child(lbl_t)
+
+	var ver := _obtener_version_exportacion()
+	var uid := str(DatosUsuario.id_usuario) if DatosUsuario and not str(DatosUsuario.id_usuario).is_empty() else "INVITADO"
+	var lbl_sub := Label.new()
+	lbl_sub.text = "VERSIÓN %s  ·  ID CONDUCTOR: %s" % [ver if not ver.is_empty() else "0.0.8", uid]
+	lbl_sub.add_theme_font_override("font", FONT)
+	lbl_sub.add_theme_font_size_override("font_size", 18)
+	lbl_sub.add_theme_color_override("font_color", C_AMBER)
+	title_vb.add_child(lbl_sub)
+
+	var btn_cerrar := Button.new()
+	btn_cerrar.text = "CERRAR"
+	btn_cerrar.custom_minimum_size = Vector2(160, 56)
+	btn_cerrar.add_theme_font_override("font", FONT)
+	btn_cerrar.add_theme_font_size_override("font_size", 24)
+	btn_cerrar.add_theme_color_override("font_color", Color(1.0, 0.92, 0.92))
+	btn_cerrar.add_theme_stylebox_override("normal", _crear_estilo(Color(0.78, 0.28, 0.26, 0.95), Color(1.0, 0.55, 0.52, 0.6), 10, 1, 6))
+	btn_cerrar.add_theme_stylebox_override("hover", _crear_estilo(Color(0.88, 0.34, 0.32, 1.0), Color(1.0, 0.70, 0.68, 0.9), 10, 1, 8))
+	btn_cerrar.pressed.connect(_cerrar_modal_soporte)
+	header.add_child(btn_cerrar)
+
+	var cols := HBoxContainer.new()
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cols.add_theme_constant_override("separation", 22)
+	root_vb.add_child(cols)
+
+	# Tarjeta izquierda: Guía rápida
+	var card_guia := PanelContainer.new()
+	card_guia.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card_guia.add_theme_stylebox_override("panel", _crear_estilo(Color(0.09, 0.10, 0.12, 0.90), C_BORDER_FROST, 12, 1, 6))
+	cols.add_child(card_guia)
+
+	var m_guia := MarginContainer.new()
+	m_guia.add_theme_constant_override("margin_left", 24)
+	m_guia.add_theme_constant_override("margin_right", 24)
+	m_guia.add_theme_constant_override("margin_top", 20)
+	m_guia.add_theme_constant_override("margin_bottom", 20)
+	card_guia.add_child(m_guia)
+
+	var vb_guia := VBoxContainer.new()
+	vb_guia.add_theme_constant_override("separation", 14)
+	m_guia.add_child(vb_guia)
+
+	var lbl_gt := Label.new()
+	lbl_gt.text = "GUÍA RÁPIDA DEL CONDUCTOR"
+	lbl_gt.add_theme_font_override("font", FONT)
+	lbl_gt.add_theme_font_size_override("font_size", 24)
+	lbl_gt.add_theme_color_override("font_color", C_AMBER)
+	vb_guia.add_child(lbl_gt)
+
+	var lbl_gtxt := Label.new()
+	lbl_gtxt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_gtxt.add_theme_font_size_override("font_size", 22)
+	lbl_gtxt.add_theme_color_override("font_color", Color(0.88, 0.90, 0.93))
+	lbl_gtxt.text = "• Licencias: Aprueba C1, C2 y C3 en la Academia para conducir camiones y tractomulas.\n\n• Centro de Mapas: Crea tus propias rutas o descarga mapas de la comunidad.\n\n• Convoy Online: Crea una sala desde un mapa y comparte el código con hasta 5 amigos.\n\n• Guardado en la nube: Tu progreso se sincroniza automáticamente con tu cuenta."
+	vb_guia.add_child(lbl_gtxt)
+
+	# Tarjeta derecha: Ticket de soporte
+	var card_ticket := PanelContainer.new()
+	card_ticket.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card_ticket.add_theme_stylebox_override("panel", _crear_estilo(Color(0.09, 0.10, 0.12, 0.90), C_BORDER_FROST, 12, 1, 6))
+	cols.add_child(card_ticket)
+
+	var m_tk := MarginContainer.new()
+	m_tk.add_theme_constant_override("margin_left", 24)
+	m_tk.add_theme_constant_override("margin_right", 24)
+	m_tk.add_theme_constant_override("margin_top", 20)
+	m_tk.add_theme_constant_override("margin_bottom", 20)
+	card_ticket.add_child(m_tk)
+
+	var vb_tk := VBoxContainer.new()
+	vb_tk.add_theme_constant_override("separation", 14)
+	m_tk.add_child(vb_tk)
+
+	var lbl_tt := Label.new()
+	lbl_tt.text = "REPORTAR PROBLEMA O SUGERENCIA"
+	lbl_tt.add_theme_font_override("font", FONT)
+	lbl_tt.add_theme_font_size_override("font_size", 24)
+	lbl_tt.add_theme_color_override("font_color", C_AMBER)
+	vb_tk.add_child(lbl_tt)
+
+	var txt_ticket := TextEdit.new()
+	txt_ticket.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	txt_ticket.placeholder_text = "Describe el fallo o tu consulta aquí..."
+	txt_ticket.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	txt_ticket.add_theme_font_size_override("font_size", 22)
+	txt_ticket.add_theme_stylebox_override("normal", _crear_estilo(Color(0.05, 0.06, 0.08, 0.95), C_BORDER_FROST, 10, 1, 0))
+	vb_tk.add_child(txt_ticket)
+
+	var lbl_estado := Label.new()
+	lbl_estado.text = ""
+	lbl_estado.add_theme_font_size_override("font_size", 18)
+	lbl_estado.add_theme_color_override("font_color", Color(0.35, 0.92, 0.55))
+	vb_tk.add_child(lbl_estado)
+
+	var btn_enviar := Button.new()
+	btn_enviar.text = "ENVIAR REPORTE"
+	btn_enviar.custom_minimum_size = Vector2(0, 62)
+	btn_enviar.add_theme_font_override("font", FONT)
+	btn_enviar.add_theme_font_size_override("font_size", 24)
+	btn_enviar.add_theme_color_override("font_color", Color(0.10, 0.08, 0.04))
+	btn_enviar.add_theme_stylebox_override("normal", _crear_estilo(C_AMBER, Color(1.0, 0.86, 0.55, 0.9), 10, 1, 6))
+	btn_enviar.add_theme_stylebox_override("hover", _crear_estilo(C_AMBER_BRIGHT, Color(1.0, 0.92, 0.65, 1.0), 10, 1, 8))
+	btn_enviar.pressed.connect(func() -> void:
+		var msg := txt_ticket.text.strip_edges()
+		if msg.length() < 6:
+			lbl_estado.add_theme_color_override("font_color", Color(0.95, 0.45, 0.40))
+			lbl_estado.text = "Escribe al menos 6 caracteres para enviar."
+			return
+		_guardar_ticket_soporte(msg)
+		txt_ticket.text = ""
+		lbl_estado.add_theme_color_override("font_color", Color(0.35, 0.92, 0.55))
+		lbl_estado.text = "Reporte guardado correctamente. ¡Gracias!"
+	)
+	vb_tk.add_child(btn_enviar)
+
+	panel.modulate.a = 0.0
+	panel.scale = Vector2(0.92, 0.92)
+	panel.pivot_offset = Vector2(550, 340)
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(panel, "modulate:a", 1.0, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(panel, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func _cerrar_modal_soporte() -> void:
+	if is_instance_valid(_soporte_layer):
+		_soporte_layer.queue_free()
+		_soporte_layer = null
+
+
+func _guardar_ticket_soporte(mensaje: String) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load("user://soporte_tickets.cfg")
+	var lista: Array = cfg.get_value("tickets", "items", [])
+	var ticket := {
+		"fecha": Time.get_datetime_string_from_system(true),
+		"uid": str(DatosUsuario.id_usuario) if DatosUsuario else "",
+		"nombre": str(DatosUsuario.nombre_usuario) if DatosUsuario else "",
+		"version": _obtener_version_exportacion(),
+		"mensaje": mensaje
+	}
+	lista.append(ticket)
+	cfg.set_value("tickets", "items", lista)
+	cfg.save("user://soporte_tickets.cfg")
+	var sb := get_node_or_null("/root/SupabaseManager")
+	if sb and "SUPABASE_URL" in sb and "SUPABASE_KEY" in sb:
+		var http := HTTPRequest.new()
+		http.timeout = 8.0
+		add_child(http)
+		http.request_completed.connect(func(_r: int, _s: int, _h: PackedStringArray, _b: PackedByteArray) -> void:
+			http.queue_free()
+		)
+		var url := "%s/rest/v1/web_colecciones" % str(sb.SUPABASE_URL)
+		var hdrs := PackedStringArray([
+			"apikey: " + str(sb.SUPABASE_KEY),
+			"Content-Type: application/json",
+			"Prefer: resolution=merge-duplicates"
+		])
+		var tid := "ticket_%d_%d" % [Time.get_unix_time_from_system(), randi() % 10000]
+		http.request(url, hdrs, HTTPClient.METHOD_POST, JSON.stringify({"coleccion": "soporte_tickets", "id": tid, "datos": ticket}))
 
 
 func _on_ver_perfil_pressed() -> void:

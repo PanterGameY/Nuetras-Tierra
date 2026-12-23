@@ -146,11 +146,11 @@ func _procesar_cobro_peaje(vehiculo: Node) -> void:
 	var datos = get_node_or_null("/root/DatosUsuario")
 	var saldo_actual: float = datos.dinero if datos else 9999999.0
 
-	_mostrar_pantalla("TARIFA %s\n$%s COP" % [categoria, _formatear_pesos(tarifa)], Color(1.0, 0.85, 0.2))
+	_mostrar_pantalla("TARIFA %s\n$%s" % [categoria, _formatear_pesos(tarifa)], Color(1.0, 0.85, 0.2))
 
 	if saldo_actual < tarifa:
-		_mostrar_pantalla("SALDO INSUFICIENTE\n$%s COP" % _formatear_pesos(tarifa), Color(1.0, 0.2, 0.2))
-		_notificar_jugador("No tienes saldo suficiente para pagar el peaje ($%s COP)." % _formatear_pesos(tarifa), "alerta")
+		_mostrar_pantalla("SALDO INSUFICIENTE\n$%s" % _formatear_pesos(tarifa), Color(1.0, 0.2, 0.2))
+		_notificar_jugador("No tienes saldo suficiente para pagar el peaje ($%s)." % _formatear_pesos(tarifa), "alerta")
 		estado_actual = EstadoPeaje.CERRADO_ESPERANDO
 		return
 
@@ -161,7 +161,7 @@ func _procesar_cobro_peaje(vehiculo: Node) -> void:
 
 	peaje_pagado.emit(tarifa, categoria, vehiculo)
 	_mostrar_pantalla("PAGO EXITOSO\n¡BUEN VIAJE!", Color(0.2, 1.0, 0.4))
-	_notificar_jugador("Peaje pagado: $%s COP (%s)" % [_formatear_pesos(tarifa), nombre_peaje], "exito")
+	_notificar_jugador("Peaje pagado: $%s (%s)" % [_formatear_pesos(tarifa), nombre_peaje], "exito")
 
 	abrir_barrera()
 

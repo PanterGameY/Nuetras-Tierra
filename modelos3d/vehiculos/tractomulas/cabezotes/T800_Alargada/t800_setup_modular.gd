@@ -193,7 +193,10 @@ func _convertir_material_horneado(mat: Material, bake_tex: Texture2D, pbr_shader
 		nmat.set_shader_parameter("metallic", std.metallic)
 		nmat.set_shader_parameter("roughness", std.roughness)
 		nmat.set_shader_parameter("specular", std.metallic_specular)
-		nmat.set_shader_parameter("bake_ao_floor", 0.48 if es_interior else 0.15)
+		nmat.set_shader_parameter("bake_ao_floor", 0.68 if es_interior else 0.15)
+		nmat.set_shader_parameter("bake_gi_strength", 0.34 if es_interior else 0.22)
+		nmat.set_shader_parameter("universal_fresnel_strength", 0.08 if es_interior else 0.34)
+		nmat.set_shader_parameter("activar_ao_universal", false)
 		if std.emission_enabled:
 			nmat.set_shader_parameter("emission_enabled", true)
 			nmat.set_shader_parameter("emission_color", std.emission)

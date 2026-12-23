@@ -89,6 +89,8 @@ signal quitar_reductor_solicitado()
 signal alternar_modo_spawn_solicitado()
 signal guardar_mapa_solicitado()
 signal colab_online_solicitado()
+signal generar_mapa_ia_solicitado(codigo: String, on_progreso: Callable, on_fin: Callable)
+var _modal_ia_layer: CanvasLayer = null
 signal cargar_mapa_solicitado()
 signal iniciar_prueba_solicitado()
 signal accion_colocar_solicitada()
@@ -133,6 +135,15 @@ signal equipamiento_limpiar_solicitado()
 signal equipamiento_cancelar_solicitado()
 signal preset_equipamiento_solicitado(id_preset: String)
 signal auto_nivelar_vias_alternado(activo: bool)
+
+# Señales del editor interactivo de aceras
+signal acera_crear_solicitada()
+signal acera_listo_solicitada()
+signal acera_cancelar_solicitada()
+signal acera_estilo_cambiado(idx: int)
+signal acera_lado_cambiado(es_izquierda: bool)
+signal acera_ancho_cambiado(ancho: float)
+signal acera_altura_cambiado(altura: float)
 
 # Señales de objetos
 signal objeto_rotacion_delta(delta_grados: float)
@@ -978,7 +989,8 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 		{"id": "gasolinera", "nombre": "Gasolineras", "ico": "cat_gasolinera"},
 		{"id": "agua", "nombre": "Agua", "ico": "cat_agua"},
 		{"id": "trafico", "nombre": "Tráfico", "ico": "cat_trafico"},
-		{"id": "spawn", "nombre": "Spawn", "ico": "cat_spawn"}
+		{"id": "spawn", "nombre": "Spawn", "ico": "cat_spawn"},
+		{"id": "ia", "nombre": "Generador IA (.ntdsl)", "ico": "cat_ia"}
 	]
 
 	for c in cats:
@@ -1009,6 +1021,18 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			btn.add_child(tr)
+		elif str(c["id"]) == "ia":
+			var lbl_ia := Label.new()
+			lbl_ia.text = "IA"
+			lbl_ia.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			lbl_ia.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			lbl_ia.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			lbl_ia.add_theme_font_size_override("font_size", 36)
+			if _fuente_moderniz:
+				lbl_ia.add_theme_font_override("font", _fuente_moderniz)
+			lbl_ia.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.96))
+			lbl_ia.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			btn.add_child(lbl_ia)
 
 		var cat_id: String = c["id"]
 		var drag_cat := {"ini": Vector2.ZERO, "scroll_ini": 0}
@@ -1021,7 +1045,10 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 			var d_px: float = pos_fin.distance_to(drag_cat["ini"])
 			var d_sc: int = absi(scroll_cat.scroll_vertical - int(drag_cat["scroll_ini"]))
 			if d_px < 24.0 and d_sc < 16:
-				seleccionar_categoria(cat_id)
+				if cat_id == "ia":
+					_abrir_modal_generador_ia()
+				else:
+					seleccionar_categoria(cat_id)
 		)
 		_box_categorias_hud.add_child(btn)
 		_dict_botones_categoria[cat_id] = btn
@@ -6073,7 +6100,7 @@ func _refrescar_grid_herramientas(cat_id: String) -> void:
 						_seccion_vias_library = s_id
 						_refrescar_grid_herramientas("vias")
 						_mostrar_panel_carriles_via(s_id == "vias")
-						if s_id == "accesorios" and not (_subherramienta_activa in ["reductor_velocidad", "equipamiento_vias"]):
+						if s_id == "accesorios" and not (_subherramienta_activa in ["reductor_velocidad", "equipamiento_vias", "aceras"]):
 							_seleccionar_subherramienta("reductor_velocidad")
 						elif s_id == "rotondas" and _subherramienta_activa != "rotonda":
 							_seleccionar_subherramienta("rotonda")
@@ -6089,6 +6116,7 @@ func _refrescar_grid_herramientas(cat_id: String) -> void:
 					]
 				"accesorios":
 					lista_tools = [
+						{"id": "aceras", "nombre": "Aceras", "ico": "via_aceras", "sec": "Aceras", "desc": "Selecciona un punto de via, crea una vista previa y arrastra sus flechas"},
 						{"id": "reductor_velocidad", "nombre": "Policía Acostado", "ico": "via_equipamiento", "sec": "Reductores", "desc": "Coloca un policía acostado realista sobre cualquier carretera"},
 						{"id": "equipamiento_vias", "nombre": "Equipar Tramo", "ico": "via_equipamiento", "sec": "Tramo Vial", "desc": "Instala aceras, bermas, postes, pasos peatonales y más"}
 					]
@@ -7412,6 +7440,11 @@ func actualizar_estado_boton_colocar(categoria: String, subherramienta: String =
 					_estilar_boton(_btn_colocar_grande, COLOR_CRIMSON_SALIR, Color(1, 1, 1, 0.4), 18.0)
 					_btn_colocar_grande.add_theme_color_override("font_color", Color.WHITE)
 					return
+				if subherramienta == "aceras":
+					_btn_colocar_grande.text = "📍 Toca un Punto de Via"
+					_estilar_boton(_btn_colocar_grande, COLOR_AMARILLO_SEL, COLOR_AMARILLO_PRI, 12.0)
+					_btn_colocar_grande.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL)
+					return
 				if subherramienta == "equipamiento_vias":
 					if _paso_equipamiento_actual == 2:
 						_btn_colocar_grande.text = "✓ Aplicar al Tramo"
@@ -8277,6 +8310,209 @@ func actualizar_datos_panel_equipamiento(datos: Dictionary) -> void:
 func ocultar_panel_equipamiento_vias() -> void:
 	_actualizar_panel_contextual(_categoria_activa, _subherramienta_activa)
 
+var _panel_aceras_root: PanelContainer = null
+var _lbl_acera_info: Label = null
+var _lbl_acera_medidas: Label = null
+var _btn_acera_listo: Button = null
+var _btn_acera_cancelar: Button = null
+var _btns_acera_estilo: Array[Button] = []
+var _btn_acera_izq: Button = null
+var _btn_acera_der: Button = null
+var _btn_flotante_crear_acera: Button = null
+
+func _asegurar_ui_aceras() -> void:
+	if is_instance_valid(_panel_aceras_root):
+		return
+	# Barra inferior horizontal grande y legible (Automotive Glassmorphism, sin sliders)
+	var p := PanelContainer.new()
+	p.name = "PanelAceras"
+	p.visible = false
+	p.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	p.offset_left = -640
+	p.offset_right = 640
+	p.offset_bottom = -22
+	p.offset_top = -158
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.07, 0.08, 0.94)
+	sb.border_color = Color(0.78, 0.81, 0.85, 0.28)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(16)
+	sb.shadow_color = Color(0, 0, 0, 0.60)
+	sb.shadow_size = 18
+	sb.content_margin_left = 24
+	sb.content_margin_right = 24
+	sb.content_margin_top = 14
+	sb.content_margin_bottom = 16
+	p.add_theme_stylebox_override("panel", sb)
+	add_child(p)
+	_panel_aceras_root = p
+
+	var vb_root := VBoxContainer.new()
+	vb_root.add_theme_constant_override("separation", 10)
+	p.add_child(vb_root)
+
+	_lbl_acera_info = Label.new()
+	_lbl_acera_info.text = "TOCA UN PUNTO AMARILLO DE LA VIA"
+	_lbl_acera_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_acera_info.add_theme_font_size_override("font_size", 16)
+	_lbl_acera_info.add_theme_color_override("font_color", COLOR_AMARILLO_PRI)
+	if _fuente_ui: _lbl_acera_info.add_theme_font_override("font", _fuente_ui)
+	vb_root.add_child(_lbl_acera_info)
+
+	var fila := HBoxContainer.new()
+	fila.alignment = BoxContainer.ALIGNMENT_CENTER
+	fila.add_theme_constant_override("separation", 12)
+	vb_root.add_child(fila)
+
+	# 1. Materiales (botones grandes tactiles)
+	_btns_acera_estilo.clear()
+	var nombres_est := ["CONCRETO", "ADOQUIN", "VERDE", "GRANITO"]
+	for i in range(nombres_est.size()):
+		var b := Button.new()
+		b.text = nombres_est[i]
+		b.custom_minimum_size = Vector2(142, 60)
+		b.focus_mode = Control.FOCUS_NONE
+		if _fuente_ui: b.add_theme_font_override("font", _fuente_ui)
+		b.add_theme_font_size_override("font_size", 17)
+		var idx_cap := i
+		b.pressed.connect(func(): acera_estilo_cambiado.emit(idx_cap))
+		fila.add_child(b)
+		_btns_acera_estilo.append(b)
+
+	var sep1 := VSeparator.new()
+	sep1.modulate = Color(1, 1, 1, 0.25)
+	fila.add_child(sep1)
+
+	# 2. Lado IZQ / DER
+	_btn_acera_izq = Button.new()
+	_btn_acera_izq.text = "IZQ"
+	_btn_acera_izq.custom_minimum_size = Vector2(88, 60)
+	_btn_acera_izq.focus_mode = Control.FOCUS_NONE
+	if _fuente_ui: _btn_acera_izq.add_theme_font_override("font", _fuente_ui)
+	_btn_acera_izq.add_theme_font_size_override("font_size", 18)
+	_btn_acera_izq.pressed.connect(func(): acera_lado_cambiado.emit(true))
+	fila.add_child(_btn_acera_izq)
+
+	_btn_acera_der = Button.new()
+	_btn_acera_der.text = "DER"
+	_btn_acera_der.custom_minimum_size = Vector2(88, 60)
+	_btn_acera_der.focus_mode = Control.FOCUS_NONE
+	if _fuente_ui: _btn_acera_der.add_theme_font_override("font", _fuente_ui)
+	_btn_acera_der.add_theme_font_size_override("font_size", 18)
+	_btn_acera_der.pressed.connect(func(): acera_lado_cambiado.emit(false))
+	fila.add_child(_btn_acera_der)
+
+	var sep2 := VSeparator.new()
+	sep2.modulate = Color(1, 1, 1, 0.25)
+	fila.add_child(sep2)
+
+	# 3. Telemetria clara (el ajuste se hace con las flechas 3D)
+	_lbl_acera_medidas = Label.new()
+	_lbl_acera_medidas.text = "ANCHO 2.0 M\nLARGO 0.0 M"
+	_lbl_acera_medidas.custom_minimum_size = Vector2(168, 0)
+	_lbl_acera_medidas.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_acera_medidas.add_theme_font_size_override("font_size", 16)
+	_lbl_acera_medidas.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+	if _fuente_ui: _lbl_acera_medidas.add_theme_font_override("font", _fuente_ui)
+	fila.add_child(_lbl_acera_medidas)
+
+	var sep3 := VSeparator.new()
+	sep3.modulate = Color(1, 1, 1, 0.25)
+	fila.add_child(sep3)
+
+	# 4. Acciones Cancelar / Listo
+	_btn_acera_cancelar = Button.new()
+	_btn_acera_cancelar.text = "X"
+	_btn_acera_cancelar.custom_minimum_size = Vector2(66, 60)
+	_btn_acera_cancelar.focus_mode = Control.FOCUS_NONE
+	if _fuente_ui: _btn_acera_cancelar.add_theme_font_override("font", _fuente_ui)
+	_btn_acera_cancelar.add_theme_font_size_override("font_size", 22)
+	_estilar_boton(_btn_acera_cancelar, Color(0.26, 0.09, 0.09, 0.94), Color(0.78, 0.28, 0.26, 0.95), 12.0)
+	_btn_acera_cancelar.pressed.connect(func(): acera_cancelar_solicitada.emit())
+	fila.add_child(_btn_acera_cancelar)
+
+	_btn_acera_listo = Button.new()
+	_btn_acera_listo.text = "LISTO"
+	_btn_acera_listo.custom_minimum_size = Vector2(148, 60)
+	_btn_acera_listo.focus_mode = Control.FOCUS_NONE
+	if _fuente_ui: _btn_acera_listo.add_theme_font_override("font", _fuente_ui)
+	_btn_acera_listo.add_theme_font_size_override("font_size", 22)
+	_estilar_boton(_btn_acera_listo, COLOR_AMARILLO_PRI, COLOR_AMARILLO_SEL, 12.0)
+	_btn_acera_listo.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL)
+	_btn_acera_listo.pressed.connect(func(): acera_listo_solicitada.emit())
+	fila.add_child(_btn_acera_listo)
+
+	# Boton 3D flotante "CREAR ACERA" sobre el punto de via seleccionado
+	_btn_flotante_crear_acera = Button.new()
+	_btn_flotante_crear_acera.name = "BtnCrearAcera3D"
+	_btn_flotante_crear_acera.text = "CREAR ACERA"
+	_btn_flotante_crear_acera.visible = false
+	_btn_flotante_crear_acera.custom_minimum_size = Vector2(250, 66)
+	_btn_flotante_crear_acera.size = Vector2(250, 66)
+	_btn_flotante_crear_acera.focus_mode = Control.FOCUS_NONE
+	if _fuente_ui: _btn_flotante_crear_acera.add_theme_font_override("font", _fuente_ui)
+	_btn_flotante_crear_acera.add_theme_font_size_override("font_size", 22)
+	_estilar_boton(_btn_flotante_crear_acera, COLOR_AMARILLO_PRI, Color(1.0, 0.86, 0.42, 1.0), 14.0)
+	_btn_flotante_crear_acera.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL)
+	_btn_flotante_crear_acera.pressed.connect(func(): acera_crear_solicitada.emit())
+	add_child(_btn_flotante_crear_acera)
+
+func mostrar_panel_aceras(estado: Dictionary) -> void:
+	_asegurar_ui_aceras()
+	# En modo Aceras no mostramos el panel lateral compartido; se restaura al salir en ocultar_panel_aceras()
+	if is_instance_valid(_panel_propiedades):
+		_panel_propiedades.visible = false
+	if is_instance_valid(_hbox_flotante_inferior):
+		_hbox_flotante_inferior.visible = false
+	_panel_aceras_root.visible = true
+	var en_ed := bool(estado.get("en_edicion", false))
+	var tiene_pt := bool(estado.get("tiene_punto", false))
+	var est_idx := int(estado.get("estilo", 0))
+	var es_izq := bool(estado.get("lado_izq", false))
+	var ancho := float(estado.get("ancho", 2.0))
+	var largo := float(estado.get("largo_total", 0.0))
+
+	if en_ed:
+		_lbl_acera_info.text = "ARRASTRA LAS FLECHAS 3D PARA AJUSTAR LARGO Y ANCHO · PULSA LISTO AL TERMINAR"
+	elif tiene_pt:
+		_lbl_acera_info.text = "PULSA 'CREAR ACERA' SOBRE EL PUNTO SELECCIONADO (%s)" % str(estado.get("punto_nombre", ""))
+	else:
+		_lbl_acera_info.text = "TOCA UN PUNTO AMARILLO DE LA VIA PARA CREAR UNA ACERA"
+
+	for i in range(_btns_acera_estilo.size()):
+		var act := (i == est_idx)
+		_estilar_boton(_btns_acera_estilo[i], COLOR_AMARILLO_SEL if act else COLOR_PANEL_SEC, COLOR_AMARILLO_PRI if act else COLOR_BORDE, 10.0)
+		_btns_acera_estilo[i].add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL if act else COLOR_TEXTO_PRI)
+
+	_estilar_boton(_btn_acera_izq, COLOR_AMARILLO_SEL if es_izq else COLOR_PANEL_SEC, COLOR_AMARILLO_PRI if es_izq else COLOR_BORDE, 10.0)
+	_btn_acera_izq.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL if es_izq else COLOR_TEXTO_PRI)
+	_estilar_boton(_btn_acera_der, COLOR_AMARILLO_SEL if not es_izq else COLOR_PANEL_SEC, COLOR_AMARILLO_PRI if not es_izq else COLOR_BORDE, 10.0)
+	_btn_acera_der.add_theme_color_override("font_color", COLOR_FONDO_PRINCIPAL if not es_izq else COLOR_TEXTO_PRI)
+
+	_lbl_acera_medidas.text = "ANCHO %.1f M\nLARGO %.1f M" % [ancho, largo]
+	_btn_acera_listo.disabled = not en_ed
+	_btn_acera_cancelar.disabled = not en_ed
+
+func ocultar_panel_aceras() -> void:
+	if is_instance_valid(_panel_aceras_root):
+		_panel_aceras_root.visible = false
+	if is_instance_valid(_btn_flotante_crear_acera):
+		_btn_flotante_crear_acera.visible = false
+	if is_instance_valid(_panel_propiedades):
+		_panel_propiedades.visible = true
+
+func actualizar_boton_crear_acera_3d(mostrar: bool, pos_2d: Vector2, es_cruce: bool = false) -> void:
+	_asegurar_ui_aceras()
+	_btn_flotante_crear_acera.visible = mostrar
+	if mostrar:
+		_btn_flotante_crear_acera.text = "ADAPTAR ACERAS" if es_cruce else "CREAR ACERA"
+		var w_b := 290.0 if es_cruce else 250.0
+		_btn_flotante_crear_acera.custom_minimum_size = Vector2(w_b, 66)
+		_btn_flotante_crear_acera.size = Vector2(w_b, 66)
+		_btn_flotante_crear_acera.position = pos_2d - _btn_flotante_crear_acera.size * 0.5
+
 func mostrar_panel_edicion_objeto(datos: Dictionary) -> void:
 	_asegurar_panel_propiedades_visible_y_expandido()
 	mostrar_boton_centrar_seleccion(true)
@@ -8343,7 +8579,7 @@ func mostrar_panel_edicion_objeto(datos: Dictionary) -> void:
 		vb_r.add_child(sl_r)
 		hbox_ed.add_child(card_rot)
 
-		if str(datos.get("id", "")) == "fabrica_mensajeria":
+		if str(datos.get("id", "")) in ["fabrica_mensajeria", "casa_modular"]:
 			var btn_via := Button.new()
 			btn_via.text = "🛣 Conectar Carretera"
 			btn_via.custom_minimum_size = Vector2(240, 84)
@@ -8760,6 +8996,7 @@ func _obtener_metadatos_herramienta(categoria: String, subherramienta: String) -
 		"prioridad_cruce": {"titulo": "Prioridad de Paso", "icono": "via_prioridad"},
 		"nivelar": {"titulo": "Nivelar Terreno", "icono": "act_nivelar"},
 		"equipamiento_vias": {"titulo": "Equipamiento de Vía", "icono": "via_equipamiento"},
+		"aceras": {"titulo": "Aceras Interactivas", "icono": "via_aceras"},
 		"reductor_velocidad": {"titulo": "Policía Acostado", "icono": "via_equipamiento"},
 		"muro_colocar": {"titulo": "Trazar Muro", "icono": "act_colocar"},
 		"muro_finalizar": {"titulo": "Finalizar Muro", "icono": "act_aplicar"},
@@ -8990,6 +9227,567 @@ func mostrar_modal_mapa_lotes(datos_lotes: Dictionary, tramos_vias: Array[Dictio
 func ocultar_modal_mapa_lotes() -> void:
 	if is_instance_valid(_panel_mapa_lotes):
 		_panel_mapa_lotes.visible = false
+
+func _abrir_modal_generador_ia() -> void:
+	if is_instance_valid(_modal_ia_layer):
+		_modal_ia_layer.queue_free()
+	_modal_ia_layer = CanvasLayer.new()
+	_modal_ia_layer.name = "ModalGeneradorIALayer"
+	_modal_ia_layer.layer = 140
+	add_child(_modal_ia_layer)
+
+	var ruta_sfx_ia := "res://recursos/efectos/funcion_experimental.wav"
+	if ResourceLoader.exists(ruta_sfx_ia):
+		var sfx_ia := AudioStreamPlayer.new()
+		sfx_ia.stream = load(ruta_sfx_ia)
+		sfx_ia.bus = "Master"
+		_modal_ia_layer.add_child(sfx_ia)
+		sfx_ia.play()
+
+	var fondo := ColorRect.new()
+	fondo.color = Color(0.02, 0.03, 0.04, 0.78)
+	fondo.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	fondo.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			if is_instance_valid(_modal_ia_layer):
+				_modal_ia_layer.queue_free()
+				_modal_ia_layer = null
+	)
+	_modal_ia_layer.add_child(fondo)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_modal_ia_layer.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(1400, 800)
+	_estilar_panel_glass(panel, Color(0.06, 0.07, 0.08, 0.96), Color(0.78, 0.81, 0.85, 0.24), 16.0, 14.0)
+	center.add_child(panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 28)
+	margin.add_theme_constant_override("margin_right", 28)
+	margin.add_theme_constant_override("margin_top", 22)
+	margin.add_theme_constant_override("margin_bottom", 22)
+	panel.add_child(margin)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	margin.add_child(vb)
+
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 14)
+	vb.add_child(header)
+
+	var title_vb := VBoxContainer.new()
+	title_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_vb.add_theme_constant_override("separation", 2)
+	header.add_child(title_vb)
+
+	var lbl_t := Label.new()
+	lbl_t.text = "GENERADOR DE MAPAS CON IA (.NTDSL)"
+	lbl_t.add_theme_font_size_override("font_size", 30)
+	if _fuente_moderniz:
+		lbl_t.add_theme_font_override("font", _fuente_moderniz)
+	lbl_t.add_theme_color_override("font_color", Color(0.96, 0.97, 0.98))
+	title_vb.add_child(lbl_t)
+
+	var lbl_sub := Label.new()
+	lbl_sub.text = "Pega código en español generado por cualquier IA con documentacion/SKILL_MAPAS_NT.md. Se valida en vivo mientras escribes."
+	lbl_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_sub.add_theme_font_size_override("font_size", 16)
+	lbl_sub.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.92))
+	title_vb.add_child(lbl_sub)
+
+	var btn_cerrar := Button.new()
+	btn_cerrar.text = "CERRAR"
+	btn_cerrar.custom_minimum_size = Vector2(140, 50)
+	if _fuente_moderniz:
+		btn_cerrar.add_theme_font_override("font", _fuente_moderniz)
+	btn_cerrar.add_theme_font_size_override("font_size", 20)
+	_estilar_boton(btn_cerrar, Color(0.78, 0.28, 0.26, 0.92), Color(1.0, 0.60, 0.58, 0.95), 10.0)
+	btn_cerrar.pressed.connect(func() -> void:
+		if is_instance_valid(_modal_ia_layer):
+			_modal_ia_layer.queue_free()
+			_modal_ia_layer = null
+	)
+	header.add_child(btn_cerrar)
+
+	# Cuerpo: editor de código a la izquierda + panel de diagnóstico a la derecha.
+	var cuerpo := HBoxContainer.new()
+	cuerpo.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cuerpo.add_theme_constant_override("separation", 16)
+	vb.add_child(cuerpo)
+
+	var editor_vb := VBoxContainer.new()
+	editor_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	editor_vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	editor_vb.add_theme_constant_override("separation", 6)
+	cuerpo.add_child(editor_vb)
+
+	var lbl_editor := Label.new()
+	lbl_editor.text = "CÓDIGO .NTDSL"
+	lbl_editor.add_theme_font_size_override("font_size", 15)
+	lbl_editor.add_theme_color_override("font_color", Color(0.62, 0.67, 0.72))
+	editor_vb.add_child(lbl_editor)
+
+	var txt_codigo := TextEdit.new()
+	txt_codigo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	txt_codigo.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	txt_codigo.custom_minimum_size = Vector2(0, 380)
+	txt_codigo.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	txt_codigo.placeholder_text = "# Ejemplo:\nmapa \"Mi Pueblo\"\nhora 16.5\nspawn 0 1 -60 0\nvia avenida_4 0 0 -100 0 0 100 asfalto verde\nfila \"casa_suburbana\" -22 -60 -22 60 5 0 90"
+	txt_codigo.add_theme_font_size_override("font_size", 20)
+	var sb_txt := StyleBoxFlat.new()
+	sb_txt.bg_color = Color(0.04, 0.05, 0.07, 0.95)
+	sb_txt.set_border_width_all(1)
+	sb_txt.border_color = Color(0.78, 0.81, 0.85, 0.22)
+	sb_txt.set_corner_radius_all(10)
+	sb_txt.content_margin_left = 16
+	sb_txt.content_margin_right = 16
+	sb_txt.content_margin_top = 12
+	sb_txt.content_margin_bottom = 12
+	txt_codigo.add_theme_stylebox_override("normal", sb_txt)
+	txt_codigo.add_theme_stylebox_override("focus", sb_txt)
+	editor_vb.add_child(txt_codigo)
+
+	var diag_panel := PanelContainer.new()
+	diag_panel.custom_minimum_size = Vector2(430, 0)
+	diag_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_estilar_panel_glass(diag_panel, Color(0.09, 0.10, 0.12, 0.90), Color(0.78, 0.81, 0.85, 0.18), 12.0, 14.0)
+	cuerpo.add_child(diag_panel)
+
+	var diag_vb := VBoxContainer.new()
+	diag_vb.add_theme_constant_override("separation", 8)
+	diag_panel.add_child(diag_vb)
+
+	var lbl_diag_tit := Label.new()
+	lbl_diag_tit.text = "DIAGNÓSTICO"
+	lbl_diag_tit.add_theme_font_size_override("font_size", 16)
+	if _fuente_moderniz:
+		lbl_diag_tit.add_theme_font_override("font", _fuente_moderniz)
+	lbl_diag_tit.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.98))
+	diag_vb.add_child(lbl_diag_tit)
+
+	var lbl_estado := Label.new()
+	lbl_estado.text = "Esperando código..."
+	lbl_estado.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_estado.add_theme_font_size_override("font_size", 19)
+	lbl_estado.add_theme_color_override("font_color", Color(0.80, 0.84, 0.88))
+	diag_vb.add_child(lbl_estado)
+
+	var lbl_resumen := Label.new()
+	lbl_resumen.text = ""
+	lbl_resumen.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_resumen.add_theme_font_size_override("font_size", 15)
+	lbl_resumen.add_theme_color_override("font_color", Color(0.68, 0.73, 0.78))
+	diag_vb.add_child(lbl_resumen)
+
+	var sep_diag := ColorRect.new()
+	sep_diag.custom_minimum_size = Vector2(0, 1)
+	sep_diag.color = Color(0.78, 0.81, 0.85, 0.16)
+	diag_vb.add_child(sep_diag)
+
+	var diagnostico := RichTextLabel.new()
+	diagnostico.bbcode_enabled = true
+	diagnostico.scroll_active = true
+	diagnostico.selection_enabled = true
+	diagnostico.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	diagnostico.custom_minimum_size = Vector2(0, 140)
+	diagnostico.add_theme_font_size_override("normal_font_size", 15)
+	diagnostico.add_theme_font_size_override("bold_font_size", 15)
+	diagnostico.add_theme_color_override("default_color", Color(0.86, 0.89, 0.92))
+	diag_vb.add_child(diagnostico)
+
+	var lbl_diag_hint := Label.new()
+	lbl_diag_hint.text = "Haz clic en un error o aviso para saltar a su línea."
+	lbl_diag_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_diag_hint.add_theme_font_size_override("font_size", 13)
+	lbl_diag_hint.add_theme_color_override("font_color", Color(0.55, 0.60, 0.65))
+	diag_vb.add_child(lbl_diag_hint)
+
+	# Barra de progreso.
+	var prog_vb := VBoxContainer.new()
+	prog_vb.add_theme_constant_override("separation", 4)
+	vb.add_child(prog_vb)
+
+	var lbl_prog := Label.new()
+	lbl_prog.text = "Listo. Elige un ejemplo o pega tu código."
+	lbl_prog.add_theme_font_size_override("font_size", 17)
+	lbl_prog.add_theme_color_override("font_color", Color(0.84, 0.88, 0.92))
+	prog_vb.add_child(lbl_prog)
+
+	var barra := ProgressBar.new()
+	barra.custom_minimum_size = Vector2(0, 20)
+	barra.min_value = 0.0
+	barra.max_value = 100.0
+	barra.value = 0.0
+	var sb_bar_bg := StyleBoxFlat.new()
+	sb_bar_bg.bg_color = Color(0.04, 0.05, 0.07, 0.95)
+	sb_bar_bg.set_border_width_all(1)
+	sb_bar_bg.border_color = Color(0.78, 0.81, 0.85, 0.20)
+	sb_bar_bg.set_corner_radius_all(8)
+	var sb_bar_fill := StyleBoxFlat.new()
+	sb_bar_fill.bg_color = Color(0.88, 0.68, 0.28, 0.95)
+	sb_bar_fill.set_corner_radius_all(8)
+	barra.add_theme_stylebox_override("background", sb_bar_bg)
+	barra.add_theme_stylebox_override("fill", sb_bar_fill)
+	prog_vb.add_child(barra)
+
+	# Botones de acción.
+	var btns := HBoxContainer.new()
+	btns.add_theme_constant_override("separation", 12)
+	vb.add_child(btns)
+
+	var btn_copiar_skill := Button.new()
+	btn_copiar_skill.text = "COPIAR SKILL"
+	btn_copiar_skill.custom_minimum_size = Vector2(200, 56)
+	if _fuente_moderniz:
+		btn_copiar_skill.add_theme_font_override("font", _fuente_moderniz)
+	btn_copiar_skill.add_theme_font_size_override("font_size", 19)
+	_estilar_boton(btn_copiar_skill, Color(0.11, 0.14, 0.18, 0.94), Color(0.88, 0.68, 0.28, 0.72), 10.0)
+	btn_copiar_skill.add_theme_color_override("font_color", Color(0.95, 0.82, 0.45))
+	btns.add_child(btn_copiar_skill)
+
+	var opt_ejemplos := OptionButton.new()
+	opt_ejemplos.custom_minimum_size = Vector2(250, 56)
+	opt_ejemplos.add_theme_font_size_override("font_size", 18)
+	if _fuente_moderniz:
+		opt_ejemplos.add_theme_font_override("font", _fuente_moderniz)
+	_estilar_boton(opt_ejemplos, Color(0.09, 0.10, 0.12, 0.90), Color(0.78, 0.81, 0.85, 0.30), 10.0)
+	opt_ejemplos.add_theme_color_override("font_color", Color(0.90, 0.93, 0.96))
+	opt_ejemplos.add_item("EJEMPLOS ▾")
+	opt_ejemplos.set_item_disabled(0, true)
+	var ejemplos: Array[Dictionary] = []
+	var titulos_ejemplos := {
+		"pueblo_pequeno": "Pueblo pequeño",
+		"ciudad_cuadricula": "Ciudad cuadrícula",
+		"corredor_industrial": "Corredor industrial",
+		"zona_logistica": "Zona logística"
+	}
+	var dir_ej := DirAccess.open("res://documentacion/ejemplos")
+	if dir_ej:
+		var archivos_ej: Array[String] = []
+		for fn in dir_ej.get_files():
+			if fn.to_lower().ends_with(".ntdsl"):
+				archivos_ej.append(fn)
+		archivos_ej.sort()
+		for fn in archivos_ej:
+			var base_ej := fn.get_basename()
+			ejemplos.append({
+				"nombre": str(titulos_ejemplos.get(base_ej, base_ej.capitalize())),
+				"ruta": "res://documentacion/ejemplos/" + fn
+			})
+	if ejemplos.is_empty() and FileAccess.file_exists("res://documentacion/ejemplo_pueblo.ntdsl"):
+		ejemplos.append({"nombre": "Pueblo (clásico)", "ruta": "res://documentacion/ejemplo_pueblo.ntdsl"})
+	for ej in ejemplos:
+		opt_ejemplos.add_item(str(ej["nombre"]))
+	btns.add_child(opt_ejemplos)
+
+	var btn_limpiar := Button.new()
+	btn_limpiar.text = "LIMPIAR"
+	btn_limpiar.custom_minimum_size = Vector2(140, 56)
+	if _fuente_moderniz:
+		btn_limpiar.add_theme_font_override("font", _fuente_moderniz)
+	btn_limpiar.add_theme_font_size_override("font_size", 19)
+	_estilar_boton(btn_limpiar, Color(0.09, 0.10, 0.12, 0.90), Color(0.78, 0.81, 0.85, 0.30), 10.0)
+	btns.add_child(btn_limpiar)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btns.add_child(spacer)
+
+	var btn_generar := Button.new()
+	btn_generar.text = "GENERAR MAPA"
+	btn_generar.custom_minimum_size = Vector2(250, 56)
+	btn_generar.disabled = true
+	if _fuente_moderniz:
+		btn_generar.add_theme_font_override("font", _fuente_moderniz)
+	btn_generar.add_theme_font_size_override("font_size", 23)
+	_estilar_boton(btn_generar, Color(0.88, 0.68, 0.28, 0.95), Color(1.0, 0.86, 0.54, 1.0), 12.0)
+	btn_generar.add_theme_color_override("font_color", Color(0.08, 0.06, 0.03))
+	btns.add_child(btn_generar)
+
+	# ------------------------------------------------------------------
+	# Validación en vivo
+	# ------------------------------------------------------------------
+	var compilador_es := preload("res://mundo/editor_mapas/CompiladorMapaES.gd")
+	var estado := {"ok": false, "errores": 0, "avisos": 0}
+
+	var escapar_bb := func(s: String) -> String:
+		return s.replace("[", "[lb]")
+
+	var extraer_linea := func(msg: String) -> int:
+		var pos := msg.find("Línea ")
+		if pos < 0:
+			return -1
+		var resto := msg.substr(pos + 6)
+		var fin := resto.find(":")
+		if fin >= 0:
+			resto = resto.substr(0, fin)
+		return resto.strip_edges().to_int()
+
+	var validar_ahora := func() -> void:
+		var codigo := txt_codigo.text
+		if codigo.strip_edges().is_empty():
+			estado["ok"] = false
+			estado["errores"] = 0
+			estado["avisos"] = 0
+			lbl_estado.text = "Esperando código..."
+			lbl_estado.add_theme_color_override("font_color", Color(0.80, 0.84, 0.88))
+			lbl_resumen.text = "Elige un ejemplo de la lista o pega el código generado por tu IA."
+			diagnostico.text = "[color=#9aa3ad]Aún no hay código que analizar.[/color]"
+			btn_generar.disabled = true
+			return
+		var res_prev: Dictionary = compilador_es.validar_codigo(codigo)
+		var errores_prev: Array = res_prev.get("errores", [])
+		var avisos_prev: Array = res_prev.get("avisos", [])
+		var r_prev: Dictionary = res_prev.get("resumen", {})
+		estado["ok"] = errores_prev.is_empty()
+		estado["errores"] = errores_prev.size()
+		estado["avisos"] = avisos_prev.size()
+		btn_generar.disabled = not errores_prev.is_empty()
+		lbl_resumen.text = "Líneas: %d   Vías: %d   Objetos: %d\nLotes: %d   Muros: %d   Gasolineras: %d\nParqueos: %d   Concreto: %d   Agua: %d" % [
+			int(r_prev.get("lineas", 0)), int(r_prev.get("vias", 0)), int(r_prev.get("objetos", 0)),
+			int(r_prev.get("lotes", 0)), int(r_prev.get("muros", 0)), int(r_prev.get("gasolineras", 0)),
+			int(r_prev.get("parqueos", 0)), int(r_prev.get("concreto", 0)), int(r_prev.get("agua", 0))
+		]
+		var texto_diag := ""
+		for msg in errores_prev:
+			var mtxt := str(msg)
+			var lnum: int = int(extraer_linea.call(mtxt))
+			var etiqueta := "[color=#ff8a80]✗ %s[/color]" % str(escapar_bb.call(mtxt))
+			if lnum > 0:
+				texto_diag += "[url=%d]%s[/url]\n" % [lnum, etiqueta]
+			else:
+				texto_diag += etiqueta + "\n"
+		for msg in avisos_prev:
+			var mtxt := str(msg)
+			var lnum: int = int(extraer_linea.call(mtxt))
+			var etiqueta := "[color=#ffd166]⚠ %s[/color]" % str(escapar_bb.call(mtxt))
+			if lnum > 0:
+				texto_diag += "[url=%d]%s[/url]\n" % [lnum, etiqueta]
+			else:
+				texto_diag += etiqueta + "\n"
+		if errores_prev.is_empty() and avisos_prev.is_empty():
+			lbl_estado.text = "✓ Código válido — listo para generar"
+			lbl_estado.add_theme_color_override("font_color", Color(0.52, 0.88, 0.58))
+			diagnostico.text = "[color=#86efac]Sin errores ni avisos. Pulsa GENERAR MAPA para construirlo.[/color]"
+		elif errores_prev.is_empty():
+			lbl_estado.text = "✓ Válido con %d aviso(s)" % avisos_prev.size()
+			lbl_estado.add_theme_color_override("font_color", Color(0.95, 0.82, 0.45))
+			diagnostico.text = texto_diag
+		else:
+			lbl_estado.text = "✗ %d error(es) — corrige para generar" % errores_prev.size()
+			lbl_estado.add_theme_color_override("font_color", Color(1.0, 0.48, 0.44))
+			diagnostico.text = texto_diag
+
+	var diag_timer := Timer.new()
+	diag_timer.one_shot = true
+	diag_timer.wait_time = 0.45
+	panel.add_child(diag_timer)
+	diag_timer.timeout.connect(func() -> void:
+		validar_ahora.call()
+	)
+
+	diagnostico.meta_clicked.connect(func(meta: Variant) -> void:
+		var linea := str(meta).to_int()
+		if linea <= 0:
+			return
+		var idx := clampi(linea - 1, 0, maxi(0, txt_codigo.get_line_count() - 1))
+		txt_codigo.set_caret_line(idx)
+		txt_codigo.set_caret_column(0)
+		txt_codigo.center_viewport_to_caret()
+		txt_codigo.grab_focus()
+	)
+
+	txt_codigo.text_changed.connect(func() -> void:
+		diag_timer.start()
+	)
+
+	btn_copiar_skill.pressed.connect(func() -> void:
+		var ruta_skill := "res://documentacion/SKILL_MAPAS_NT.md"
+		if FileAccess.file_exists(ruta_skill):
+			var f := FileAccess.open(ruta_skill, FileAccess.READ)
+			if f:
+				var contenido := f.get_as_text()
+				f.close()
+				DisplayServer.clipboard_set(contenido)
+				lbl_prog.text = "Skill copiada al portapapeles. Pégala en tu IA favorita."
+				return
+		lbl_prog.text = "No se encontró SKILL_MAPAS_NT.md."
+	)
+
+	opt_ejemplos.item_selected.connect(func(idx: int) -> void:
+		if idx <= 0 or idx > ejemplos.size():
+			return
+		var ruta_ej := str(ejemplos[idx - 1]["ruta"])
+		if not FileAccess.file_exists(ruta_ej):
+			lbl_prog.text = "No se encontró el ejemplo: " + ruta_ej
+			return
+		var f := FileAccess.open(ruta_ej, FileAccess.READ)
+		if not f:
+			lbl_prog.text = "No se pudo abrir: " + ruta_ej
+			return
+		txt_codigo.text = f.get_as_text()
+		f.close()
+		txt_codigo.set_caret_line(0)
+		txt_codigo.scroll_vertical = 0
+		barra.value = 0.0
+		lbl_prog.text = "Ejemplo cargado: %s. Revisa el diagnóstico y pulsa GENERAR MAPA." % str(ejemplos[idx - 1]["nombre"])
+		diag_timer.stop()
+		validar_ahora.call()
+	)
+
+	btn_limpiar.pressed.connect(func() -> void:
+		txt_codigo.text = ""
+		opt_ejemplos.select(0)
+		barra.value = 0.0
+		lbl_prog.text = "Editor limpio. Pega código .ntdsl o elige un ejemplo."
+		diag_timer.stop()
+		validar_ahora.call()
+	)
+
+	btn_generar.pressed.connect(func() -> void:
+		var codigo := txt_codigo.text.strip_edges()
+		if codigo.is_empty():
+			lbl_prog.text = "Pega código .ntdsl o elige un ejemplo."
+			return
+		var res_actual: Dictionary = compilador_es.validar_codigo(codigo)
+		if not (res_actual.get("errores", []) as Array).is_empty():
+			validar_ahora.call()
+			lbl_prog.text = "Corrige los errores marcados antes de generar."
+			return
+		btn_generar.disabled = true
+		opt_ejemplos.disabled = true
+		btn_limpiar.disabled = true
+		btn_copiar_skill.disabled = true
+		barra.value = 2.0
+		lbl_prog.text = "Compilando código .ntdsl..."
+		var on_progreso := func(pct: float, msg: String) -> void:
+			if is_instance_valid(barra):
+				barra.value = pct
+			if is_instance_valid(lbl_prog):
+				lbl_prog.text = msg
+		var on_fin := func(ok: bool, msg: String) -> void:
+			if is_instance_valid(btn_generar):
+				btn_generar.disabled = not bool(estado["ok"])
+			if is_instance_valid(opt_ejemplos):
+				opt_ejemplos.disabled = false
+			if is_instance_valid(btn_limpiar):
+				btn_limpiar.disabled = false
+			if is_instance_valid(btn_copiar_skill):
+				btn_copiar_skill.disabled = false
+			if is_instance_valid(barra):
+				barra.value = 100.0 if ok else 0.0
+			if is_instance_valid(lbl_prog):
+				lbl_prog.text = msg
+		generar_mapa_ia_solicitado.emit(codigo, on_progreso, on_fin)
+	)
+
+	validar_ahora.call()
+
+	panel.modulate.a = 0.0
+	panel.scale = Vector2(0.92, 0.92)
+	panel.pivot_offset = Vector2(700, 400)
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(panel, "modulate:a", 1.0, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(panel, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+	# Notificación grande de función experimental al abrir la ventana de IA.
+	var aviso_bg := ColorRect.new()
+	aviso_bg.name = "OverlayAvisoExperimental"
+	aviso_bg.color = Color(0.02, 0.03, 0.04, 0.88)
+	aviso_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_modal_ia_layer.add_child(aviso_bg)
+
+	var aviso_center := CenterContainer.new()
+	aviso_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	aviso_bg.add_child(aviso_center)
+
+	var aviso_panel := PanelContainer.new()
+	aviso_panel.custom_minimum_size = Vector2(920, 400)
+	aviso_panel.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	_estilar_panel_glass(aviso_panel, Color(0.06, 0.07, 0.08, 0.97), Color(0.88, 0.68, 0.28, 0.92), 18.0, 16.0)
+	aviso_center.add_child(aviso_panel)
+
+	var ruta_bg_aviso := "res://recursos/ui/aviso_ia_bg.png"
+	var tex_bg_aviso: Texture2D = null
+	if ResourceLoader.exists(ruta_bg_aviso):
+		tex_bg_aviso = load(ruta_bg_aviso) as Texture2D
+	else:
+		var abs_bg := ProjectSettings.globalize_path(ruta_bg_aviso)
+		if FileAccess.file_exists(abs_bg):
+			var img_bg := Image.load_from_file(abs_bg)
+			if img_bg and not img_bg.is_empty():
+				tex_bg_aviso = ImageTexture.create_from_image(img_bg)
+	if tex_bg_aviso:
+		var tr_bg := TextureRect.new()
+		tr_bg.texture = tex_bg_aviso
+		tr_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr_bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		tr_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		tr_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		aviso_panel.add_child(tr_bg)
+
+	var aviso_margin := MarginContainer.new()
+	aviso_margin.add_theme_constant_override("margin_left", 44)
+	aviso_margin.add_theme_constant_override("margin_right", 44)
+	aviso_margin.add_theme_constant_override("margin_top", 38)
+	aviso_margin.add_theme_constant_override("margin_bottom", 38)
+	aviso_panel.add_child(aviso_margin)
+
+	var aviso_vb := VBoxContainer.new()
+	aviso_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	aviso_vb.add_theme_constant_override("separation", 26)
+	aviso_margin.add_child(aviso_vb)
+
+	var lbl_badge_exp := Label.new()
+	lbl_badge_exp.text = "⚠  AVISO IMPORTANTE  ·  IA"
+	lbl_badge_exp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_badge_exp.add_theme_font_size_override("font_size", 22)
+	if _fuente_moderniz:
+		lbl_badge_exp.add_theme_font_override("font", _fuente_moderniz)
+	lbl_badge_exp.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.98))
+	aviso_vb.add_child(lbl_badge_exp)
+
+	var lbl_msg_exp := Label.new()
+	lbl_msg_exp.text = "¡Esta función es experimental,\ny está en constante desarrollo!"
+	lbl_msg_exp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_msg_exp.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_msg_exp.add_theme_font_size_override("font_size", 36)
+	if _fuente_moderniz:
+		lbl_msg_exp.add_theme_font_override("font", _fuente_moderniz)
+	lbl_msg_exp.add_theme_color_override("font_color", Color(0.97, 0.98, 0.99, 1.0))
+	aviso_vb.add_child(lbl_msg_exp)
+
+	var btn_row_exp := CenterContainer.new()
+	aviso_vb.add_child(btn_row_exp)
+
+	var btn_aceptar_exp := Button.new()
+	btn_aceptar_exp.text = "ACEPTAR"
+	btn_aceptar_exp.custom_minimum_size = Vector2(280, 74)
+	if _fuente_moderniz:
+		btn_aceptar_exp.add_theme_font_override("font", _fuente_moderniz)
+	btn_aceptar_exp.add_theme_font_size_override("font_size", 26)
+	_estilar_boton(btn_aceptar_exp, Color(0.88, 0.68, 0.28, 0.96), Color(1.0, 0.88, 0.56, 1.0), 12.0)
+	btn_aceptar_exp.add_theme_color_override("font_color", Color(0.08, 0.06, 0.03))
+	btn_aceptar_exp.pressed.connect(func() -> void:
+		if is_instance_valid(aviso_bg):
+			var tw_out := create_tween().set_parallel(true)
+			tw_out.tween_property(aviso_bg, "modulate:a", 0.0, 0.18).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+			tw_out.tween_callback(aviso_bg.queue_free).set_delay(0.18)
+	)
+	btn_row_exp.add_child(btn_aceptar_exp)
+
+	aviso_panel.modulate.a = 0.0
+	aviso_panel.scale = Vector2(0.90, 0.90)
+	aviso_panel.pivot_offset = Vector2(460, 200)
+	var tw_exp := create_tween().set_parallel(true)
+	tw_exp.tween_property(aviso_panel, "modulate:a", 1.0, 0.26).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw_exp.tween_property(aviso_panel, "scale", Vector2.ONE, 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
 
 class MapaLotesCanvas extends Control:
 	signal lote_pulsado(coord: Vector2i)

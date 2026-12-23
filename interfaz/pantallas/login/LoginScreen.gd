@@ -104,7 +104,7 @@ func _ready() -> void:
 
 	_btn = get_node_or_null("%BtnInvitado")
 	if _btn:
-		_btn.pressed.connect(_on_invitado_pressed)
+		_btn.visible = false
 
 	_btn = get_node_or_null("%BtnRegistrar")
 	if _btn:
@@ -112,7 +112,7 @@ func _ready() -> void:
 
 	_btn = get_node_or_null("%BtnTestGuardar")
 	if _btn:
-		_btn.pressed.connect(_on_test_guardar_pressed)
+		_btn.visible = false
 
 	_btn = get_node_or_null("%BtnConfirmar")
 	if _btn:
@@ -161,6 +161,8 @@ func _ready() -> void:
 	_conectar_red_social("%X", "https://x.com/PanterStudio")
 	_conectar_red_social("%Whatsapp", "https://www.whatsapp.com/channel/0029Vb7E2oX2ZjCkY2rz5K20")
 	_conectar_red_social("%Discord", "https://discord.gg/8xqXfR54EW")
+
+	_crear_barra_legal_login()
 
 	_reset_ui()
 
@@ -294,35 +296,55 @@ func _crear_boton_discord_login(btn_google: Button) -> void:
 		return
 	var btn_disc := Button.new()
 	btn_disc.name = "BtnDiscordLogin"
-	btn_disc.text = "Continuar con Discord"
-	btn_disc.custom_minimum_size = Vector2(btn_google.custom_minimum_size.x, maxf(84.0, btn_google.custom_minimum_size.y - 8.0))
-	btn_disc.size_flags_horizontal = btn_google.size_flags_horizontal
+	btn_disc.text = "CONTINUAR CON DISCORD"
+	btn_disc.custom_minimum_size = Vector2(0, 88)
+	btn_disc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_disc.focus_mode = Control.FOCUS_NONE
 	btn_disc.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	var fnt := btn_google.get_theme_font("font")
-	if fnt:
-		btn_disc.add_theme_font_override("font", fnt)
-	btn_disc.add_theme_font_size_override("font_size", 28)
-	btn_disc.add_theme_color_override("font_color", Color(0.96, 0.97, 0.99, 1.0))
+	var ruta_ico_disc := "res://recursos/redes sociales/Discord.png"
+	if ResourceLoader.exists(ruta_ico_disc):
+		btn_disc.icon = load(ruta_ico_disc) as Texture2D
+		btn_disc.expand_icon = true
+		btn_disc.add_theme_constant_override("icon_max_width", 40)
+		btn_disc.add_theme_constant_override("h_separation", 20)
+	if FONT:
+		btn_disc.add_theme_font_override("font", FONT)
+	btn_disc.add_theme_font_size_override("font_size", 24)
+	btn_disc.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0))
+	btn_disc.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0, 1.0))
 
 	var sb_norm := StyleBoxFlat.new()
-	sb_norm.bg_color = Color(0.11, 0.13, 0.24, 0.90) # Glass con acento Discord
-	sb_norm.border_color = Color(0.38, 0.44, 0.96, 0.65)
-	sb_norm.set_border_width_all(1)
-	sb_norm.set_corner_radius_all(12)
-	sb_norm.shadow_size = 5
-	sb_norm.shadow_color = Color(0, 0, 0, 0.45)
+	sb_norm.bg_color = Color(0.345, 0.396, 0.949, 1.0) # Discord Blurple oficial
+	sb_norm.set_corner_radius_all(14)
+	sb_norm.content_margin_left = 28
+	sb_norm.content_margin_right = 28
+	sb_norm.content_margin_top = 16
+	sb_norm.content_margin_bottom = 16
+	sb_norm.shadow_size = 10
+	sb_norm.shadow_offset = Vector2(0, 4)
+	sb_norm.shadow_color = Color(0.18, 0.22, 0.65, 0.38)
 	btn_disc.add_theme_stylebox_override("normal", sb_norm)
 
 	var sb_hov := sb_norm.duplicate() as StyleBoxFlat
-	sb_hov.bg_color = Color(0.16, 0.19, 0.34, 0.96)
-	sb_hov.border_color = Color(0.88, 0.68, 0.28, 0.92) # Ámbar al hover
+	sb_hov.bg_color = Color(0.41, 0.46, 1.0, 1.0)
+	sb_hov.set_border_width_all(2)
+	sb_hov.border_color = Color(0.88, 0.68, 0.28, 0.92)
 	btn_disc.add_theme_stylebox_override("hover", sb_hov)
 
 	var sb_prs := sb_norm.duplicate() as StyleBoxFlat
-	sb_prs.bg_color = Color(0.22, 0.26, 0.48, 0.98)
-	sb_prs.border_color = Color(0.88, 0.68, 0.28, 1.0)
+	sb_prs.bg_color = Color(0.28, 0.33, 0.80, 1.0)
+	sb_prs.content_margin_top = 18
+	sb_prs.content_margin_bottom = 14
 	btn_disc.add_theme_stylebox_override("pressed", sb_prs)
+
+	btn_disc.mouse_entered.connect(func():
+		btn_disc.pivot_offset = btn_disc.size * 0.5
+		create_tween().tween_property(btn_disc, "scale", Vector2(1.02, 1.02), 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	)
+	btn_disc.mouse_exited.connect(func():
+		btn_disc.pivot_offset = btn_disc.size * 0.5
+		create_tween().tween_property(btn_disc, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	)
 
 	btn_disc.pressed.connect(_on_discord_pressed)
 	padre.add_child(btn_disc)
@@ -337,15 +359,31 @@ func _on_discord_pressed() -> void:
 	else:
 		_mostrar_error(label_error_login, "SupabaseManager no está disponible.")
 
+func _es_nombre_generico(n: String) -> bool:
+	var limpio := n.strip_edges().to_upper()
+	return limpio.is_empty() or limpio == "CONDUCTOR" or limpio == "INVITADO" or limpio == "INVITADO_PRUEBA"
+
+func _resolver_nombre_cuenta(nombre_oauth: String) -> String:
+	var candidato_oauth := nombre_oauth.strip_edges()
+	var candidato_du := ""
+	var du := get_node_or_null("/root/DatosUsuario")
+	if du:
+		candidato_du = str(du.nombre_usuario).strip_edges()
+	if not _es_nombre_generico(candidato_oauth):
+		# Si Supabase ya sincronizo un nombre real distinto, priorizarlo
+		if not _es_nombre_generico(candidato_du):
+			return candidato_du
+		return candidato_oauth
+	if not _es_nombre_generico(candidato_du):
+		return candidato_du
+	if not candidato_oauth.is_empty():
+		return candidato_oauth
+	return "Conductor"
+
 func _on_supabase_auth_exito(usuario: Dictionary) -> void:
 	_clear_auth_timeout()
 	_show_loading(false)
-	var final_name := str(usuario.get("nombre", "Conductor")).strip_edges()
-	var du := get_node_or_null("/root/DatosUsuario")
-	if du and not str(du.nombre_usuario).strip_edges().is_empty():
-		final_name = str(du.nombre_usuario).strip_edges()
-	if final_name.is_empty():
-		final_name = "Conductor"
+	var final_name := _resolver_nombre_cuenta(str(usuario.get("nombre", "")))
 	id_temp = str(usuario.get("id", ""))
 	_pending_profile_fetch_uid = ""
 	_pending_profile_name = ""
@@ -354,7 +392,7 @@ func _on_supabase_auth_exito(usuario: Dictionary) -> void:
 	_mostrar_secuencia_verificacion(final_name, str(usuario.get("provider", "")))
 
 func _mostrar_secuencia_verificacion(nombre_pj: String, provider: String) -> void:
-	# Precargar en segundo plano la pantalla de carga y el menú principal mientras se analiza la cuenta
+	# Precargar en segundo plano la pantalla de carga y el menu principal mientras se analiza la cuenta
 	for ruta_pre in [
 		"res://interfaz/sistema/escena_carga.tscn",
 		"res://interfaz/pantallas/menu_principal/MainMenuModerno.tscn"
@@ -371,43 +409,96 @@ func _mostrar_secuencia_verificacion(nombre_pj: String, provider: String) -> voi
 	if panel_login:
 		panel_login.visible = false
 
-	var card := PanelContainer.new()
-	card.name = "PanelVerificacion"
-	card.custom_minimum_size = Vector2(1060, 600)
-	card.set_anchors_preset(Control.PRESET_CENTER)
-	card.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	card.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var prov_key := provider.to_lower().strip_edges()
+	var prov_txt := provider.to_upper().strip_edges() if not provider.strip_edges().is_empty() else "OAUTH"
 
+	# Backdrop oscuro completo + CenterContainer para centrado perfecto
+	var overlay := ColorRect.new()
+	overlay.name = "PanelVerificacion"
+	overlay.color = Color(0.02, 0.03, 0.04, 0.72)
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.add_child(center)
+
+	# Tarjeta principal mas grande y suave (sin bordes duros marcados)
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(1180, 0)
 	var sb_card := StyleBoxFlat.new()
-	sb_card.bg_color = Color(0.06, 0.07, 0.08, 0.94)
-	sb_card.set_border_width_all(1)
-	sb_card.border_color = Color(0.78, 0.81, 0.85, 0.25)
-	sb_card.set_corner_radius_all(20)
-	sb_card.shadow_color = Color(0, 0, 0, 0.6)
-	sb_card.shadow_size = 24
-	sb_card.shadow_offset = Vector2(0, 8)
-	sb_card.content_margin_left = 56
-	sb_card.content_margin_right = 56
-	sb_card.content_margin_top = 46
-	sb_card.content_margin_bottom = 46
+	sb_card.bg_color = Color(0.055, 0.065, 0.085, 0.94)
+	sb_card.set_border_width_all(0)
+	sb_card.set_corner_radius_all(28)
+	sb_card.shadow_color = Color(0, 0, 0, 0.62)
+	sb_card.shadow_size = 48
+	sb_card.shadow_offset = Vector2(0, 18)
+	sb_card.content_margin_left = 72
+	sb_card.content_margin_right = 72
+	sb_card.content_margin_top = 48
+	sb_card.content_margin_bottom = 54
 	card.add_theme_stylebox_override("panel", sb_card)
+	center.add_child(card)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 22)
+	vbox.add_theme_constant_override("separation", 28)
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	card.add_child(vbox)
 
-	# Barra superior: proveedor a la izquierda e insignia de ID a la derecha
+	# --- HEADER: Proveedor con icono SVG + ID Badge (relleno suave sin borde duro) ---
 	var hbox_top := HBoxContainer.new()
 	hbox_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox_top.add_theme_constant_override("separation", 12)
+	hbox_top.alignment = BoxContainer.ALIGNMENT_CENTER
 	vbox.add_child(hbox_top)
 
+	var prov_pill := PanelContainer.new()
+	var sb_prov := StyleBoxFlat.new()
+	sb_prov.bg_color = Color(1.0, 1.0, 1.0, 0.06)
+	sb_prov.set_border_width_all(0)
+	sb_prov.set_corner_radius_all(22)
+	sb_prov.content_margin_left = 18
+	sb_prov.content_margin_right = 22
+	sb_prov.content_margin_top = 10
+	sb_prov.content_margin_bottom = 10
+	prov_pill.add_theme_stylebox_override("panel", sb_prov)
+	hbox_top.add_child(prov_pill)
+
+	var prov_row := HBoxContainer.new()
+	prov_row.add_theme_constant_override("separation", 12)
+	prov_pill.add_child(prov_row)
+
+	var prov_ico := TextureRect.new()
+	prov_ico.custom_minimum_size = Vector2(22, 22)
+	prov_ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	prov_ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	prov_ico.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var ruta_prov_svg := "res://recursos/redes sociales/svg/discord.svg" if prov_key == "discord" else ""
+	if not ruta_prov_svg.is_empty() and FileAccess.file_exists(ruta_prov_svg):
+		var svg_s := FileAccess.get_file_as_string(ruta_prov_svg)
+		var im := Image.new()
+		if im.load_svg_from_string(svg_s, 3.0) == OK:
+			prov_ico.texture = ImageTexture.create_from_image(im)
+	elif prov_key == "google" and ResourceLoader.exists("res://interfaz/pantallas/menu_principal/imagenes/Google__G__logo.svg.webp"):
+		prov_ico.texture = load("res://interfaz/pantallas/menu_principal/imagenes/Google__G__logo.svg.webp") as Texture2D
+	if prov_ico.texture != null:
+		prov_row.add_child(prov_ico)
+
+	var prov_dot := Panel.new()
+	prov_dot.custom_minimum_size = Vector2(10, 10)
+	prov_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var sb_pdot := StyleBoxFlat.new()
+	sb_pdot.bg_color = Color(0.88, 0.68, 0.28, 1.0)
+	sb_pdot.set_corner_radius_all(5)
+	prov_dot.add_theme_stylebox_override("panel", sb_pdot)
+	prov_row.add_child(prov_dot)
+
 	var lbl_prov := Label.new()
-	lbl_prov.text = "SISTEMA DE IDENTIDAD"
-	lbl_prov.add_theme_font_override("font", FONT)
-	lbl_prov.add_theme_font_size_override("font_size", 16)
-	lbl_prov.add_theme_color_override("font_color", Color(0.78, 0.81, 0.85, 0.65))
-	hbox_top.add_child(lbl_prov)
+	lbl_prov.text = "VERIFICANDO IDENTIDAD"
+	if FONT: lbl_prov.add_theme_font_override("font", FONT)
+	lbl_prov.add_theme_font_size_override("font_size", 15)
+	lbl_prov.add_theme_color_override("font_color", Color(0.86, 0.89, 0.94, 0.90))
+	prov_row.add_child(lbl_prov)
 
 	var spacer_top := Control.new()
 	spacer_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -416,174 +507,370 @@ func _mostrar_secuencia_verificacion(nombre_pj: String, provider: String) -> voi
 	var badge_id := PanelContainer.new()
 	badge_id.visible = false
 	var sb_id := StyleBoxFlat.new()
-	sb_id.bg_color = Color(0.88, 0.68, 0.28, 0.14)
-	sb_id.set_border_width_all(1)
-	sb_id.border_color = Color(0.88, 0.68, 0.28, 0.65)
-	sb_id.set_corner_radius_all(8)
-	sb_id.content_margin_left = 14
-	sb_id.content_margin_right = 14
-	sb_id.content_margin_top = 6
-	sb_id.content_margin_bottom = 6
+	sb_id.bg_color = Color(0.88, 0.68, 0.28, 0.16)
+	sb_id.set_border_width_all(0)
+	sb_id.set_corner_radius_all(22)
+	sb_id.content_margin_left = 20
+	sb_id.content_margin_right = 20
+	sb_id.content_margin_top = 10
+	sb_id.content_margin_bottom = 10
 	badge_id.add_theme_stylebox_override("panel", sb_id)
 	hbox_top.add_child(badge_id)
 
 	var lbl_id_badge := Label.new()
 	lbl_id_badge.text = "ID #001"
-	lbl_id_badge.add_theme_font_override("font", FONT)
-	lbl_id_badge.add_theme_font_size_override("font_size", 18)
-	lbl_id_badge.add_theme_color_override("font_color", Color(0.95, 0.78, 0.38, 1.0))
+	if FONT: lbl_id_badge.add_theme_font_override("font", FONT)
+	lbl_id_badge.add_theme_font_size_override("font_size", 16)
+	lbl_id_badge.add_theme_color_override("font_color", Color(0.96, 0.81, 0.44, 1.0))
 	badge_id.add_child(lbl_id_badge)
 
-	# Insignia circular (ámbar en análisis -> verde con chulo al confirmar)
-	var badge := PanelContainer.new()
-	badge.custom_minimum_size = Vector2(132, 132)
-	badge.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	# --- AVATAR CIRCULAR DEL USUARIO (Discord/Google) + HALO SUAVE + CHULO ---
+	var ring_wrap := Control.new()
+	ring_wrap.custom_minimum_size = Vector2(248, 248)
+	ring_wrap.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	vbox.add_child(ring_wrap)
+
+	var ring_outer := Panel.new()
+	ring_outer.custom_minimum_size = Vector2(248, 248)
+	ring_outer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var sb_outer := StyleBoxFlat.new()
+	sb_outer.bg_color = Color(0.88, 0.68, 0.28, 0.14)
+	sb_outer.set_border_width_all(0)
+	sb_outer.set_corner_radius_all(124)
+	sb_outer.shadow_size = 28
+	sb_outer.shadow_color = Color(0.88, 0.68, 0.28, 0.24)
+	ring_outer.add_theme_stylebox_override("panel", sb_outer)
+	ring_wrap.add_child(ring_outer)
+
+	# Circulo con clip para el avatar real
+	var badge := Panel.new()
+	badge.custom_minimum_size = Vector2(220, 220)
+	badge.position = Vector2(14, 14)
+	badge.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
 	var sb_badge := StyleBoxFlat.new()
-	sb_badge.bg_color = Color(0.14, 0.11, 0.06, 0.92)
-	sb_badge.set_border_width_all(2)
-	sb_badge.border_color = Color(0.88, 0.68, 0.28, 0.95)
-	sb_badge.set_corner_radius_all(66)
+	sb_badge.bg_color = Color(0.11, 0.12, 0.15, 0.98)
+	sb_badge.set_border_width_all(0)
+	sb_badge.set_corner_radius_all(110)
 	badge.add_theme_stylebox_override("panel", sb_badge)
-	vbox.add_child(badge)
+	ring_wrap.add_child(badge)
+
+	var avatar_rect := TextureRect.new()
+	avatar_rect.name = "AvatarUsuarioRect"
+	avatar_rect.visible = false
+	avatar_rect.modulate.a = 0.0
+	avatar_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	avatar_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	avatar_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	badge.add_child(avatar_rect)
+
+	var center_ico := CenterContainer.new()
+	center_ico.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	badge.add_child(center_ico)
 
 	var lbl_icon := Label.new()
 	lbl_icon.text = "..."
 	lbl_icon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_icon.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lbl_icon.add_theme_font_override("font", FONT)
+	if FONT: lbl_icon.add_theme_font_override("font", FONT)
 	lbl_icon.add_theme_font_size_override("font_size", 52)
-	lbl_icon.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 1.0))
-	badge.add_child(lbl_icon)
+	lbl_icon.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
+	center_ico.add_child(lbl_icon)
+
+	var check_ico := TextureRect.new()
+	check_ico.visible = false
+	check_ico.custom_minimum_size = Vector2(82, 82)
+	check_ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	check_ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	var check_svg := "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='#4DF08C' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'><polyline points='20 6 9 17 4 12'/></svg>"
+	var img_chk := Image.new()
+	if img_chk.load_svg_from_string(check_svg, 4.0) == OK:
+		check_ico.texture = ImageTexture.create_from_image(img_chk)
+	center_ico.add_child(check_ico)
+
+	# Mini insignia verde flotante abajo-derecha del avatar cuando se verifica
+	var verified_dot := Panel.new()
+	verified_dot.visible = false
+	verified_dot.custom_minimum_size = Vector2(58, 58)
+	verified_dot.position = Vector2(182, 182)
+	var sb_vdot := StyleBoxFlat.new()
+	sb_vdot.bg_color = Color(0.18, 0.80, 0.44, 1.0)
+	sb_vdot.set_border_width_all(4)
+	sb_vdot.border_color = Color(0.055, 0.065, 0.085, 1.0)
+	sb_vdot.set_corner_radius_all(29)
+	sb_vdot.shadow_size = 10
+	sb_vdot.shadow_color = Color(0.18, 0.80, 0.44, 0.45)
+	verified_dot.add_theme_stylebox_override("panel", sb_vdot)
+	ring_wrap.add_child(verified_dot)
+
+	var vdot_center := CenterContainer.new()
+	vdot_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	verified_dot.add_child(vdot_center)
+	var vdot_ico := TextureRect.new()
+	vdot_ico.custom_minimum_size = Vector2(28, 28)
+	vdot_ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	vdot_ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	var chk_white_svg := "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='#FFFFFF' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'><polyline points='20 6 9 17 4 12'/></svg>"
+	var img_cw := Image.new()
+	if img_cw.load_svg_from_string(chk_white_svg, 4.0) == OK:
+		vdot_ico.texture = ImageTexture.create_from_image(img_cw)
+	vdot_center.add_child(vdot_ico)
+
+	# Precargar avatar en memoria, pero revelarlo solo al completar la verificacion
+	var _avatar_listo: Array[bool] = [false]
+	var _aplicar_avatar := func(tex: Texture2D) -> void:
+		if tex and is_instance_valid(avatar_rect):
+			avatar_rect.texture = tex
+			if _avatar_listo[0]:
+				lbl_icon.visible = false
+				check_ico.visible = false
+				avatar_rect.visible = true
+				avatar_rect.modulate.a = 1.0
+				verified_dot.visible = true
+	var du_ini := get_node_or_null("/root/DatosUsuario")
+	if du_ini:
+		if "avatar_texture" in du_ini and du_ini.avatar_texture != null:
+			_aplicar_avatar.call(du_ini.avatar_texture)
+		elif FileAccess.file_exists("user://avatar_oauth.png"):
+			var img_av := Image.load_from_file(ProjectSettings.globalize_path("user://avatar_oauth.png"))
+			if img_av and not img_av.is_empty():
+				_aplicar_avatar.call(ImageTexture.create_from_image(img_av))
+		if du_ini.has_signal("avatar_cambiada"):
+			var cb := func(new_tex):
+				if is_instance_valid(overlay) and new_tex is Texture2D:
+					_aplicar_avatar.call(new_tex)
+			du_ini.avatar_cambiada.connect(cb)
+
+	# --- TITULO + NOMBRE + ESTADO ---
+	var txt_col := VBoxContainer.new()
+	txt_col.add_theme_constant_override("separation", 10)
+	txt_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_child(txt_col)
+
+	var lbl_kicker := Label.new()
+	lbl_kicker.text = "SISTEMA DE CUENTA"
+	lbl_kicker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if FONT: lbl_kicker.add_theme_font_override("font", FONT)
+	lbl_kicker.add_theme_font_size_override("font_size", 16)
+	lbl_kicker.add_theme_color_override("font_color", Color(0.78, 0.81, 0.86, 0.62))
+	txt_col.add_child(lbl_kicker)
 
 	var lbl_estado := Label.new()
-	lbl_estado.text = "ANALIZANDO CUENTA..."
+	lbl_estado.text = "ANALIZANDO PERFIL..."
 	lbl_estado.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl_estado.add_theme_font_override("font", FONT)
-	lbl_estado.add_theme_font_size_override("font_size", 44)
-	lbl_estado.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.98))
-	vbox.add_child(lbl_estado)
+	lbl_estado.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if FONT: lbl_estado.add_theme_font_override("font", FONT)
+	lbl_estado.add_theme_font_size_override("font_size", 48)
+	lbl_estado.add_theme_color_override("font_color", Color(0.95, 0.78, 0.38, 1.0))
+	txt_col.add_child(lbl_estado)
 
 	var lbl_telemetria := Label.new()
-	lbl_telemetria.text = "> VERIFICANDO CREDENCIALES DE ACCESO..."
+	lbl_telemetria.text = "VERIFICANDO CREDENCIALES DE ACCESO..."
 	lbl_telemetria.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_telemetria.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_telemetria.add_theme_font_override("font", FONT)
-	lbl_telemetria.add_theme_font_size_override("font_size", 22)
-	lbl_telemetria.add_theme_color_override("font_color", Color(0.78, 0.81, 0.85, 0.82))
-	vbox.add_child(lbl_telemetria)
+	if FONT: lbl_telemetria.add_theme_font_override("font", FONT)
+	lbl_telemetria.add_theme_font_size_override("font_size", 18)
+	lbl_telemetria.add_theme_color_override("font_color", Color(0.78, 0.82, 0.88, 0.78))
+	txt_col.add_child(lbl_telemetria)
 
+	# --- BARRA DE PROGRESO FINA (se desvanece al completar) ---
 	var barra := ProgressBar.new()
-	barra.custom_minimum_size = Vector2(760, 18)
+	barra.custom_minimum_size = Vector2(760, 10)
 	barra.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	barra.show_percentage = false
 	barra.max_value = 100.0
 	barra.value = 0.0
 	var sb_bg := StyleBoxFlat.new()
-	sb_bg.bg_color = Color(0.11, 0.12, 0.15, 0.95)
-	sb_bg.set_corner_radius_all(9)
+	sb_bg.bg_color = Color(1.0, 1.0, 1.0, 0.08)
+	sb_bg.set_corner_radius_all(5)
 	barra.add_theme_stylebox_override("background", sb_bg)
 	var sb_fill := StyleBoxFlat.new()
-	sb_fill.bg_color = Color(0.88, 0.68, 0.28, 0.95)
-	sb_fill.set_corner_radius_all(9)
+	sb_fill.bg_color = Color(0.88, 0.68, 0.28, 0.96)
+	sb_fill.set_corner_radius_all(5)
 	barra.add_theme_stylebox_override("fill", sb_fill)
 	vbox.add_child(barra)
 
+	# --- RESUMEN RAPIDO DEL CONDUCTOR (relleno suave sin bordes marcados) ---
+	var stats_row := HBoxContainer.new()
+	stats_row.visible = false
+	stats_row.modulate.a = 0.0
+	stats_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	stats_row.add_theme_constant_override("separation", 18)
+	vbox.add_child(stats_row)
+
+	var stat_valores := []
+	for st_titulo in ["PROVEEDOR", "NIVEL", "SALDO"]:
+		var sc := PanelContainer.new()
+		sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var sb_sc := StyleBoxFlat.new()
+		sb_sc.bg_color = Color(1.0, 1.0, 1.0, 0.045)
+		sb_sc.set_border_width_all(0)
+		sb_sc.set_corner_radius_all(18)
+		sb_sc.content_margin_left = 22
+		sb_sc.content_margin_right = 22
+		sb_sc.content_margin_top = 18
+		sb_sc.content_margin_bottom = 18
+		sc.add_theme_stylebox_override("panel", sb_sc)
+		var sv := VBoxContainer.new()
+		sv.add_theme_constant_override("separation", 6)
+		sv.alignment = BoxContainer.ALIGNMENT_CENTER
+		sc.add_child(sv)
+		var st_lbl := Label.new()
+		st_lbl.text = st_titulo
+		st_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		if FONT: st_lbl.add_theme_font_override("font", FONT)
+		st_lbl.add_theme_font_size_override("font_size", 13)
+		st_lbl.add_theme_color_override("font_color", Color(0.76, 0.80, 0.86, 0.56))
+		sv.add_child(st_lbl)
+		var st_val := Label.new()
+		st_val.text = "--"
+		st_val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		if FONT: st_val.add_theme_font_override("font", FONT)
+		st_val.add_theme_font_size_override("font_size", 24)
+		st_val.add_theme_color_override("font_color", Color(0.95, 0.97, 1.0, 0.96))
+		sv.add_child(st_val)
+		stats_row.add_child(sc)
+		stat_valores.append(st_val)
+
+	# --- BOTONES FINALES ---
 	var hbox_btns := HBoxContainer.new()
 	hbox_btns.alignment = BoxContainer.ALIGNMENT_CENTER
-	hbox_btns.add_theme_constant_override("separation", 22)
+	hbox_btns.add_theme_constant_override("separation", 20)
 	hbox_btns.visible = false
 	hbox_btns.modulate.a = 0.0
 	vbox.add_child(hbox_btns)
 
 	var btn_continuar := Button.new()
-	btn_continuar.text = "CONTINUAR"
-	btn_continuar.custom_minimum_size = Vector2(360, 76)
+	btn_continuar.text = "ENTRAR AL JUEGO"
+	btn_continuar.custom_minimum_size = Vector2(440, 82)
 	btn_continuar.focus_mode = Control.FOCUS_NONE
 	btn_continuar.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	btn_continuar.add_theme_font_override("font", FONT)
-	btn_continuar.add_theme_font_size_override("font_size", 30)
+	if FONT: btn_continuar.add_theme_font_override("font", FONT)
+	btn_continuar.add_theme_font_size_override("font_size", 26)
 	btn_continuar.add_theme_color_override("font_color", Color(0.06, 0.07, 0.08, 1.0))
 	var sb_cont := StyleBoxFlat.new()
-	sb_cont.bg_color = Color(0.88, 0.68, 0.28, 0.96)
-	sb_cont.set_corner_radius_all(12)
-	sb_cont.shadow_size = 6
-	sb_cont.shadow_color = Color(0, 0, 0, 0.45)
+	sb_cont.bg_color = Color(0.92, 0.72, 0.30, 1.0)
+	sb_cont.set_border_width_all(0)
+	sb_cont.set_corner_radius_all(18)
+	sb_cont.shadow_size = 18
+	sb_cont.shadow_offset = Vector2(0, 6)
+	sb_cont.shadow_color = Color(0.88, 0.68, 0.28, 0.30)
 	btn_continuar.add_theme_stylebox_override("normal", sb_cont)
 	var sb_cont_hov := sb_cont.duplicate() as StyleBoxFlat
-	sb_cont_hov.bg_color = Color(0.95, 0.76, 0.36, 1.0)
+	sb_cont_hov.bg_color = Color(0.98, 0.80, 0.40, 1.0)
 	btn_continuar.add_theme_stylebox_override("hover", sb_cont_hov)
 	btn_continuar.add_theme_stylebox_override("pressed", sb_cont_hov)
+	btn_continuar.mouse_entered.connect(func():
+		btn_continuar.pivot_offset = btn_continuar.size * 0.5
+		create_tween().tween_property(btn_continuar, "scale", Vector2(1.03, 1.03), 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	)
+	btn_continuar.mouse_exited.connect(func():
+		btn_continuar.pivot_offset = btn_continuar.size * 0.5
+		create_tween().tween_property(btn_continuar, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	)
 	hbox_btns.add_child(btn_continuar)
 
 	var btn_cambiar := Button.new()
 	btn_cambiar.text = "CAMBIAR CUENTA"
-	btn_cambiar.custom_minimum_size = Vector2(300, 76)
+	btn_cambiar.custom_minimum_size = Vector2(310, 82)
 	btn_cambiar.focus_mode = Control.FOCUS_NONE
 	btn_cambiar.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	btn_cambiar.add_theme_font_override("font", FONT)
-	btn_cambiar.add_theme_font_size_override("font_size", 22)
-	btn_cambiar.add_theme_color_override("font_color", Color(0.82, 0.85, 0.89, 0.92))
+	if FONT: btn_cambiar.add_theme_font_override("font", FONT)
+	btn_cambiar.add_theme_font_size_override("font_size", 20)
+	btn_cambiar.add_theme_color_override("font_color", Color(0.86, 0.89, 0.94, 0.90))
+	btn_cambiar.add_theme_color_override("font_hover_color", Color(1.0, 0.88, 0.88, 1.0))
 	var sb_camb := StyleBoxFlat.new()
-	sb_camb.bg_color = Color(0.09, 0.10, 0.12, 0.88)
-	sb_camb.set_border_width_all(1)
-	sb_camb.border_color = Color(0.78, 0.81, 0.85, 0.25)
-	sb_camb.set_corner_radius_all(12)
+	sb_camb.bg_color = Color(1.0, 1.0, 1.0, 0.065)
+	sb_camb.set_border_width_all(0)
+	sb_camb.set_corner_radius_all(18)
 	btn_cambiar.add_theme_stylebox_override("normal", sb_camb)
 	var sb_camb_hov := sb_camb.duplicate() as StyleBoxFlat
-	sb_camb_hov.border_color = Color(0.78, 0.28, 0.26, 0.92)
+	sb_camb_hov.bg_color = Color(0.78, 0.28, 0.26, 0.34)
 	btn_cambiar.add_theme_stylebox_override("hover", sb_camb_hov)
+	btn_cambiar.add_theme_stylebox_override("pressed", sb_camb_hov)
 	hbox_btns.add_child(btn_cambiar)
 
-	add_child(card)
-
-	# Entrada animada de la tarjeta
-	card.pivot_offset = card.size * 0.5
-	card.modulate.a = 0.0
-	card.scale = Vector2(0.92, 0.92)
+	# Entrada animada del overlay y tarjeta
+	overlay.modulate.a = 0.0
+	card.scale = Vector2(0.93, 0.93)
 	var tw_in := create_tween()
 	tw_in.set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw_in.tween_property(card, "modulate:a", 1.0, 0.26)
-	tw_in.tween_property(card, "scale", Vector2.ONE, 0.30)
+	tw_in.tween_property(overlay, "modulate:a", 1.0, 0.26)
+	tw_in.tween_property(card, "scale", Vector2.ONE, 0.36).set_trans(Tween.TRANS_BACK)
 
-	# Fase 1 -> 2 -> 3 de análisis épico
+	# Pulso suave del halo mientras analiza
+	var tw_pulse := create_tween().set_loops()
+	tw_pulse.tween_property(ring_outer, "modulate:a", 0.40, 0.72).set_trans(Tween.TRANS_SINE)
+	tw_pulse.tween_property(ring_outer, "modulate:a", 1.0, 0.72).set_trans(Tween.TRANS_SINE)
+
+	# Fases de analisis
 	var tw_prog := create_tween()
-	tw_prog.tween_property(barra, "value", 35.0, 1.05).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw_prog.tween_property(barra, "value", 36.0, 0.95).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	await tw_prog.finished
-	if not is_instance_valid(card):
+	if not is_instance_valid(overlay):
 		return
 
-	var prov_txt := provider.to_upper() if not provider.is_empty() else "OAUTH"
-	lbl_telemetria.text = "> PERFIL ENCONTRADO (%s)  -  CARGANDO DATOS..." % prov_txt
+	lbl_telemetria.text = "PERFIL ENCONTRADO (%s)  ·  CARGANDO DATOS..." % prov_txt
 	var tw_prog2 := create_tween()
-	tw_prog2.tween_property(barra, "value", 74.0, 1.15).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw_prog2.tween_property(barra, "value", 76.0, 1.0).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	await tw_prog2.finished
-	if not is_instance_valid(card):
+	if not is_instance_valid(overlay):
 		return
 
-	lbl_telemetria.text = "> SINCRONIZANDO IDENTIFICADOR Y PROGRESO EN LA NUBE..."
+	lbl_telemetria.text = "SINCRONIZANDO IDENTIFICADOR Y PROGRESO..."
 	var tw_prog3 := create_tween()
-	tw_prog3.tween_property(barra, "value", 100.0, 1.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw_prog3.tween_property(barra, "value", 100.0, 0.9).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	await tw_prog3.finished
-	if not is_instance_valid(card):
+	if not is_instance_valid(overlay):
 		return
 
-	# Obtener nombre e ID ya sincronizados (por si perfil_cargado ya respondió)
-	var nombre_final := nombre_pj
+	# Leer datos reales sincronizados de DatosUsuario (sin sobrescribir con INVITADO_PRUEBA)
+	var nombre_final := _resolver_nombre_cuenta(nombre_pj)
 	var id_mostrar := "001"
+	var nivel_txt := "LVL 0"
+	var monedas_txt := "$ 5.000"
 	var du := get_node_or_null("/root/DatosUsuario")
 	if du:
-		if not str(du.nombre_usuario).strip_edges().is_empty():
-			nombre_final = str(du.nombre_usuario).strip_edges()
 		if not str(du.id_usuario).strip_edges().is_empty():
 			id_mostrar = str(du.id_usuario).strip_edges()
+		if "avatar_texture" in du and du.avatar_texture != null:
+			_aplicar_avatar.call(du.avatar_texture)
+		if "nivel" in du:
+			nivel_txt = "LVL %d" % int(du.nivel)
+		if "monedas" in du:
+			var m_val := int(du.monedas)
+			var m_str := str(m_val)
+			var out_m := ""
+			var cnt := 0
+			for i in range(m_str.length() - 1, -1, -1):
+				if cnt > 0 and cnt % 3 == 0:
+					out_m = "." + out_m
+				out_m = m_str[i] + out_m
+				cnt += 1
+			monedas_txt = "$ " + out_m
 
-	# Cambio a estado ENCONTRADO (chulo verde + sonido + bienvenida)
-	sb_badge.bg_color = Color(0.08, 0.24, 0.14, 0.95)
-	sb_badge.border_color = Color(0.24, 0.86, 0.48, 1.0)
-	sb_fill.bg_color = Color(0.24, 0.86, 0.48, 1.0)
-	lbl_icon.text = "✓"
-	lbl_icon.add_theme_font_size_override("font_size", 68)
-	lbl_icon.add_theme_color_override("font_color", Color(0.28, 0.95, 0.54, 1.0))
+	# Transicion suave a estado VERIFICADO
+	tw_pulse.kill()
+	ring_outer.modulate.a = 1.0
+	sb_outer.bg_color = Color(0.22, 0.84, 0.48, 0.16)
+	sb_outer.shadow_color = Color(0.22, 0.84, 0.48, 0.30)
+	sb_pdot.bg_color = Color(0.30, 0.94, 0.54, 1.0)
+	sb_prov.bg_color = Color(0.10, 0.28, 0.17, 0.48)
+	sb_fill.bg_color = Color(0.30, 0.94, 0.54, 1.0)
+
+	_avatar_listo[0] = true
+	if avatar_rect.texture == null:
+		lbl_icon.visible = false
+		check_ico.visible = true
+	else:
+		lbl_icon.visible = false
+		check_ico.visible = false
+		avatar_rect.visible = true
+		avatar_rect.modulate.a = 0.0
+		create_tween().tween_property(avatar_rect, "modulate:a", 1.0, 0.28).set_trans(Tween.TRANS_CUBIC)
+		verified_dot.visible = true
+		verified_dot.pivot_offset = verified_dot.size * 0.5
+		verified_dot.scale = Vector2(0.4, 0.4)
+		create_tween().tween_property(verified_dot, "scale", Vector2.ONE, 0.34).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 	var sfx_path := "res://recursos/efectos/checkpoint.mp3"
 	if ResourceLoader.exists(sfx_path):
@@ -594,25 +881,34 @@ func _mostrar_secuencia_verificacion(nombre_pj: String, provider: String) -> voi
 		sfx.finished.connect(sfx.queue_free)
 		sfx.play()
 
-	badge.pivot_offset = badge.size * 0.5
-	badge.scale = Vector2(0.5, 0.5)
-	var tw_check := create_tween()
-	tw_check.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw_check.tween_property(badge, "scale", Vector2.ONE, 0.36)
+	ring_wrap.pivot_offset = ring_wrap.size * 0.5
+	ring_wrap.scale = Vector2(0.88, 0.88)
+	create_tween().tween_property(ring_wrap, "scale", Vector2.ONE, 0.36).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 	lbl_prov.text = "CONEXION %s ACTIVA" % prov_txt
-	lbl_prov.add_theme_color_override("font_color", Color(0.32, 0.90, 0.56, 0.9))
+	lbl_prov.add_theme_color_override("font_color", Color(0.42, 0.96, 0.64, 1.0))
 	lbl_id_badge.text = "ID #%s" % id_mostrar
 	badge_id.visible = true
 
-	lbl_estado.text = "BIENVENIDO, " + nombre_final
-	lbl_estado.add_theme_color_override("font_color", Color(0.95, 0.97, 0.99, 1.0))
-	lbl_telemetria.text = "CUENTA VERIFICADA Y LISTA PARA CONDUCIR"
-	lbl_telemetria.add_theme_color_override("font_color", Color(0.32, 0.90, 0.56, 0.95))
+	lbl_kicker.text = "BIENVENIDO DE VUELTA"
+	lbl_kicker.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.92))
+	lbl_estado.text = nombre_final.to_upper()
+	lbl_estado.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0, 1.0))
+	lbl_telemetria.text = "CUENTA VERIFICADA  ·  LISTO PARA TRABAJAR"
+	lbl_telemetria.add_theme_color_override("font_color", Color(0.38, 0.92, 0.58, 0.96))
 
+	stat_valores[0].text = prov_txt
+	stat_valores[1].text = nivel_txt
+	stat_valores[2].text = monedas_txt
+	stat_valores[2].add_theme_color_override("font_color", Color(0.96, 0.80, 0.42, 1.0))
+
+	# Ocultar barra suavemente y revelar resumen + botones
+	barra.visible = false
+	stats_row.visible = true
 	hbox_btns.visible = true
-	var tw_btns := create_tween()
-	tw_btns.tween_property(hbox_btns, "modulate:a", 1.0, 0.25)
+	var tw_rev := create_tween().set_parallel(true)
+	tw_rev.tween_property(stats_row, "modulate:a", 1.0, 0.28).set_trans(Tween.TRANS_CUBIC)
+	tw_rev.tween_property(hbox_btns, "modulate:a", 1.0, 0.32).set_delay(0.06).set_trans(Tween.TRANS_CUBIC)
 
 	btn_continuar.pressed.connect(func():
 		btn_continuar.disabled = true
@@ -622,7 +918,7 @@ func _mostrar_secuencia_verificacion(nombre_pj: String, provider: String) -> voi
 		var sb := get_node_or_null("/root/SupabaseManager")
 		if sb and sb.has_method("cerrar_sesion"):
 			sb.cerrar_sesion()
-		card.queue_free()
+		overlay.queue_free()
 		if panel_login:
 			panel_login.visible = true
 	)
@@ -1231,6 +1527,62 @@ func _conectar_red_social(node_path: String, url: String) -> void:
 	elif DEBUG:
 		print("LoginScreen: Nodo de red social no encontrado: ", node_path)
 
+func _crear_barra_legal_login() -> void:
+	if get_node_or_null("BarraLegalLogin"):
+		return
+	var hbox := HBoxContainer.new()
+	hbox.name = "BarraLegalLogin"
+	hbox.anchor_left = 0.0
+	hbox.anchor_right = 0.0
+	hbox.anchor_top = 1.0
+	hbox.anchor_bottom = 1.0
+	hbox.offset_left = 56.0
+	hbox.offset_right = 1040.0
+	hbox.offset_top = -56.0
+	hbox.offset_bottom = -18.0
+	hbox.alignment = BoxContainer.ALIGNMENT_BEGIN
+	hbox.add_theme_constant_override("separation", 18)
+
+	var items := [
+		["PRIVACIDAD", "privacidad", "Nuestra Tierra recopila unicamente los datos necesarios para tu cuenta (correo, nombre de usuario y progreso de juego en Supabase) y anuncios gestionados por Google AdMob. Nunca vendemos tu informacion personal."],
+		["TERMINOS", "terminos", "Al iniciar sesion en Nuestra Tierra aceptas respetar las normas de convivencia en Convoy Online y no utilizar trampas, mods ni modificaciones no autorizadas."],
+		["ELIMINAR DATOS", "eliminacion", "Puedes solicitar la eliminacion total de tu cuenta y datos asociados desde nuestros canales oficiales de soporte o la configuracion web."],
+		["SOPORTE", "soporte", "Contacta al equipo de Panter Studio desde nuestro servidor oficial de Discord o redes sociales."],
+	]
+	for i in items.size():
+		var item: Array = items[i]
+		var b := Button.new()
+		b.text = item[0]
+		b.flat = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		if FONT: b.add_theme_font_override("font", FONT)
+		b.add_theme_font_size_override("font_size", 15)
+		b.add_theme_color_override("font_color", Color(0.86, 0.88, 0.92, 0.78))
+		b.add_theme_color_override("font_hover_color", Color(0.95, 0.76, 0.36, 1.0))
+		b.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.65))
+		b.add_theme_constant_override("shadow_offset_x", 0)
+		b.add_theme_constant_override("shadow_offset_y", 2)
+		var clave: String = item[1]
+		var titulo_m: String = item[0]
+		var cuerpo_m: String = item[2]
+		b.pressed.connect(func():
+			var sm := get_node_or_null("/root/SettingsManager")
+			if sm and sm.has_method("abrir_url_legal"):
+				sm.call("abrir_url_legal", clave)
+			else:
+				_mostrar_modal_legal(titulo_m, cuerpo_m)
+		)
+		hbox.add_child(b)
+		if i < items.size() - 1:
+			var dot := Label.new()
+			dot.text = "·"
+			dot.add_theme_font_size_override("font_size", 18)
+			dot.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.65))
+			hbox.add_child(dot)
+
+	add_child(hbox)
+
 func _show_loading(should_show: bool, text: String = "Cargando...") -> void:
 	if loading_overlay:
 		loading_overlay.visible = should_show
@@ -1254,73 +1606,534 @@ func _mostrar_error(label: Label, msg: String) -> void:
 		if label.text == msg: label.text = ""
 
 func _aplicar_diseno_visual() -> void:
-	# Estilo Automotive Glassmorphism
-	var style_panel := StyleBoxFlat.new()
-	style_panel.bg_color = Color(0.06, 0.07, 0.08, 0.90)
-	style_panel.set_border_width_all(1)
-	style_panel.border_color = Color(0.78, 0.81, 0.85, 0.24)
-	style_panel.set_corner_radius_all(16)
-	style_panel.shadow_color = Color(0, 0, 0, 0.55)
-	style_panel.shadow_size = 16
-	style_panel.shadow_offset = Vector2(0, 6)
-	style_panel.content_margin_left = 32
-	style_panel.content_margin_right = 32
-	style_panel.content_margin_top = 28
-	style_panel.content_margin_bottom = 28
-
-	for p in [panel_login, panel_registro, panel_nombre_usuario]:
-		if p:
-			p.add_theme_stylebox_override("panel", style_panel)
-
-	# Transición suave de entrada en la tarjeta principal
+	# Entrada suave del panel lateral derecho (sin pisar el diseno de Login.tscn)
 	if panel_login:
-		panel_login.pivot_offset = panel_login.size * 0.5
 		panel_login.modulate.a = 0.0
-		panel_login.scale = Vector2(0.94, 0.94)
+		var target_left := panel_login.offset_left
+		panel_login.offset_left = target_left + 70.0
+		panel_login.offset_right = 70.0
 		var tw := create_tween()
 		tw.set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		tw.tween_property(panel_login, "modulate:a", 1.0, 0.28)
-		tw.tween_property(panel_login, "scale", Vector2.ONE, 0.32)
+		tw.tween_property(panel_login, "modulate:a", 1.0, 0.36)
+		tw.tween_property(panel_login, "offset_left", target_left, 0.42)
+		tw.tween_property(panel_login, "offset_right", 0.0, 0.42)
 
-	var style_input := StyleBoxFlat.new()
-	style_input.bg_color = Color(0.04, 0.05, 0.06, 0.85)
-	style_input.set_border_width_all(1)
-	style_input.border_color = Color(0.78, 0.81, 0.85, 0.22)
-	style_input.set_corner_radius_all(10)
-	
-	for input in [input_email_login, input_pass_login, input_nombre_final]:
-		if input:
-			input.add_theme_stylebox_override("normal", style_input)
-			input.add_theme_stylebox_override("focus", style_input)
+	# Carrusel con transicion de fundido suave entre los fondos de login
+	_iniciar_carrusel_fondos()
 
-	# Aplicar fuente consistente (Moderniz) a paneles, inputs, botones y labels de error
-	for p in [panel_login, panel_registro, panel_nombre_usuario]:
-		if p:
-			p.add_theme_font_override("font", FONT)
-			p.add_theme_font_size_override("font_size", 18)
+	# Marca hero + estado + pilares del juego en el espacio izquierdo (sin tapar el camion)
+	_construir_hero_izquierdo()
 
+	# Botones de redes sociales mas grandes con iconos SVG vectoriales y acento de marca al hover
+	_estilizar_botones_redes()
+
+	# Hover scale en BtnGoogle (manteniendo el estilo blanco limpio de Login.tscn)
+	var btn_g := get_node_or_null("%BtnGoogle") as Button
+	if btn_g and not btn_g.mouse_entered.is_connected(_on_btn_login_hover_enter.bind(btn_g)):
+		btn_g.mouse_entered.connect(_on_btn_login_hover_enter.bind(btn_g))
+		btn_g.mouse_exited.connect(_on_btn_login_hover_exit.bind(btn_g))
+
+	# Aplicar fuente consistente (sin inflar BtnGoogle a 36px)
 	for input in [input_email_login, input_pass_login, input_nombre_final]:
 		if input:
 			input.add_theme_font_override("font", FONT)
-			input.add_theme_font_size_override("font_size", 36)
-
-	var btn_names: Array = ["%BtnIngresar", "%BtnGoogle", "%BtnInvitado", "%BtnTestGuardar", "%BtnCerrar", "%BtnRegistrar", "%BtnVolverLogin", "%BtnConfirmar"]
-	for name in btn_names:
-		if has_node(name):
-			var b = get_node(name)
-			b.add_theme_font_override("font", FONT)
-			b.add_theme_font_size_override("font_size", 36)
+			input.add_theme_font_size_override("font_size", 28)
 
 	for lbl in [label_error_login, label_error_reg, label_error_nombre]:
 		if lbl:
 			lbl.add_theme_font_override("font", FONT)
-			lbl.add_theme_font_size_override("font_size", 28)
+			lbl.add_theme_font_size_override("font_size", 18)
 
-	# Efecto hover sencillo para el botón invitado
-	if has_node("%BtnInvitado"):
-		%BtnInvitado.mouse_entered.connect(func(): %BtnInvitado.rect_scale = Vector2(1.04, 1.04))
-		%BtnInvitado.mouse_exited.connect(func(): %BtnInvitado.rect_scale = Vector2(1, 1))
 
+var _fondos_login: Array[Texture2D] = []
+var _fondo_idx: int = 0
+var _fondo_activo: bool = false
+
+func _cargar_textura_fondo(ruta: String) -> Texture2D:
+	if ResourceLoader.exists(ruta):
+		var res := load(ruta) as Texture2D
+		if res:
+			return res
+	var abs_path := ProjectSettings.globalize_path(ruta)
+	if FileAccess.file_exists(abs_path):
+		var img := Image.load_from_file(abs_path)
+		if img and not img.is_empty():
+			return ImageTexture.create_from_image(img)
+	return null
+
+func _iniciar_carrusel_fondos() -> void:
+	var fondo := get_node_or_null("Fondo") as TextureRect
+	if not fondo:
+		return
+
+	_fondos_login.clear()
+	for ruta in [
+		"res://recursos/ui/fondo_login.png",
+		"res://recursos/ui/fondo_login_2.png",
+		"res://recursos/ui/fondo_login_3.png",
+	]:
+		var tex := _cargar_textura_fondo(ruta)
+		if tex:
+			_fondos_login.append(tex)
+
+	# Ken Burns muy sutil en el fondo panoramico
+	var piv := fondo.size * 0.5 if fondo.size.x > 10.0 else Vector2(1196.0, 540.0)
+	fondo.pivot_offset = piv
+	var tw_bg := create_tween().set_loops()
+	tw_bg.tween_property(fondo, "scale", Vector2(1.05, 1.05), 18.0).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tw_bg.tween_property(fondo, "scale", Vector2.ONE, 18.0).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+	if _fondos_login.size() < 2 or _fondo_activo:
+		return
+
+	var overlay := get_node_or_null("FondoCrossfade") as TextureRect
+	if not overlay:
+		overlay = TextureRect.new()
+		overlay.name = "FondoCrossfade"
+		overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		overlay.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		overlay.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		overlay.modulate.a = 0.0
+		overlay.pivot_offset = piv
+		add_child(overlay)
+		move_child(overlay, fondo.get_index() + 1)
+
+	var tw_ov := create_tween().set_loops()
+	tw_ov.tween_property(overlay, "scale", Vector2(1.05, 1.05), 18.0).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tw_ov.tween_property(overlay, "scale", Vector2.ONE, 18.0).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+	_fondo_activo = true
+	_fondo_idx = 0
+	_ciclar_fondo_login(fondo, overlay)
+
+func _exit_tree() -> void:
+	_fondo_activo = false
+
+func _ciclar_fondo_login(base: TextureRect, overlay: TextureRect) -> void:
+	while _fondo_activo and is_instance_valid(base) and is_instance_valid(overlay):
+		await get_tree().create_timer(7.5).timeout
+		if not is_instance_valid(base) or not is_instance_valid(overlay):
+			return
+		var next_idx := (_fondo_idx + 1) % _fondos_login.size()
+		overlay.texture = _fondos_login[next_idx]
+		overlay.modulate.a = 0.0
+		var tw := create_tween()
+		tw.tween_property(overlay, "modulate:a", 1.0, 1.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		await tw.finished
+		if not is_instance_valid(base) or not is_instance_valid(overlay):
+			return
+		base.texture = _fondos_login[next_idx]
+		overlay.modulate.a = 0.0
+		_fondo_idx = next_idx
+
+func _construir_hero_izquierdo() -> void:
+	if get_node_or_null("HeroIzquierdo"):
+		return
+
+	# Degradado sutil en el borde izquierdo para legibilidad sin oscurecer el camion
+	var shade := TextureRect.new()
+	shade.name = "HeroLeftShade"
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shade.anchor_left = 0.0
+	shade.anchor_right = 0.0
+	shade.anchor_top = 0.0
+	shade.anchor_bottom = 1.0
+	shade.offset_right = 680.0
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+	grad.colors = PackedColorArray([
+		Color(0.02, 0.03, 0.04, 0.68),
+		Color(0.02, 0.03, 0.04, 0.24),
+		Color(0.02, 0.03, 0.04, 0.0),
+	])
+	var gtex := GradientTexture2D.new()
+	gtex.gradient = grad
+	gtex.width = 256
+	gtex.height = 8
+	shade.texture = gtex
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	add_child(shade)
+	# Colocar detras del PanelLogin y botones
+	var idx_bg := 2
+	if get_node_or_null("FondoBottomShade"):
+		idx_bg = get_node("FondoBottomShade").get_index() + 1
+	move_child(shade, idx_bg)
+
+	var hero := Control.new()
+	hero.name = "HeroIzquierdo"
+	hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hero.anchor_left = 0.0
+	hero.anchor_right = 0.0
+	hero.anchor_top = 0.0
+	hero.anchor_bottom = 1.0
+	hero.offset_right = 1120.0
+	add_child(hero)
+	if panel_login:
+		move_child(hero, panel_login.get_index())
+
+	# --- Bloque superior izquierdo: Marca + Version + Estado en linea ---
+	var top_col := VBoxContainer.new()
+	top_col.name = "BrandTopCol"
+	top_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_col.offset_left = 56.0
+	top_col.offset_top = 48.0
+	top_col.add_theme_constant_override("separation", 14)
+	hero.add_child(top_col)
+
+	var brand_row := HBoxContainer.new()
+	brand_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	brand_row.add_theme_constant_override("separation", 16)
+	top_col.add_child(brand_row)
+
+	var accent_bar := ColorRect.new()
+	accent_bar.custom_minimum_size = Vector2(6, 82)
+	accent_bar.color = Color(0.88, 0.68, 0.28, 0.96)
+	brand_row.add_child(accent_bar)
+
+	var brand_txt := VBoxContainer.new()
+	brand_txt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	brand_txt.add_theme_constant_override("separation", 6)
+	brand_row.add_child(brand_txt)
+
+	var title_row := HBoxContainer.new()
+	title_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title_row.add_theme_constant_override("separation", 18)
+	brand_txt.add_child(title_row)
+
+	var lbl_name := Label.new()
+	lbl_name.text = "NUESTRA TIERRA"
+	if FONT: lbl_name.add_theme_font_override("font", FONT)
+	lbl_name.add_theme_font_size_override("font_size", 46)
+	lbl_name.add_theme_color_override("font_color", Color(0.97, 0.98, 1.0, 0.98))
+	lbl_name.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.78))
+	lbl_name.add_theme_constant_override("shadow_offset_y", 3)
+	title_row.add_child(lbl_name)
+
+	var ver := str(ProjectSettings.get_setting("application/config/version", "0.0.8"))
+	var ver_pill := PanelContainer.new()
+	ver_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var sb_ver := StyleBoxFlat.new()
+	sb_ver.bg_color = Color(0.88, 0.68, 0.28, 0.22)
+	sb_ver.set_border_width_all(1)
+	sb_ver.border_color = Color(0.88, 0.68, 0.28, 0.80)
+	sb_ver.set_corner_radius_all(8)
+	sb_ver.content_margin_left = 12
+	sb_ver.content_margin_right = 12
+	sb_ver.content_margin_top = 5
+	sb_ver.content_margin_bottom = 5
+	ver_pill.add_theme_stylebox_override("panel", sb_ver)
+	var lbl_ver := Label.new()
+	lbl_ver.text = "v%s" % ver
+	if FONT: lbl_ver.add_theme_font_override("font", FONT)
+	lbl_ver.add_theme_font_size_override("font_size", 17)
+	lbl_ver.add_theme_color_override("font_color", Color(0.96, 0.80, 0.42, 1.0))
+	ver_pill.add_child(lbl_ver)
+	title_row.add_child(ver_pill)
+
+	var lbl_sub := Label.new()
+	lbl_sub.text = "SIMULADOR DE TRABAJOS  ·  COLOMBIA"
+	if FONT: lbl_sub.add_theme_font_override("font", FONT)
+	lbl_sub.add_theme_font_size_override("font_size", 21)
+	lbl_sub.add_theme_color_override("font_color", Color(0.88, 0.90, 0.94, 0.90))
+	lbl_sub.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.78))
+	lbl_sub.add_theme_constant_override("shadow_offset_y", 2)
+	brand_txt.add_child(lbl_sub)
+
+	# Capsula de estado en vivo con punto verde titilando
+	var status_pill := PanelContainer.new()
+	status_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var sb_st := StyleBoxFlat.new()
+	sb_st.bg_color = Color(0.04, 0.05, 0.07, 0.68)
+	sb_st.set_border_width_all(1)
+	sb_st.border_color = Color(1.0, 1.0, 1.0, 0.16)
+	sb_st.set_corner_radius_all(20)
+	sb_st.content_margin_left = 16
+	sb_st.content_margin_right = 18
+	sb_st.content_margin_top = 8
+	sb_st.content_margin_bottom = 8
+	status_pill.add_theme_stylebox_override("panel", sb_st)
+	top_col.add_child(status_pill)
+
+	var status_row := HBoxContainer.new()
+	status_row.add_theme_constant_override("separation", 10)
+	status_pill.add_child(status_row)
+
+	var dot_panel := Panel.new()
+	dot_panel.custom_minimum_size = Vector2(12, 12)
+	dot_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var sb_dot := StyleBoxFlat.new()
+	sb_dot.bg_color = Color(0.24, 0.90, 0.50, 1.0)
+	sb_dot.set_corner_radius_all(6)
+	dot_panel.add_theme_stylebox_override("panel", sb_dot)
+	status_row.add_child(dot_panel)
+
+	var lbl_st := Label.new()
+	lbl_st.text = "CONVOY 24/7 EN LINEA"
+	if FONT: lbl_st.add_theme_font_override("font", FONT)
+	lbl_st.add_theme_font_size_override("font_size", 16)
+	lbl_st.add_theme_color_override("font_color", Color(0.88, 0.96, 0.91, 0.95))
+	status_row.add_child(lbl_st)
+
+	var tw_dot := create_tween().set_loops()
+	tw_dot.tween_property(dot_panel, "modulate:a", 0.30, 0.85).set_trans(Tween.TRANS_SINE)
+	tw_dot.tween_property(dot_panel, "modulate:a", 1.0, 0.85).set_trans(Tween.TRANS_SINE)
+
+	# --- Tira compacta inferior izquierda: 3 pilares del juego ---
+	var cards_row := HBoxContainer.new()
+	cards_row.name = "HeroFeaturesRow"
+	cards_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cards_row.anchor_left = 0.0
+	cards_row.anchor_right = 0.0
+	cards_row.anchor_top = 1.0
+	cards_row.anchor_bottom = 1.0
+	cards_row.offset_left = 56.0
+	cards_row.offset_right = 1040.0
+	cards_row.offset_top = -172.0
+	cards_row.offset_bottom = -84.0
+	cards_row.add_theme_constant_override("separation", 16)
+	hero.add_child(cards_row)
+
+	var features := [
+		["CONVOY ONLINE", "SALAS 24/7 Y MAPAS EN LINEA"],
+		["RUTAS Y CARGA", "ENTREGAS Y MISIONES DIARIAS"],
+		["EDITOR CON IA", "CREA MAPAS EN SEGUNDOS"],
+	]
+	var card_nodes: Array[Control] = []
+	for f in features:
+		var card := PanelContainer.new()
+		card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var sb_c := StyleBoxFlat.new()
+		sb_c.bg_color = Color(0.04, 0.05, 0.07, 0.58)
+		sb_c.set_border_width_all(1)
+		sb_c.border_width_top = 2
+		sb_c.border_color = Color(0.88, 0.68, 0.28, 0.48)
+		sb_c.set_corner_radius_all(12)
+		sb_c.content_margin_left = 18
+		sb_c.content_margin_right = 18
+		sb_c.content_margin_top = 14
+		sb_c.content_margin_bottom = 14
+		card.add_theme_stylebox_override("panel", sb_c)
+
+		var cv := VBoxContainer.new()
+		cv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cv.add_theme_constant_override("separation", 5)
+		cv.alignment = BoxContainer.ALIGNMENT_CENTER
+		card.add_child(cv)
+
+		var lt := Label.new()
+		lt.text = f[0]
+		if FONT: lt.add_theme_font_override("font", FONT)
+		lt.add_theme_font_size_override("font_size", 16)
+		lt.add_theme_color_override("font_color", Color(0.95, 0.78, 0.38, 0.96))
+		cv.add_child(lt)
+
+		var ld := Label.new()
+		ld.text = f[1]
+		if FONT: ld.add_theme_font_override("font", FONT)
+		ld.add_theme_font_size_override("font_size", 12)
+		ld.add_theme_color_override("font_color", Color(0.84, 0.87, 0.92, 0.76))
+		cv.add_child(ld)
+
+		cards_row.add_child(card)
+		card_nodes.append(card)
+
+	# Entrada escalonada suave
+	top_col.modulate.a = 0.0
+	top_col.offset_left = 34.0
+	var tw_top := create_tween()
+	tw_top.set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw_top.tween_property(top_col, "modulate:a", 1.0, 0.42)
+	tw_top.tween_property(top_col, "offset_left", 56.0, 0.45)
+
+	for i in card_nodes.size():
+		var cn := card_nodes[i]
+		cn.modulate.a = 0.0
+		var tw_c := create_tween()
+		tw_c.tween_interval(0.14 + i * 0.08)
+		tw_c.tween_property(cn, "modulate:a", 1.0, 0.34).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+func _on_btn_login_hover_enter(ctrl: Control) -> void:
+	ctrl.pivot_offset = ctrl.size * 0.5
+	create_tween().tween_property(ctrl, "scale", Vector2(1.02, 1.02), 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+func _on_btn_login_hover_exit(ctrl: Control) -> void:
+	ctrl.pivot_offset = ctrl.size * 0.5
+	create_tween().tween_property(ctrl, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+func _mostrar_modal_legal(titulo: String, cuerpo: String) -> void:
+	var prev := get_node_or_null("ModalLegalLogin")
+	if prev:
+		prev.queue_free()
+	var bg := ColorRect.new()
+	bg.name = "ModalLegalLogin"
+	bg.color = Color(0.02, 0.03, 0.04, 0.82)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			bg.queue_free()
+	)
+	add_child(bg)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(820, 380)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.07, 0.08, 0.96)
+	sb.set_border_width_all(1)
+	sb.border_width_top = 3
+	sb.border_color = Color(0.88, 0.68, 0.28, 0.88)
+	sb.set_corner_radius_all(18)
+	sb.content_margin_left = 38
+	sb.content_margin_right = 38
+	sb.content_margin_top = 32
+	sb.content_margin_bottom = 32
+	card.add_theme_stylebox_override("panel", sb)
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 20)
+	card.add_child(vb)
+
+	var lbl_t := Label.new()
+	lbl_t.text = titulo
+	lbl_t.add_theme_font_override("font", FONT)
+	lbl_t.add_theme_font_size_override("font_size", 28)
+	lbl_t.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 1.0))
+	lbl_t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(lbl_t)
+
+	var lbl_c := Label.new()
+	lbl_c.text = cuerpo
+	lbl_c.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_c.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lbl_c.add_theme_font_size_override("font_size", 22)
+	lbl_c.add_theme_color_override("font_color", Color(0.88, 0.90, 0.93, 0.95))
+	lbl_c.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(lbl_c)
+
+	var btn_ok := Button.new()
+	btn_ok.text = "ENTENDIDO"
+	btn_ok.custom_minimum_size = Vector2(220, 58)
+	btn_ok.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	btn_ok.add_theme_font_override("font", FONT)
+	btn_ok.add_theme_font_size_override("font_size", 22)
+	var sb_ok := StyleBoxFlat.new()
+	sb_ok.bg_color = Color(0.88, 0.68, 0.28, 0.95)
+	sb_ok.set_corner_radius_all(10)
+	btn_ok.add_theme_stylebox_override("normal", sb_ok)
+	btn_ok.add_theme_color_override("font_color", Color(0.08, 0.06, 0.03))
+	btn_ok.pressed.connect(func(): bg.queue_free())
+	vb.add_child(btn_ok)
+
+func _estilizar_botones_redes() -> void:
+	var hbox := get_node_or_null("PanelLogin/VBoxContainer/HBoxContainer") as HBoxContainer
+	if hbox:
+		hbox.add_theme_constant_override("separation", 18)
+
+	var config_redes := [
+		["%Discord", "res://recursos/redes sociales/svg/discord.svg", Color(0.345, 0.396, 0.949, 0.95), "Discord"],
+		["%Facebook", "res://recursos/redes sociales/svg/facebook.svg", Color(0.094, 0.467, 0.949, 0.95), "Facebook"],
+		["%Instagram", "res://recursos/redes sociales/svg/instagram.svg", Color(0.882, 0.188, 0.424, 0.95), "Instagram"],
+		["%Tiktok", "res://recursos/redes sociales/svg/tiktok.svg", Color(0.996, 0.173, 0.333, 0.95), "TikTok"],
+		["%X", "res://recursos/redes sociales/svg/x.svg", Color(0.92, 0.94, 0.98, 0.95), "X"],
+		["%Youtube", "res://recursos/redes sociales/svg/youtube.svg", Color(1.0, 0.0, 0.20, 0.95), "YouTube"],
+		["%Whatsapp", "res://recursos/redes sociales/svg/whatsapp.svg", Color(0.145, 0.827, 0.400, 0.95), "WhatsApp"],
+	]
+
+	for entry in config_redes:
+		var node_path: String = entry[0]
+		var svg_path: String = entry[1]
+		var brand_color: Color = entry[2]
+		var nombre_red: String = entry[3]
+
+		var btn := get_node_or_null(node_path) as TextureButton
+		if not btn:
+			continue
+		if btn.get_node_or_null("BadgeBG"):
+			continue
+
+		btn.texture_normal = null
+		btn.custom_minimum_size = Vector2(76, 76)
+		btn.pivot_offset = Vector2(38, 38)
+		btn.tooltip_text = nombre_red
+		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+		# Fondo glass squircle
+		var bg := Panel.new()
+		bg.name = "BadgeBG"
+		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		var sb_norm := StyleBoxFlat.new()
+		sb_norm.bg_color = Color(1.0, 1.0, 1.0, 0.06)
+		sb_norm.set_border_width_all(1)
+		sb_norm.border_color = Color(1.0, 1.0, 1.0, 0.14)
+		sb_norm.set_corner_radius_all(18)
+		bg.add_theme_stylebox_override("panel", sb_norm)
+		btn.add_child(bg)
+
+		# Estilo hover con color de marca y brillo suave
+		var sb_hov := StyleBoxFlat.new()
+		var es_claro := nombre_red == "X"
+		sb_hov.bg_color = Color(0.16, 0.18, 0.22, 0.96) if es_claro else brand_color
+		sb_hov.set_border_width_all(1)
+		sb_hov.border_color = Color(1.0, 1.0, 1.0, 0.85) if es_claro else brand_color.lightened(0.28)
+		sb_hov.set_corner_radius_all(18)
+		sb_hov.shadow_size = 12
+		sb_hov.shadow_color = Color(brand_color.r, brand_color.g, brand_color.b, 0.42)
+
+		# Icono SVG vectorial nitido centrado
+		var ico := TextureRect.new()
+		ico.name = "BadgeIcon"
+		ico.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ico.anchor_left = 0.5
+		ico.anchor_top = 0.5
+		ico.anchor_right = 0.5
+		ico.anchor_bottom = 0.5
+		ico.offset_left = -18.0
+		ico.offset_top = -18.0
+		ico.offset_right = 18.0
+		ico.offset_bottom = 18.0
+		ico.modulate = Color(0.92, 0.94, 0.98, 0.92)
+		var tex: Texture2D = null
+		if FileAccess.file_exists(svg_path):
+			var svg_txt := FileAccess.get_file_as_string(svg_path)
+			var img := Image.new()
+			if img.load_svg_from_string(svg_txt, 4.0) == OK:
+				tex = ImageTexture.create_from_image(img)
+		if tex == null and ResourceLoader.exists(svg_path):
+			tex = load(svg_path) as Texture2D
+		ico.texture = tex
+		btn.add_child(ico)
+
+		btn.mouse_entered.connect(func():
+			bg.add_theme_stylebox_override("panel", sb_hov)
+			ico.modulate = Color(1.0, 1.0, 1.0, 1.0)
+			btn.pivot_offset = btn.size * 0.5
+			create_tween().tween_property(btn, "scale", Vector2(1.12, 1.12), 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		)
+		btn.mouse_exited.connect(func():
+			bg.add_theme_stylebox_override("panel", sb_norm)
+			ico.modulate = Color(0.92, 0.94, 0.98, 0.92)
+			btn.pivot_offset = btn.size * 0.5
+			create_tween().tween_property(btn, "scale", Vector2.ONE, 0.14).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		)
+
+
+func _on_social_hover_enter(ctrl: Control) -> void:
+	var tw := create_tween()
+	tw.tween_property(ctrl, "scale", Vector2(1.16, 1.16), 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+func _on_social_hover_exit(ctrl: Control) -> void:
+	var tw := create_tween()
+	tw.tween_property(ctrl, "scale", Vector2.ONE, 0.14).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 func _start_login_music() -> void:
 	# Crea un AudioStreamPlayer y reproduce la canción si está disponible

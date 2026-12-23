@@ -3,6 +3,8 @@ extends Control
 ## HubEditorMapas.gd — Taller de Mapas con estética Automotive Glassmorphism idéntica a MainMenuModerno
 
 const ESCENA_EDITOR_MAPAS := "res://mundo/editor_mapas/EditorMapas.tscn"
+const ESCENA_CARGADOR_MAPAS := "res://mundo/cargador_mapas/CargadorMapas.tscn"
+const PantallaCargaMapaScript = preload("res://mundo/cargador_mapas/PantallaCargaMapa.gd")
 const RepositorioComunidad := preload("res://mundo/editor_mapas/RepositorioMapasComunidad.gd")
 const UIEditorHelpers := preload("res://mundo/editor_mapas/ui/UIEditorHelpers.gd")
 const ESCENA_MENU_PRINCIPAL := "res://interfaz/pantallas/menu_principal/MainMenuModerno.tscn"
@@ -126,8 +128,10 @@ func _ready() -> void:
 	_repo_comunidad.subida_completada.connect(func(exito: bool, msg: String):
 		_mostrar_toast(msg)
 		_actualizar_saldo_esmeraldas()
-		if exito and _tab_actual == "galeria":
+		if exito:
 			_repo_comunidad.cargar_mapas_comunidad()
+			if _tab_actual == "mis_mapas":
+				_cambiar_tab("mis_mapas")
 	)
 	_construir_fondo_3d()
 	_construir_hud_flotante()
@@ -702,7 +706,11 @@ func _construir_vista_mis_mapas() -> void:
 		vb_card.add_child(lbl_n)
 
 		var lbl_meta := Label.new()
-		lbl_meta.text = "%d vias  •  %d objetos" % [m["num_vias"], m["num_objetos"]]
+		var id_pub_m := str(m.get("id_mapa_publicado", "")).strip_edges()
+		if id_pub_m.is_empty():
+			lbl_meta.text = "%d vias  •  %d objetos" % [m["num_vias"], m["num_objetos"]]
+		else:
+			lbl_meta.text = "%d vias  •  %d objetos  •  Enlazado: %s" % [m["num_vias"], m["num_objetos"], id_pub_m]
 		lbl_meta.add_theme_font_size_override("font_size", 17)
 		lbl_meta.add_theme_color_override("font_color", C_TEXT_MUTED)
 		_aplicar_fuente_cuerpo(lbl_meta)
@@ -1053,8 +1061,12 @@ func _poblar_grid_galeria() -> void:
 		var btn_jugar := Button.new()
 		var id_mapa_btn: String = str(item.get("id_mapa", ""))
 		var en_bib: bool = _repo_comunidad != null and _repo_comunidad.mapa_ya_descargado(id_mapa_btn)
+		var tiene_act: bool = en_bib and _repo_comunidad != null and _repo_comunidad.mapa_tiene_actualizacion(item)
 		var comprado_nube: bool = not en_bib and _repo_comunidad != null and _repo_comunidad.mapa_ya_comprado(id_mapa_btn)
-		btn_jugar.text = "▶   JUGAR (EN BIBLIOTECA)" if en_bib else ("⬇   RE-DESCARGAR (COMPRADO)" if comprado_nube else ("⬇   DESCARGAR  •  %d" % PRECIO_MAPA_ESMERALDAS))
+		if tiene_act:
+			btn_jugar.text = "↻   ACTUALIZAR MAPA (GRATIS)"
+		else:
+			btn_jugar.text = "▶   JUGAR (EN BIBLIOTECA)" if en_bib else ("⬇   RE-DESCARGAR (COMPRADO)" if comprado_nube else ("⬇   DESCARGAR  •  %d" % PRECIO_MAPA_ESMERALDAS))
 		if not en_bib and not comprado_nube and _tex_esmeralda:
 			btn_jugar.icon = _tex_esmeralda
 			btn_jugar.expand_icon = true
@@ -1071,21 +1083,22 @@ func _poblar_grid_galeria() -> void:
 		btn_jugar.add_theme_color_override("font_hover_color", Color(0.04, 0.05, 0.07, 1.0))
 		btn_jugar.add_theme_color_override("font_pressed_color", Color(0.04, 0.05, 0.07, 1.0))
 
+		var es_verde_bib := en_bib and not tiene_act
 		var sb_n := StyleBoxFlat.new()
-		sb_n.bg_color = Color(0.24, 0.78, 0.48, 0.96) if en_bib else Color(0.90, 0.67, 0.24, 0.96)
+		sb_n.bg_color = Color(0.24, 0.78, 0.48, 0.96) if es_verde_bib else Color(0.90, 0.67, 0.24, 0.96)
 		sb_n.set_corner_radius_all(12)
 		sb_n.set_border_width_all(2)
-		sb_n.border_color = Color(0.55, 0.96, 0.70, 0.95) if en_bib else Color(1.0, 0.85, 0.46, 0.95)
+		sb_n.border_color = Color(0.55, 0.96, 0.70, 0.95) if es_verde_bib else Color(1.0, 0.85, 0.46, 0.95)
 		sb_n.shadow_size = 8
-		sb_n.shadow_color = Color(0.24, 0.78, 0.48, 0.30) if en_bib else Color(0.90, 0.67, 0.24, 0.32)
+		sb_n.shadow_color = Color(0.24, 0.78, 0.48, 0.30) if es_verde_bib else Color(0.90, 0.67, 0.24, 0.32)
 
 		var sb_h := sb_n.duplicate() as StyleBoxFlat
-		sb_h.bg_color = Color(0.32, 0.86, 0.56, 1.0) if en_bib else Color(0.98, 0.76, 0.32, 1.0)
-		sb_h.border_color = Color(0.70, 1.0, 0.82, 1.0) if en_bib else Color(1.0, 0.92, 0.62, 1.0)
+		sb_h.bg_color = Color(0.32, 0.86, 0.56, 1.0) if es_verde_bib else Color(0.98, 0.76, 0.32, 1.0)
+		sb_h.border_color = Color(0.70, 1.0, 0.82, 1.0) if es_verde_bib else Color(1.0, 0.92, 0.62, 1.0)
 		sb_h.shadow_size = 12
 
 		var sb_p := sb_n.duplicate() as StyleBoxFlat
-		sb_p.bg_color = Color(0.18, 0.64, 0.38, 1.0) if en_bib else Color(0.76, 0.55, 0.18, 1.0)
+		sb_p.bg_color = Color(0.18, 0.64, 0.38, 1.0) if es_verde_bib else Color(0.76, 0.55, 0.18, 1.0)
 		sb_p.shadow_size = 4
 
 		btn_jugar.add_theme_stylebox_override("normal", sb_n)
@@ -1105,14 +1118,14 @@ func _poblar_grid_galeria() -> void:
 			var d_sc: int = absi((scroll_ref.scroll_vertical if is_instance_valid(scroll_ref) else 0) - int(drag_btn["scroll_ini"]))
 			if d_px >= 24.0 or d_sc >= 16:
 				return
-			if en_bib:
+			if en_bib and not tiene_act:
 				var res_b: Dictionary = _repo_comunidad.preparar_mapa_para_jugar(it_copy)
 				_mostrar_toast(str(res_b.get("mensaje", "")))
 				if res_b.get("exito", false):
 					_abrir_modal_modo_juego(str(res_b.get("ruta", "")), str(res_b.get("nombre", "Mapa")))
 				return
 			btn_ref.disabled = true
-			btn_ref.text = "DESCARGANDO..."
+			btn_ref.text = "ACTUALIZANDO..." if tiene_act else "DESCARGANDO..."
 			_repo_comunidad.descargar_y_preparar_async(it_copy, func(res: Dictionary):
 				if is_instance_valid(btn_ref):
 					btn_ref.disabled = false
@@ -1121,10 +1134,10 @@ func _poblar_grid_galeria() -> void:
 				if res.get("exito", false):
 					_poblar_grid_galeria()
 				elif is_instance_valid(btn_ref):
-					btn_ref.text = "⬇   DESCARGAR  •  %d" % PRECIO_MAPA_ESMERALDAS
-					if _tex_esmeralda:
+					btn_ref.text = "↻   ACTUALIZAR MAPA (GRATIS)" if tiene_act else ("⬇   DESCARGAR  •  %d" % PRECIO_MAPA_ESMERALDAS)
+					if not tiene_act and _tex_esmeralda:
 						btn_ref.icon = _tex_esmeralda
-			)
+			, tiene_act)
 		)
 		vb.add_child(btn_jugar)
 
@@ -1725,20 +1738,26 @@ func _listar_mapas_locales() -> Array[Dictionary]:
 						"nombre": str(d.get("nombre", fname.get_basename().capitalize())),
 						"autor": str(d.get("autor", "Local")),
 						"num_vias": (d.get("carreteras", []) as Array).size(),
-						"num_objetos": (d.get("objetos", []) as Array).size()
+						"num_objetos": (d.get("objetos", []) as Array).size(),
+						"id_mapa_publicado": str(d.get("id_mapa_publicado", "")),
+						"categoria_publicada": str(d.get("categoria_publicada", ""))
 					})
 		fname = dir.get_next()
 	dir.list_dir_end()
 	return res
 
 func _duplicar_mapa(ruta_origen: String, nombre_origen: String) -> void:
-	var f := FileAccess.open(ruta_origen, FileAccess.READ)
-	if not f:
+	var txt := _leer_texto_ntmap(ruta_origen)
+	if txt.is_empty():
 		return
 	var json := JSON.new()
-	if json.parse(f.get_as_text()) == OK and json.data is Dictionary:
+	if json.parse(txt) == OK and json.data is Dictionary:
 		var datos: Dictionary = json.data
 		datos["nombre"] = nombre_origen + " (Copia)"
+		datos.erase("id_mapa_publicado")
+		datos.erase("categoria_publicada")
+		datos.erase("autor_uid_publicado")
+		datos.erase("fecha_publicado")
 		var nueva_ruta := "%s/copia_%d.ntmap" % [DIR_MAPAS, Time.get_unix_time_from_system()]
 		var fw := FileAccess.open(nueva_ruta, FileAccess.WRITE)
 		if fw:
@@ -1746,7 +1765,6 @@ func _duplicar_mapa(ruta_origen: String, nombre_origen: String) -> void:
 			fw.close()
 			_mostrar_toast("Mapa duplicado.")
 			_cambiar_tab("mis_mapas")
-	f.close()
 
 func _eliminar_mapa(ruta: String) -> void:
 	if FileAccess.file_exists(ruta):
@@ -1847,14 +1865,21 @@ func _abrir_modal_modo_juego(ruta: String, nombre: String) -> void:
 	tw.tween_property(panel, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 func _jugar_mapa_directo(ruta: String, nombre: String) -> void:
-	UIEditorHelpers.crear_carga_sencilla(self, "CARGANDO MAPA...")
 	Engine.set_meta("nt_mp_modo_activo", false)
 	Engine.set_meta("nt_editor_mapa_ruta", ruta)
 	Engine.set_meta("nt_editor_mapa_nombre", nombre)
 	Engine.set_meta("nt_editor_mapa_plantilla", "valle_verde")
 	Engine.set_meta("nt_jugar_directo", true)
-	await get_tree().process_frame
-	get_tree().change_scene_to_file(ESCENA_EDITOR_MAPAS)
+	if Engine.has_meta("nt_mp_spawn_pos"):
+		Engine.remove_meta("nt_mp_spawn_pos")
+	var pantalla = PantallaCargaMapaScript.obtener_o_crear(get_tree(), nombre)
+	if pantalla:
+		await get_tree().process_frame
+		await pantalla.cargar_escena_con_hilo(ESCENA_CARGADOR_MAPAS)
+	else:
+		UIEditorHelpers.crear_carga_sencilla(self, "CARGANDO MAPA...")
+		await get_tree().process_frame
+		get_tree().change_scene_to_file(ESCENA_CARGADOR_MAPAS)
 
 func _abrir_en_editor(ruta: String, nombre: String, plantilla: String) -> void:
 	UIEditorHelpers.crear_carga_sencilla(self, "ABRIENDO EDITOR...")
@@ -1998,9 +2023,19 @@ func _actualizar_saldo_esmeraldas() -> void:
 	if is_instance_valid(_lbl_pases_mapa):
 		_lbl_pases_mapa.text = "%d" % pases
 
-func _abrir_modal_subida(ruta_mapa: String, nombre_mapa: String) -> void:
+func _abrir_modal_subida(ruta_mapa: String, nombre_mapa: String, id_pub_actualizar: String = "") -> void:
 	if is_instance_valid(_modal_subida):
 		_modal_subida.queue_free()
+
+	var id_act_limpio := id_pub_actualizar.strip_edges()
+	var es_actualizacion := not id_act_limpio.is_empty()
+
+	var datos_prev: Dictionary = {}
+	var txt_prev := _leer_texto_ntmap(ruta_mapa)
+	if not txt_prev.is_empty():
+		var jp := JSON.new()
+		if jp.parse(txt_prev) == OK and jp.data is Dictionary:
+			datos_prev = jp.data
 
 	_modal_subida = PanelContainer.new()
 	_modal_subida.set_anchors_preset(Control.PRESET_CENTER)
@@ -2021,13 +2056,16 @@ func _abrir_modal_subida(ruta_mapa: String, nombre_mapa: String) -> void:
 	mc.add_child(vb)
 
 	var lbl_t := Label.new()
-	lbl_t.text = "SUBIR MAPA: " + nombre_mapa.to_upper()
+	lbl_t.text = ("ACTUALIZAR MAPA: " if es_actualizacion else "SUBIR MAPA: ") + nombre_mapa.to_upper()
 	lbl_t.add_theme_font_size_override("font_size", 22)
 	lbl_t.add_theme_color_override("font_color", C_AMBER_BRIGHT)
 	if _fuente: lbl_t.add_theme_font_override("font", _fuente)
 	vb.add_child(lbl_t)
 
-	var cat_sel := {"val": "Sierra"}
+	var cat_inicial := str(datos_prev.get("categoria_publicada", "Sierra"))
+	if not (cat_inicial in ["Sierra", "Urbano", "Autopista"]):
+		cat_inicial = "Sierra"
+	var cat_sel := {"val": cat_inicial}
 	var hb_cat := HBoxContainer.new()
 	hb_cat.add_theme_constant_override("separation", 8)
 	vb.add_child(hb_cat)
@@ -2038,7 +2076,7 @@ func _abrir_modal_subida(ruta_mapa: String, nombre_mapa: String) -> void:
 		bc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		bc.custom_minimum_size = Vector2(0, 44)
 		if _fuente: bc.add_theme_font_override("font", _fuente)
-		_aplicar_estilo_nav(bc, c == "Sierra")
+		_aplicar_estilo_nav(bc, c == cat_inicial)
 		var c_str: String = c
 		bc.pressed.connect(func():
 			cat_sel["val"] = c_str
@@ -2047,13 +2085,6 @@ func _abrir_modal_subida(ruta_mapa: String, nombre_mapa: String) -> void:
 		)
 		hb_cat.add_child(bc)
 		btns_c.append(bc)
-
-	var datos_prev: Dictionary = {}
-	var txt_prev := _leer_texto_ntmap(ruta_mapa)
-	if not txt_prev.is_empty():
-		var jp := JSON.new()
-		if jp.parse(txt_prev) == OK and jp.data is Dictionary:
-			datos_prev = jp.data
 
 	var le_desc := LineEdit.new()
 	le_desc.text = str(datos_prev.get("descripcion", ""))
@@ -2083,7 +2114,10 @@ func _abrir_modal_subida(ruta_mapa: String, nombre_mapa: String) -> void:
 		hb_info.add_child(tr_p)
 
 	var lbl_info := Label.new()
-	if pases_disp >= 1:
+	if es_actualizacion:
+		lbl_info.text = "Actualizará el proyecto enlazado (%s) sin gastar Pase de Mapa." % id_act_limpio
+		lbl_info.add_theme_color_override("font_color", C_TEXT_MUTED)
+	elif pases_disp >= 1:
 		lbl_info.text = "Usa 1 Pase de Mapa (tienes %d)   •   Ganas +1 por descarga." % pases_disp
 		lbl_info.add_theme_color_override("font_color", C_TEXT_MUTED)
 	else:
@@ -2094,7 +2128,7 @@ func _abrir_modal_subida(ruta_mapa: String, nombre_mapa: String) -> void:
 	lbl_info.add_theme_font_size_override("font_size", 17)
 	_aplicar_fuente_cuerpo(lbl_info)
 	hb_info.add_child(lbl_info)
-	if _tex_esmeralda:
+	if not es_actualizacion and _tex_esmeralda:
 		hb_info.add_child(_crear_icono_esmeralda(24))
 
 	var hb_act := HBoxContainer.new()
@@ -2111,8 +2145,12 @@ func _abrir_modal_subida(ruta_mapa: String, nombre_mapa: String) -> void:
 	hb_act.add_child(btn_can)
 
 	var btn_pub := Button.new()
-	btn_pub.text = "PUBLICAR (-1 PASE)" if pases_disp >= 1 else "SIN PASE DE MAPA"
-	btn_pub.disabled = pases_disp < 1
+	if es_actualizacion:
+		btn_pub.text = "ACTUALIZAR PROYECTO"
+		btn_pub.disabled = false
+	else:
+		btn_pub.text = "PUBLICAR (-1 PASE)" if pases_disp >= 1 else "SIN PASE DE MAPA"
+		btn_pub.disabled = pases_disp < 1
 	btn_pub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_pub.custom_minimum_size = Vector2(0, 50)
 	_aplicar_fuente_bold(btn_pub)
@@ -2122,7 +2160,11 @@ func _abrir_modal_subida(ruta_mapa: String, nombre_mapa: String) -> void:
 		if not bool(val.get("ok", false)):
 			_mostrar_toast(str(val.get("mensaje", "Mapa incompleto")))
 			return
-		var res: Dictionary = _repo_comunidad.subir_mapa(ruta_mapa, cat_sel["val"], le_desc.text, le_portada.text)
+		var res: Dictionary
+		if es_actualizacion:
+			res = _repo_comunidad.actualizar_mapa_publicado(ruta_mapa, id_act_limpio, cat_sel["val"], le_desc.text, le_portada.text)
+		else:
+			res = _repo_comunidad.subir_mapa(ruta_mapa, cat_sel["val"], le_desc.text, le_portada.text)
 		_mostrar_toast(str(res.get("mensaje", "")))
 		_modal_subida.queue_free()
 	)
@@ -2239,7 +2281,16 @@ func _abrir_modal_acciones_mapa(ruta_mapa: String, nombre_mapa: String) -> void:
 	_conectar_dinamismo_boton(btn_pub, 1.02)
 	btn_pub.pressed.connect(func():
 		overlay.queue_free()
-		_abrir_modal_subida(ruta_mapa, nombre_mapa)
+		var id_pub := ""
+		var txt_m := _leer_texto_ntmap(ruta_mapa)
+		if not txt_m.is_empty():
+			var jm := JSON.new()
+			if jm.parse(txt_m) == OK and jm.data is Dictionary:
+				id_pub = str((jm.data as Dictionary).get("id_mapa_publicado", "")).strip_edges()
+		if id_pub.is_empty():
+			_abrir_modal_subida(ruta_mapa, nombre_mapa)
+		else:
+			_abrir_modal_confirmar_actualizacion(ruta_mapa, nombre_mapa, id_pub)
 	)
 	vb.add_child(btn_pub)
 
@@ -2285,6 +2336,96 @@ func _abrir_modal_acciones_mapa(ruta_mapa: String, nombre_mapa: String) -> void:
 	vb.add_child(btn_cer)
 
 	panel.pivot_offset = Vector2(320, 240)
+	panel.scale = Vector2(0.92, 0.92)
+	panel.modulate.a = 0.0
+	var tw := overlay.create_tween().set_parallel(true)
+	tw.tween_property(panel, "modulate:a", 1.0, 0.25).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(panel, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+func _abrir_modal_confirmar_actualizacion(ruta_mapa: String, nombre_mapa: String, id_pub: String) -> void:
+	var overlay := ColorRect.new()
+	overlay.color = Color(0.02, 0.03, 0.04, 0.78)
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(720, 0)
+	_estilar_panel(panel, Color(0.07, 0.08, 0.10, 0.96), C_AMBER, 16, 18)
+	center.add_child(panel)
+
+	var mc := MarginContainer.new()
+	mc.add_theme_constant_override("margin_left", 36)
+	mc.add_theme_constant_override("margin_right", 36)
+	mc.add_theme_constant_override("margin_top", 32)
+	mc.add_theme_constant_override("margin_bottom", 32)
+	panel.add_child(mc)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 18)
+	mc.add_child(vb)
+
+	var lbl_t := Label.new()
+	lbl_t.text = "PROYECTO ENLAZADO"
+	lbl_t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_t.add_theme_font_size_override("font_size", 30)
+	lbl_t.add_theme_color_override("font_color", C_AMBER_BRIGHT)
+	if _fuente: lbl_t.add_theme_font_override("font", _fuente)
+	vb.add_child(lbl_t)
+
+	var lbl_msg := Label.new()
+	lbl_msg.text = "El mapa '%s' está enlazado al proyecto publicado (ID: %s).\n\n¿Deseas actualizar el proyecto enlazado con los cambios actuales, o publicarlo como un mapa nuevo?" % [nombre_mapa, id_pub]
+	lbl_msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_msg.add_theme_font_size_override("font_size", 21)
+	lbl_msg.add_theme_color_override("font_color", C_TEXT)
+	_aplicar_fuente_cuerpo(lbl_msg)
+	vb.add_child(lbl_msg)
+
+	var btn_act := Button.new()
+	btn_act.text = "ACTUALIZAR PROYECTO ENLAZADO"
+	btn_act.custom_minimum_size = Vector2(0, 78)
+	btn_act.focus_mode = Control.FOCUS_NONE
+	btn_act.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if _fuente: btn_act.add_theme_font_override("font", _fuente)
+	_aplicar_estilo_primario(btn_act, 22)
+	_conectar_dinamismo_boton(btn_act, 1.02)
+	btn_act.pressed.connect(func():
+		overlay.queue_free()
+		_abrir_modal_subida(ruta_mapa, nombre_mapa, id_pub)
+	)
+	vb.add_child(btn_act)
+
+	var btn_nuevo := Button.new()
+	btn_nuevo.text = "PUBLICAR COMO MAPA NUEVO (-1 PASE)"
+	btn_nuevo.custom_minimum_size = Vector2(0, 72)
+	btn_nuevo.focus_mode = Control.FOCUS_NONE
+	btn_nuevo.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if _fuente: btn_nuevo.add_theme_font_override("font", _fuente)
+	_aplicar_estilo_nav(btn_nuevo, false)
+	btn_nuevo.add_theme_font_size_override("font_size", 20)
+	_conectar_dinamismo_boton(btn_nuevo, 1.02)
+	btn_nuevo.pressed.connect(func():
+		overlay.queue_free()
+		_abrir_modal_subida(ruta_mapa, nombre_mapa, "")
+	)
+	vb.add_child(btn_nuevo)
+
+	var btn_can := Button.new()
+	btn_can.text = "CANCELAR"
+	btn_can.custom_minimum_size = Vector2(0, 66)
+	btn_can.focus_mode = Control.FOCUS_NONE
+	btn_can.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if _fuente: btn_can.add_theme_font_override("font", _fuente)
+	_estilar_boton_crimson(btn_can)
+	btn_can.add_theme_font_size_override("font_size", 20)
+	btn_can.pressed.connect(func(): overlay.queue_free())
+	vb.add_child(btn_can)
+
+	panel.pivot_offset = Vector2(360, 230)
 	panel.scale = Vector2(0.92, 0.92)
 	panel.modulate.a = 0.0
 	var tw := overlay.create_tween().set_parallel(true)

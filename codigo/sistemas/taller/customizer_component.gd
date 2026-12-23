@@ -58,6 +58,7 @@ var espejos_id: String = "original"
 var aleron_id: String = "original"
 var visera_id: String = "original"
 var snorkel_id: String = "original"
+var volante_id: String = "madera_cromo"
 
 const BOMPER_DELANTERO_OPCIONES := [
 	{"id": "original", "nombre": "ORIGINAL", "desc": "Defensa cromada de fábrica", "nodos": ["parachoques_delantero", "Accesorio_parachoquesD", "bump_front_ok_001"]},
@@ -668,7 +669,8 @@ func exportar_personalizacion_dict() -> Dictionary:
 		"espejos": espejos_id,
 		"aleron": aleron_id,
 		"visera": visera_id,
-		"snorkel": snorkel_id
+		"snorkel": snorkel_id,
+		"volante": volante_id
 	}
 
 func guardar_personalizacion() -> void:
@@ -771,6 +773,14 @@ func aplicar_personalizacion_dict(data: Dictionary) -> void:
 	aplicar_aleron(str(data.get("aleron", "original")))
 	aplicar_visera(str(data.get("visera", "original")))
 	aplicar_snorkel(str(data.get("snorkel", "original")))
+	var vol_data := str(data.get("volante", ""))
+	if vol_data.is_empty() or vol_data == "original":
+		var du_vol := get_node_or_null("/root/DatosUsuario")
+		if du_vol and "volante_actual" in du_vol:
+			vol_data = str(du_vol.volante_actual)
+	if vol_data.is_empty() or vol_data == "original":
+		vol_data = "madera_cromo"
+	aplicar_volante(vol_data)
 	if data.has("skin") and str(data["skin"]) != "":
 		aplicar_skin(str(data["skin"]))
 	if data.has("vinyl_layers") and data["vinyl_layers"] is Array:
@@ -782,6 +792,7 @@ func cargar_personalizacion() -> void:
 	if materiales_detectados.is_empty():
 		detectar_materiales_personalizables()
 	var du := get_node_or_null("/root/DatosUsuario")
+	var aplico_dict := false
 	if du and "vehiculos_personalizados" in du:
 		var parent_name = _obtener_clave_vehiculo()
 		var dicts = du.get("vehiculos_personalizados")
@@ -789,6 +800,10 @@ func cargar_personalizacion() -> void:
 			var data := _buscar_dict_personalizacion(dicts, parent_name)
 			if not data.is_empty():
 				aplicar_personalizacion_dict(data)
+				aplico_dict = true
+	if not aplico_dict:
+		# De fabrica viene con el volante de madera y cromo
+		aplicar_volante("madera_cromo")
 
 func crear_snapshot() -> Dictionary:
 	var slots: Array = []
@@ -843,7 +858,8 @@ func crear_snapshot() -> Dictionary:
 		"espejos": espejos_id,
 		"aleron": aleron_id,
 		"visera": visera_id,
-		"snorkel": snorkel_id
+		"snorkel": snorkel_id,
+		"volante": volante_id
 	}
 
 func restaurar_snapshot(snap: Dictionary) -> void:
@@ -892,6 +908,7 @@ func restaurar_snapshot(snap: Dictionary) -> void:
 	aplicar_aleron(str(snap.get("aleron", "original")))
 	aplicar_visera(str(snap.get("visera", "original")))
 	aplicar_snorkel(str(snap.get("snorkel", "original")))
+	aplicar_volante(str(snap.get("volante", "madera_cromo")))
 	var sk := str(snap.get("skin", ""))
 	if sk != "":
 		aplicar_skin(sk)
@@ -900,6 +917,205 @@ func restaurar_snapshot(snap: Dictionary) -> void:
 	else:
 		aplicar_vinilos([])
 
+
+# ═══════════════════════════════════════════════════════════════════════
+# Personalizacion de Volante (Garaje, Offline y Online)
+# ═══════════════════════════════════════════════════════════════════════
+
+func _buscar_nodo_volante_vehiculo() -> Node3D:
+	var root_v: Node = get_parent()
+	if not root_v:
+		return null
+	var candidatos_visibles: Array[Node3D] = []
+	var candidatos_todos: Array[Node3D] = []
+	var pila: Array[Node] = [root_v]
+	while not pila.is_empty():
+		var act: Node = pila.pop_back()
+		var nom := str(act.name).to_lower()
+		if act is Node3D and ("volante" in nom or "steering" in nom or "timon" in nom):
+			var n3 := act as Node3D
+			candidatos_todos.append(n3)
+			if n3.is_visible_in_tree():
+				var padre := n3.get_parent()
+				var pnom := str(padre.name).to_lower() if padre else ""
+				if not ("volante" in pnom or "steering" in pnom or "timon" in pnom):
+					return n3
+				candidatos_visibles.append(n3)
+		for h in act.get_children():
+			pila.append(h)
+	if not candidatos_visibles.is_empty():
+		return candidatos_visibles[0]
+	if not candidatos_todos.is_empty():
+		return candidatos_todos[0]
+	return null
+
+func _obtener_aabb_local_volante(raiz: Node) -> AABB:
+	var tiene := false
+	var acc := AABB()
+	var meshes: Array[MeshInstance3D] = []
+	if raiz is MeshInstance3D:
+		meshes.append(raiz as MeshInstance3D)
+	for m in raiz.find_children("*", "MeshInstance3D", true, false):
+		if m.name != "VolanteCustomGLB" and not m.has_meta("es_volante_custom") and not m.is_queued_for_deletion():
+			var mi := m as MeshInstance3D
+			if mi.mesh != null and (mi.visible or raiz.name != "VolanteDragon"):
+				meshes.append(mi)
+	for mi in meshes:
+		var aabb_m := mi.get_aabb()
+		if mi != raiz:
+			var t := Transform3D.IDENTITY
+			var cur: Node = mi
+			while cur != null and cur != raiz:
+				if cur is Node3D:
+					t = (cur as Node3D).transform * t
+				cur = cur.get_parent()
+			aabb_m = t * aabb_m
+		if not tiene:
+			acc = aabb_m
+			tiene = true
+		else:
+			acc = acc.merge(aabb_m)
+	return acc
+
+func _alinear_volante_glb_a_original(inst3d: Node3D, aabb_orig: AABB) -> void:
+	if not is_instance_valid(inst3d) or aabb_orig.size.length_squared() <= 0.00001:
+		return
+	var aabb_glb := _obtener_aabb_local_volante(inst3d)
+	if aabb_glb.size.length_squared() <= 0.00001:
+		return
+	var s_o := aabb_orig.size
+	var s_g := aabb_glb.size
+	var eje_fino_o := 0
+	if s_o.y <= s_o.x and s_o.y <= s_o.z:
+		eje_fino_o = 1
+	elif s_o.z <= s_o.x and s_o.z <= s_o.y:
+		eje_fino_o = 2
+	var eje_fino_g := 0
+	if s_g.y <= s_g.x and s_g.y <= s_g.z:
+		eje_fino_g = 1
+	elif s_g.z <= s_g.x and s_g.z <= s_g.y:
+		eje_fino_g = 2
+
+	var rot_deg := Vector3.ZERO
+	if eje_fino_g == 2 and eje_fino_o == 0:
+		rot_deg = Vector3(0.0, 90.0, 0.0)
+	elif eje_fino_g == 2 and eje_fino_o == 1:
+		rot_deg = Vector3(-90.0, 0.0, 0.0)
+	inst3d.rotation_degrees = rot_deg
+
+	# Factor 0.78 para un tamano realista en cabina (~42 cm, sin tapar el tablero)
+	var diam_o := maxf(maxf(s_o.x, s_o.y), s_o.z)
+	var diam_g := maxf(maxf(s_g.x, s_g.y), s_g.z)
+	var escala := clampf((diam_o / maxf(diam_g, 0.001)) * 0.78, 0.25, 3.2)
+	inst3d.scale = Vector3.ONE * escala
+
+	var centro_o := aabb_orig.get_center()
+	var centro_g_rot := inst3d.transform.basis * aabb_glb.get_center()
+	inst3d.position = centro_o - centro_g_rot
+
+func _aplicar_shader_cromo_volante(raiz: Node, id_vol: String) -> void:
+	var ruta_shader := "res://modelos3d/vehiculos/volantes/volante_atlas_cromo.gdshader"
+	var ruta_env := "res://materiales/Vehiculos/reflejo_entorno_360.png"
+	var es_pantera := (id_vol == "volante_pantera")
+	var ruta_atlas := "res://modelos3d/vehiculos/volantes/texturas/volante_pantera_atlas.png" if es_pantera else "res://modelos3d/vehiculos/volantes/texturas/volante_madera_cromo_atlas.png"
+	if not ResourceLoader.exists(ruta_shader) or not ResourceLoader.exists(ruta_env):
+		return
+	var sm := ShaderMaterial.new()
+	sm.shader = load(ruta_shader) as Shader
+	sm.set_shader_parameter("env_map", load(ruta_env) as Texture2D)
+	var tex_atlas: Texture2D = null
+	if ResourceLoader.exists(ruta_atlas):
+		tex_atlas = load(ruta_atlas) as Texture2D
+	if tex_atlas == null:
+		var abs_a := ProjectSettings.globalize_path(ruta_atlas)
+		if FileAccess.file_exists(abs_a):
+			var img_a := Image.load_from_file(abs_a)
+			if img_a and not img_a.is_empty():
+				tex_atlas = ImageTexture.create_from_image(img_a)
+	if tex_atlas:
+		sm.set_shader_parameter("atlas_tex", tex_atlas)
+	sm.set_shader_parameter("cromo_tint_pantera", 1.0 if es_pantera else 0.0)
+	sm.set_shader_parameter("neon_emision", 2.2 if es_pantera else 0.0)
+	for n in raiz.find_children("*", "MeshInstance3D", true, false):
+		(n as MeshInstance3D).material_override = sm
+	if raiz is MeshInstance3D:
+		(raiz as MeshInstance3D).material_override = sm
+
+func aplicar_volante(nuevo_id: String) -> void:
+	var id_norm := nuevo_id if not nuevo_id.is_empty() else "madera_cromo"
+	if id_norm == "original":
+		id_norm = "madera_cromo"
+	# El volante Pantera solo se puede equipar si fue adquirido en el Pase Elite
+	if id_norm == "volante_pantera":
+		var du_check := get_node_or_null("/root/DatosUsuario")
+		if du_check and "volantes_desbloqueados" in du_check:
+			if not ("volante_pantera" in du_check.volantes_desbloqueados):
+				id_norm = "madera_cromo"
+	volante_id = id_norm
+	var nodo_v := _buscar_nodo_volante_vehiculo()
+	if not nodo_v:
+		return
+	var a_quitar: Array[Node] = []
+	for h in nodo_v.get_children():
+		if h.has_meta("es_volante_custom") or h.name == "VolanteCustomGLB" or str(h.name).begins_with("VolanteCustomGLB"):
+			a_quitar.append(h)
+	for q in a_quitar:
+		nodo_v.remove_child(q)
+		q.queue_free()
+
+	if not nodo_v.has_meta("volante_orig_vis"):
+		var mapa_vis := {}
+		if nodo_v is MeshInstance3D:
+			mapa_vis[nodo_v.get_instance_id()] = (nodo_v as MeshInstance3D).visible
+		for h in nodo_v.get_children():
+			if h is MeshInstance3D:
+				mapa_vis[h.get_instance_id()] = (h as MeshInstance3D).visible
+		nodo_v.set_meta("volante_orig_vis", mapa_vis)
+	var orig_vis: Dictionary = nodo_v.get_meta("volante_orig_vis", {})
+	if not nodo_v.has_meta("volante_aabb_orig"):
+		nodo_v.set_meta("volante_aabb_orig", _obtener_aabb_local_volante(nodo_v))
+	var aabb_orig: AABB = nodo_v.get_meta("volante_aabb_orig", AABB())
+
+	if volante_id == "original":
+		if nodo_v is MeshInstance3D:
+			(nodo_v as MeshInstance3D).visible = bool(orig_vis.get(nodo_v.get_instance_id(), true))
+		for h in nodo_v.get_children():
+			if h is MeshInstance3D:
+				h.visible = bool(orig_vis.get(h.get_instance_id(), true))
+		return
+
+	var ruta_glb := ""
+	if volante_id == "madera_cromo":
+		ruta_glb = "res://modelos3d/vehiculos/volantes/volante_madera_cromo.glb"
+	elif volante_id == "volante_pantera":
+		ruta_glb = "res://modelos3d/vehiculos/volantes/volante_pantera.glb"
+	if ruta_glb.is_empty():
+		return
+
+	var inst: Node = null
+	if ResourceLoader.exists(ruta_glb):
+		var sc := load(ruta_glb) as PackedScene
+		if sc:
+			inst = sc.instantiate()
+	if inst == null:
+		var abs_p := ProjectSettings.globalize_path(ruta_glb)
+		if FileAccess.file_exists(abs_p):
+			var doc := GLTFDocument.new()
+			var st := GLTFState.new()
+			if doc.append_from_file(abs_p, st) == OK:
+				inst = doc.generate_scene(st)
+	if inst:
+		inst.name = "VolanteCustomGLB"
+		inst.set_meta("es_volante_custom", true)
+		_aplicar_shader_cromo_volante(inst, volante_id)
+		if nodo_v is MeshInstance3D:
+			(nodo_v as MeshInstance3D).visible = false
+		for h in nodo_v.get_children():
+			if h is MeshInstance3D:
+				h.visible = false
+		nodo_v.add_child(inst)
+		if inst is Node3D:
+			_alinear_volante_glb_a_original(inst as Node3D, aabb_orig)
 
 func _asegurar_renderizador_vinilos() -> void:
 	if is_instance_valid(_vinyl_viewport) and is_instance_valid(_vinyl_renderer):

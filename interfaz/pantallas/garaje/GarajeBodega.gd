@@ -55,6 +55,10 @@ var spawn_rot: Vector3 = Vector3(0.0, PI, 0.0)
 # Rig de cámara orbital interactiva
 var camera_pivot: Node3D = null
 var dynamic_camera: Camera3D = null
+var camara_interna_activa: Camera3D = null
+var _cam_int_rot_orig: Vector3 = Vector3.ZERO
+var _cam_int_yaw: float = 0.0
+var _cam_int_pitch: float = 0.0
 
 var target_yaw: float = -45.0
 var target_pitch: float = -15.0
@@ -110,8 +114,8 @@ func _process(delta: float) -> void:
 		target_pitch += rot_speed
 	target_pitch = clamp(target_pitch, -60.0, 20.0)
 
-	# Interpolación ultra suave (damping) de la cámara orbital
-	if camera_pivot and dynamic_camera:
+	# Interpolación ultra suave (damping) de la cámara orbital (solo si no estamos en cámara interna)
+	if not is_instance_valid(camara_interna_activa) and camera_pivot and dynamic_camera:
 		current_yaw = lerp_angle(current_yaw, deg_to_rad(target_yaw), 0.12)
 		current_pitch = lerp(current_pitch, deg_to_rad(target_pitch), 0.12)
 		camera_pivot.rotation.y = current_yaw
@@ -287,15 +291,19 @@ func cambiar_vehiculo(nombre_nuevo: String) -> void:
 		call_deferred("_posicionar_vehiculo_en_piso", vehiculo_activo)
 	_vincular_customizer()
 
-	# Guardar preferencia en DatosUsuario
+	# Guardar preferencia en DatosUsuario SOLO si el jugador es propietario
 	var datos = _get_datos_usuario()
 	if datos:
-		if "guardado_player_vehiculo_nombre" in datos:
-			datos.guardado_player_vehiculo_nombre = id_vehiculo_actual
-		if "vehiculo_actual" in datos:
-			datos.vehiculo_actual = id_vehiculo_actual
-		if datos.has_method("guardar_progreso"):
-			datos.guardar_progreso()
+		var es_propietario := false
+		if "vehiculos_comprados" in datos and datos.vehiculos_comprados is Dictionary:
+			es_propietario = bool(datos.vehiculos_comprados.get(id_vehiculo_actual, false))
+		if es_propietario:
+			if "guardado_player_vehiculo_nombre" in datos:
+				datos.guardado_player_vehiculo_nombre = id_vehiculo_actual
+			if "vehiculo_actual" in datos:
+				datos.vehiculo_actual = id_vehiculo_actual
+			if datos.has_method("guardar_progreso"):
+				datos.guardar_progreso()
 
 	# Reajustar cámara según proporciones del vehículo
 	_ajustar_camara_segun_vehiculo(id_vehiculo_actual)
@@ -511,6 +519,11 @@ func _on_camara_movida(relative: Vector2) -> void:
 		if customizer_component.has_method("mover_vinilo_desde_pantalla"):
 			customizer_component.call("mover_vinilo_desde_pantalla", dynamic_camera, relative, _pos_gizmo_drag)
 		return
+	if is_instance_valid(camara_interna_activa):
+		_cam_int_yaw = clampf(_cam_int_yaw - relative.x * camera_sensitivity * 0.85, -65.0, 65.0)
+		_cam_int_pitch = clampf(_cam_int_pitch - relative.y * camera_sensitivity * 0.85, -35.0, 35.0)
+		camara_interna_activa.rotation_degrees = _cam_int_rot_orig + Vector3(_cam_int_pitch, _cam_int_yaw, 0.0)
+		return
 	target_yaw -= relative.x * camera_sensitivity
 	target_pitch -= relative.y * camera_sensitivity
 	target_pitch = clamp(target_pitch, -60.0, 20.0)
@@ -637,6 +650,7 @@ func _mostrar_pantalla_personalizacion() -> void:
 	enfocar_carroceria()
 
 func cerrar_taller() -> void:
+	salir_camara_interior()
 	if menu_ui_inst and menu_ui_inst.visible:
 		# Volver del taller de personalización a la Biblioteca de Vehículos
 		editando = false
@@ -728,6 +742,7 @@ func _es_vehiculo_compacto() -> bool:
 
 
 func enfocar_carroceria() -> void:
+	salir_camara_interior()
 	if not vehiculo_dentro: return
 	var cfg = AJUSTES_CAMARA.get(id_vehiculo_actual, {"dist": 9.0, "altura": 1.5})
 	target_pivot_pos = vehiculo_dentro.global_position + Vector3(0, cfg["altura"], 0)
@@ -826,8 +841,42 @@ func enfocar_motor() -> void:
 	target_yaw = -30.0
 	target_pitch = -25.0
 
+func _buscar_camara_interna_vehiculo() -> Camera3D:
+	if not is_instance_valid(vehiculo_dentro):
+		return null
+	var cam_exacta := vehiculo_dentro.find_child("Cam_Interna", true, false)
+	if cam_exacta is Camera3D:
+		return cam_exacta as Camera3D
+	for n in vehiculo_dentro.find_children("*", "Camera3D", true, false):
+		var nom := str(n.name).to_lower()
+		if "interna" in nom or "cabina" in nom or "interior" in nom:
+			return n as Camera3D
+	return null
+
+func salir_camara_interior() -> void:
+	if is_instance_valid(camara_interna_activa):
+		camara_interna_activa.rotation_degrees = _cam_int_rot_orig
+		camara_interna_activa.current = false
+	camara_interna_activa = null
+	if is_instance_valid(dynamic_camera):
+		dynamic_camera.make_current()
+
 func enfocar_interior() -> void:
-	if not vehiculo_dentro: return
+	if not vehiculo_dentro:
+		return
+	var cam_int := _buscar_camara_interna_vehiculo()
+	if is_instance_valid(cam_int):
+		if is_instance_valid(camara_interna_activa) and camara_interna_activa != cam_int:
+			camara_interna_activa.rotation_degrees = _cam_int_rot_orig
+			camara_interna_activa.current = false
+		camara_interna_activa = cam_int
+		_cam_int_rot_orig = cam_int.rotation_degrees
+		_cam_int_yaw = 0.0
+		_cam_int_pitch = 0.0
+		cam_int.make_current()
+		print("[GarajeBodega] Camara interna activada:", cam_int.name)
+		return
+	# Respaldo solo si el vehiculo no tiene nodo Cam_Interna
 	if _es_vehiculo_compacto():
 		target_pivot_pos = vehiculo_dentro.global_position + Vector3(-0.32, 1.05, 0.1)
 		target_distance = 1.4

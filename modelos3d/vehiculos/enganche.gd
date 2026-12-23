@@ -880,9 +880,8 @@ func _process(_delta: float) -> void:
 		var dist_xz: float = Vector2(diff_hitch.x, diff_hitch.z).length()
 		var dist_y: float = absf(diff_hitch.y)
 
-		# Solo se acoplan cuando el vehículo realmente hace contacto físico con el kingpin
-		# (ambos están juntos correctamente, sin teletransporte ni tirones)
-		if dist_xz <= 0.35 and dist_y <= 0.45:
+		# Solo se acoplan cuando el vehículo se alinea con el kingpin (margen amplio para evitar tope de llantas/chasis)
+		if dist_xz <= 0.85 and dist_y <= 0.70:
 			_enganche_candidato = mas_cercano
 			if not modo_manual and not conectado and not es_remolque and puede_enganchar:
 				_conectar_a(mas_cercano)

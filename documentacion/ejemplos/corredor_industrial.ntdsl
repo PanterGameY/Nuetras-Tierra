@@ -1,0 +1,55 @@
+# Corredor industrial — avenida principal, variante nacional, servicios y galpones
+mapa "Corredor Industrial del Valle"
+autor "PanterStudio"
+hora 16.5
+
+spawn 0 1.0 -120 0
+
+# Avenida principal N-S y una variante nacional en curva suave hacia el norte
+via avenida_4 0 0 -160 0 0 160 asfalto verde
+ruta nacional asfalto ninguno 0 0 160 25 0 215 80 0 240 160 0 240
+
+# Calle transversal partida para no pisar la avenida
+via calle_2 -130 0 0 -14 0 0 adoquin
+via calle_2 14 0 0 130 0 0 adoquin
+
+# Trocha rural que sale del extremo oeste de la calle transversal
+via trocha -130 0 0 -200 0 50 tierra
+
+# Servicios: gasolinera y parqueadero de tractomulas
+gasolinera -42 -54 28 22 2 4 5.2 0
+parqueo 42 -54 34 26 1 true true 0
+
+# Patio de concreto, estacion de bomberos y plazas
+concreto -34 48 32 30 0 true 0
+objeto "estacion_bomberos" -34 0 20 90 1.0
+objeto "plaza_parque" -34 0 110 0 1.0
+objeto "hospital" 34 0 110 -90 1.0
+
+# Galpones y centros de distribucion
+objeto "bodega_industrial" -44 0 -110 90 1.0
+objeto "fabrica_mensajeria" 48 0 -110 -90 1.0
+
+# Puntos de carga y descarga para camiones
+objeto "zona_carga" 26 0 -148 0 1.0
+objeto "zona_descarga" -26 0 -148 0 1.0
+
+# Viviendas procedurales cerca de la calle transversal
+casa_procedural -70 0 22 180 12 10 2 dos_aguas true false true
+casa_procedural 70 0 22 180 14 10 3 plano false true true
+casa_procedural -70 0 -22 0 12 10 2 cuatro_aguas false true true
+casa_procedural 70 0 -22 0 14 10 3 plano true false true
+
+# Lotes industriales bajo los galpones
+lote industrial -44 -110 20 24 0 true 0
+lote industrial 48 -110 34 54 0 true 0
+
+# Alumbrado de la avenida
+fila "poste_luz" -11 -150 -11 150 12 0 0
+fila "poste_luz" 11 -150 11 150 12 0 180
+
+# Agua y vegetacion en las afueras
+agua -110 0 110 18 3.5 0
+bosque "arbol_sabanero" 110 0 120 24 22 0
+bosque "arbol_pino" 130 -60 20 18 0
+bosque "arbol_roble" -115 55 20 16 0

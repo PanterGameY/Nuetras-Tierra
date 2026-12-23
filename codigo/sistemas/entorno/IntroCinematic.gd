@@ -304,13 +304,13 @@ func _avanzar_estado() -> void:
 		# Guardar progreso
 		if DatosUsuario:
 			DatosUsuario.tutorial_completado = true
-			DatosUsuario.dinero += 200.0
-			DatosUsuario.esmeraldas += 10
+			DatosUsuario.dinero += 25000.0
+			DatosUsuario.esmeraldas += 3
 			DatosUsuario.save_local()
 			
 			# Mostrar notificación llamativa
 			if is_instance_valid(CelularUI.instance):
-				CelularUI.instance.notificar("🏆 ¡TUTORIAL COMPLETADO! Ganaste: +$200.00 COP y +10 Esmeraldas", "exito")
+				CelularUI.instance.notificar("🏆 ¡TUTORIAL COMPLETADO! Ganaste: +$ 25.000 y +3 Esmeraldas", "exito")
 			print("[IntroCinematic] Primera vez completada, recompensas otorgadas y guardado local exitoso.")
 		
 		# Mostrar el mensaje flotante exitoso de trofeo en el centro
@@ -402,7 +402,7 @@ func _mostrar_mensaje_trofeo() -> void:
 	
 	# Recompensas
 	var reward_lbl = Label.new()
-	reward_lbl.text = "GANASTE\n+$200.00 COP\n+10 Esmeraldas"
+	reward_lbl.text = "GANASTE\n+$ 25.000\n+3 Esmeraldas"
 	reward_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	reward_lbl.add_theme_font_size_override("font_size", 32)
 	reward_lbl.add_theme_color_override("font_color", Color(0.14, 0.85, 0.45)) # Verde brillante

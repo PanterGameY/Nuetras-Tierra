@@ -14,8 +14,53 @@ static var _mat_ventanas_apagadas: ShaderMaterial = null
 static var _mat_ventanas_noche_cache: Dictionary = {}
 static var _mat_puertas: ShaderMaterial = null
 static var _mat_techos: ShaderMaterial = null
+static var _mat_asfalto: StandardMaterial3D = null
+static var _mat_cesped: StandardMaterial3D = null
+static var _mat_anden: StandardMaterial3D = null
+static var _mat_reja_cerramiento: StandardMaterial3D = null
+static var _mat_lineas_viales: StandardMaterial3D = null
+static var _mat_bordillo_amarillo: StandardMaterial3D = null
 static var _glb_cache: Dictionary = {}
 static var _mesh_cache: Dictionary = {}
+
+static func _asegurar_materiales_conjunto() -> void:
+	if _mat_asfalto != null:
+		return
+	_mat_asfalto = StandardMaterial3D.new()
+	_mat_asfalto.albedo_texture = load("res://mundo/editor_mapas/modelos/texturas/asfalto_pbr_albedo.png")
+	_mat_asfalto.normal_enabled = true
+	_mat_asfalto.normal_texture = load("res://mundo/editor_mapas/modelos/texturas/asfalto_pbr_normal.png")
+	_mat_asfalto.roughness = 0.90
+	_mat_asfalto.roughness_texture = load("res://mundo/editor_mapas/modelos/texturas/asfalto_pbr_roughness.png")
+
+	_mat_cesped = StandardMaterial3D.new()
+	_mat_cesped.albedo_texture = load("res://materiales/Mapa/Cesped/Grass004_2K_Color.jpg")
+	_mat_cesped.normal_enabled = true
+	_mat_cesped.normal_texture = load("res://materiales/Mapa/Cesped/Grass004_2K_Normal.jpg")
+	_mat_cesped.roughness = 0.94
+	_mat_cesped.roughness_texture = load("res://materiales/Mapa/Cesped/Grass004_2K_Roughness.jpg")
+	_mat_cesped.ao_enabled = true
+	_mat_cesped.ao_texture = load("res://materiales/Mapa/Cesped/Grass004_2K_AmbientOcclusion.jpg")
+
+	_mat_anden = StandardMaterial3D.new()
+	_mat_anden.albedo_texture = load("res://mundo/editor_mapas/modelos/texturas/concreto_puente_albedo.png")
+	_mat_anden.normal_enabled = true
+	_mat_anden.normal_texture = load("res://mundo/editor_mapas/modelos/texturas/concreto_puente_normal.png")
+	_mat_anden.roughness = 0.85
+	_mat_anden.roughness_texture = load("res://mundo/editor_mapas/modelos/texturas/concreto_puente_roughness.png")
+
+	_mat_reja_cerramiento = StandardMaterial3D.new()
+	_mat_reja_cerramiento.albedo_color = Color(0.14, 0.15, 0.17)
+	_mat_reja_cerramiento.metallic = 0.72
+	_mat_reja_cerramiento.roughness = 0.42
+
+	_mat_lineas_viales = StandardMaterial3D.new()
+	_mat_lineas_viales.albedo_color = Color(0.92, 0.90, 0.84)
+	_mat_lineas_viales.roughness = 0.75
+
+	_mat_bordillo_amarillo = StandardMaterial3D.new()
+	_mat_bordillo_amarillo.albedo_color = Color(0.88, 0.68, 0.16)
+	_mat_bordillo_amarillo.roughness = 0.65
 
 static func _asegurar_materiales() -> void:
 	if _mat_fachada != null:
@@ -322,23 +367,96 @@ static func reconstruir_casa(root: Node3D, config_raw: Dictionary) -> void:
 	for i in range(mats.size()):
 		mesh_inst.set_surface_override_material(i, mats[i])
 
-	var n_modulos: int = clampi(int(cfg.get("modulos_conjunto", 1)), 1, 5)
-	var ancho_total: float = ancho * float(n_modulos)
-	if n_modulos > 1:
-		mesh_inst.position.x = -ancho * float(n_modulos - 1) * 0.5
-	else:
-		mesh_inst.position.x = 0.0
+	var n_modulos: int = clampi(int(cfg.get("modulos_conjunto", 1)), 1, 12)
+	var posiciones_torres: Array[Vector3] = _calcular_posiciones_torres(cfg, n_modulos)
+	mesh_inst.position = posiciones_torres[0]
 
-	# 6. MÓDULOS DETALLADOS DE BLENDER (.GLB) Y REPETICIÓN DE CONJUNTO
-	_poblar_modulos_blender(root, cfg, mesh, mats, y_actual, h_techo, top_w, top_d, top_z_off, n_modulos)
+	var layout: Dictionary = _calcular_bounds_conjunto(cfg, posiciones_torres)
+
+	# 6. MÓDULOS DETALLADOS DE BLENDER (.GLB) Y CONJUNTO RESIDENCIAL (TORRES, CERRAMIENTO, PARQUEADERO, CÉSPED)
+	_poblar_modulos_blender(root, cfg, mesh, mats, y_actual, h_techo, top_w, top_d, top_z_off, posiciones_torres, layout)
+	_construir_conjunto_residencial(root, cfg, posiciones_torres, layout)
 
 	# 7. ACTUALIZAR COLISIONES FÍSICAS, OCLUSOR 3D Y MARCADORES DE ENTREGA EN PUERTA
 	var alto_col := y_actual + h_techo * 0.5
-	_actualizar_colisiones(root, ancho_total, alto_col, fondo)
-	_actualizar_oclusor(root, ancho_total, y_actual, fondo)
-	_actualizar_marcadores_puerta(root, puerta_x_p0, z_frente_p0, ancho, n_modulos)
+	_actualizar_colisiones(root, ancho, alto_col, fondo, posiciones_torres, layout)
+	_actualizar_oclusor(root, float(layout["ancho_torres"]), y_actual, float(layout["fondo_torres"]))
+	_actualizar_marcadores_puerta(root, puerta_x_p0, z_frente_p0, posiciones_torres)
 
-static func _actualizar_marcadores_puerta(root: Node3D, puerta_x: float, z_frente: float, ancho_modulo: float, n_modulos: int) -> void:
+static func _calcular_posiciones_torres(cfg: Dictionary, n_modulos: int) -> Array[Vector3]:
+	var ancho: float = float(cfg["ancho"])
+	var fondo: float = float(cfg["fondo"])
+	var sep: float = float(cfg.get("separacion_torres", 0.0))
+	var tiene_parq: bool = bool(cfg.get("tiene_parqueadero", false))
+	var out: Array[Vector3] = []
+
+	if n_modulos <= 1:
+		out.append(Vector3(0.0, 0.0, -3.5 if tiene_parq else 0.0))
+		return out
+
+	if sep <= 0.5:
+		var x_ini := -ancho * float(n_modulos - 1) * 0.5
+		var z_row := -3.5 if tiene_parq else 0.0
+		for i in range(n_modulos):
+			out.append(Vector3(x_ini + float(i) * ancho, 0.0, z_row))
+		return out
+
+	var cols: int = 2 if (n_modulos == 2 or n_modulos == 4) else (3 if (n_modulos == 3 or n_modulos == 5 or n_modulos == 6 or n_modulos == 9) else 4)
+	var rows: int = int(ceil(float(n_modulos) / float(cols)))
+	var paso_x: float = ancho + sep
+	var paso_z: float = fondo + maxf(sep, 4.5)
+	var z_shift: float = -4.2 if tiene_parq else 0.0
+
+	for i in range(n_modulos):
+		var r: int = i / cols
+		var c: int = i % cols
+		var cols_en_fila: int = cols if (r < rows - 1 or n_modulos % cols == 0) else (n_modulos % cols)
+		var x_fila_ini: float = -paso_x * float(cols_en_fila - 1) * 0.5
+		var z_ini: float = -paso_z * float(rows - 1) * 0.5 + z_shift
+		out.append(Vector3(x_fila_ini + float(c) * paso_x, 0.0, z_ini + float(r) * paso_z))
+	return out
+
+static func _calcular_bounds_conjunto(cfg: Dictionary, posiciones: Array[Vector3]) -> Dictionary:
+	var ancho: float = float(cfg["ancho"])
+	var fondo: float = float(cfg["fondo"])
+	var min_x := 1e9
+	var max_x := -1e9
+	var min_z := 1e9
+	var max_z := -1e9
+	for p in posiciones:
+		min_x = minf(min_x, p.x - ancho * 0.5)
+		max_x = maxf(max_x, p.x + ancho * 0.5)
+		min_z = minf(min_z, p.z - fondo * 0.5)
+		max_z = maxf(max_z, p.z + fondo * 0.5)
+
+	var tiene_parq := bool(cfg.get("tiene_parqueadero", false))
+	var tiene_cerr := bool(cfg.get("tiene_cerramiento", false))
+	var tiene_verde := bool(cfg.get("tiene_zonas_verdes", false))
+	var es_lote := tiene_parq or tiene_cerr or tiene_verde
+
+	var margen_x := 6.5 if es_lote else 0.0
+	var margen_back := 4.5 if es_lote else 0.0
+	var parq_depth := 14.0 if tiene_parq else (5.0 if (tiene_cerr or tiene_verde) else 0.0)
+
+	var lote_min_x := min_x - margen_x
+	var lote_max_x := max_x + margen_x
+	var lote_min_z := min_z - margen_back
+	var lote_max_z := max_z + parq_depth
+
+	return {
+		"es_lote": es_lote,
+		"min_x": min_x, "max_x": max_x, "min_z": min_z, "max_z": max_z,
+		"ancho_torres": max_x - min_x,
+		"fondo_torres": max_z - min_z,
+		"lote_min_x": lote_min_x, "lote_max_x": lote_max_x,
+		"lote_min_z": lote_min_z, "lote_max_z": lote_max_z,
+		"lote_w": lote_max_x - lote_min_x,
+		"lote_d": lote_max_z - lote_min_z,
+		"lote_cx": (lote_min_x + lote_max_x) * 0.5,
+		"lote_cz": (lote_min_z + lote_max_z) * 0.5,
+	}
+
+static func _actualizar_marcadores_puerta(root: Node3D, puerta_x: float, z_frente: float, posiciones: Array[Vector3]) -> void:
 	var cont := root.get_node_or_null("MarcadoresPuerta") as Node3D
 	if cont:
 		for h in cont.get_children():
@@ -348,11 +466,10 @@ static func _actualizar_marcadores_puerta(root: Node3D, puerta_x: float, z_frent
 		cont.name = "MarcadoresPuerta"
 		root.add_child(cont)
 
-	var x_ini: float = -ancho_modulo * float(n_modulos - 1) * 0.5 if n_modulos > 1 else 0.0
-	for i in range(n_modulos):
+	for i in range(posiciones.size()):
 		var marker := DestinoMensajero.new()
 		marker.name = "DestinoPuerta_%d" % i
-		marker.position = Vector3(x_ini + float(i) * ancho_modulo + puerta_x, 0.0, z_frente + 1.25)
+		marker.position = Vector3(posiciones[i].x + puerta_x, 0.0, posiciones[i].z + z_frente + 1.25)
 		cont.add_child(marker)
 
 
@@ -373,18 +490,52 @@ static func _actualizar_oclusor(root: Node3D, ancho: float, alto_cuerpo: float, 
 	occ.position = Vector3(0.0, alto_cuerpo * 0.43, 0.0)
 
 
-static func _actualizar_colisiones(root: Node3D, ancho: float, alto_total: float, fondo: float) -> void:
+static func _actualizar_colisiones(root: Node3D, ancho: float, alto_total: float, fondo: float, posiciones: Array[Vector3], layout: Dictionary) -> void:
 	var body := root.get_node_or_null("ColisionCasa") as StaticBody3D
 	if not body:
 		return
 	for h in body.get_children():
 		h.queue_free()
-	var col := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(ancho, alto_total, fondo)
-	col.shape = box
-	col.position = Vector3(0.0, alto_total * 0.5, 0.0)
-	body.add_child(col)
+	for pos in posiciones:
+		var col := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(ancho, alto_total, fondo)
+		col.shape = box
+		col.position = Vector3(pos.x, alto_total * 0.5, pos.z)
+		body.add_child(col)
+
+	if bool(layout.get("es_lote", false)):
+		var lx0 := float(layout["lote_min_x"])
+		var lx1 := float(layout["lote_max_x"])
+		var lz0 := float(layout["lote_min_z"])
+		var lz1 := float(layout["lote_max_z"])
+		var lw := float(layout["lote_w"])
+		var ld := float(layout["lote_d"])
+		var lcx := float(layout["lote_cx"])
+		var lcz := float(layout["lote_cz"])
+		var h_muro := 2.4
+		# Muro trasero, izquierdo y derecho
+		for seg in [
+			[Vector3(lcx, h_muro * 0.5, lz0), Vector3(lw, h_muro, 0.3)],
+			[Vector3(lx0, h_muro * 0.5, lcz), Vector3(0.3, h_muro, ld)],
+			[Vector3(lx1, h_muro * 0.5, lcz), Vector3(0.3, h_muro, ld)],
+		]:
+			var c_seg := CollisionShape3D.new()
+			var b_seg := BoxShape3D.new()
+			b_seg.size = seg[1]
+			c_seg.shape = b_seg
+			c_seg.position = seg[0]
+			body.add_child(c_seg)
+		# Muro frontal dividido en 2 para dejar libre el acceso de portería + talanquera (11.4m)
+		var gate_w := 11.4
+		var side_w := maxf(1.0, (lw - gate_w) * 0.5)
+		for sx in [-1.0, 1.0]:
+			var c_f := CollisionShape3D.new()
+			var b_f := BoxShape3D.new()
+			b_f.size = Vector3(side_w, h_muro, 0.3)
+			c_f.shape = b_f
+			c_f.position = Vector3(lcx + sx * (gate_w * 0.5 + side_w * 0.5), h_muro * 0.5, lz1)
+			body.add_child(c_f)
 
 
 # ============================================================================
@@ -810,7 +961,7 @@ static func _instanciar_glb(archivo: String, pos: Vector3, rot_y_deg: float = 0.
 		_optimizar_detalle_recursivo(inst, 140.0)
 	return inst
 
-static func _poblar_modulos_blender(root: Node3D, cfg: Dictionary, mesh: ArrayMesh, mats: Array[Material], y_techo: float, h_techo: float, top_w: float, top_d: float, top_z_off: float, n_modulos: int) -> void:
+static func _poblar_modulos_blender(root: Node3D, cfg: Dictionary, mesh: ArrayMesh, mats: Array[Material], y_techo: float, h_techo: float, top_w: float, top_d: float, top_z_off: float, posiciones: Array[Vector3], layout: Dictionary) -> void:
 	var cont := root.get_node_or_null("ModulosBlender") as Node3D
 	if cont:
 		for h in cont.get_children():
@@ -824,61 +975,63 @@ static func _poblar_modulos_blender(root: Node3D, cfg: Dictionary, mesh: ArrayMe
 	var fondo: float = float(cfg["fondo"])
 	var h_zoc: float = float(cfg["altura_zocalo"])
 	var tipo_techo: String = str(cfg.get("tipo_techo", "dos_aguas"))
+	var n_modulos: int = posiciones.size()
 
-	# 1. Repetición de módulos en Conjuntos Residenciales
-	if n_modulos > 1:
-		var x_ini := -ancho * float(n_modulos - 1) * 0.5
-		for i in range(1, n_modulos):
-			var mi := MeshInstance3D.new()
-			mi.mesh = mesh
-			mi.visibility_range_end = 420.0
-			mi.visibility_range_end_margin = 30.0
-			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-			for si in range(mats.size()):
-				mi.set_surface_override_material(si, mats[si])
-			mi.position.x = x_ini + float(i) * ancho
-			cont.add_child(mi)
+	# 1. Repetición de torres / módulos en Conjuntos Residenciales
+	for i in range(1, n_modulos):
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.visibility_range_end = 420.0
+		mi.visibility_range_end_margin = 30.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		for si in range(mats.size()):
+			mi.set_surface_override_material(si, mats[si])
+		mi.position = posiciones[i]
+		cont.add_child(mi)
 
-	var ancho_total := ancho * float(n_modulos)
+	var ancho_total := float(layout["ancho_torres"])
 	var y_azotea := y_techo + (0.20 if tipo_techo == "plano" else h_techo * 0.35)
+	var base_p0 := posiciones[0]
 
-	# 2. Tinaco / Tanque elevado en azotea (Blender GLB)
+	# 2. Tinaco / Tanque elevado en azotea (Blender GLB) en cada torre
 	if bool(cfg.get("detalles_azotea", false)) and tipo_techo == "plano":
-		var t_inst := _instanciar_glb("tanque_agua_tinaco.glb", Vector3(-top_w * 0.28, y_techo + 0.20, top_z_off - top_d * 0.22))
-		if t_inst:
-			cont.add_child(t_inst)
+		for pos in posiciones:
+			var t_inst := _instanciar_glb("tanque_agua_tinaco.glb", pos + Vector3(-top_w * 0.28, y_techo + 0.20, top_z_off - top_d * 0.22))
+			if t_inst:
+				cont.add_child(t_inst)
 
 	# 3. Unidades HVAC en azotea (Blender GLB)
 	var n_hvac := int(cfg.get("unidades_hvac", 0))
 	for i in range(n_hvac):
 		var hx := -top_w * 0.32 + (top_w * 0.64) * (float(i) / maxf(1.0, float(n_hvac - 1))) if n_hvac > 1 else top_w * 0.24
 		var hy := (y_techo + 0.20) if tipo_techo == "plano" else (y_azotea + 0.1)
-		var h_inst := _instanciar_glb("hvac_industrial.glb", Vector3(hx, hy, top_z_off - top_d * 0.15))
+		var h_inst := _instanciar_glb("hvac_industrial.glb", base_p0 + Vector3(hx, hy, top_z_off - top_d * 0.15))
 		if h_inst:
 			cont.add_child(h_inst)
 
 	# 4. Antena Telecomunicaciones en azotea (Blender GLB)
 	if bool(cfg.get("tiene_antena", false)):
-		var a_inst := _instanciar_glb("antena_telecom.glb", Vector3(top_w * 0.30, y_techo + 0.20, top_z_off + top_d * 0.22))
+		var a_inst := _instanciar_glb("antena_telecom.glb", base_p0 + Vector3(top_w * 0.30, y_techo + 0.20, top_z_off + top_d * 0.22))
 		if a_inst:
 			cont.add_child(a_inst)
 
 	# 5. Paneles Solares en azotea (Blender GLB)
 	if bool(cfg.get("tiene_paneles_solares", false)):
-		var ps_inst := _instanciar_glb("panel_solar_rack.glb", Vector3(-top_w * 0.18, y_techo + 0.20, top_z_off + top_d * 0.18), 0.0, Vector3(1.2, 1.2, 1.2))
-		if ps_inst:
-			cont.add_child(ps_inst)
+		for pos in posiciones:
+			var ps_inst := _instanciar_glb("panel_solar_rack.glb", pos + Vector3(-top_w * 0.18, y_techo + 0.20, top_z_off + top_d * 0.18), 0.0, Vector3(1.2, 1.2, 1.2))
+			if ps_inst:
+				cont.add_child(ps_inst)
 
 	# 6. Domos Tragaluces (Blender GLB)
 	if bool(cfg.get("tiene_domos", false)):
 		for dx in [-top_w * 0.22, top_w * 0.22]:
-			var d_inst := _instanciar_glb("domo_tragaluz.glb", Vector3(dx, y_techo + 0.20, top_z_off))
+			var d_inst := _instanciar_glb("domo_tragaluz.glb", base_p0 + Vector3(dx, y_techo + 0.20, top_z_off))
 			if d_inst:
 				cont.add_child(d_inst)
 
 	# 7. Marquesina Comercial / Lobby (Blender GLB)
 	if bool(cfg.get("tiene_marquesina", false)):
-		var m_inst := _instanciar_glb("marquesina_comercial.glb", Vector3(0.0, h_zoc, fondo * 0.5))
+		var m_inst := _instanciar_glb("marquesina_comercial.glb", base_p0 + Vector3(0.0, h_zoc, fondo * 0.5))
 		if m_inst:
 			cont.add_child(m_inst)
 
@@ -888,27 +1041,261 @@ static func _poblar_modulos_blender(root: Node3D, cfg: Dictionary, mesh: ArrayMe
 		var paso_m := ancho_total / float(n_muelles + 1)
 		for i in range(n_muelles):
 			var mx := -ancho_total * 0.5 + paso_m * float(i + 1)
-			var mu_inst := _instanciar_glb("muelle_carga.glb", Vector3(mx, 0.0, fondo * 0.5))
+			var mu_inst := _instanciar_glb("muelle_carga.glb", Vector3(mx, 0.0, base_p0.z + fondo * 0.5))
 			if mu_inst:
 				cont.add_child(mu_inst)
 
 	# 9. Silos Industriales Laterales (Blender GLB)
 	var n_silos := int(cfg.get("silos_laterales", 0))
 	for i in range(n_silos):
-		var sz := -fondo * 0.32 + float(i) * 3.5
+		var sz := base_p0.z - fondo * 0.32 + float(i) * 3.5
 		var s_inst := _instanciar_glb("silo_industrial.glb", Vector3(ancho_total * 0.5 + 2.0, 0.0, sz))
 		if s_inst:
 			cont.add_child(s_inst)
 
 	# 10. Chimenea Industrial Alta (Blender GLB)
 	if bool(cfg.get("tiene_chimenea_ind", false)):
-		var ch_inst := _instanciar_glb("chimenea_industrial.glb", Vector3(-ancho_total * 0.5 - 1.8, 0.0, -fondo * 0.28))
+		var ch_inst := _instanciar_glb("chimenea_industrial.glb", Vector3(-ancho_total * 0.5 - 1.8, 0.0, base_p0.z - fondo * 0.28))
 		if ch_inst:
 			cont.add_child(ch_inst)
 
-	# 11. Portería de Conjunto Residencial (Blender GLB)
+	# 11. Portería de Conjunto Residencial (Blender GLB) texturizada, ampliada (1.28x) y con talanquera funcional
 	if bool(cfg.get("tiene_porteria", false)):
-		var p_inst := _instanciar_glb("porteria_conjunto.glb", Vector3(-ancho_total * 0.25, 0.0, fondo * 0.5 + 4.5))
+		var z_port := float(layout["lote_max_z"]) + 0.35 if bool(layout["es_lote"]) else (base_p0.z + fondo * 0.5 + 4.5)
+		var x_port := (float(layout["lote_cx"]) - 2.35) if bool(layout["es_lote"]) else (-ancho_total * 0.25)
+		var p_inst := _instanciar_glb("porteria_conjunto.glb", Vector3(x_port, 0.0, z_port), 0.0, Vector3(1.28, 1.28, 1.28))
 		if p_inst:
+			_texturizar_porteria(p_inst)
+			p_inst.set_script(load("res://codigo/sistemas/interactivos/TalanqueraConjunto.gd"))
 			cont.add_child(p_inst)
+
+static func _texturizar_porteria(p_inst: Node3D) -> void:
+	_asegurar_materiales_conjunto()
+	var mat_ladrillo := StandardMaterial3D.new()
+	mat_ladrillo.albedo_texture = load("res://mundo/editor_mapas/modelos/garaje_camiones_garaje_pared_ladrillo.png")
+	mat_ladrillo.uv1_triplanar = true
+	mat_ladrillo.uv1_scale = Vector3(0.45, 0.45, 0.45)
+	mat_ladrillo.roughness = 0.85
+
+	var mat_techo_port := StandardMaterial3D.new()
+	mat_techo_port.albedo_color = Color(0.22, 0.24, 0.27)
+	mat_techo_port.roughness = 0.72
+	mat_techo_port.metallic = 0.12
+
+	var mat_vidrio_port := StandardMaterial3D.new()
+	mat_vidrio_port.albedo_color = Color(0.14, 0.22, 0.28)
+	mat_vidrio_port.metallic = 0.55
+	mat_vidrio_port.roughness = 0.08
+
+	var mat_gab := StandardMaterial3D.new()
+	mat_gab.albedo_color = Color(0.92, 0.64, 0.10)
+	mat_gab.metallic = 0.35
+	mat_gab.roughness = 0.38
+
+	var mat_rojo := StandardMaterial3D.new()
+	mat_rojo.albedo_color = Color(0.84, 0.14, 0.12)
+	mat_rojo.roughness = 0.42
+
+	var mat_blanco := StandardMaterial3D.new()
+	mat_blanco.albedo_color = Color(0.94, 0.94, 0.92)
+	mat_blanco.roughness = 0.42
+
+	for ch in p_inst.get_children():
+		if not (ch is MeshInstance3D):
+			continue
+		var mi := ch as MeshInstance3D
+		var nm := mi.name
+		if nm == "ZocaloCas":
+			mi.material_override = mat_ladrillo
+		elif nm in ["AndenPort", "RepisaVent"]:
+			mi.material_override = _mat_anden
+		elif nm in ["CubiertaPort", "CielorrasoPort"]:
+			mi.material_override = mat_techo_port
+		elif nm == "VidrioPort":
+			mi.material_override = mat_vidrio_port
+		elif nm.begins_with("Parteluz") or nm.begins_with("Bolardo") or nm == "SoporteRec":
+			mi.material_override = _mat_reja_cerramiento
+		elif nm in ["GabTalanq", "TapaTalanq"]:
+			mi.material_override = mat_gab
+		elif nm in ["BrazoSeg", "BrazoSeg.002", "BrazoSeg.004"]:
+			mi.material_override = mat_rojo
+		elif nm.begins_with("BrazoSeg"):
+			mi.material_override = mat_blanco
+
+static func _commit_st(st: SurfaceTool, mat: Material, parent: Node3D, nombre: String) -> void:
+	st.index()
+	var arr := st.commit_to_arrays()
+	if arr[Mesh.ARRAY_VERTEX].size() == 0:
+		return
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var mi := MeshInstance3D.new()
+	mi.name = nombre
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.visibility_range_end = 420.0
+	mi.visibility_range_end_margin = 30.0
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	parent.add_child(mi)
+
+static func _emit_ground_quad(st: SurfaceTool, cx: float, cz: float, w: float, d: float, y: float, uv_scale: float) -> void:
+	var hx := w * 0.5
+	var hz := d * 0.5
+	_emit_quad(st,
+		Vector3(cx - hx, y, cz - hz), Vector3(cx + hx, y, cz - hz),
+		Vector3(cx + hx, y, cz + hz), Vector3(cx - hx, y, cz + hz),
+		Vector2(0, 0), Vector2(w * uv_scale, 0), Vector2(w * uv_scale, d * uv_scale), Vector2(0, d * uv_scale),
+		Vector3.UP, Color.WHITE, Vector2.ZERO)
+
+static func _construir_conjunto_residencial(root: Node3D, cfg: Dictionary, posiciones: Array[Vector3], layout: Dictionary) -> void:
+	var prev := root.get_node_or_null("ConjuntoResidencial")
+	if prev:
+		# Detach inmediato antes de queue_free para evitar nodos fantasma / muros duplicados al arrastrar sliders
+		root.remove_child(prev)
+		prev.queue_free()
+	if not bool(layout.get("es_lote", false)):
+		return
+
+	_asegurar_materiales_conjunto()
+	var cont := Node3D.new()
+	cont.name = "ConjuntoResidencial"
+	root.add_child(cont)
+
+	var lx0 := float(layout["lote_min_x"])
+	var lx1 := float(layout["lote_max_x"])
+	var lz0 := float(layout["lote_min_z"])
+	var lz1 := float(layout["lote_max_z"])
+	var lw := float(layout["lote_w"])
+	var ld := float(layout["lote_d"])
+	var lcx := float(layout["lote_cx"])
+	var lcz := float(layout["lote_cz"])
+	var max_z_torres := float(layout["max_z"])
+	var fondo: float = float(cfg["fondo"])
+
+	# 1. Zonas Verdes (Césped PBR 2K)
+	if bool(cfg.get("tiene_zonas_verdes", false)):
+		var st_cesped := SurfaceTool.new()
+		st_cesped.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_emit_ground_quad(st_cesped, lcx, lcz, lw, ld, 0.015, 0.28)
+		_commit_st(st_cesped, _mat_cesped, cont, "ZonasVerdesCesped")
+
+	# 2. Parqueadero y Vía Interna (Asfalto PBR + Demarcación de Celdas)
+	if bool(cfg.get("tiene_parqueadero", false)):
+		var st_asf := SurfaceTool.new()
+		var st_lin := SurfaceTool.new()
+		var st_ama := SurfaceTool.new()
+		st_asf.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st_lin.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st_ama.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+		var parq_w := lw - 2.4
+		var parq_d := 12.2
+		var parq_cz := max_z_torres + 1.6 + parq_d * 0.5
+		# Plataforma principal de parqueadero asfaltado
+		_emit_ground_quad(st_asf, lcx, parq_cz, parq_w, parq_d, 0.032, 0.22)
+		# Carril de acceso vehicular alineado bajo la talanquera (lcx + 2.75)
+		_emit_ground_quad(st_asf, lcx + 2.75, (parq_cz + parq_d * 0.5 + lz1 + 2.4) * 0.5, 4.6, (lz1 + 2.4) - (parq_cz + parq_d * 0.5) + 0.4, 0.032, 0.22)
+
+		# Celdas de parqueo demarcadas (líneas blancas de 0.12m) en el costado frontal del parqueadero
+		var stall_w := 2.7
+		var stall_d := 4.8
+		var n_stalls := clampi(int(floor((parq_w - 2.0) / stall_w)), 2, 22)
+		var start_x := lcx - (float(n_stalls) * stall_w) * 0.5
+		var z_stall_front := parq_cz + parq_d * 0.5 - 0.35
+		var z_stall_back := z_stall_front - stall_d
+		for s in range(n_stalls + 1):
+			var sx := start_x + float(s) * stall_w
+			# Saltar entrada vehicular bajo la talanquera (lcx + 2.75)
+			if absf(sx - (lcx + 2.75)) < 2.6:
+				continue
+			_emit_ground_quad(st_lin, sx, (z_stall_front + z_stall_back) * 0.5, 0.11, stall_d, 0.040, 1.0)
+
+		# Topes / bordillos amarillos en cada celda
+		for s in range(n_stalls):
+			var cx_s := start_x + (float(s) + 0.5) * stall_w
+			if absf(cx_s - (lcx + 2.75)) < 2.8:
+				continue
+			_add_box_solid(st_ama, Vector3(cx_s, 0.08, z_stall_front - 0.25), Vector3(1.5, 0.10, 0.18), Color.WHITE)
+
+		_commit_st(st_asf, _mat_asfalto, cont, "ParqueaderoAsfalto")
+		_commit_st(st_lin, _mat_lineas_viales, cont, "ParqueaderoLineas")
+		_commit_st(st_ama, _mat_bordillo_amarillo, cont, "ParqueaderoTopes")
+
+	# 3. Andenes Peatonales (Concreto PBR) conectando torres y acceso
+	var st_and := SurfaceTool.new()
+	st_and.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var z_anden_frente := max_z_torres + 0.8
+	_emit_ground_quad(st_and, lcx, z_anden_frente, lw - 2.0, 1.6, 0.045, 0.35)
+	for pos in posiciones:
+		_emit_ground_quad(st_and, pos.x, pos.z + fondo * 0.5 + 0.65, 2.2, 1.5, 0.046, 0.35)
+	_commit_st(st_and, _mat_anden, cont, "AndenesPeatonales")
+
+	# 4. Cerramiento Perimetral (Muro en Ladrillo + Columnas + Reja Metálica)
+	if bool(cfg.get("tiene_cerramiento", false)):
+		var st_muro := SurfaceTool.new()
+		var st_reja := SurfaceTool.new()
+		st_muro.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st_reja.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+		var col_pilar := Color(0.86, 0.84, 0.80)
+		var h_muro := 0.85
+		var h_reja_top := 2.35
+		var paso_col := 3.8
+
+		# Helper local para tramos de cerramiento con muro + columnas + reja
+		var tramos := [
+			[Vector3(lx0, 0, lz0), Vector3(lx1, 0, lz0)], # Atrás
+			[Vector3(lx0, 0, lz0), Vector3(lx0, 0, lz1)], # Izquierda
+			[Vector3(lx1, 0, lz0), Vector3(lx1, 0, lz1)], # Derecha
+			[Vector3(lx0, 0, lz1), Vector3(lcx - 5.7, 0, lz1)], # Frente Izq (deja 11.4m para caseta + talanquera)
+			[Vector3(lcx + 5.7, 0, lz1), Vector3(lx1, 0, lz1)], # Frente Der
+		]
+		for tr in tramos:
+			var p_a: Vector3 = tr[0]
+			var p_b: Vector3 = tr[1]
+			var vec := p_b - p_a
+			var dist := vec.length()
+			if dist < 0.5:
+				continue
+			var along_x := absf(vec.x) >= absf(vec.z)
+			var mid := (p_a + p_b) * 0.5
+			var sz_muro := Vector3(dist, h_muro, 0.24) if along_x else Vector3(0.24, h_muro, dist)
+			_add_box_tiled(st_muro, mid + Vector3(0, h_muro * 0.5, 0), sz_muro, 2, Color.WHITE, 0.45)
+
+			# Rieles horizontales de la reja
+			for hy in [h_muro + 0.12, h_reja_top - 0.08]:
+				var sz_r := Vector3(dist, 0.06, 0.06) if along_x else Vector3(0.06, 0.06, dist)
+				_add_box_solid(st_reja, mid + Vector3(0, hy, 0), sz_r, Color.WHITE)
+
+			# Columnas cada ~3.8m y barrotes cada 0.26m
+			var n_cols := maxi(1, int(round(dist / paso_col)))
+			for ci in range(n_cols + 1):
+				var cp := p_a.lerp(p_b, float(ci) / float(n_cols))
+				_add_box_solid(st_muro, cp + Vector3(0, (h_reja_top + 0.12) * 0.5, 0), Vector3(0.32, h_reja_top + 0.12, 0.32), col_pilar)
+			var n_bars := int(floor(dist / 0.45))
+			for bi in range(1, n_bars):
+				var bp := p_a.lerp(p_b, float(bi) / float(n_bars))
+				var h_b := h_reja_top - h_muro
+				_add_box_solid(st_reja, bp + Vector3(0, h_muro + h_b * 0.5, 0), Vector3(0.035, h_b, 0.035), Color.WHITE)
+
+		_commit_st(st_muro, _mat_fachada, cont, "CerramientoMuros")
+		_commit_st(st_reja, _mat_reja_cerramiento, cont, "CerramientoRejas")
+
+	# 5. Puntos de conexión a vía (compatibles con _conectar_objeto_a_carretera_cercana en EditorMapas)
+	for n_pt in ["PuntoConexionCarretera", "PuntoConexionIzq", "PuntoConexionDer"]:
+		var old_pt := root.get_node_or_null(n_pt)
+		if old_pt:
+			root.remove_child(old_pt)
+			old_pt.queue_free()
+	var cx_con := lcx + 2.75
+	var z_con := lz1 + 2.0
+	for par_pt in [
+		["PuntoConexionCarretera", Vector3(cx_con, 0.0, z_con)],
+		["PuntoConexionIzq", Vector3(cx_con - 2.3, 0.0, z_con)],
+		["PuntoConexionDer", Vector3(cx_con + 2.3, 0.0, z_con)],
+	]:
+		var mk := Marker3D.new()
+		mk.name = par_pt[0]
+		mk.position = par_pt[1]
+		root.add_child(mk)
 

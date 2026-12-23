@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- Calzada asfaltada (izquierda en perspectiva) -->
+  <path d="M8 54 L22 10 H30 L18 54 Z" fill="#ffffff" fill-opacity="0.16" stroke="#ffffff" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Linea punteada central de la via -->
+  <line x1="23" y1="20" x2="21.5" y2="26" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
+  <line x1="19" y1="34" x2="17" y2="41" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- Sardinel / bordillo elevado -->
+  <path d="M30 10 L34 10 L23 54 L18 54 Z" fill="#ffffff" fill-opacity="0.55" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Acera peatonal con losas -->
+  <path d="M34 10 H52 L56 54 H23 Z" fill="#ffffff" fill-opacity="0.28" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Juntas de losas de concreto -->
+  <line x1="31" y1="21" x2="53" y2="21" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+  <line x1="28.5" y1="33" x2="54.2" y2="33" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+  <line x1="25.5" y1="44" x2="55.2" y2="44" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+  <line x1="42" y1="10" x2="40" y2="54" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-opacity="0.7"/>
+</svg>

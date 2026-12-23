@@ -191,7 +191,7 @@ func _obtener_vehiculo_por_licencia(cat: String) -> String:
 		"C2":
 			return "Camión Rígido NPR / Kodiak (Lic. C2)"
 		_:
-			return "Tractomula Kenworth T800 (Lic. C3)"
+			return "Tractomula Ken T800 (Lic. C3)"
 
 func _obtener_remolque_para_carga(carga_id: String, cat: String) -> String:
 	if cat == "C1":

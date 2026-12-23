@@ -40,7 +40,7 @@ const CATALOGO := {
 			"tipo": "Livianos y Camionetas",
 			"desc": "Habilita automóviles, camionetas y carga liviana.",
 			"imagen": "res://recursos/iconos_tienda/licencia_c1.jpg",
-			"precio_monedas": 150000,
+			"precio_monedas": 250000,
 			"precio_esmeraldas": 0,
 			"rating": 0.45,
 			"specs": [["Categoría", "C1"], ["Vehículos", "Autos y Camionetas"], ["Fletes", "Carga Liviana"]]
@@ -53,7 +53,7 @@ const CATALOGO := {
 			"tipo": "Camión Rígido",
 			"desc": "Autoriza camiones rígidos y carga comercial media.",
 			"imagen": "res://recursos/iconos_tienda/licencia_c2.jpg",
-			"precio_monedas": 450000,
+			"precio_monedas": 650000,
 			"precio_esmeraldas": 0,
 			"rating": 0.75,
 			"specs": [["Categoría", "C2"], ["Vehículos", "Camiones Rígidos"], ["Incluye", "Categoría C1"]]
@@ -66,7 +66,7 @@ const CATALOGO := {
 			"tipo": "Tractomula Pesada",
 			"desc": "Máxima categoría para tractocamiones y tráileres.",
 			"imagen": "res://recursos/iconos_tienda/licencia_c3.jpg",
-			"precio_monedas": 900000,
+			"precio_monedas": 1400000,
 			"precio_esmeraldas": 0,
 			"rating": 1.0,
 			"specs": [["Categoría", "C3"], ["Vehículos", "Tractomulas y Tráileres"], ["Incluye", "C1 y C2"]]
@@ -1550,6 +1550,8 @@ func _costo_item_monedas(item: Dictionary) -> int:
 func _puede_pagar(item: Dictionary) -> bool:
 	if item.is_empty():
 		return false
+	if DatosUsuario and DatosUsuario.has_method("es_creador_principal") and DatosUsuario.es_creador_principal():
+		return true
 	if _es_paquete_usd(item):
 		return true
 	return _dinero_actual() >= _costo_item_monedas(item) \
@@ -1938,7 +1940,7 @@ func _on_confirmar_compra() -> void:
 			DatosUsuario.save_local()
 			var sm := get_node_or_null("/root/SupabaseManager")
 			if sm and sm.has_method("guardar_perfil") and "access_token" in sm and not str(sm.access_token).is_empty():
-				sm.guardar_perfil({"esmeraldas": int(DatosUsuario.esmeraldas)})
+				sm.guardar_perfil({"monedas": int(DatosUsuario.dinero), "esmeraldas": int(DatosUsuario.esmeraldas)})
 
 	_registrar_compra(item)
 	compra_realizada.emit(item.duplicate(true))
@@ -1952,6 +1954,12 @@ func _on_confirmar_compra() -> void:
 
 
 func _procesar_compra_esmeraldas(item: Dictionary) -> void:
+	var es_owner: bool = DatosUsuario != null and DatosUsuario.has_method("es_creador_principal") and DatosUsuario.es_creador_principal()
+	if not es_owner and not OS.is_debug_build() and not OS.has_feature("editor"):
+		if is_instance_valid(modal_alerta):
+			modal_alerta.text = "Recargas con Google Play disponibles próximamente."
+			modal_alerta.visible = true
+		return
 	if _pago_en_curso:
 		return
 	_pago_en_curso = true
@@ -1963,7 +1971,7 @@ func _procesar_compra_esmeraldas(item: Dictionary) -> void:
 		DatosUsuario.save_local()
 		var sm := get_node_or_null("/root/SupabaseManager")
 		if sm and sm.has_method("guardar_perfil") and "access_token" in sm and not str(sm.access_token).is_empty():
-			sm.guardar_perfil({"dinero": float(DatosUsuario.dinero), "esmeraldas": int(DatosUsuario.esmeraldas)})
+			sm.guardar_perfil({"monedas": int(DatosUsuario.dinero), "esmeraldas": int(DatosUsuario.esmeraldas)})
 	_registrar_compra_usd(item)
 	compra_realizada.emit(item.duplicate(true))
 	_actualizar_divisas()

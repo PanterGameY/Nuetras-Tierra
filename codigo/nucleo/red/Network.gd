@@ -23,15 +23,22 @@ enum ModoRed {
 	VPS_DEDICADO_24_7    # Reservado
 }
 
-const MAX_JUGADORES_SALA: int = 6
+const MAX_JUGADORES_SALA: int = 10
 const DEFAULT_PORT: int = 10567
+const DEDICATED_MAPA_DEFECTO: String = "res://mundo/editor_mapas/mapas_defecto/ciudad_prueba_grande.ntmap"
+const DEDICATED_MAPA_NOMBRE: String = "Ciudad Prueba Grande"
 const MULTIJUGADOR_SCENE: String = "res://mundo/principal/PrincipalMultijugador.tscn"
+const CARGADOR_MAPAS_SCENE: String = "res://mundo/cargador_mapas/CargadorMapas.tscn"
+const EDITOR_MAPAS_SCENE: String = CARGADOR_MAPAS_SCENE
 const ICE_SERVERS := [
 	{
 		"urls": [
 			"stun:stun.l.google.com:19302",
 			"stun:stun1.l.google.com:19302",
-			"stun:stun.cloudflare.com:3478"
+			"stun:stun2.l.google.com:19302",
+			"stun:stun3.l.google.com:19302",
+			"stun:stun.cloudflare.com:3478",
+			"stun:stun.stunprotocol.org:3478"
 		]
 	},
 	{
@@ -45,8 +52,8 @@ const ICE_SERVERS := [
 	}
 ]
 
-var vps_ip: String = "2.25.71.102"
-var vps_signaling_url: String = "wss://nuestra-tierra-signaling.onrender.com"
+var vps_ip: String = "85.239.244.153"
+var vps_signaling_url: String = "ws://85.239.244.153:8080"
 var modo_actual: ModoRed = ModoRed.VPS_SENALIZACION
 
 var webrtc_peer: WebRTCMultiplayerPeer = null
@@ -55,16 +62,25 @@ var _ws_conectado: bool = false
 var _peers_rtc: Dictionary = {} # peer_id (int) -> WebRTCPeerConnection
 var _remote_desc_set: Dictionary = {} # peer_id (int) -> bool
 var _pending_candidates: Dictionary = {} # peer_id (int) -> Array[Dictionary]
+var _rtc_connect_timers: Dictionary = {} # peer_id (int) -> float
+var _rtc_retries: Dictionary = {} # peer_id (int) -> int
+var _rtc_offerer: Dictionary = {} # peer_id (int) -> bool
+const RTC_CONNECT_TIMEOUT: float = 8.0
+const RTC_MAX_RETRIES: int = 2
 var _cola_mensajes_ws: Array[Dictionary] = []
 var _list_poll_timer: float = 0.0
 var _ws_reintentos: int = 0
 var _ws_retry_timer: float = 0.0
+var _enet_conectando: bool = false
+var _enet_connect_timer: float = 0.0
+const ENET_CONNECT_TIMEOUT: float = 8.0
 
 var is_host: bool = false
 var is_dedicated_vps: bool = false
 var current_room_code: String = ""
 var current_room_name: String = ""
 var current_map_name: String = ""
+var current_map_id: String = ""
 var current_map_path: String = ""
 var current_port: int = DEFAULT_PORT
 var max_players_actual: int = MAX_JUGADORES_SALA
@@ -84,8 +100,85 @@ func _ready() -> void:
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
+	_check_dedicated_cmdline()
+
+func _check_dedicated_cmdline() -> void:
+	var args := OS.get_cmdline_args()
+	args.append_array(OS.get_cmdline_user_args())
+	if not ("--server" in args):
+		return
+	var port := DEFAULT_PORT
+	var max_p := MAX_JUGADORES_SALA
+	var map_name := DEDICATED_MAPA_NOMBRE
+	var map_path := DEDICATED_MAPA_DEFECTO
+	for i in range(args.size()):
+		if args[i] == "--port" and i + 1 < args.size():
+			port = int(args[i + 1])
+		elif args[i] == "--max-players" and i + 1 < args.size():
+			max_p = clampi(int(args[i + 1]), 2, MAX_JUGADORES_SALA)
+		elif args[i] == "--map-name" and i + 1 < args.size():
+			map_name = String(args[i + 1])
+		elif args[i] == "--map-path" and i + 1 < args.size():
+			map_path = String(args[i + 1])
+	Engine.set_meta("nt_editor_mapa_ruta", map_path)
+	Engine.set_meta("nt_editor_mapa_nombre", map_name)
+	Engine.set_meta("nt_jugar_directo", true)
+	Engine.set_meta("nt_mp_modo_activo", true)
+	call_deferred("iniciar_servidor_dedicado_enet", port, max_p, map_name, map_path)
+
+func iniciar_servidor_dedicado_enet(port: int = DEFAULT_PORT, max_players: int = MAX_JUGADORES_SALA, map_name: String = DEDICATED_MAPA_NOMBRE, map_path: String = DEDICATED_MAPA_DEFECTO) -> int:
+	_limpiar_solo_webrtc()
+	var enet := ENetMultiplayerPeer.new()
+	var err := enet.create_server(port, clampi(max_players, 2, MAX_JUGADORES_SALA))
+	if err != OK:
+		push_error("[Network/ENet] No se pudo iniciar servidor dedicado en puerto %d: %d" % [port, err])
+		return err
+	multiplayer.multiplayer_peer = enet
+	is_host = true
+	is_dedicated_vps = true
+	partida_en_curso = true
+	max_players_actual = clampi(max_players, 2, MAX_JUGADORES_SALA)
+	current_room_code = "OFICIAL"
+	current_room_name = "SALA OFICIAL 24/7 · CONVOY"
+	current_map_name = map_name
+	current_map_path = map_path
+	current_map_id = _extraer_id_mapa_de_ruta(map_path)
+	Engine.set_meta("nt_editor_mapa_ruta", map_path)
+	Engine.set_meta("nt_editor_mapa_nombre", map_name)
+	Engine.set_meta("nt_jugar_directo", true)
+	Engine.set_meta("nt_mp_modo_activo", true)
+	print("[Network/ENet] Servidor Dedicado 24/7 iniciado en puerto %d | Máx %d jugadores | Mapa: %s" % [port, max_players_actual, map_name])
+	if not (get_tree().current_scene and get_tree().current_scene.scene_file_path == CARGADOR_MAPAS_SCENE):
+		get_tree().change_scene_to_file(CARGADOR_MAPAS_SCENE)
+	return OK
+
+func unirse_servidor_dedicado_enet(host: String, port: int = DEFAULT_PORT, map_name: String = DEDICATED_MAPA_NOMBRE, map_path: String = DEDICATED_MAPA_DEFECTO) -> int:
+	_limpiar_solo_webrtc()
+	var enet := ENetMultiplayerPeer.new()
+	var err := enet.create_client(host.strip_edges(), port)
+	if err != OK:
+		error_red.emit("NO SE PUDO CONECTAR AL SERVIDOR DEDICADO (%d)." % err)
+		return err
+	multiplayer.multiplayer_peer = enet
+	is_host = false
+	is_dedicated_vps = true
+	_enet_conectando = true
+	_enet_connect_timer = ENET_CONNECT_TIMEOUT
+	current_room_code = "OFICIAL"
+	current_room_name = "SALA OFICIAL 24/7 · CONVOY"
+	current_map_name = map_name
+	current_map_path = map_path
+	current_map_id = _extraer_id_mapa_de_ruta(map_path)
+	return OK
 
 func _process(delta: float) -> void:
+	if _enet_conectando:
+		_enet_connect_timer -= delta
+		if _enet_connect_timer <= 0.0:
+			_enet_conectando = false
+			cerrar_conexion()
+			error_red.emit("SERVIDOR OFICIAL 24/7 NO DISPONIBLE (TIEMPO AGOTADO).")
+
 	if _ws:
 		_ws.poll()
 		var state := _ws.get_ready_state()
@@ -128,6 +221,7 @@ func _process(delta: float) -> void:
 
 	if webrtc_peer:
 		webrtc_peer.poll()
+		_actualizar_timeouts_webrtc(delta)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SEÑALIZACIÓN WEBSOCKET
@@ -194,6 +288,7 @@ func crear_sala_webrtc(room_name: String = "", max_players: int = MAX_JUGADORES_
 	current_room_name = room_name.strip_edges() if room_name.strip_edges() != "" else ("CONVOY DE " + nombre_host.to_upper())
 	current_map_name = map_name.strip_edges() if map_name.strip_edges() != "" else "Principal"
 	current_map_path = map_path.strip_edges()
+	current_map_id = _extraer_id_mapa_de_ruta(current_map_path)
 
 	webrtc_peer = WebRTCMultiplayerPeer.new()
 	var err := webrtc_peer.create_server()
@@ -211,6 +306,7 @@ func crear_sala_webrtc(room_name: String = "", max_players: int = MAX_JUGADORES_
 		"player_name": nombre_host,
 		"room_name": current_room_name,
 		"map_name": current_map_name,
+		"map_id": current_map_id,
 		"max_players": max_players_actual
 	})
 	return OK
@@ -277,6 +373,10 @@ func _procesar_mensaje_ws(raw: String) -> void:
 			var room_info: Dictionary = data.get("room", {})
 			current_room_name = String(room_info.get("name", current_room_name))
 			_aplicar_diccionario_jugadores(data.get("players", {}))
+			if is_host and not is_dedicated_vps and not nombres_jugadores.has(1):
+				nombres_jugadores[1] = _obtener_nombre_local()
+				_sincronizar_con_red_manager()
+				lista_jugadores_actualizada.emit(nombres_jugadores)
 			var info := {
 				"room_code": current_room_code,
 				"room_name": current_room_name,
@@ -292,6 +392,9 @@ func _procesar_mensaje_ws(raw: String) -> void:
 			var room_info: Dictionary = data.get("room", {})
 			current_room_name = String(room_info.get("name", "SALA P2P"))
 			current_map_name = String(room_info.get("map_name", ""))
+			current_map_id = String(room_info.get("map_id", ""))
+			if current_map_id != "" and current_map_path == "":
+				current_map_path = "user://mapas/com_%s.ntmap" % current_map_id
 			max_players_actual = int(room_info.get("max_players", MAX_JUGADORES_SALA))
 
 			webrtc_peer = WebRTCMultiplayerPeer.new()
@@ -335,6 +438,9 @@ func _procesar_mensaje_ws(raw: String) -> void:
 				_peers_rtc.erase(remote_id)
 			_remote_desc_set.erase(remote_id)
 			_pending_candidates.erase(remote_id)
+			_rtc_connect_timers.erase(remote_id)
+			_rtc_retries.erase(remote_id)
+			_rtc_offerer.erase(remote_id)
 			if webrtc_peer and webrtc_peer.has_peer(remote_id):
 				webrtc_peer.remove_peer(remote_id)
 			if remote_id > 1 and nombres_jugadores.has(remote_id):
@@ -378,7 +484,10 @@ func _procesar_mensaje_ws(raw: String) -> void:
 		"game_started":
 			var scene := String(data.get("scene", MULTIJUGADOR_SCENE))
 			var m_name := String(data.get("map_name", current_map_name))
+			var m_id := String(data.get("map_id", current_map_id))
 			var m_path := String(data.get("map_path", current_map_path))
+			if m_id != "" and m_path == "":
+				m_path = "user://mapas/com_%s.ntmap" % m_id
 			_cargar_escena_multijugador_local(scene, m_name, m_path)
 
 		"room_closed":
@@ -420,9 +529,49 @@ func _crear_peer_rtc(remote_id: int, enviar_oferta: bool) -> WebRTCPeerConnectio
 		return null
 
 	_peers_rtc[remote_id] = pc
+	_rtc_offerer[remote_id] = enviar_oferta
+	_rtc_connect_timers[remote_id] = 0.0
 	if enviar_oferta:
 		pc.create_offer()
 	return pc
+
+func _actualizar_timeouts_webrtc(delta: float) -> void:
+	for rid in _peers_rtc.keys().duplicate():
+		var pc: WebRTCPeerConnection = _peers_rtc.get(rid, null)
+		if not pc:
+			continue
+		var st := pc.get_connection_state()
+		if st == WebRTCPeerConnection.STATE_CONNECTED:
+			_rtc_connect_timers.erase(rid)
+			_rtc_retries.erase(rid)
+			continue
+		var es_oferente := bool(_rtc_offerer.get(rid, false))
+		if not es_oferente:
+			continue
+		var elapsed := float(_rtc_connect_timers.get(rid, 0.0)) + delta
+		_rtc_connect_timers[rid] = elapsed
+		if st == WebRTCPeerConnection.STATE_FAILED or elapsed >= RTC_CONNECT_TIMEOUT:
+			var intentos := int(_rtc_retries.get(rid, 0))
+			if intentos < RTC_MAX_RETRIES:
+				_rtc_retries[rid] = intentos + 1
+				print("[Network/WebRTC] Reintentando conexión P2P con peer %d (%d/%d)..." % [rid, intentos + 1, RTC_MAX_RETRIES])
+				_reintentar_peer_rtc(int(rid))
+			else:
+				_rtc_connect_timers.erase(rid)
+
+func _reintentar_peer_rtc(remote_id: int) -> void:
+	if not webrtc_peer:
+		return
+	if _peers_rtc.has(remote_id):
+		var old_pc: WebRTCPeerConnection = _peers_rtc[remote_id]
+		if old_pc:
+			old_pc.close()
+		_peers_rtc.erase(remote_id)
+	if webrtc_peer.has_peer(remote_id):
+		webrtc_peer.remove_peer(remote_id)
+	_remote_desc_set.erase(remote_id)
+	_pending_candidates.erase(remote_id)
+	_crear_peer_rtc(remote_id, true)
 
 func _on_rtc_session_description(type: String, sdp: String, remote_id: int, pc: WebRTCPeerConnection) -> void:
 	pc.set_local_description(type, sdp)
@@ -447,12 +596,26 @@ func _on_rtc_ice_candidate(media: String, index: int, cand_name: String, remote_
 
 func _on_peer_connected(id: int) -> void:
 	print("[Network/WebRTC] Peer P2P conectado: ", id)
-	if is_host and partida_en_curso:
-		var escena_actual := "res://mundo/editor_mapas/EditorMapas.tscn" if (current_map_path != "" or (current_map_name != "" and current_map_name.to_lower() != "principal")) else MULTIJUGADOR_SCENE
+	# En el servidor dedicado 24/7 el cliente permanece primero en la Sala de Espera
+	# (ve a los conectados y el botón JUGAR); la escena de juego se carga cuando él lo pulsa.
+	if is_host and partida_en_curso and not is_dedicated_vps:
+		var escena_actual := CARGADOR_MAPAS_SCENE if (current_map_path != "" or (current_map_name != "" and current_map_name.to_lower() != "principal")) else MULTIJUGADOR_SCENE
 		_rpc_cargar_escena_multijugador.rpc_id(id, escena_actual, current_map_name, current_map_path)
 
 func _on_peer_disconnected(id: int) -> void:
 	print("[Network/WebRTC] Peer P2P desconectado: ", id)
+	# Servidor dedicado 24/7: mantener sincronizada la lista de la Sala de Espera
+	if is_host and is_dedicated_vps and id != 1 and nombres_jugadores.has(id):
+		nombres_jugadores.erase(id)
+		var pm_d = get_node_or_null("/root/PlayersManager")
+		if pm_d and pm_d.has_method("eliminar_jugador"):
+			pm_d.eliminar_jugador(id)
+		_sincronizar_con_red_manager()
+		if is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer():
+			_rpc_sincronizar_lista_jugadores.rpc(nombres_jugadores, current_room_name, max_players_actual)
+		else:
+			lista_jugadores_actualizada.emit(nombres_jugadores)
+		return
 	# En el lobby, el servidor de señalización (players_updated / peer_disconnected) es la fuente de verdad
 	# para evitar que un fallo/reinicio temporal de WebRTC borre a los jugadores en la pantalla del Host.
 	if partida_en_curso and id != 1 and nombres_jugadores.has(id):
@@ -464,20 +627,40 @@ func _on_peer_disconnected(id: int) -> void:
 		lista_jugadores_actualizada.emit(nombres_jugadores)
 
 func _on_connected_to_server() -> void:
+	_enet_conectando = false
 	var mi_id := multiplayer.get_unique_id()
 	var mi_nombre := _obtener_nombre_local()
 	print("[Network/WebRTC] Túnel P2P establecido con Host. Mi ID: ", mi_id)
+	if is_dedicated_vps:
+		# Conexión ENet al servidor oficial 24/7: entrar a la sección de espera
+		if not nombres_jugadores.has(mi_id):
+			nombres_jugadores[mi_id] = mi_nombre
+		print("[Network/ENet] Conectado al servidor dedicado 24/7. Mi ID: ", mi_id)
+		conectado_a_sala.emit({
+			"peer_id": mi_id,
+			"room_code": current_room_code,
+			"room_name": current_room_name,
+			"dedicated": true
+		})
 	_rpc_registrar_jugador_en_host.rpc_id(1, mi_id, mi_nombre)
 
 func _on_connection_failed() -> void:
-	print("[Network/WebRTC] Falló la negociación P2P.")
+	var era_dedicada := is_dedicated_vps
+	print("[Network] Falló la conexión (%s)." % ("ENet 24/7" if era_dedicada else "WebRTC P2P"))
 	cerrar_conexion()
-	error_red.emit("NO SE PUDO ESTABLECER CONEXIÓN P2P WEBRTC CON LA SALA.")
+	if era_dedicada:
+		error_red.emit("NO SE PUDO CONECTAR AL SERVIDOR OFICIAL 24/7.")
+	else:
+		error_red.emit("NO SE PUDO ESTABLECER CONEXIÓN P2P WEBRTC CON LA SALA.")
 
 func _on_server_disconnected() -> void:
-	print("[Network/WebRTC] El Host cerró la sala o se perdió la conexión P2P.")
+	var era_dedicada := is_dedicated_vps
+	print("[Network] Se perdió la conexión (%s)." % ("ENet 24/7" if era_dedicada else "WebRTC P2P"))
 	cerrar_conexion()
-	error_red.emit("EL ANFITRIÓN HA CERRADO LA PARTIDA.")
+	if era_dedicada:
+		error_red.emit("SE PERDIÓ LA CONEXIÓN CON EL SERVIDOR OFICIAL 24/7.")
+	else:
+		error_red.emit("EL ANFITRIÓN HA CERRADO LA PARTIDA.")
 
 @rpc("any_peer", "call_local", "reliable")
 func _rpc_registrar_jugador_en_host(peer_id: int, nombre: String) -> void:
@@ -508,10 +691,15 @@ func _rpc_sincronizar_lista_jugadores(diccionario_nombres: Dictionary, nombre_sa
 func _aplicar_diccionario_jugadores(diccionario_raw: Dictionary) -> void:
 	if diccionario_raw.is_empty() and current_room_code != "":
 		return
-	nombres_jugadores.clear()
+	# Copiar antes de limpiar: en el servidor el RPC local (call_local) puede recibir
+	# el mismo Dictionary que `nombres_jugadores`; limpiarlo primero vaciaría la fuente.
+	var nuevos: Dictionary = {}
 	for k in diccionario_raw.keys():
-		nombres_jugadores[int(k)] = String(diccionario_raw[k])
-	if is_host and not nombres_jugadores.has(1):
+		nuevos[int(k)] = String(diccionario_raw[k])
+	nombres_jugadores.clear()
+	for k in nuevos.keys():
+		nombres_jugadores[k] = nuevos[k]
+	if is_host and not is_dedicated_vps and not nombres_jugadores.has(1):
 		nombres_jugadores[1] = _obtener_nombre_local()
 
 	var pm = get_node_or_null("/root/PlayersManager")
@@ -525,16 +713,38 @@ func _aplicar_diccionario_jugadores(diccionario_raw: Dictionary) -> void:
 	_sincronizar_con_red_manager()
 	lista_jugadores_actualizada.emit(nombres_jugadores)
 
+func solicitar_inicio_partida() -> void:
+	# Invitado P2P: pide al anfitrión que inicie la partida para todos.
+	if is_host or is_dedicated_vps:
+		return
+	if is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer():
+		_rpc_solicitar_inicio_partida.rpc_id(1)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_solicitar_inicio_partida() -> void:
+	if not is_host or is_dedicated_vps or partida_en_curso:
+		return
+	var emisor := multiplayer.get_remote_sender_id()
+	if emisor > 0 and not nombres_jugadores.has(emisor):
+		return
+	var es_mapa_editor := current_map_path.strip_edges() != "" or (current_map_name.strip_edges() != "" and current_map_name.strip_edges().to_lower() != "principal")
+	var escena_destino := EDITOR_MAPAS_SCENE if es_mapa_editor else MULTIJUGADOR_SCENE
+	iniciar_partida_multijugador(escena_destino, current_map_name, current_map_path)
+
 func iniciar_partida_multijugador(escena_destino: String = MULTIJUGADOR_SCENE, map_name: String = "", map_path: String = "") -> void:
-	if not is_host:
+	if not is_host or is_dedicated_vps:
 		return
 	partida_en_curso = true
 	var m_name := map_name if map_name.strip_edges() != "" else current_map_name
 	var m_path := map_path if map_path.strip_edges() != "" else current_map_path
+	var m_id := _extraer_id_mapa_de_ruta(m_path)
+	if m_id == "":
+		m_id = current_map_id
 	_enviar_ws({
 		"type": "start_game",
 		"scene": escena_destino,
 		"map_name": m_name,
+		"map_id": m_id,
 		"map_path": m_path
 	})
 	if is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer():
@@ -544,16 +754,30 @@ func iniciar_partida_multijugador(escena_destino: String = MULTIJUGADOR_SCENE, m
 func _rpc_cargar_escena_multijugador(escena_destino: String, map_name: String = "", map_path: String = "") -> void:
 	_cargar_escena_multijugador_local(escena_destino, map_name, map_path)
 
+var _descargando_mapa_mp: bool = false
+
 func _cargar_escena_multijugador_local(escena_destino: String, map_name: String = "", map_path: String = "") -> void:
+	# Compatibilidad con destinos antiguos que apuntaban al editor de mapas.
+	if escena_destino.contains("EditorMapas.tscn"):
+		escena_destino = CARGADOR_MAPAS_SCENE
 	if get_tree().current_scene and get_tree().current_scene.scene_file_path == escena_destino:
 		return
 	if get_tree().root.get_node_or_null("PantallaCargaOnline") != null:
 		return
 	partida_en_curso = true
-	if escena_destino.contains("EditorMapas.tscn") or map_path != "":
+	if escena_destino.contains("CargadorMapas.tscn") or map_path != "":
 		var ruta_resuelta := _resolver_ruta_mapa_local(map_path, map_name)
-		if ruta_resuelta != "":
-			Engine.set_meta("nt_editor_mapa_ruta", ruta_resuelta)
+		if ruta_resuelta == "" and (map_name.strip_edges() != "" or _extraer_id_mapa_de_ruta(map_path) != ""):
+			if not _descargando_mapa_mp:
+				_descargar_mapa_y_cargar_escena(escena_destino, map_name, map_path)
+			return
+		_abrir_pantalla_carga_escena(escena_destino, map_name, ruta_resuelta, true)
+	else:
+		_abrir_pantalla_carga_escena(escena_destino, "", "", false)
+
+func _abrir_pantalla_carga_escena(escena_destino: String, map_name: String, ruta_resuelta: String, es_editor: bool) -> void:
+	if es_editor:
+		Engine.set_meta("nt_editor_mapa_ruta", ruta_resuelta)
 		Engine.set_meta("nt_editor_mapa_nombre", map_name)
 		Engine.set_meta("nt_jugar_directo", true)
 		Engine.set_meta("nt_mp_modo_activo", true)
@@ -566,18 +790,97 @@ func _cargar_escena_multijugador_local(escena_destino: String, map_name: String 
 			Engine.remove_meta("nt_mp_spawn_pos")
 	partida_iniciada.emit(escena_destino)
 	var escena_final := escena_destino if ResourceLoader.exists(escena_destino) else "res://mundo/principal/Principal.tscn"
-	print("[Network/WebRTC] Cargando escena multijugador P2P con pantalla de carga: ", escena_final, " | Mapa: ", map_name)
+	print("[Network/WebRTC] Cargando escena multijugador P2P con pantalla de carga: ", escena_final, " | Mapa: ", map_name, " | Ruta: ", ruta_resuelta)
 	var script_carga: GDScript = load("res://interfaz/pantallas/multijugador/PantallaCargaOnline.gd")
 	var pantalla: CanvasLayer = script_carga.new()
 	pantalla.name = "PantallaCargaOnline"
 	get_tree().root.add_child(pantalla)
 	pantalla.call("iniciar_carga", escena_final, map_name)
 
+func _descargar_mapa_y_cargar_escena(escena_destino: String, map_name: String, map_path: String) -> void:
+	var repo_script := load("res://mundo/editor_mapas/RepositorioMapasComunidad.gd") as GDScript
+	if not repo_script:
+		partida_en_curso = false
+		error_red.emit("NO SE PUDO CARGAR EL REPOSITORIO DE MAPAS.")
+		return
+	_descargando_mapa_mp = true
+	var repo: Node = repo_script.new()
+	add_child(repo)
+	var id_mapa := _extraer_id_mapa_de_ruta(map_path)
+	var on_item := func(item: Dictionary):
+		if item.is_empty():
+			_descargando_mapa_mp = false
+			if is_instance_valid(repo):
+				repo.queue_free()
+			partida_en_curso = false
+			error_red.emit("NO SE ENCONTRÓ EL MAPA '%s' EN LA BASE DE DATOS." % map_name.to_upper())
+			return
+		repo.call("descargar_y_preparar_async", item, func(res: Dictionary):
+			_descargando_mapa_mp = false
+			if is_instance_valid(repo):
+				repo.queue_free()
+			if res.get("exito", false):
+				var ruta_dl := str(res.get("ruta_local", ""))
+				if ruta_dl != "" and FileAccess.file_exists(ruta_dl):
+					_abrir_pantalla_carga_escena(escena_destino, map_name, ruta_dl, true)
+					return
+			partida_en_curso = false
+			error_red.emit(str(res.get("mensaje", "NO SE PUDO DESCARGAR EL MAPA DE LA SALA.")).to_upper())
+		)
+	if id_mapa != "":
+		repo.call("buscar_mapa_por_id_async", id_mapa, on_item)
+	else:
+		repo.call("buscar_mapa_por_nombre_async", map_name, on_item)
+
+func _extraer_id_mapa_de_ruta(map_path: String) -> String:
+	var base := map_path.strip_edges().get_file().get_basename()
+	if base.begins_with("com_"):
+		return base.trim_prefix("com_")
+	return ""
+
+func _leer_nombre_ntmap(full: String) -> String:
+	var f := FileAccess.open(full, FileAccess.READ)
+	if not f:
+		return ""
+	var cabecera := f.get_buffer(4)
+	var txt := ""
+	if cabecera == "GCPF".to_utf8_buffer():
+		f.close()
+		var fc := FileAccess.open_compressed(full, FileAccess.READ, FileAccess.COMPRESSION_GZIP)
+		if not fc:
+			fc = FileAccess.open_compressed(full, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+		if fc:
+			txt = fc.get_as_text()
+			fc.close()
+	else:
+		f.seek(0)
+		txt = f.get_as_text()
+		f.close()
+	var txt_trim := txt.strip_edges()
+	if txt_trim.begins_with("{"):
+		var parsed = JSON.parse_string(txt_trim)
+		if typeof(parsed) == TYPE_DICTIONARY:
+			return String(parsed.get("nombre", "")).strip_edges().to_lower()
+	return ""
+
 func _resolver_ruta_mapa_local(map_path: String, map_name: String) -> String:
+	var carpetas := ["user://mapas", "user://mapas_comunidad_cache", "user://mapas_comunidad", "res://mundo/editor_mapas/mapas_defecto"]
+	var nombre_archivo := map_path.strip_edges().get_file()
+	# 1. Si viene un mapa de comunidad (com_<id>.ntmap), buscar ese archivo exacto primero
+	if nombre_archivo.begins_with("com_") and nombre_archivo.ends_with(".ntmap"):
+		for carpeta in carpetas:
+			var candidata := String(carpeta).path_join(nombre_archivo)
+			if FileAccess.file_exists(candidata):
+				return candidata
+	# 2. Si existe la ruta exacta pasada (por ejemplo, en el PC del Host o ruta compartida)
 	if map_path != "" and FileAccess.file_exists(map_path):
 		return map_path
 	var objetivo := map_name.strip_edges().to_lower()
-	for carpeta in ["user://mapas", "user://mapas_comunidad_cache", "user://mapas_comunidad", "res://mundo/editor_mapas/mapas_defecto"]:
+	if objetivo == "":
+		return ""
+	# 3. Priorizar mapas de comunidad (com_*.ntmap) que coincidan por nombre para evitar colisión con borradores locales
+	var coincidencia_local := ""
+	for carpeta in carpetas:
 		var dir := DirAccess.open(carpeta)
 		if not dir:
 			continue
@@ -586,41 +889,35 @@ func _resolver_ruta_mapa_local(map_path: String, map_name: String) -> String:
 		while fname != "":
 			if not dir.current_is_dir() and fname.ends_with(".ntmap"):
 				var full: String = String(carpeta).path_join(fname)
-				if objetivo == "" or fname.get_basename().to_lower() == objetivo:
-					return full
-				var f := FileAccess.open(full, FileAccess.READ)
-				if f:
-					var cabecera := f.get_buffer(4)
-					var txt := ""
-					if cabecera == "GCPF".to_utf8_buffer():
-						f.close()
-						var fc := FileAccess.open_compressed(full, FileAccess.READ, FileAccess.COMPRESSION_GZIP)
-						if not fc:
-							fc = FileAccess.open_compressed(full, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
-						if fc:
-							txt = fc.get_as_text()
-							fc.close()
-					else:
-						f.seek(0)
-						txt = f.get_as_text()
-						f.close()
-					var txt_trim := txt.strip_edges()
-					if txt_trim.begins_with("{"):
-						var parsed = JSON.parse_string(txt_trim)
-						if typeof(parsed) == TYPE_DICTIONARY and String(parsed.get("nombre", "")).strip_edges().to_lower() == objetivo:
-							return full
+				var es_comunidad := fname.begins_with("com_")
+				var coincide := (fname.get_basename().to_lower() == objetivo) or (_leer_nombre_ntmap(full) == objetivo)
+				if coincide:
+					if es_comunidad:
+						dir.list_dir_end()
+						return full
+					if coincidencia_local == "":
+						coincidencia_local = full
 			fname = dir.get_next()
 		dir.list_dir_end()
-	return map_path
+	return coincidencia_local
 
 # ─────────────────────────────────────────────────────────────────────────────
 # UTILIDADES Y LIMPIEZA
 # ─────────────────────────────────────────────────────────────────────────────
 
 func _limpiar_solo_webrtc() -> void:
+	_enet_conectando = false
+	_enet_connect_timer = 0.0
 	partida_en_curso = false
+	_descargando_mapa_mp = false
 	is_host = false
+	is_dedicated_vps = false
 	current_room_code = ""
+	current_room_name = ""
+	current_map_name = ""
+	current_map_id = ""
+	current_map_path = ""
+	max_players_actual = MAX_JUGADORES_SALA
 	nombres_jugadores.clear()
 	for pc in _peers_rtc.values():
 		if pc:
@@ -628,6 +925,9 @@ func _limpiar_solo_webrtc() -> void:
 	_peers_rtc.clear()
 	_remote_desc_set.clear()
 	_pending_candidates.clear()
+	_rtc_connect_timers.clear()
+	_rtc_retries.clear()
+	_rtc_offerer.clear()
 	if is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer():
 		multiplayer.multiplayer_peer = null
 	if webrtc_peer:

@@ -710,20 +710,33 @@ func _generar_malla_acera(seg: RoadSegment, es_izquierda: bool, ancho: float) ->
 	# Instanciar mobiliario y detalles 3D modulares del kit de Blender (tapas de registro, sumideros, rampas y bolardos)
 	_instanciar_detalles_acera_latinoamericana(mi, seg, curve, clen, es_izquierda, ancho, w_start, w_end, h_bordillo)
 
+var _cache_texturas_eq: Dictionary = {}
+var _cache_materiales_prop_eq: Dictionary = {}
+var _cache_protos_acera_eq: Dictionary = {}
+var _cache_protos_acera_cargado: bool = false
+
 func _cargar_textura_segura(ruta: String) -> Texture2D:
+	if _cache_texturas_eq.has(ruta):
+		return _cache_texturas_eq[ruta] as Texture2D
+	var tex_res: Texture2D = null
 	if ResourceLoader.exists(ruta):
 		var res = load(ruta)
 		if res is Texture2D:
-			return res
-	var ruta_abs := ProjectSettings.globalize_path(ruta)
-	if FileAccess.file_exists(ruta_abs):
-		var img := Image.load_from_file(ruta_abs)
-		if img and not img.is_empty():
-			img.generate_mipmaps()
-			return ImageTexture.create_from_image(img)
-	return null
+			tex_res = res
+	if tex_res == null:
+		var ruta_abs := ProjectSettings.globalize_path(ruta)
+		if FileAccess.file_exists(ruta_abs):
+			var img := Image.load_from_file(ruta_abs)
+			if img and not img.is_empty():
+				img.generate_mipmaps()
+				tex_res = ImageTexture.create_from_image(img)
+	_cache_texturas_eq[ruta] = tex_res
+	return tex_res
 
 func _crear_material_prop_acera(nombre_prop_tex: String, roughness_val: float, metallic_val: float) -> StandardMaterial3D:
+	var clave := "%s_%.2f_%.2f" % [nombre_prop_tex, roughness_val, metallic_val]
+	if _cache_materiales_prop_eq.has(clave):
+		return _cache_materiales_prop_eq[clave] as StandardMaterial3D
 	var mat := StandardMaterial3D.new()
 	var t_alb := _cargar_textura_segura("res://recursos/texturas/mapas/02_vias_urbanismo/aceras_bordillos/%s_albedo.png" % nombre_prop_tex)
 	var t_nrm := _cargar_textura_segura("res://recursos/texturas/mapas/02_vias_urbanismo/aceras_bordillos/%s_normal.png" % nombre_prop_tex)
@@ -735,12 +748,14 @@ func _crear_material_prop_acera(nombre_prop_tex: String, roughness_val: float, m
 		mat.normal_texture = t_nrm
 	mat.roughness = roughness_val
 	mat.metallic = metallic_val
+	_cache_materiales_prop_eq[clave] = mat
 	return mat
 
-func _instanciar_detalles_acera_latinoamericana(nodo_acera: Node3D, seg: RoadSegment, curve: Curve3D, clen: float, es_izquierda: bool, ancho: float, w_start: float, w_end: float, h_bordillo: float) -> void:
+func _obtener_protos_acera() -> Dictionary:
+	if _cache_protos_acera_cargado:
+		return _cache_protos_acera_eq
+	_cache_protos_acera_cargado = true
 	const RUTA_KIT_ACERA := "res://mundo/editor_mapas/modelos/acera_latinoamericana.glb"
-	if clen < 5.0:
-		return
 	var raiz_kit: Node3D = null
 	if ResourceLoader.exists(RUTA_KIT_ACERA):
 		var escena_kit: PackedScene = load(RUTA_KIT_ACERA) as PackedScene
@@ -754,17 +769,36 @@ func _instanciar_detalles_acera_latinoamericana(nodo_acera: Node3D, seg: RoadSeg
 			if doc.append_from_file(ruta_abs, state) == OK:
 				raiz_kit = doc.generate_scene(state) as Node3D
 	if not raiz_kit:
+		return _cache_protos_acera_eq
+	var n_tapa := raiz_kit.find_child("02_Tapa_Registro_Servicios", true, false) as MeshInstance3D
+	var n_sum := raiz_kit.find_child("03_Sumidero_Pluvial", true, false) as MeshInstance3D
+	var n_rampa := raiz_kit.find_child("04_Rampa_Peatonal_Tactil", true, false) as MeshInstance3D
+	var n_bol := raiz_kit.find_child("05_Bolardo_Urbano", true, false) as MeshInstance3D
+	_cache_protos_acera_eq = {
+		"tapa": n_tapa.mesh if n_tapa else null,
+		"sumidero": n_sum.mesh if n_sum else null,
+		"rampa": n_rampa.mesh if n_rampa else null,
+		"bolardo": n_bol.mesh if n_bol else null,
+	}
+	raiz_kit.free()
+	return _cache_protos_acera_eq
+
+func _instanciar_detalles_acera_latinoamericana(nodo_acera: Node3D, seg: RoadSegment, curve: Curve3D, clen: float, es_izquierda: bool, ancho: float, w_start: float, w_end: float, h_bordillo: float) -> void:
+	if clen < 5.0:
 		return
-		
+	var protos := _obtener_protos_acera()
+	if protos.is_empty():
+		return
+
 	var mat_hierro := _crear_material_prop_acera("prop_mat_hierro_fundido_vial", 0.45, 0.72)
 	var mat_tactil := _crear_material_prop_acera("prop_mat_loseta_tactil_alerta", 0.58, 0.0)
 	var mat_bolardo := _crear_material_prop_acera("prop_mat_bolardo_urbano_latino", 0.38, 0.60)
 	var mat_concreto_prop := _crear_material_prop_acera("acera_concreto_latino", 0.84, 0.0)
-		
-	var proto_tapa: MeshInstance3D = raiz_kit.find_child("02_Tapa_Registro_Servicios", true, false) as MeshInstance3D
-	var proto_sumidero: MeshInstance3D = raiz_kit.find_child("03_Sumidero_Pluvial", true, false) as MeshInstance3D
-	var proto_rampa: MeshInstance3D = raiz_kit.find_child("04_Rampa_Peatonal_Tactil", true, false) as MeshInstance3D
-	var proto_bolardo: MeshInstance3D = raiz_kit.find_child("05_Bolardo_Urbano", true, false) as MeshInstance3D
+
+	var mesh_tapa: Mesh = protos.get("tapa") as Mesh
+	var mesh_sumidero: Mesh = protos.get("sumidero") as Mesh
+	var mesh_rampa: Mesh = protos.get("rampa") as Mesh
+	var mesh_bolardo: Mesh = protos.get("bolardo") as Mesh
 	
 	# 1. Rampas peatonales táctiles y bolardos urbanos en los extremos del tramo (si el tramo mide al menos 8m y ancho >= 1.3m)
 	if clen >= 8.0 and ancho >= 1.3:
@@ -777,10 +811,10 @@ func _instanciar_detalles_acera_latinoamericana(nodo_acera: Node3D, seg: RoadSeg
 			var fwd_v: Vector3 = pose_ext["fwd"]
 			var basis_prop := Basis(lat_v, Vector3.UP, fwd_v).orthonormalized()
 			
-			if proto_rampa and proto_rampa.mesh:
+			if mesh_rampa:
 				var inst_rampa := MeshInstance3D.new()
 				inst_rampa.name = "RampaPeatonal_%d" % idx_ext
-				inst_rampa.mesh = proto_rampa.mesh
+				inst_rampa.mesh = mesh_rampa
 				if inst_rampa.mesh.get_surface_count() >= 1:
 					inst_rampa.set_surface_override_material(0, mat_concreto_prop)
 				if inst_rampa.mesh.get_surface_count() >= 2:
@@ -792,14 +826,14 @@ func _instanciar_detalles_acera_latinoamericana(nodo_acera: Node3D, seg: RoadSeg
 				else:
 					inst_rampa.transform = Transform3D(basis_prop, pos_rampa)
 					
-			if proto_bolardo and proto_bolardo.mesh:
+			if mesh_bolardo:
 				for delta_b in [-0.72, 0.72]:
 					var s_bol := clampf(s_ext + delta_b, 0.4, clen - 0.4)
 					var pose_bol: Dictionary = _calcular_pose_borde_acera(seg, curve, clen, s_bol, es_izquierda, w_start, w_end)
 					var pos_bol: Vector3 = pose_bol["borde"] + (pose_bol["lat"] as Vector3) * 0.34 + Vector3(0, h_bordillo - 0.005, 0)
 					var inst_bol := MeshInstance3D.new()
 					inst_bol.name = "BolardoUrbano_%.0f" % (s_bol * 10.0)
-					inst_bol.mesh = proto_bolardo.mesh
+					inst_bol.mesh = mesh_bolardo
 					inst_bol.material_override = mat_bolardo
 					nodo_acera.add_child(inst_bol)
 					if inst_bol.is_inside_tree():
@@ -808,7 +842,7 @@ func _instanciar_detalles_acera_latinoamericana(nodo_acera: Node3D, seg: RoadSeg
 						inst_bol.transform = Transform3D(basis_prop, pos_bol)
 						
 	# 2. Tapas de registro de servicios públicos (Acueducto / Energía) cada 14 metros
-	if proto_tapa and proto_tapa.mesh and ancho >= 1.35:
+	if mesh_tapa and ancho >= 1.35:
 		var s_tapa: float = 5.5
 		var off_lat_tapa: float = clampf(ancho * 0.74, 0.85, ancho - 0.42)
 		while s_tapa <= clen - 4.5:
@@ -819,7 +853,7 @@ func _instanciar_detalles_acera_latinoamericana(nodo_acera: Node3D, seg: RoadSeg
 			var pos_t: Vector3 = (pose_t["borde"] as Vector3) + lat_t * off_lat_tapa + Vector3(0, h_bordillo - 0.010, 0)
 			var inst_tapa := MeshInstance3D.new()
 			inst_tapa.name = "TapaRegistro_%.0f" % s_tapa
-			inst_tapa.mesh = proto_tapa.mesh
+			inst_tapa.mesh = mesh_tapa
 			if inst_tapa.mesh.get_surface_count() >= 1:
 				inst_tapa.set_surface_override_material(0, mat_hierro)
 			if inst_tapa.mesh.get_surface_count() >= 2:
@@ -832,7 +866,7 @@ func _instanciar_detalles_acera_latinoamericana(nodo_acera: Node3D, seg: RoadSeg
 			s_tapa += 14.0
 			
 	# 3. Sumideros pluviales de cuneta y sardinel cada 18 metros
-	if proto_sumidero and proto_sumidero.mesh:
+	if mesh_sumidero:
 		var s_sum: float = 9.0
 		while s_sum <= clen - 4.5:
 			var pose_s: Dictionary = _calcular_pose_borde_acera(seg, curve, clen, s_sum, es_izquierda, w_start, w_end)
@@ -842,7 +876,7 @@ func _instanciar_detalles_acera_latinoamericana(nodo_acera: Node3D, seg: RoadSeg
 			var pos_s: Vector3 = (pose_s["borde"] as Vector3) + lat_s * 0.12 + Vector3(0, 0.005, 0)
 			var inst_sum := MeshInstance3D.new()
 			inst_sum.name = "SumideroPluvial_%.0f" % s_sum
-			inst_sum.mesh = proto_sumidero.mesh
+			inst_sum.mesh = mesh_sumidero
 			if inst_sum.mesh.get_surface_count() >= 1:
 				inst_sum.set_surface_override_material(0, mat_hierro)
 			if inst_sum.mesh.get_surface_count() >= 2:
@@ -853,8 +887,6 @@ func _instanciar_detalles_acera_latinoamericana(nodo_acera: Node3D, seg: RoadSeg
 			else:
 				inst_sum.transform = Transform3D(basis_s, pos_s)
 			s_sum += 18.0
-			
-	raiz_kit.free()
 
 func _calcular_pose_borde_acera(seg: RoadSegment, curve: Curve3D, clen: float, s: float, es_izquierda: bool, w_start: float, w_end: float) -> Dictionary:
 	var s_clamped := clampf(s, 0.0, clen)
@@ -3469,7 +3501,7 @@ func _registrar_equipamiento_serializable(segmentos: Array[RoadSegment], tipo: T
 func serializar_equipamiento() -> Array:
 	return _registro_equipamiento_serializable.values().duplicate(true)
 
-func deserializar_equipamiento(datos: Array) -> void:
+func _preparar_deserializacion_equipamiento(datos: Array) -> bool:
 	_registro_equipamiento_serializable.clear()
 	if is_instance_valid(_contenedor_equipamiento):
 		for h in _contenedor_equipamiento.get_children():
@@ -3478,37 +3510,55 @@ func deserializar_equipamiento(datos: Array) -> void:
 				h.queue_free()
 	_nodos_por_clave_segmento.clear()
 	if not road_container or not is_instance_valid(road_container) or datos.is_empty():
-		return
+		return false
 	_inicializar_contenedor_equipamiento()
+	return true
+
+func _deserializar_entrada_equipamiento(entry: Variant) -> void:
+	if not (entry is Dictionary): return
+	var rp_a := road_container.get_node_or_null(str(entry.get("inicio", ""))) as RoadPoint
+	var rp_b := road_container.get_node_or_null(str(entry.get("fin", ""))) as RoadPoint
+	if not rp_a or not rp_b: return
+	var seg := _obtener_segmento_entre(rp_a, rp_b)
+	if not seg: return
+	var segs: Array[RoadSegment] = [seg]
+	for it in entry.get("items", []):
+		if not (it is Dictionary): continue
+		var tipo := int(it.get("tipo", 0)) as TipoEquipamiento
+		var lado := int(it.get("lado", 0)) as LadoEquipamiento
+		var val := float(it.get("valor", 1.8))
+		tipo_acera_actual = int(it.get("tipo_acera", 0)) as TipoAcera
+		match tipo:
+			TipoEquipamiento.ACERA: aplicar_aceras(segs, lado, val)
+			TipoEquipamiento.BERMA: aplicar_bermas([rp_a, rp_b], segs, lado, val)
+			TipoEquipamiento.BARRERA: aplicar_barreras(segs, lado)
+			TipoEquipamiento.POSTE_LUZ: aplicar_postes_luz(segs, lado, val)
+			TipoEquipamiento.ARBOLES: aplicar_arboles(segs, lado, val)
+			TipoEquipamiento.REDUCTOR_VELOCIDAD: aplicar_reductores_velocidad(segs)
+			TipoEquipamiento.PUENTE_VIADUCTO: aplicar_puentes_viaductos(segs)
+			TipoEquipamiento.TUNEL_MONTANA: aplicar_tuneles(segs)
+			TipoEquipamiento.PASO_PEATONAL: aplicar_pasos_peatonales(segs)
+			TipoEquipamiento.SENAL_TRANSITO: aplicar_senales_transito(segs, lado, int(val))
+			TipoEquipamiento.SEMAFORO: aplicar_semaforos(segs)
+			TipoEquipamiento.OJOS_DE_GATO: aplicar_ojos_de_gato(segs, lado)
+		_registrar_equipamiento_serializable(segs, tipo, lado, val)
+	for s_val in entry.get("reductores_s", []):
+		var s_off := float(s_val)
+		if _construir_nodo_reductor_en_segmento(seg, s_off, true):
+			_registrar_reductor_manual_serializable(seg, s_off)
+
+func deserializar_equipamiento(datos: Array) -> void:
+	if not _preparar_deserializacion_equipamiento(datos):
+		return
 	for entry in datos:
-		if not (entry is Dictionary): continue
-		var rp_a := road_container.get_node_or_null(str(entry.get("inicio", ""))) as RoadPoint
-		var rp_b := road_container.get_node_or_null(str(entry.get("fin", ""))) as RoadPoint
-		if not rp_a or not rp_b: continue
-		var seg := _obtener_segmento_entre(rp_a, rp_b)
-		if not seg: continue
-		var segs: Array[RoadSegment] = [seg]
-		for it in entry.get("items", []):
-			if not (it is Dictionary): continue
-			var tipo := int(it.get("tipo", 0)) as TipoEquipamiento
-			var lado := int(it.get("lado", 0)) as LadoEquipamiento
-			var val := float(it.get("valor", 1.8))
-			tipo_acera_actual = int(it.get("tipo_acera", 0)) as TipoAcera
-			match tipo:
-				TipoEquipamiento.ACERA: aplicar_aceras(segs, lado, val)
-				TipoEquipamiento.BERMA: aplicar_bermas([rp_a, rp_b], segs, lado, val)
-				TipoEquipamiento.BARRERA: aplicar_barreras(segs, lado)
-				TipoEquipamiento.POSTE_LUZ: aplicar_postes_luz(segs, lado, val)
-				TipoEquipamiento.ARBOLES: aplicar_arboles(segs, lado, val)
-				TipoEquipamiento.REDUCTOR_VELOCIDAD: aplicar_reductores_velocidad(segs)
-				TipoEquipamiento.PUENTE_VIADUCTO: aplicar_puentes_viaductos(segs)
-				TipoEquipamiento.TUNEL_MONTANA: aplicar_tuneles(segs)
-				TipoEquipamiento.PASO_PEATONAL: aplicar_pasos_peatonales(segs)
-				TipoEquipamiento.SENAL_TRANSITO: aplicar_senales_transito(segs, lado, int(val))
-				TipoEquipamiento.SEMAFORO: aplicar_semaforos(segs)
-				TipoEquipamiento.OJOS_DE_GATO: aplicar_ojos_de_gato(segs, lado)
-			_registrar_equipamiento_serializable(segs, tipo, lado, val)
-		for s_val in entry.get("reductores_s", []):
-			var s_off := float(s_val)
-			if _construir_nodo_reductor_en_segmento(seg, s_off, true):
-				_registrar_reductor_manual_serializable(seg, s_off)
+		_deserializar_entrada_equipamiento(entry)
+
+func deserializar_equipamiento_progresivo(datos: Array, lote: int = 4) -> void:
+	if not _preparar_deserializacion_equipamiento(datos):
+		return
+	var procesados := 0
+	for entry in datos:
+		_deserializar_entrada_equipamiento(entry)
+		procesados += 1
+		if procesados % maxi(lote, 1) == 0 and is_inside_tree():
+			await get_tree().process_frame

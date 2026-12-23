@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nuestra Tierra 2.0 — Panel de Administración</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- PANTALLA DE ACCESO / CONFIGURACIÓN INICIAL -->
+  <div class="auth-screen" id="auth-screen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-badge lg">NT</div>
+        <div>
+          <h1 class="auth-title">NUESTRA TIERRA 2.0</h1>
+          <p class="auth-sub" id="auth-subtitle">Acceso seguro por correo electrónico</p>
+        </div>
+      </div>
+
+      <!-- Modo 1: Configuración inicial del Fundador -->
+      <form id="form-owner-setup" class="stack-form hidden">
+        <div class="auth-notice">
+          <strong>Primer inicio (Fundador)</strong><br />
+          Configura la contraseña segura para <code id="setup-owner-email">pantergamey@gmail.com</code>.
+        </div>
+        <div class="field">
+          <label>Nombre visible</label>
+          <input type="text" id="setup-name" class="input" value="Fundador NT" required />
+        </div>
+        <div class="field">
+          <label>Correo de fundador</label>
+          <input type="email" id="setup-email" class="input" readonly />
+        </div>
+        <div class="field">
+          <label>Nueva contraseña (mínimo 8 caracteres)</label>
+          <input type="password" id="setup-password" class="input" minlength="8" required placeholder="••••••••" />
+        </div>
+        <div class="field">
+          <label>Confirmar contraseña</label>
+          <input type="password" id="setup-password-confirm" class="input" minlength="8" required placeholder="••••••••" />
+        </div>
+        <div class="auth-error hidden" id="setup-error"></div>
+        <button type="submit" class="btn btn-amber full">Activar Cuenta y Entrar</button>
+      </form>
+
+      <!-- Modo 2: Inicio de sesión normal -->
+      <form id="form-login" class="stack-form hidden">
+        <div class="field">
+          <label>Correo electrónico</label>
+          <input type="email" id="login-email" class="input" required placeholder="tu-correo@gmail.com" autocomplete="username" />
+        </div>
+        <div class="field">
+          <label>Contraseña</label>
+          <input type="password" id="login-password" class="input" required placeholder="••••••••" autocomplete="current-password" />
+        </div>
+        <div class="auth-error hidden" id="login-error"></div>
+        <button type="submit" class="btn btn-amber full">Iniciar Sesión</button>
+        <p class="auth-hint">Solo usuarios de staff autorizados por el Fundador.</p>
+      </form>
+    </div>
+  </div>
+
+  <!-- APLICACIÓN PRINCIPAL -->
+  <div class="app-shell hidden" id="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">NT</div>
+        <div class="brand-text">
+          <div class="brand-title">NUESTRA TIERRA</div>
+          <div class="brand-sub">PANEL STAFF 2.0</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="nav-list">
+        <button class="nav-item active" data-view="dashboard" data-perm="dashboard">
+          <span class="nav-icon">◈</span><span>Estudio 3D</span>
+        </button>
+        <button class="nav-item" data-view="anuncios" data-perm="anuncios">
+          <span class="nav-icon">◉</span><span>Anuncios</span>
+          <span class="nav-pill" id="badge-announcements">0</span>
+        </button>
+        <button class="nav-item" data-view="tickets" data-perm="tickets">
+          <span class="nav-icon">🎫</span><span>Centro de Tickets</span>
+          <span class="nav-pill amber" id="badge-tickets">0</span>
+        </button>
+        <button class="nav-item" data-view="comunidad" data-perm="comunidad">
+          <span class="nav-icon">◎</span><span>Comunidad</span>
+        </button>
+        <button class="nav-item" data-view="jugadores" data-perm="jugadores">
+          <span class="nav-icon">♟</span><span>Jugadores Web</span>
+        </button>
+        <button class="nav-item" data-view="webadmin" data-perm="webadmin">
+          <span class="nav-icon">⌘</span><span>Web y Tickets</span>
+        </button>
+        <button class="nav-item" data-view="medios" data-perm="medios">
+          <span class="nav-icon">▣</span><span>Galería y Videos</span>
+        </button>
+        <button class="nav-item" data-view="staff" data-perm="staff">
+          <span class="nav-icon">★</span><span>Staff y Permisos</span>
+        </button>
+        <button class="nav-item" data-view="ajustes" data-perm="ajustes">
+          <span class="nav-icon">⚙</span><span>Ajustes</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="operator-card">
+          <div class="operator-dot" id="operator-dot"></div>
+          <div class="operator-meta">
+            <div class="operator-name" id="sidebar-user-name">—</div>
+            <div class="operator-rank" id="sidebar-user-rank">—</div>
+            <div class="operator-email" id="sidebar-user-email">—</div>
+          </div>
+        </div>
+        <div class="server-pill">
+          <span class="status-dot offline" id="server-status-dot"></span>
+          <span id="server-status-text">Comprobando...</span>
+        </div>
+        <div class="sidebar-actions">
+          <button class="btn btn-glass btn-sm" id="btn-change-my-pw">Mi clave</button>
+          <button class="btn btn-crimson btn-sm" id="btn-logout">Salir</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div>
+          <h1 class="page-title" id="page-title">INICIO</h1>
+          <p class="page-subtitle" id="page-subtitle">Resumen rápido de tu panel.</p>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-glass" id="btn-sync-now">↻ Actualizar</button>
+        </div>
+      </header>
+
+      <div class="view-container">
+        <!-- ESTUDIO 3D (OFICINA VIRTUAL) -->
+        <section class="view active" id="view-dashboard">
+          <div class="studio-wrap card">
+            <canvas id="studio3d-canvas"></canvas>
+
+            <div class="studio-hud-top">
+              <div class="studio-kpi-pill"><span>Jugadores</span><strong id="kpi-online">0</strong></div>
+              <div class="studio-kpi-pill"><span>Salas</span><strong id="kpi-rooms">0</strong></div>
+              <div class="studio-kpi-pill amber"><span>Tickets</span><strong id="kpi-tickets">0</strong></div>
+              <div class="studio-kpi-pill"><span>Anuncios</span><strong id="kpi-announcements">0</strong></div>
+              <div class="studio-kpi-pill green"><span>Staff activo</span><strong id="kpi-staff-active">0/0</strong></div>
+            </div>
+
+            <div class="studio-cam-bar">
+              <button class="btn btn-glass btn-sm" data-cam="overview">Vista General</button>
+              <button class="btn btn-glass btn-sm" data-cam="founder">Fundador</button>
+              <button class="btn btn-glass btn-sm" data-cam="team">Equipo</button>
+              <span class="studio-hint">Clic izq: rotar · Clic der / Shift: mover · Rueda: zoom · Doble clic: centrar</span>
+            </div>
+
+            <div class="studio-inspector hidden" id="studio-inspector">
+              <div class="item-top">
+                <span class="item-title" id="insp-name">—</span>
+                <span class="chip" id="insp-status">—</span>
+              </div>
+              <div class="item-sub" id="insp-role">—</div>
+              <div class="item-sub" id="insp-activity">—</div>
+              <div class="item-actions" style="margin-top:8px;">
+                <button class="btn btn-amber btn-sm" id="insp-go-tickets">Ver Tickets</button>
+                <button class="btn btn-glass btn-sm" id="insp-close">Cerrar</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ANUNCIOS -->
+        <section class="view" id="view-anuncios">
+          <div class="split-grid asym">
+            <div class="card panel">
+              <div class="panel-head">
+                <h2>Publicar Anuncio</h2>
+                <span class="chip amber">En el juego</span>
+              </div>
+              <form id="form-announcement" class="stack-form">
+                <div class="field">
+                  <label>Título</label>
+                  <input type="text" id="ann-title" class="input" maxlength="80" placeholder="Ej: Mantenimiento programado" required />
+                </div>
+                <div class="field">
+                  <label>Mensaje</label>
+                  <textarea id="ann-message" class="input textarea" maxlength="400" placeholder="Escribe el aviso para los jugadores..." required></textarea>
+                </div>
+                <div class="form-row">
+                  <div class="field">
+                    <label>Tipo</label>
+                    <select id="ann-kind" class="input">
+                      <option value="banner">Banner</option>
+                      <option value="evento">Evento / Convoy</option>
+                      <option value="mantenimiento">Mantenimiento</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label>Prioridad</label>
+                    <select id="ann-priority" class="input">
+                      <option value="normal">Normal</option>
+                      <option value="importante">Importante</option>
+                      <option value="urgente">Urgente</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label>Segundos</label>
+                    <input type="number" id="ann-duration" class="input" min="3" max="300" value="15" />
+                  </div>
+                </div>
+                <label class="checkbox-row">
+                  <input type="checkbox" id="ann-push-live" checked />
+                  <span>Enviar en vivo a los jugadores conectados</span>
+                </label>
+                <button type="submit" class="btn btn-amber full">Publicar Anuncio</button>
+              </form>
+            </div>
+
+            <div class="card panel">
+              <div class="panel-head">
+                <h2>Anuncios Publicados</h2>
+                <span class="chip" id="ann-list-count">0</span>
+              </div>
+              <div id="announcements-list" class="list-stack"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- CENTRO DE TICKETS UNIFICADO -->
+        <section class="view" id="view-tickets">
+          <div class="tickets-layout">
+            <div class="card panel tickets-sidebar">
+              <div class="panel-head">
+                <h2>Centro de Tickets</h2>
+                <button class="btn btn-amber btn-sm" id="btn-publish-discord-panel" title="Publica el menú de tickets en #tickets de Discord">📢 Panel Discord</button>
+              </div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px;">
+                <button class="btn btn-amber btn-sm" data-ut-src="todos">Todos</button>
+                <button class="btn btn-glass btn-sm" data-ut-src="juego">🎮 Juego</button>
+                <button class="btn btn-glass btn-sm" data-ut-src="discord">💬 Discord</button>
+                <button class="btn btn-glass btn-sm" data-ut-src="web">🌐 Web</button>
+                <button class="btn btn-glass btn-sm" data-ut-src="reportes">⭕ Reportes</button>
+              </div>
+              <div class="filter-row">
+                <select id="ut-filter-status" class="input input-sm">
+                  <option value="todos">Todos</option>
+                  <option value="abierto">Abiertos</option>
+                  <option value="en_proceso">En proceso</option>
+                  <option value="cerrado">Cerrados</option>
+                </select>
+                <input type="text" id="ut-search" class="input input-sm" placeholder="Buscar ticket o usuario..." />
+              </div>
+              <div id="ut-list" class="list-stack tickets-scroll"></div>
+            </div>
+
+            <div class="card panel ticket-detail">
+              <div class="empty-state" id="ut-empty">
+                <div class="empty-icon">🎫</div>
+                <div>Selecciona un ticket (Juego, Discord, Web o Reporte) para atenderlo.</div>
+              </div>
+              <div id="ut-active" class="ticket-active hidden">
+                <div class="ticket-head">
+                  <div>
+                    <div class="ticket-id-row">
+                      <span class="ticket-id" id="ut-detail-id">—</span>
+                      <span class="chip amber" id="ut-detail-source">—</span>
+                      <span class="chip" id="ut-detail-status">—</span>
+                    </div>
+                    <div class="ticket-meta" id="ut-detail-meta">—</div>
+                  </div>
+                  <div class="ticket-controls">
+                    <button class="btn btn-crimson btn-sm" id="btn-ut-close">Cerrar Ticket</button>
+                  </div>
+                </div>
+                <div class="ticket-messages" id="ut-messages"></div>
+                <form id="form-ut-reply" class="reply-form">
+                  <textarea id="ut-reply-input" class="input textarea-sm" placeholder="Escribe tu respuesta oficial..." required></textarea>
+                  <button type="submit" class="btn btn-amber">Enviar Respuesta</button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- COMUNIDAD -->
+        <section class="view" id="view-comunidad">
+          <div class="split-grid">
+            <div class="card panel">
+              <div class="panel-head">
+                <h2>Jugadores en Línea (Tiempo Real)</h2>
+                <span class="chip" id="online-count-chip">0</span>
+              </div>
+              <div id="online-players-list" class="list-stack" style="margin-bottom: 16px;"></div>
+              <div class="panel-head" style="margin-bottom: 10px;">
+                <h2>Actividad Reciente (Base de Datos)</h2>
+                <span class="chip amber" id="profiles-count-chip">0</span>
+              </div>
+              <div id="recent-profiles-list" class="list-stack compact chat-feed"></div>
+            </div>
+            <div class="card panel">
+              <div class="panel-head">
+                <h2>Chat Global Oficial</h2>
+                <span class="chip amber">Staff</span>
+              </div>
+              <div id="global-chat-feed" class="list-stack compact chat-feed"></div>
+              <form id="form-community-chat" class="inline-form" style="margin-top: 12px;">
+                <input type="text" id="community-chat-input" class="input" maxlength="180" placeholder="Mensaje oficial al chat..." />
+                <button type="submit" class="btn btn-amber">Enviar</button>
+              </form>
+            </div>
+          </div>
+
+          <div class="card panel">
+            <div class="panel-head">
+              <h2>Salas Activas y Sanciones</h2>
+            </div>
+            <div id="community-rooms-list" class="list-stack" style="margin-bottom: 14px;"></div>
+            <form id="form-mod-action" class="inline-form">
+              <select id="mod-action-type" class="input" style="max-width: 160px;">
+                <option value="advertencia">Advertencia</option>
+                <option value="mute">Mute</option>
+                <option value="kick">Kick</option>
+              </select>
+              <input type="text" id="mod-target" class="input" style="max-width: 210px;" placeholder="Jugador" required />
+              <input type="text" id="mod-detail" class="input" placeholder="Motivo..." required />
+              <button type="submit" class="btn btn-crimson">Registrar</button>
+            </form>
+          </div>
+        </section>
+
+        <!-- STAFF Y PERMISOS -->
+        <section class="view" id="view-staff">
+          <div class="split-grid asym">
+            <div class="card panel">
+              <div class="panel-head">
+                <h2>Usuarios de Staff</h2>
+                <button class="btn btn-amber btn-sm" id="btn-add-staff">+ Crear Usuario</button>
+              </div>
+              <div id="staff-list" class="list-stack"></div>
+            </div>
+
+            <div class="card panel">
+              <div class="panel-head">
+                <h2>Permisos por Rol</h2>
+                <span class="chip" id="ranks-lock-chip">Solo Fundador</span>
+              </div>
+              <p class="muted-text" style="margin-bottom: 12px;">
+                Define exactamente qué apartados puede ver cada rol al iniciar sesión con su correo.
+              </p>
+              <div id="ranks-list" class="list-stack"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- AJUSTES -->
+        <section class="view" id="view-ajustes">
+          <div class="split-grid">
+            <div class="card panel">
+              <div class="panel-head">
+                <h2>Conexión al Servidor</h2>
+              </div>
+              <form id="form-settings" class="stack-form">
+                <div class="preset-buttons">
+                  <button type="button" class="btn btn-glass btn-sm" data-preset="http://127.0.0.1:8080">Local</button>
+                  <button type="button" class="btn btn-glass btn-sm" data-preset="https://nuestra-tierra-signaling.onrender.com">Render</button>
+                  <button type="button" class="btn btn-glass btn-sm" data-preset="https://nuestra-tierra-signaling.fly.dev">Fly.io</button>
+                </div>
+                <div class="field">
+                  <label>URL del servidor</label>
+                  <input type="text" id="set-server-url" class="input" />
+                </div>
+                <div class="field">
+                  <label>ADMIN_API_KEY (solo si usas servidor en producción)</label>
+                  <input type="password" id="set-admin-key" class="input" />
+                </div>
+                <button type="submit" class="btn btn-amber">Guardar Ajustes</button>
+              </form>
+            </div>
+            <div class="card panel">
+              <div class="panel-head">
+                <h2>Integración con Discord</h2>
+                <span class="chip amber">Webhooks</span>
+              </div>
+              <form id="form-discord-settings" class="stack-form">
+                <div class="field">
+                  <label>Webhook de Anuncios (#anuncios)</label>
+                  <input type="url" id="set-discord-ann" class="input" placeholder="https://discord.com/api/webhooks/..." />
+                </div>
+                <div class="field">
+                  <label>Webhook de Soporte (#tickets-soporte)</label>
+                  <input type="url" id="set-discord-support" class="input" placeholder="https://discord.com/api/webhooks/..." />
+                </div>
+                <div class="field">
+                  <label>Webhook de Logs de Staff (#logs-staff)</label>
+                  <input type="url" id="set-discord-logs" class="input" placeholder="https://discord.com/api/webhooks/..." />
+                </div>
+                <div class="form-row">
+                  <button type="submit" class="btn btn-amber">Guardar Discord</button>
+                  <button type="button" class="btn btn-glass" id="btn-test-discord">Probar Discord</button>
+                </div>
+              </form>
+              <hr style="border:0;border-top:1px solid var(--border-subtle);margin:16px 0;" />
+              <div class="panel-head" style="margin-bottom:8px;">
+                <h2>Respaldo</h2>
+              </div>
+              <p class="muted-text" style="margin-bottom: 12px;">
+                Guarda una copia de seguridad de usuarios, roles, tickets y anuncios.
+              </p>
+              <a class="btn btn-glass" href="/api/backup/export" download>↓ Descargar Respaldo JSON</a>
+            </div>
+          </div>
+        </section>
+
+        <!-- JUGADORES WEB & BETA TESTERS -->
+        <section class="view" id="view-jugadores">
+          <div class="grid-2">
+            <div class="card panel">
+              <div class="panel-head">
+                <h2>Conductores y Cuentas Web</h2>
+                <button class="btn btn-glass btn-sm" id="btn-web-refresh-players">↻ Recargar</button>
+              </div>
+              <div class="field" style="margin-bottom:12px;">
+                <input type="text" id="web-player-search" class="input" placeholder="Buscar por nombre, correo o Discord..." />
+              </div>
+              <div id="web-players-list" class="stack-list"></div>
+            </div>
+
+            <div class="card panel">
+              <div class="panel-head">
+                <h2>Beta Testers y Redenciones</h2>
+                <span class="chip amber" id="web-beta-count">0</span>
+              </div>
+              <div id="web-beta-list" class="stack-list" style="margin-bottom:16px;"></div>
+              <hr style="border:0;border-top:1px solid var(--border-subtle);margin:14px 0;" />
+              <div class="panel-head" style="margin-bottom:8px;">
+                <h2>Últimas Redenciones</h2>
+              </div>
+              <div id="web-redeems-list" class="stack-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- WEB Y TICKETS -->
+        <section class="view" id="view-webadmin">
+          <div class="grid-2">
+            <div class="card panel">
+              <div class="panel-head">
+                <h2>Tickets de Soporte Web</h2>
+                <span class="chip amber" id="web-tickets-count">0</span>
+              </div>
+              <div id="web-tickets-list" class="stack-list"></div>
+            </div>
+
+            <div class="card panel">
+              <div class="panel-head">
+                <h2>Equipo Web (Colección equipo)</h2>
+                <button class="btn btn-amber btn-sm" id="btn-web-add-staff">+ Asignar Rol Web</button>
+              </div>
+              <div id="web-staff-list" class="stack-list" style="margin-bottom:16px;"></div>
+              <hr style="border:0;border-top:1px solid var(--border-subtle);margin:14px 0;" />
+              <div class="panel-head" style="margin-bottom:8px;">
+                <h2>Visibilidad y Mantenimiento Web</h2>
+              </div>
+              <form id="form-web-visibility" class="stack-form">
+                <label class="check-item" style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                  <input type="checkbox" id="web-cfg-maintenance" />
+                  <span>Activar modo mantenimiento global en panterstudio.lat</span>
+                </label>
+                <div class="field">
+                  <label>Mensaje de mantenimiento / aviso</label>
+                  <input type="text" id="web-cfg-maint-msg" class="input" placeholder="Estamos realizando mejoras..." />
+                </div>
+                <div class="field">
+                  <label>Bono global de donaciones / evento</label>
+                  <input type="text" id="web-cfg-site-notice" class="input" placeholder="Ej. Evento x2 monedas este fin de semana" />
+                </div>
+                <button type="submit" class="btn btn-amber">Guardar Configuración Web</button>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- GALERÍA Y VIDEOS -->
+        <section class="view" id="view-medios">
+          <div class="grid-2">
+            <div class="card panel">
+              <div class="panel-head">
+                <h2>Publicar en Galería</h2>
+                <span class="chip amber" id="web-gallery-count">0</span>
+              </div>
+              <form id="form-web-gallery" class="stack-form" style="margin-bottom:14px;">
+                <div class="field">
+                  <label>URL de imagen (Imgur / pública)</label>
+                  <input type="url" id="web-gal-url" class="input" required placeholder="https://i.imgur.com/..." />
+                </div>
+                <div class="form-row">
+                  <div class="field" style="flex:1;">
+                    <label>Título</label>
+                    <input type="text" id="web-gal-title" class="input" required maxlength="90" />
+                  </div>
+                  <div class="field" style="flex:1;">
+                    <label>Categoría</label>
+                    <input type="text" id="web-gal-cat" class="input" value="General" maxlength="40" />
+                  </div>
+                </div>
+                <div class="field">
+                  <label>Descripción</label>
+                  <input type="text" id="web-gal-desc" class="input" maxlength="400" />
+                </div>
+                <button type="submit" class="btn btn-amber">Publicar Imagen</button>
+              </form>
+              <div id="web-gallery-list" class="stack-list"></div>
+            </div>
+
+            <div class="card panel">
+              <div class="panel-head">
+                <h2>Publicar Video (YouTube)</h2>
+                <span class="chip amber" id="web-videos-count">0</span>
+              </div>
+              <form id="form-web-video" class="stack-form" style="margin-bottom:14px;">
+                <div class="field">
+                  <label>URL de YouTube</label>
+                  <input type="url" id="web-vid-url" class="input" required placeholder="https://www.youtube.com/watch?v=..." />
+                </div>
+                <div class="field">
+                  <label>Título</label>
+                  <input type="text" id="web-vid-title" class="input" required maxlength="120" />
+                </div>
+                <div class="form-row">
+                  <div class="field" style="flex:1;">
+                    <label>Canal</label>
+                    <input type="text" id="web-vid-channel" class="input" maxlength="80" />
+                  </div>
+                  <div class="field" style="flex:1;">
+                    <label>Duración</label>
+                    <input type="text" id="web-vid-duration" class="input" placeholder="8:06" maxlength="20" />
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-amber">Publicar Video</button>
+              </form>
+              <div id="web-videos-list" class="stack-list"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- MODAL -->
+  <div class="modal-backdrop hidden" id="modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modal-title">Acción</h3>
+        <button class="btn btn-crimson btn-sm" id="modal-close">×</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+  <script src="/studio3d.js"></script>
+  <script src="/app.js"></script>
+  <script src="/web-admin.js"></script>
+</body>
+</html>

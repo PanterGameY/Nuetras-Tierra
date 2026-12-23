@@ -150,6 +150,8 @@ var _lbl_titulo_selector_pieza: Label = null
 var _grid_numeros_pieza: GridContainer = null
 var _btn_color_pieza: Button = null
 var _editando_pieza_universal: bool = false
+var _en_modo_interior: bool = false
+var _btn_volver_interior: Button = null
 var _pieza_titulo_actual: String = ""
 var _pieza_opciones_actual: Array = []
 var _pieza_id_seleccionado: String = ""
@@ -2652,7 +2654,8 @@ func _inicializar_menu_categorias() -> void:
 		{"name": "🎭 VINILOS DEPORTIVOS", "tab": 1, "focus": "enfocar_carroceria"},
 		{"name": "🛞 RUEDAS Y ALINEACION", "tab": 2, "focus": "enfocar_rines"},
 		{"name": "⚙️ DETALLES Y NEON", "tab": 3, "focus": "enfocar_neon"},
-		{"name": "🏷️ PLACAS DE SERVICIO", "tab": 4, "focus": "enfocar_placas"}
+		{"name": "🏷️ PLACAS DE SERVICIO", "tab": 4, "focus": "enfocar_placas"},
+		{"name": "INTERIOR", "tab": -1, "focus": "enfocar_interior"}
 	]
 	
 	for cat in categorias:
@@ -2718,8 +2721,59 @@ func _ir_a_menu_principal() -> void:
 	mesh_seleccionado_actual = null
 	index_material_seleccionado = -1
 
+func _mostrar_btn_volver_interior(mostrar: bool) -> void:
+	if not mostrar:
+		if is_instance_valid(_btn_volver_interior):
+			_btn_volver_interior.visible = false
+		return
+	if not is_instance_valid(_btn_volver_interior):
+		var b := Button.new()
+		b.name = "BtnVolverInteriorFlotante"
+		b.text = "< VOLVER"
+		b.custom_minimum_size = Vector2(180, 58)
+		b.offset_left = 36.0
+		b.offset_top = 32.0
+		b.focus_mode = Control.FOCUS_NONE
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var font_p := "res://recursos/fonts/Moderniz.otf"
+		if ResourceLoader.exists(font_p):
+			b.add_theme_font_override("font", load(font_p))
+		b.add_theme_font_size_override("font_size", 20)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.06, 0.07, 0.09, 0.82)
+		sb.set_border_width_all(1)
+		sb.border_color = Color(0.88, 0.68, 0.28, 0.78)
+		sb.set_corner_radius_all(12)
+		sb.shadow_size = 8
+		sb.shadow_color = Color(0, 0, 0, 0.45)
+		b.add_theme_stylebox_override("normal", sb)
+		var sb_h := sb.duplicate() as StyleBoxFlat
+		sb_h.bg_color = Color(0.14, 0.16, 0.20, 0.94)
+		sb_h.border_color = Color(1.0, 0.82, 0.36, 1.0)
+		b.add_theme_stylebox_override("hover", sb_h)
+		b.pressed.connect(_on_volver_menu_principal_pressed)
+		add_child(b)
+		_btn_volver_interior = b
+	_btn_volver_interior.visible = true
+
 func _abrir_categoria(tab_idx: int, _focus_method: String) -> void:
 	_reproducir_sonido_seleccion()
+	if _focus_method == "enfocar_interior":
+		_en_modo_interior = true
+		var pf := get_node_or_null("PanelFondo") as Control
+		if pf: pf.visible = false
+		if container_menu_categorias: container_menu_categorias.visible = false
+		if tab_container: tab_container.visible = false
+		var custom_tab_bar = get_node_or_null("PanelFondo/CustomTabBar")
+		if custom_tab_bar: custom_tab_bar.visible = false
+		var hbox_btns_i = get_node_or_null("PanelFondo/HBoxContainer")
+		if hbox_btns_i: hbox_btns_i.visible = false
+		if btn_volver_menu_principal: btn_volver_menu_principal.visible = false
+		_mostrar_btn_volver_interior(true)
+		# Activar la camara interna real a pantalla completa
+		if taller_ref and taller_ref.has_method("enfocar_interior"):
+			taller_ref.call("enfocar_interior")
+		return
 	
 	if container_menu_categorias: container_menu_categorias.visible = false
 	
@@ -2741,6 +2795,25 @@ func _on_volver_menu_principal_pressed() -> void:
 			_mostrar_vista_selector_pieza()
 			return
 		_editando_pieza_universal = false
+		if _en_modo_interior:
+			# Quedarse en la camara interna a pantalla completa viendo el punto 3D del volante
+			if is_instance_valid(_panel_selector_pieza): _panel_selector_pieza.visible = false
+			var pf_hide := get_node_or_null("PanelFondo") as Control
+			if pf_hide: pf_hide.visible = false
+			_mostrar_btn_volver_interior(true)
+			if taller_ref and taller_ref.has_method("enfocar_interior"):
+				taller_ref.call("enfocar_interior")
+			return
+		_ir_a_menu_principal()
+		return
+
+	if _en_modo_interior:
+		_en_modo_interior = false
+		_mostrar_btn_volver_interior(false)
+		var pf_back := get_node_or_null("PanelFondo") as Control
+		if pf_back: pf_back.visible = true
+		if taller_ref and taller_ref.has_method("enfocar_carroceria"):
+			taller_ref.call("enfocar_carroceria")
 		_ir_a_menu_principal()
 		return
 
@@ -2800,14 +2873,27 @@ func _registrar_hotspot_3d(sprite_name: String, btn_name: String, punto_cb: Call
 		btn = Button.new()
 		btn.name = btn_name
 		btn.text = ""
-		btn.custom_minimum_size = Vector2(140, 140)
-		btn.size = Vector2(140, 140)
+		var es_volante_reg := (btn_name == "BtnPuntoVolante3D")
+		var tam_btn := Vector2(132, 132) if es_volante_reg else Vector2(140, 140)
+		btn.custom_minimum_size = tam_btn
+		btn.size = tam_btn
 		btn.flat = true
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.mouse_filter = Control.MOUSE_FILTER_STOP
+		if es_volante_reg:
+			# Mostrar el circulo ambar directamente en el boton 2D proyectado para que
+			# nunca quede oculto por geometria, escala o nodos padre con visible=false.
+			btn.icon = _obtener_textura_hotspot_3d()
+			btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_CENTER
+			btn.expand_icon = true
+			var sb_v := StyleBoxEmpty.new()
+			for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+				btn.add_theme_stylebox_override(st_name, sb_v)
 		btn.pressed.connect(press_cb)
 		add_child(btn)
-		move_child(btn, 0)
+		if not es_volante_reg:
+			move_child(btn, 0)
 
 	_hotspots_3d.append({
 		"sprite_name": sprite_name,
@@ -2946,6 +3032,15 @@ func _inicializar_hotspot_bomper() -> void:
 			func(): _on_punto_filtro_pressed(false),
 			Vector3(1.0, 0.0, 0.0)
 		)
+
+	# Hotspot 3D de Interior (Volante) siempre disponible
+	_registrar_hotspot_3d(
+		"Punto3DVolanteSprite",
+		"BtnPuntoVolante3D",
+		_obtener_punto_volante_3d,
+		_on_punto_volante_pressed,
+		Vector3(0.0, 0.25, 1.0)
+	)
 
 	if customizer_ref.has_method("obtener_punto_parrilla_techo"):
 		_registrar_hotspot_3d(
@@ -3091,6 +3186,37 @@ func _actualizar_posiciones_hotspots_3d() -> void:
 				spr.visible = false
 			continue
 
+		var es_volante_hs := (str(h.get("btn_name", "")) == "BtnPuntoVolante3D")
+		if es_volante_hs:
+			# El punto del volante SOLO se muestra dentro de la camara interior, sin ocultarse por angulo
+			if not _en_modo_interior or _editando_pieza_universal:
+				btn.visible = false
+				if is_instance_valid(spr):
+					spr.visible = false
+				continue
+			if is_instance_valid(spr):
+				spr.visible = false
+			var pos_vol := _obtener_centro_visual_nodo(punto)
+			if cam.is_position_behind(pos_vol):
+				btn.visible = false
+				continue
+			var p2d_v := cam.unproject_position(pos_vol)
+			if not is_instance_valid(btn.icon):
+				btn.icon = _obtener_textura_hotspot_3d()
+				btn.expand_icon = true
+			btn.visible = true
+			btn.position = p2d_v - btn.size * 0.5
+			var pulso := 0.90 + 0.10 * sin(Time.get_ticks_msec() * 0.005)
+			btn.modulate = Color(1.0, 1.0, 1.0, pulso)
+			continue
+
+		if _en_modo_interior:
+			# Ocultar puntos exteriores mientras se edita el interior
+			btn.visible = false
+			if is_instance_valid(spr):
+				spr.visible = false
+			continue
+
 		var world_normal := _obtener_normal_mundo_hotspot(punto, dir_local)
 		var dir_to_cam := (cam.global_position - punto.global_position).normalized()
 		# Ocultar por completo si la cámara está del lado opuesto o demasiado rasante
@@ -3139,6 +3265,266 @@ func _abrir_pieza_desde_hotspot(punto: Node3D, dir_local: Vector3, distance: flo
 		aplicar_cb,
 		func(pid: String) -> MeshInstance3D:
 			return _obtener_mesh_por_opciones(opciones, pid)
+	)
+
+func _obtener_centro_visual_nodo(nodo: Node3D) -> Vector3:
+	if not is_instance_valid(nodo):
+		return Vector3.ZERO
+	# Priorizar el centro del MeshInstance3D visible (p. ej. Volante-Dragon o VolanteCustomGLB)
+	for m in nodo.find_children("*", "MeshInstance3D", true, false):
+		var mi := m as MeshInstance3D
+		if is_instance_valid(mi) and mi.visible and mi.mesh != null:
+			var aabb_w := mi.global_transform * mi.get_aabb()
+			return aabb_w.get_center()
+	if nodo is MeshInstance3D:
+		var mi_self := nodo as MeshInstance3D
+		if mi_self.mesh != null:
+			return (mi_self.global_transform * mi_self.get_aabb()).get_center()
+	return nodo.global_position
+
+func _buscar_nodo_volante_vehiculo() -> Node3D:
+	if not customizer_ref:
+		return null
+	var root_v: Node = customizer_ref.vehiculo if ("vehiculo" in customizer_ref and customizer_ref.vehiculo is Node) else customizer_ref.get_parent()
+	if not root_v:
+		return null
+	# 1. Priorizar nodos de volante VISIBLES en el arbol (evita devolver Volante_Pivot oculto en T800_A)
+	var candidatos_visibles: Array[Node3D] = []
+	var candidatos_todos: Array[Node3D] = []
+	var pila: Array[Node] = [root_v]
+	while not pila.is_empty():
+		var act: Node = pila.pop_back()
+		var nom := str(act.name).to_lower()
+		if act is Node3D and ("volante" in nom or "steering" in nom or "timon" in nom):
+			var n3 := act as Node3D
+			candidatos_todos.append(n3)
+			if n3.is_visible_in_tree():
+				# Preferir el contenedor principal del volante (ej. VolanteDragon) sobre sub-meshes
+				var padre := n3.get_parent()
+				var pnom := str(padre.name).to_lower() if padre else ""
+				if not ("volante" in pnom or "steering" in pnom or "timon" in pnom):
+					return n3
+				candidatos_visibles.append(n3)
+		for h in act.get_children():
+			pila.append(h)
+	if not candidatos_visibles.is_empty():
+		return candidatos_visibles[0]
+	if not candidatos_todos.is_empty():
+		return candidatos_todos[0]
+	return null
+
+func _obtener_punto_volante_3d() -> Node3D:
+	var n := _buscar_nodo_volante_vehiculo()
+	if n:
+		return n
+	if customizer_ref:
+		var root_v: Node = customizer_ref.vehiculo if ("vehiculo" in customizer_ref and customizer_ref.vehiculo is Node3D) else customizer_ref.get_parent()
+		if root_v is Node3D:
+			var mk := root_v.get_node_or_null("MarkerPuntoVolante3D") as Marker3D
+			if not mk:
+				mk = Marker3D.new()
+				mk.name = "MarkerPuntoVolante3D"
+				mk.position = Vector3(-0.35, 1.55, -0.65)
+				root_v.add_child(mk)
+			return mk
+	return null
+
+func _obtener_aabb_local_volante(raiz: Node) -> AABB:
+	var tiene := false
+	var acc := AABB()
+	var meshes: Array[MeshInstance3D] = []
+	if raiz is MeshInstance3D:
+		meshes.append(raiz as MeshInstance3D)
+	for m in raiz.find_children("*", "MeshInstance3D", true, false):
+		if m.name != "VolanteCustomGLB" and not m.is_queued_for_deletion():
+			var mi := m as MeshInstance3D
+			if mi.mesh != null and (mi.visible or raiz.name != "VolanteDragon"):
+				meshes.append(mi)
+	for mi in meshes:
+		var aabb_m := mi.get_aabb()
+		if mi != raiz:
+			var t := Transform3D.IDENTITY
+			var cur: Node = mi
+			while cur != null and cur != raiz:
+				if cur is Node3D:
+					t = (cur as Node3D).transform * t
+				cur = cur.get_parent()
+			aabb_m = t * aabb_m
+		if not tiene:
+			acc = aabb_m
+			tiene = true
+		else:
+			acc = acc.merge(aabb_m)
+	return acc
+
+func _alinear_volante_glb_a_original(inst3d: Node3D, aabb_orig: AABB) -> void:
+	if not is_instance_valid(inst3d) or aabb_orig.size.length_squared() <= 0.00001:
+		return
+	var aabb_glb := _obtener_aabb_local_volante(inst3d)
+	if aabb_glb.size.length_squared() <= 0.00001:
+		return
+	# Detectar eje fino (normal de la cara del volante) en el original y en el GLB
+	var s_o := aabb_orig.size
+	var s_g := aabb_glb.size
+	var eje_fino_o := 0
+	if s_o.y <= s_o.x and s_o.y <= s_o.z:
+		eje_fino_o = 1
+	elif s_o.z <= s_o.x and s_o.z <= s_o.y:
+		eje_fino_o = 2
+	var eje_fino_g := 0
+	if s_g.y <= s_g.x and s_g.y <= s_g.z:
+		eje_fino_g = 1
+	elif s_g.z <= s_g.x and s_g.z <= s_g.y:
+		eje_fino_g = 2
+
+	# Los GLB ForeverSharp tienen su cara mirando a +Z.
+	# En T800_A (VolanteDragon), la cara del volante original mira a +X y +Y es arriba.
+	var rot_deg := Vector3.ZERO
+	if eje_fino_g == 2 and eje_fino_o == 0:
+		rot_deg = Vector3(0.0, 90.0, 0.0)
+	elif eje_fino_g == 2 and eje_fino_o == 1:
+		rot_deg = Vector3(-90.0, 0.0, 0.0)
+	inst3d.rotation_degrees = rot_deg
+
+	# Igualar el diametro real en el espacio local del nodo padre (compensa scale=0.55 de VolanteDragon)
+	# Factor 0.78 para un tamano realista en cabina (~42 cm, sin tapar el tablero)
+	var diam_o := maxf(maxf(s_o.x, s_o.y), s_o.z)
+	var diam_g := maxf(maxf(s_g.x, s_g.y), s_g.z)
+	var escala := clampf((diam_o / maxf(diam_g, 0.001)) * 0.78, 0.25, 3.2)
+	inst3d.scale = Vector3.ONE * escala
+
+	# Centrar exactamente en el mismo pivote/centro que el volante original
+	var centro_o := aabb_orig.get_center()
+	var centro_g_rot := inst3d.transform.basis * aabb_glb.get_center()
+	inst3d.position = centro_o - centro_g_rot
+
+func _aplicar_volante_estilo(volante_id: String) -> void:
+	var du := get_node_or_null("/root/DatosUsuario")
+	if du:
+		du.volante_actual = volante_id
+		if du.has_method("save_local"):
+			du.save_local(true)
+	if customizer_ref and customizer_ref.has_method("aplicar_volante"):
+		customizer_ref.aplicar_volante(volante_id)
+		if customizer_ref.has_method("guardar_personalizacion"):
+			customizer_ref.guardar_personalizacion()
+		return
+	var nodo_v := _buscar_nodo_volante_vehiculo()
+	if not nodo_v:
+		return
+	# Remover de inmediato cualquier volante custom previo (remove_child antes de queue_free
+	# evita que Godot renombre el nuevo nodo a @Node3D@XXXX y los apile)
+	var a_quitar: Array[Node] = []
+	for h in nodo_v.get_children():
+		if h.has_meta("es_volante_custom") or h.name == "VolanteCustomGLB" or str(h.name).begins_with("VolanteCustomGLB"):
+			a_quitar.append(h)
+	for q in a_quitar:
+		nodo_v.remove_child(q)
+		q.queue_free()
+	# Guardar visibilidad original de los sub-meshes una sola vez (evita mostrar meshes ocultos como Volante antiguo en T800_A)
+	if not nodo_v.has_meta("volante_orig_vis"):
+		var mapa_vis := {}
+		if nodo_v is MeshInstance3D:
+			mapa_vis[nodo_v.get_instance_id()] = (nodo_v as MeshInstance3D).visible
+		for h in nodo_v.get_children():
+			if h is MeshInstance3D and h.name != "VolanteCustomGLB":
+				mapa_vis[h.get_instance_id()] = (h as MeshInstance3D).visible
+		nodo_v.set_meta("volante_orig_vis", mapa_vis)
+	var orig_vis: Dictionary = nodo_v.get_meta("volante_orig_vis", {})
+	if not nodo_v.has_meta("volante_aabb_orig"):
+		nodo_v.set_meta("volante_aabb_orig", _obtener_aabb_local_volante(nodo_v))
+	var aabb_orig: AABB = nodo_v.get_meta("volante_aabb_orig", AABB())
+
+	if volante_id == "original":
+		if nodo_v is MeshInstance3D:
+			(nodo_v as MeshInstance3D).visible = bool(orig_vis.get(nodo_v.get_instance_id(), true))
+		for h in nodo_v.get_children():
+			if h is MeshInstance3D and h.name != "VolanteCustomGLB":
+				h.visible = bool(orig_vis.get(h.get_instance_id(), true))
+		return
+	var ruta_glb := ""
+	if volante_id == "madera_cromo":
+		ruta_glb = "res://modelos3d/vehiculos/volantes/volante_madera_cromo.glb"
+	elif volante_id == "volante_pantera":
+		ruta_glb = "res://modelos3d/vehiculos/volantes/volante_pantera.glb"
+	if ruta_glb.is_empty():
+		return
+	var inst: Node = null
+	if ResourceLoader.exists(ruta_glb):
+		var sc := load(ruta_glb) as PackedScene
+		if sc:
+			inst = sc.instantiate()
+	if inst == null:
+		var abs_p := ProjectSettings.globalize_path(ruta_glb)
+		if FileAccess.file_exists(abs_p):
+			var doc := GLTFDocument.new()
+			var st := GLTFState.new()
+			if doc.append_from_file(abs_p, st) == OK:
+				inst = doc.generate_scene(st)
+	if inst:
+		inst.name = "VolanteCustomGLB"
+		inst.set_meta("es_volante_custom", true)
+		_aplicar_shader_cromo_volante(inst, volante_id)
+		if nodo_v is MeshInstance3D:
+			(nodo_v as MeshInstance3D).visible = false
+		for h in nodo_v.get_children():
+			if h is MeshInstance3D:
+				h.visible = false
+		nodo_v.add_child(inst)
+		if inst is Node3D:
+			_alinear_volante_glb_a_original(inst as Node3D, aabb_orig)
+
+func _aplicar_shader_cromo_volante(raiz: Node, volante_id: String) -> void:
+	var ruta_shader := "res://modelos3d/vehiculos/volantes/volante_atlas_cromo.gdshader"
+	var ruta_env := "res://materiales/Vehiculos/reflejo_entorno_360.png"
+	var ruta_atlas := "res://modelos3d/vehiculos/volantes/texturas/volante_pantera_atlas.png" if volante_id == "volante_pantera" else "res://modelos3d/vehiculos/volantes/texturas/volante_madera_cromo_atlas.png"
+	if not ResourceLoader.exists(ruta_shader) or not ResourceLoader.exists(ruta_env):
+		return
+	var sm := ShaderMaterial.new()
+	sm.shader = load(ruta_shader) as Shader
+	sm.set_shader_parameter("env_map", load(ruta_env) as Texture2D)
+	var tex_atlas: Texture2D = null
+	if ResourceLoader.exists(ruta_atlas):
+		tex_atlas = load(ruta_atlas) as Texture2D
+	if tex_atlas == null:
+		var abs_a := ProjectSettings.globalize_path(ruta_atlas)
+		if FileAccess.file_exists(abs_a):
+			var img_a := Image.load_from_file(abs_a)
+			if img_a and not img_a.is_empty():
+				tex_atlas = ImageTexture.create_from_image(img_a)
+	if tex_atlas:
+		sm.set_shader_parameter("atlas_tex", tex_atlas)
+	var es_pantera := (volante_id == "volante_pantera")
+	sm.set_shader_parameter("cromo_tint_pantera", 1.0 if es_pantera else 0.0)
+	sm.set_shader_parameter("neon_emision", 2.2 if es_pantera else 0.0)
+	for n in raiz.find_children("*", "MeshInstance3D", true, false):
+		(n as MeshInstance3D).material_override = sm
+	if raiz is MeshInstance3D:
+		(raiz as MeshInstance3D).material_override = sm
+
+func _on_punto_volante_pressed() -> void:
+	var du := get_node_or_null("/root/DatosUsuario")
+	var opciones: Array = du.obtener_volantes_adquiridos() if (du and du.has_method("obtener_volantes_adquiridos")) else [{"id": "madera_cromo", "label": "Madera y Cromo"}]
+	var actual: String = ""
+	if customizer_ref and "volante_id" in customizer_ref:
+		actual = str(customizer_ref.volante_id)
+	if actual.is_empty() and du and "volante_actual" in du:
+		actual = str(du.volante_actual)
+	if actual.is_empty() or actual == "original":
+		actual = "madera_cromo"
+	var pt: Node3D = _obtener_punto_volante_3d()
+	if pt == null:
+		return
+	# Mostrar PanelFondo con el selector de volantes adquiridos SIN salir de la camara interna
+	var pf := get_node_or_null("PanelFondo") as Control
+	if pf: pf.visible = true
+	_mostrar_btn_volver_interior(false)
+	_editando_pieza_universal = true
+	_abrir_pieza_desde_hotspot(
+		pt,
+		Vector3(0.0, 0.25, 1.0), 1.35, -10.0, 0.08,
+		"INTERIOR · VOLANTE", opciones, actual,
+		func(vid: String): _aplicar_volante_estilo(vid)
 	)
 
 func _on_punto_bomper_pressed() -> void:

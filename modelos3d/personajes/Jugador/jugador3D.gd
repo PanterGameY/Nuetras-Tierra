@@ -68,23 +68,23 @@ const ANIM_CARGAR_CAMINAR = "CaminarCargarCaja"
 
 @export_group("Agarre de Caja")
 ## Posición de la caja respecto al jugador
-@export var caja_offset_pos: Vector3 = Vector3(0.06, 1.285, -0.475)
+@export var caja_offset_pos: Vector3 = Vector3(0.0435, 1.255, -0.345)
 ## Rotación de la caja respecto al jugador
-@export var caja_offset_rot: Vector3 = Vector3(15.49, 0.0, 0.0)
+@export var caja_offset_rot: Vector3 = Vector3(12.0, 0.0, 0.0)
 ## Ajuste de posición de la mano izquierda respecto a su punto base
-@export var mano_izq_offset_pos: Vector3 = Vector3(-0.02, 0.055, 0.08)
+@export var mano_izq_offset_pos: Vector3 = Vector3.ZERO
 ## Rotación (en grados) de la mano izquierda respecto a la caja
-@export var mano_izq_offset_rot: Vector3 = Vector3(88.345, 54.225, 87.93)
+@export var mano_izq_offset_rot: Vector3 = Vector3.ZERO
 ## Ajuste de posición de la mano derecha respecto a su punto base
-@export var mano_der_offset_pos: Vector3 = Vector3(0.055, 0.04, 0.165)
+@export var mano_der_offset_pos: Vector3 = Vector3.ZERO
 ## Rotación (en grados) de la mano derecha respecto a la caja
-@export var mano_der_offset_rot: Vector3 = Vector3(-109.915, 112.13, 113.8)
+@export var mano_der_offset_rot: Vector3 = Vector3.ZERO
 ## Si es verdadero, el IK forzará la rotación de la muñeca al objetivo del Marker3D. Si es falso, se usará rotación manual por código.
 @export var ik_override_tip_basis: bool = false
-## Hueso raíz para el IK del brazo izquierdo (ej: mixamorig_LeftShoulder o mixamorig_LeftArm)
-@export var ik_izq_root_bone: String = "mixamorig_LeftShoulder"
-## Hueso raíz para el IK del brazo derecho (ej: mixamorig_RightShoulder o mixamorig_RightArm)
-@export var ik_der_root_bone: String = "mixamorig_RightShoulder"
+## Hueso raíz para el IK del brazo izquierdo (ej: UpperArm_L, Shoulder_L o mixamorig_LeftShoulder)
+@export var ik_izq_root_bone: String = "UpperArm_L"
+## Hueso raíz para el IK del brazo derecho (ej: UpperArm_R, Shoulder_R o mixamorig_RightShoulder)
+@export var ik_der_root_bone: String = "UpperArm_R"
 ## Rotación extra (en grados) para el hombro izquierdo
 @export var hombro_izq_offset_rot: Vector3 = Vector3.ZERO
 ## Rotación extra (en grados) para el hombro derecho
@@ -679,7 +679,7 @@ func _physics_process(delta: float) -> void:
 		else:
 			var delta_y_caja: float = -_agachado_t * 0.48
 			if _skeleton:
-				var spine_idx: int = _buscar_hueso(["Spine2", "mixamorig_Spine2", "Spine", "mixamorig_Spine", "Hips", "mixamorig_Hips"])
+				var spine_idx: int = _buscar_hueso(["Chest", "Spine2", "mixamorig_Spine2", "Spine", "mixamorig_Spine", "Hips", "mixamorig_Hips"])
 				if spine_idx >= 0:
 					var pose_y: float = (_skeleton.global_transform * _skeleton.get_bone_global_pose(spine_idx)).origin.y
 					var rest_y: float = (_skeleton.global_transform * _skeleton.get_bone_global_rest(spine_idx)).origin.y
@@ -689,21 +689,23 @@ func _physics_process(delta: float) -> void:
 			
 			if mano_izq_ik:
 				mano_izq_ik.override_tip_basis = ik_override_tip_basis
-				if mano_izq_ik.root_bone != ik_izq_root_bone:
+				var root_izq := _nombre_hueso([ik_izq_root_bone, "UpperArm_L", "Shoulder_L", "mixamorig_LeftShoulder"])
+				if root_izq != &"" and mano_izq_ik.root_bone != root_izq:
 					var was_running = mano_izq_ik.is_running()
 					if was_running:
 						mano_izq_ik.stop()
-					mano_izq_ik.root_bone = ik_izq_root_bone
+					mano_izq_ik.root_bone = root_izq
 					if was_running:
 						mano_izq_ik.start()
 						
 			if mano_der_ik:
 				mano_der_ik.override_tip_basis = ik_override_tip_basis
-				if mano_der_ik.root_bone != ik_der_root_bone:
+				var root_der := _nombre_hueso([ik_der_root_bone, "UpperArm_R", "Shoulder_R", "mixamorig_RightShoulder"])
+				if root_der != &"" and mano_der_ik.root_bone != root_der:
 					var was_running = mano_der_ik.is_running()
 					if was_running:
 						mano_der_ik.stop()
-					mano_der_ik.root_bone = ik_der_root_bone
+					mano_der_ik.root_bone = root_der
 					if was_running:
 						mano_der_ik.start()
 				
@@ -711,33 +713,45 @@ func _physics_process(delta: float) -> void:
 			if marker_izq and mano_izq_ik:
 				marker_izq.position = Vector3(-0.2905, 0.065, 0.035) + mano_izq_offset_pos
 				marker_izq.rotation_degrees = _mano_izq_base_rot + mano_izq_offset_rot
+				if mano_izq_ik.target_node != marker_izq.get_path():
+					mano_izq_ik.target_node = marker_izq.get_path()
+				if not mano_izq_ik.is_running():
+					mano_izq_ik.start()
 				
 			var marker_der = caja_agarrada.get_node_or_null("SoporteManoDerecha")
 			if marker_der and mano_der_ik:
 				marker_der.position = Vector3(0.2035, 0.065, 0.035) + mano_der_offset_pos
 				marker_der.rotation_degrees = _mano_der_base_rot + mano_der_offset_rot
+				if mano_der_ik.target_node != marker_der.get_path():
+					mano_der_ik.target_node = marker_der.get_path()
+				if not mano_der_ik.is_running():
+					mano_der_ik.start()
 				
-			# Modificar directamente las muñecas/manos (tip bones) y hombros en el esqueleto
+			# Modificar directamente las muñecas/manos (tip bones) y hombros solo si hay offset manual
 			if _skeleton:
-				var left_hand_idx = _buscar_hueso(["Hand_L", "mixamorig_LeftHand"])
-				if left_hand_idx >= 0:
-					var q = Quaternion.from_euler(mano_izq_offset_rot * (PI / 180.0))
-					_skeleton.set_bone_pose_rotation(left_hand_idx, q)
-					
-				var right_hand_idx = _buscar_hueso(["Hand_R", "mixamorig_RightHand"])
-				if right_hand_idx >= 0:
-					var q = Quaternion.from_euler(mano_der_offset_rot * (PI / 180.0))
-					_skeleton.set_bone_pose_rotation(right_hand_idx, q)
-					
-				var left_shoulder_idx = _buscar_hueso(["Shoulder_L", "mixamorig_LeftShoulder"])
-				if left_shoulder_idx >= 0:
-					var q = Quaternion.from_euler(hombro_izq_offset_rot * (PI / 180.0))
-					_skeleton.set_bone_pose_rotation(left_shoulder_idx, q)
-					
-				var right_shoulder_idx = _buscar_hueso(["Shoulder_R", "mixamorig_RightShoulder"])
-				if right_shoulder_idx >= 0:
-					var q = Quaternion.from_euler(hombro_der_offset_rot * (PI / 180.0))
-					_skeleton.set_bone_pose_rotation(right_shoulder_idx, q)
+				if mano_izq_offset_rot != Vector3.ZERO:
+					var left_hand_idx = _buscar_hueso(["Hand_L", "mixamorig_LeftHand"])
+					if left_hand_idx >= 0:
+						var q = Quaternion.from_euler(mano_izq_offset_rot * (PI / 180.0))
+						_skeleton.set_bone_pose_rotation(left_hand_idx, q)
+						
+				if mano_der_offset_rot != Vector3.ZERO:
+					var right_hand_idx = _buscar_hueso(["Hand_R", "mixamorig_RightHand"])
+					if right_hand_idx >= 0:
+						var q = Quaternion.from_euler(mano_der_offset_rot * (PI / 180.0))
+						_skeleton.set_bone_pose_rotation(right_hand_idx, q)
+						
+				if hombro_izq_offset_rot != Vector3.ZERO:
+					var left_shoulder_idx = _buscar_hueso(["Shoulder_L", "mixamorig_LeftShoulder"])
+					if left_shoulder_idx >= 0:
+						var q = Quaternion.from_euler(hombro_izq_offset_rot * (PI / 180.0))
+						_skeleton.set_bone_pose_rotation(left_shoulder_idx, q)
+						
+				if hombro_der_offset_rot != Vector3.ZERO:
+					var right_shoulder_idx = _buscar_hueso(["Shoulder_R", "mixamorig_RightShoulder"])
+					if right_shoulder_idx >= 0:
+						var q = Quaternion.from_euler(hombro_der_offset_rot * (PI / 180.0))
+						_skeleton.set_bone_pose_rotation(right_shoulder_idx, q)
 
 	# Auto-save player position & current scene path
 	if not _es_modo_prueba() and (not multiplayer.has_multiplayer_peer() or is_multiplayer_authority()):
@@ -954,7 +968,7 @@ func _anim_loco(idir, run, suelo):
 		var recien_salta := (_anim_actual != "Saltar" and _anim_actual != ANIM_SALTAR)
 		_reproducir_anim(anim_salto, 0.08, 1.05)
 		if recien_salta and anim_player and anim_player.has_animation(anim_salto) and velocity.y > 0.5:
-			anim_player.seek(0.34, true)
+			anim_player.seek(0.62, true)
 	elif _agachado:
 		if idir.length() > 0.1:
 			_reproducir_anim("CaminarAgachado", BLEND_LOCOMOCION)
@@ -977,7 +991,7 @@ func _aplicar_camara(delta, idir, run):
 	_shake_mag = move_toward(_shake_mag, 0, delta)
 	var s = Vector3(randf_range(-1,1), randf_range(-1,1), 0) * _shake_mag
 	var lean_axis := Input.get_axis("inclin-izq", "inclin-der")
-	_camara_tilt = lerp(_camara_tilt, -lean_axis * 0.22 - idir.x * TILT_MAX * (1.5 if run else 1.0), delta * TILT_LERP)
+	_camara_tilt = lerp(_camara_tilt, -lean_axis * 0.18 if _primera_persona else 0.0, delta * TILT_LERP)
 	var off_h = _bob_offset.x + s.x + lean_axis * 0.38
 	var off_v = _bob_offset.y + s.y
 	
@@ -1023,7 +1037,7 @@ func _aplicar_camara(delta, idir, run):
 			_modelo.show()
 		spring_arm.position = _spring_arm_pos_base
 		spring_arm.spring_length = _zoom_guardado if _zoom_guardado > 0.25 else zoom_default
-		spring_arm.rotation = Vector3(_camara_pitch, _camara_yaw - rotation.y, _camara_tilt)
+		spring_arm.rotation = Vector3(_camara_pitch, _camara_yaw - rotation.y, 0.0)
 		
 		# Solo centrar la cámara si el jugador está rotando hacia la dirección de movimiento
 		# El bug ocurría porque _camara_yaw intentaba alinearse con rotation.y infinitamente

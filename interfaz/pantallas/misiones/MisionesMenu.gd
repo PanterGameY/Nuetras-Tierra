@@ -40,8 +40,13 @@ const RUTA_MAIN_MENU := "res://interfaz/pantallas/menu_principal/MainMenuModerno
 const RUTA_ESCENA_JUEGO := "res://interfaz/sistema/escena_carga.tscn"
 const CONFIG_PATH := "user://misiones_guardadas.cfg"
 
+var btn_filtro_diarias: Button = null
+var _lbl_racha_diaria: Label = null
+var _btn_cofre_diario: Button = null
+var _timer_reloj_diario: Timer = null
+
 var sfx_player: AudioStreamPlayer = null
-var filtro_actual: String = "todos" # "todos", "km", "tiempo", "busqueda", "licencias"
+var filtro_actual: String = "diarias" # "diarias", "todos", "km", "tiempo", "busqueda", "licencias"
 var id_mision_seleccionada: String = "km_bogota_girardot"
 var id_mision_activa: String = ""
 
@@ -241,11 +246,16 @@ var progreso_misiones: Dictionary = {}
 
 func _ready() -> void:
 	_inicializar_audio()
+	_crear_ui_diarias()
 	_cargar_progreso_archivo()
 	_conectar_senales()
 	_actualizar_economia_top()
-	_filtrar_misiones("todos")
-	_seleccionar_mision(id_mision_seleccionada)
+	_filtrar_misiones("diarias")
+	var lista_diarias := _obtener_misiones_diarias()
+	if not lista_diarias.is_empty():
+		_seleccionar_mision(str(lista_diarias[0]["id"]))
+	else:
+		_seleccionar_mision(id_mision_seleccionada)
 	_animacion_entrada()
 
 func _inicializar_audio() -> void:
@@ -266,6 +276,11 @@ func _play_sfx(path: String = "") -> void:
 func _conectar_senales() -> void:
 	if btn_home:
 		btn_home.pressed.connect(_on_btn_home_pressed)
+	if btn_filtro_diarias:
+		btn_filtro_diarias.pressed.connect(func(): _filtrar_misiones("diarias"))
+	var md := get_node_or_null("/root/MisionesDiarias")
+	if md and md.has_signal("misiones_actualizadas") and not md.misiones_actualizadas.is_connected(_refrescar_diarias_live):
+		md.misiones_actualizadas.connect(_refrescar_diarias_live)
 
 	if btn_filtro_todos:
 		btn_filtro_todos.pressed.connect(func(): _filtrar_misiones("todos"))
@@ -309,19 +324,24 @@ func _filtrar_misiones(categoria: String) -> void:
 		c.queue_free()
 
 	var filtradas: Array[Dictionary] = []
-	for m in catalogo_misiones:
-		if categoria == "todos" or m["categoria"] == categoria:
-			filtradas.append(m)
+	if categoria == "diarias":
+		filtradas = _obtener_misiones_diarias()
+	else:
+		for m in catalogo_misiones:
+			if categoria == "todos" or m["categoria"] == categoria:
+				filtradas.append(m)
 
 	if label_count:
-		label_count.text = str(filtradas.size()) + " DISPONIBLES"
+		label_count.text = str(filtradas.size()) + (" DIARIAS" if categoria == "diarias" else " DISPONIBLES")
 
 	for mision in filtradas:
 		var card = _crear_tarjeta_mision(mision)
 		list_container.add_child(card)
+	_actualizar_banner_diario()
 
 func _actualizar_estilo_pills() -> void:
 	var pills = [
+		{"btn": btn_filtro_diarias, "cat": "diarias"},
 		{"btn": btn_filtro_todos, "cat": "todos"},
 		{"btn": btn_filtro_km, "cat": "km"},
 		{"btn": btn_filtro_min, "cat": "tiempo"},
@@ -344,9 +364,11 @@ func _actualizar_estilo_pills() -> void:
 
 func _crear_tarjeta_mision(mision: Dictionary) -> PanelContainer:
 	var id = mision["id"]
-	var datos_prog = progreso_misiones.get(id, {"progreso": 0.0, "completada": false})
-	var completada = datos_prog.get("completada", false)
-	var es_activa = (id_mision_activa == id)
+	var es_diaria := str(id).begins_with("diaria_")
+	var datos_prog = mision if es_diaria else progreso_misiones.get(id, {"progreso": 0.0, "completada": false})
+	var completada = bool(datos_prog.get("completada", false))
+	var reclamada = bool(datos_prog.get("reclamada", false))
+	var es_activa = (id_mision_activa == id) and not es_diaria
 
 	var card = PanelContainer.new()
 	card.custom_minimum_size = Vector2(0, 110)
@@ -395,7 +417,11 @@ func _crear_tarjeta_mision(mision: Dictionary) -> PanelContainer:
 	var badge = Label.new()
 	var sb_b = StyleBoxFlat.new()
 	sb_b.set_corner_radius_all(6)
-	if completada:
+	if reclamada:
+		badge.text = "RECLAMADA"
+		badge.add_theme_color_override("font_color", Color(0.55, 0.60, 0.66, 1.0))
+		sb_b.bg_color = Color(0.10, 0.12, 0.14, 0.8)
+	elif completada:
 		badge.text = "COMPLETADO"
 		badge.add_theme_color_override("font_color", Color(0.2, 0.85, 0.45, 1.0))
 		sb_b.bg_color = Color(0.05, 0.15, 0.08, 0.8)
@@ -449,10 +475,15 @@ func _crear_tarjeta_mision(mision: Dictionary) -> PanelContainer:
 func _seleccionar_mision(id: String) -> void:
 	id_mision_seleccionada = id
 	var mision: Dictionary = {}
-	for m in catalogo_misiones:
+	for m in _obtener_misiones_diarias():
 		if m["id"] == id:
 			mision = m
 			break
+	if mision.is_empty():
+		for m in catalogo_misiones:
+			if m["id"] == id:
+				mision = m
+				break
 
 	if mision.is_empty():
 		return
@@ -475,8 +506,10 @@ func _seleccionar_mision(id: String) -> void:
 		label_val_recompensa.text = txt_recompensa
 
 	# Estado y Progreso
-	var datos_prog = progreso_misiones.get(id, {"progreso": 0.0, "completada": false})
-	var completada = datos_prog.get("completada", false)
+	var es_diaria := id.begins_with("diaria_")
+	var datos_prog = mision if es_diaria else progreso_misiones.get(id, {"progreso": 0.0, "completada": false})
+	var completada = bool(datos_prog.get("completada", false))
+	var reclamada = bool(datos_prog.get("reclamada", false))
 	var progreso_actual = float(datos_prog.get("progreso", 0.0))
 	var meta = float(mision["meta"])
 	var porcentaje = clamp(progreso_actual / max(0.01, meta), 0.0, 1.0) * 100.0
@@ -487,12 +520,18 @@ func _seleccionar_mision(id: String) -> void:
 		progress_bar_detalle.max_value = meta
 		progress_bar_detalle.value = progreso_actual
 
-	var es_activa = (id_mision_activa == id)
+	var es_activa = (id_mision_activa == id) and not es_diaria
 
 	if label_estado_activo:
-		if completada:
+		if reclamada:
+			label_estado_activo.text = "RECLAMADA"
+			label_estado_activo.add_theme_color_override("font_color", Color(0.55, 0.60, 0.66, 1.0))
+		elif completada:
 			label_estado_activo.text = "COMPLETADO"
 			label_estado_activo.add_theme_color_override("font_color", Color(0.2, 0.85, 0.45, 1.0))
+		elif es_diaria:
+			label_estado_activo.text = "ACTIVA (AUTOMÁTICA)"
+			label_estado_activo.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 1.0))
 		elif es_activa:
 			label_estado_activo.text = "EN CURSO"
 			label_estado_activo.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 1.0))
@@ -502,8 +541,14 @@ func _seleccionar_mision(id: String) -> void:
 
 	# Configurar botones de acción
 	if btn_aceptar_iniciar:
-		if completada:
+		if reclamada:
+			btn_aceptar_iniciar.text = "RECOMPENSA RECLAMADA"
+			btn_aceptar_iniciar.disabled = true
+		elif completada:
 			btn_aceptar_iniciar.text = "RECLAMAR PAGO FINAL"
+			btn_aceptar_iniciar.disabled = false
+		elif es_diaria:
+			btn_aceptar_iniciar.text = "IR AL MUNDO A JUGAR"
 			btn_aceptar_iniciar.disabled = false
 		elif es_activa:
 			btn_aceptar_iniciar.text = "INICIAR RECORRIDO EN EL MUNDO"
@@ -517,6 +562,20 @@ func _seleccionar_mision(id: String) -> void:
 
 func _on_btn_aceptar_iniciar_pressed() -> void:
 	_play_sfx("res://recursos/efectos/money.mp3")
+	if id_mision_seleccionada.begins_with("diaria_"):
+		var md := get_node_or_null("/root/MisionesDiarias")
+		if md:
+			for m in _obtener_misiones_diarias():
+				if str(m.get("id", "")) == id_mision_seleccionada:
+					if bool(m.get("completada", false)) and not bool(m.get("reclamada", false)):
+						var res: Dictionary = md.call("reclamar_mision", id_mision_seleccionada)
+						if res.get("exito", false):
+							_actualizar_economia_top()
+							_filtrar_misiones(filtro_actual)
+							_seleccionar_mision(id_mision_seleccionada)
+						return
+		_ir_al_mundo_con_mision()
+		return
 	var datos_prog = progreso_misiones.get(id_mision_seleccionada, {"progreso": 0.0, "completada": false})
 
 	# Si ya está completada, otorgar recompensa y finalizar
@@ -545,10 +604,15 @@ func _on_btn_cancelar_mision_pressed() -> void:
 
 func _cobrar_recompensa_mision(id: String) -> void:
 	var mision: Dictionary = {}
-	for m in catalogo_misiones:
+	for m in _obtener_misiones_diarias():
 		if m["id"] == id:
 			mision = m
 			break
+	if mision.is_empty():
+		for m in catalogo_misiones:
+			if m["id"] == id:
+				mision = m
+				break
 	if mision.is_empty():
 		return
 
@@ -654,3 +718,101 @@ func _formatear_numero(valor: int) -> String:
 			resultado += "."
 		resultado += texto[i]
 	return ("-" if valor < 0 else "") + resultado
+
+
+func _crear_ui_diarias() -> void:
+	if btn_filtro_todos and btn_filtro_todos.get_parent():
+		var bar := btn_filtro_todos.get_parent()
+		btn_filtro_diarias = btn_filtro_todos.duplicate() as Button
+		btn_filtro_diarias.name = "BtnFiltroDiarias"
+		btn_filtro_diarias.text = "DIARIAS (10)"
+		bar.add_child(btn_filtro_diarias)
+		bar.move_child(btn_filtro_diarias, 0)
+
+	var vbox_mis := list_container.get_parent().get_parent() if list_container and list_container.get_parent() else null
+	if vbox_mis:
+		var banner := HBoxContainer.new()
+		banner.name = "BannerDiarias"
+		banner.add_theme_constant_override("separation", 10)
+		vbox_mis.add_child(banner)
+		vbox_mis.move_child(banner, 1)
+
+		_lbl_racha_diaria = Label.new()
+		_lbl_racha_diaria.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_lbl_racha_diaria.add_theme_font_size_override("font_size", 13)
+		_lbl_racha_diaria.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 1.0))
+		banner.add_child(_lbl_racha_diaria)
+
+		_btn_cofre_diario = Button.new()
+		_btn_cofre_diario.custom_minimum_size = Vector2(210, 34)
+		_btn_cofre_diario.add_theme_font_size_override("font_size", 12)
+		_btn_cofre_diario.pressed.connect(_on_cofre_diario_pressed)
+		banner.add_child(_btn_cofre_diario)
+
+		_timer_reloj_diario = Timer.new()
+		_timer_reloj_diario.wait_time = 1.0
+		_timer_reloj_diario.autostart = true
+		_timer_reloj_diario.timeout.connect(_actualizar_banner_diario)
+		add_child(_timer_reloj_diario)
+
+
+func _obtener_misiones_diarias() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var md := get_node_or_null("/root/MisionesDiarias")
+	if not md or not ("misiones_hoy" in md):
+		return out
+	for m in md.misiones_hoy:
+		if not (m is Dictionary):
+			continue
+		var d: Dictionary = m.duplicate(true)
+		d["categoria"] = "diarias"
+		d["vehiculo"] = "Cualquiera (Automático)"
+		d["licencia"] = "Diaria · Racha"
+		d["gps_coord"] = Vector3.ZERO
+		out.append(d)
+	return out
+
+
+func _actualizar_banner_diario() -> void:
+	var md := get_node_or_null("/root/MisionesDiarias")
+	if not md:
+		return
+	var comp := 0
+	var tot: int = md.misiones_hoy.size()
+	for m in md.misiones_hoy:
+		if bool(m.get("completada", false)):
+			comp += 1
+	if is_instance_valid(_lbl_racha_diaria):
+		var segs: int = int(md.call("segundos_hasta_reinicio"))
+		var hh := segs / 3600
+		var mm := (segs % 3600) / 60
+		var ss := segs % 60
+		_lbl_racha_diaria.text = "RACHA: %d DÍAS  ·  REINICIO %02d:%02d:%02d" % [int(md.racha_dias), hh, mm, ss]
+	if is_instance_valid(_btn_cofre_diario):
+		if bool(md.bono_maestro_reclamado):
+			_btn_cofre_diario.text = "COFRE RECLAMADO"
+			_btn_cofre_diario.disabled = true
+		elif md.call("todas_completadas"):
+			_btn_cofre_diario.text = "RECLAMAR COFRE (%d/%d)" % [comp, tot]
+			_btn_cofre_diario.disabled = false
+		else:
+			_btn_cofre_diario.text = "COFRE DIARIO (%d/%d)" % [comp, tot]
+			_btn_cofre_diario.disabled = true
+
+
+func _on_cofre_diario_pressed() -> void:
+	var md := get_node_or_null("/root/MisionesDiarias")
+	if not md:
+		return
+	var res: Dictionary = md.call("reclamar_bono_maestro")
+	if res.get("exito", false):
+		_play_sfx("res://recursos/efectos/money.mp3")
+		_actualizar_economia_top()
+		_actualizar_banner_diario()
+
+
+func _refrescar_diarias_live() -> void:
+	if filtro_actual == "diarias":
+		_filtrar_misiones("diarias")
+		if id_mision_seleccionada.begins_with("diaria_"):
+			_seleccionar_mision(id_mision_seleccionada)

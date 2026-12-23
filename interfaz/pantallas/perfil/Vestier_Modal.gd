@@ -2,7 +2,7 @@ extends Control
 
 signal vestier_cerrado(guardado: bool)
 
-const RUTA_MODELO := "res://modelos3d/personajes/Jugador/humano_nuevo.glb"
+const RUTA_MODELO := "res://modelos3d/personajes/Jugador/personaje_humano_modular.glb"
 const SCRIPT_SELECTOR := preload("res://modelos3d/personajes/Jugador/SelectorCabello.gd")
 const FONT_TITULO := preload("res://recursos/fonts/Moderniz.otf")
 const FONT_CUERPO := preload("res://recursos/fonts/creato_display/CreatoDisplay-Medium.otf")
@@ -12,7 +12,7 @@ const FONT_CUERPO := preload("res://recursos/fonts/creato_display/CreatoDisplay-
 @onready var btn_guardar: Button = $MainMargin/RootVBox/ContentHBox/DeckPanel/DeckMargin/DeckVBox/FooterRow/BtnGuardar
 @onready var btn_vista_completa: Button = $MainMargin/RootVBox/ContentHBox/StageCol/StageControls/BtnVistaCompleta
 @onready var pose_row: HBoxContainer = $MainMargin/RootVBox/ContentHBox/StageCol/StageControls/PoseRow
-@onready var tabs_row: HBoxContainer = $MainMargin/RootVBox/ContentHBox/DeckPanel/DeckMargin/DeckVBox/TabsRow
+@onready var tabs_row: VBoxContainer = $MainMargin/RootVBox/ContentHBox/CategoriesPanel/CategoriesMargin/CategoriesScroll/CategoriesCol
 @onready var color_cabello_box: VBoxContainer = $MainMargin/RootVBox/ContentHBox/DeckPanel/DeckMargin/DeckVBox/ColorCabelloBox
 @onready var label_color: Label = $MainMargin/RootVBox/ContentHBox/DeckPanel/DeckMargin/DeckVBox/ColorCabelloBox/LabelColor
 @onready var color_swatches_row: HBoxContainer = $MainMargin/RootVBox/ContentHBox/DeckPanel/DeckMargin/DeckVBox/ColorCabelloBox/ColorSwatchesRow
@@ -33,6 +33,9 @@ var _apariencia_borrador: Dictionary = {
 	"rostro": 0,
 	"tono_piel": "#FFFFFF",
 	"camisa": "Camisa_Urbana",
+	"chaqueta": "ninguna",
+	"espalda": "ninguna",
+	"cabeza": "ninguna",
 	"pantalon": "Pantalon_Jean",
 	"zapatos": "Zapatilla",
 	"boxers": true,
@@ -82,6 +85,10 @@ const ICONOS_CATEGORIAS := {
 	"cabello": preload("res://interfaz/pantallas/perfil/ico_cat_cabello.svg"),
 	"rostro": preload("res://interfaz/pantallas/perfil/ico_cat_rostro.svg"),
 	"camisa": preload("res://interfaz/pantallas/perfil/ico_cat_camisa.svg"),
+	"chaqueta": preload("res://interfaz/pantallas/perfil/ico_cat_chaqueta.svg"),
+	"espalda": preload("res://interfaz/pantallas/perfil/ico_cat_chaqueta.svg"),
+	"cabeza": preload("res://interfaz/pantallas/perfil/ico_cat_cabeza.svg"),
+	"cuello": preload("res://interfaz/pantallas/perfil/ico_cat_cuello.svg"),
 	"pantalon": preload("res://interfaz/pantallas/perfil/ico_cat_pantalon.svg"),
 	"zapatos": preload("res://interfaz/pantallas/perfil/ico_cat_zapatos.svg"),
 	"boxers": preload("res://interfaz/pantallas/perfil/ico_cat_interior.svg"),
@@ -94,8 +101,22 @@ var _botones_poses: Dictionary = {}
 
 const NOMBRES_PRENDAS := {
 	"Camisa_Urbana": "Camisa Urbana",
+	"Camiseta_Clasica": "Camiseta Clásica (Modular)",
+	"Chaqueta_Chaleco_Mensajero": "Chaleco Mensajero",
+	"Chaqueta_Maleta_Pantera": "Maleta Pantera (Pase Élite)",
+	"Sombrero_Clasico": "Sombrero Clásico",
 	"Pantalon_Jean": "Jean Clásico",
+	"Jean_Clasico": "Jean Clásico (Modular)",
+	"Pantalon_Pantera": "Pantalón Pantera (Pase Élite)",
 	"Zapatilla": "Zapatillas Retro",
+	"Zapatilla_NT": "Zapatillas NT (Pase Élite)",
+}
+
+const PREVIEWS_PRENDAS := {
+	"Camiseta_Clasica": preload("res://modelos3d/personajes/Jugador/accesorios/previews/preview_camiseta_clasica.png"),
+	"Jean_Clasico": preload("res://modelos3d/personajes/Jugador/accesorios/previews/preview_jean_clasico.png"),
+	"Sombrero_Clasico": preload("res://modelos3d/personajes/Jugador/accesorios/previews/preview_sombrero_clasico.png"),
+	"Zapatilla_NT": preload("res://modelos3d/personajes/Jugador/accesorios/previews/preview_zapatilla_nt.png"),
 }
 
 const ENCUADRES_CAMARA := {
@@ -103,6 +124,10 @@ const ENCUADRES_CAMARA := {
 	"cabello":  {"pos": Vector3(0.0, 1.56, 1.05), "look": Vector3(0.0, 1.55, 0.0)},
 	"rostro":   {"pos": Vector3(0.0, 1.56, 0.85), "look": Vector3(0.0, 1.55, 0.0)},
 	"camisa":   {"pos": Vector3(0.0, 1.24, 1.50), "look": Vector3(0.0, 1.18, 0.0)},
+	"chaqueta": {"pos": Vector3(0.0, 1.24, 1.50), "look": Vector3(0.0, 1.18, 0.0)},
+	"espalda":  {"pos": Vector3(0.0, 1.24, -1.65), "look": Vector3(0.0, 1.18, 0.0)},
+	"cabeza":   {"pos": Vector3(0.0, 1.66, 1.12), "look": Vector3(0.0, 1.63, 0.0)},
+	"cuello":   {"pos": Vector3(0.0, 1.44, 0.95), "look": Vector3(0.0, 1.40, 0.0)},
 	"pantalon": {"pos": Vector3(0.0, 0.65, 1.75), "look": Vector3(0.0, 0.56, 0.0)},
 	"zapatos":  {"pos": Vector3(0.0, 0.28, 1.15), "look": Vector3(0.0, 0.12, 0.0)},
 	"boxers":   {"pos": Vector3(0.0, 0.90, 1.35), "look": Vector3(0.0, 0.85, 0.0)},
@@ -142,30 +167,9 @@ func _configurar_preview_3d() -> void:
 	env.background_color = Color(0.04, 0.05, 0.07, 1.0)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.75, 0.78, 0.86, 1.0)
-	env.ambient_light_energy = 0.85
+	env.ambient_light_energy = 0.95
 	env_node.environment = env
 	sub_viewport.add_child(env_node)
-
-	# Iluminación de estudio 3 puntos (Key cálida, Fill fría, Rim ámbar)
-	var luz_key := DirectionalLight3D.new()
-	luz_key.rotation_degrees = Vector3(-30, 35, 0)
-	luz_key.light_energy = 1.45
-	luz_key.shadow_enabled = true
-	sub_viewport.add_child(luz_key)
-
-	var luz_fill := DirectionalLight3D.new()
-	luz_fill.rotation_degrees = Vector3(-15, -135, 0)
-	luz_fill.light_energy = 0.65
-	luz_fill.light_color = Color(0.75, 0.85, 1.0)
-	sub_viewport.add_child(luz_fill)
-
-	var luz_rim := SpotLight3D.new()
-	luz_rim.look_at_from_position(Vector3(-0.9, 2.2, -1.6), Vector3(0.0, 1.0, 0.0), Vector3.UP)
-	luz_rim.light_color = Color(0.95, 0.86, 0.74)
-	luz_rim.light_energy = 2.0
-	luz_rim.spot_range = 6.0
-	luz_rim.spot_angle = 45.0
-	sub_viewport.add_child(luz_rim)
 
 	_camara_3d = Camera3D.new()
 	_camara_3d.fov = 38.0
@@ -276,23 +280,28 @@ func _configurar_tabs() -> void:
 	for child in tabs_row.get_children():
 		child.queue_free()
 	var categorias := [
+		["cabeza", "CABEZA"],
 		["cabello", "CABELLO"],
-		["rostro", "ROSTRO"],
+		["cuello", "CUELLO"],
 		["camisa", "CAMISA"],
+		["chaqueta", "CHAQUETA"],
 		["pantalon", "PANTALÓN"],
-		["zapatos", "ZAPATOS"],
-		["boxers", "INTERIOR"],
+		["zapatos", "PIES"],
 	]
 	for cat in categorias:
 		var btn := Button.new()
-		btn.text = " " + cat[1]
+		btn.text = str(cat[1])
 		btn.icon = ICONOS_CATEGORIAS.get(cat[0], null)
 		btn.expand_icon = true
-		btn.custom_minimum_size = Vector2(0, 52)
+		btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.custom_minimum_size = Vector2(0, 74)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		btn.add_theme_font_override("font", FONT_TITULO)
-		btn.add_theme_font_size_override("font_size", 13)
+		btn.add_theme_font_size_override("font_size", 18)
+		btn.add_theme_constant_override("icon_max_width", 34)
+		btn.add_theme_constant_override("h_separation", 16)
 		var key: String = cat[0]
 		btn.pressed.connect(func():
 			_categoria_actual = key
@@ -394,12 +403,17 @@ func _refrescar_lista_opciones() -> void:
 
 	var opciones := _obtener_opciones_categoria(_categoria_actual)
 	for op in opciones:
+		var val_str := str(op["value"])
+		var preview_tex: Texture2D = PREVIEWS_PRENDAS.get(val_str, null)
+		var tiene_preview := (preview_tex != null)
 		var btn := Button.new()
-		btn.text = "" if es_rostro else str(op["label"])
+		btn.text = "" if (es_rostro or tiene_preview) else str(op["label"])
 		btn.tooltip_text = str(op["label"])
-		btn.custom_minimum_size = Vector2(0, 78 if es_cabello else (240 if es_rostro else 68))
+		btn.custom_minimum_size = Vector2(0, 78 if es_cabello else (240 if es_rostro else (210 if tiene_preview else 68)))
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var slot_clave := str(op.get("slot", _categoria_actual))
+		var seleccionado: bool = (_apariencia_borrador.get(slot_clave) == op["value"])
 		if es_rostro:
 			var r_idx := int(op["value"])
 			if r_idx >= 0 and r_idx < PREVIEWS_ROSTROS.size():
@@ -414,9 +428,33 @@ func _refrescar_lista_opciones() -> void:
 				tr.offset_bottom = -6
 				tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				btn.add_child(tr)
+		elif tiene_preview:
+			var vb := VBoxContainer.new()
+			vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			vb.offset_left = 8
+			vb.offset_top = 8
+			vb.offset_right = -8
+			vb.offset_bottom = -8
+			vb.add_theme_constant_override("separation", 6)
+			vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var tr_p := TextureRect.new()
+			tr_p.texture = preview_tex
+			tr_p.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr_p.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tr_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			tr_p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			vb.add_child(tr_p)
+			var lbl_p := Label.new()
+			lbl_p.text = str(op["label"])
+			lbl_p.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			lbl_p.add_theme_font_override("font", FONT_CUERPO)
+			lbl_p.add_theme_font_size_override("font_size", 18)
+			lbl_p.add_theme_color_override("font_color", Color(0.06, 0.07, 0.09, 1.0) if seleccionado else Color(0.92, 0.94, 0.97, 0.96))
+			lbl_p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			vb.add_child(lbl_p)
+			btn.add_child(vb)
 		btn.add_theme_font_override("font", FONT_TITULO if es_cabello else FONT_CUERPO)
 		btn.add_theme_font_size_override("font_size", 28 if es_cabello else 21)
-		var seleccionado: bool = (_apariencia_borrador.get(_categoria_actual) == op["value"])
 		btn.add_theme_stylebox_override("normal", _crear_estilo_boton(seleccionado))
 		btn.add_theme_stylebox_override("hover", _crear_estilo_boton(seleccionado, true))
 		btn.add_theme_stylebox_override("pressed", _crear_estilo_boton(true))
@@ -430,8 +468,9 @@ func _refrescar_lista_opciones() -> void:
 			create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT).tween_property(btn, "scale", Vector2.ONE, 0.12)
 		)
 		var val = op["value"]
+		var slot_dest := str(op.get("slot", _categoria_actual))
 		btn.pressed.connect(func():
-			_apariencia_borrador[_categoria_actual] = val
+			_apariencia_borrador[slot_dest] = val
 			if _modelo_preview and _modelo_preview.has_method("aplicar_apariencia"):
 				_modelo_preview.call("aplicar_apariencia", _apariencia_borrador)
 			_actualizar_resumen()
@@ -458,13 +497,47 @@ func _obtener_opciones_categoria(cat: String) -> Array[Dictionary]:
 			res.append({"label": "Sin Camisa", "value": "ninguna"})
 			for nombre in _descubrir_nombres("Camisa_", ["Camisa_Urbana"]):
 				res.append({"label": NOMBRES_PRENDAS.get(nombre, nombre.replace("_", " ")), "value": nombre})
+			res.append({"label": NOMBRES_PRENDAS.get("Camiseta_Clasica", "Camiseta Clásica (Modular)"), "value": "Camiseta_Clasica"})
+		"chaqueta":
+			res.append({"label": "Sin Chaqueta", "value": "ninguna"})
+			for nombre in _descubrir_nombres("Chaqueta_", ["Chaqueta_Chaleco_Mensajero"]):
+				res.append({"label": NOMBRES_PRENDAS.get(nombre, nombre.replace("_", " ")), "value": nombre})
+			var du := get_node_or_null("/root/DatosUsuario")
+			var es_owner: bool = du != null and du.has_method("es_creador_principal") and du.es_creador_principal()
+			var desbloqueado: bool = du != null and "accesorios_desbloqueados" in du and "Chaqueta_Maleta_Pantera" in du.accesorios_desbloqueados
+			if es_owner or desbloqueado:
+				res.append({"label": NOMBRES_PRENDAS.get("Chaqueta_Maleta_Pantera", "Maleta Pantera"), "value": "Chaqueta_Maleta_Pantera", "slot": "espalda"})
+				res.append({"label": "Sin Mochila", "value": "ninguna", "slot": "espalda"})
+		"cuello":
+			res.append({"label": "Sin Accesorio de Cuello", "value": "ninguno"})
+		"espalda":
+			res.append({"label": "Sin Mochila", "value": "ninguna"})
+			var du := get_node_or_null("/root/DatosUsuario")
+			var es_owner: bool = du != null and du.has_method("es_creador_principal") and du.es_creador_principal()
+			var desbloqueado: bool = du != null and "accesorios_desbloqueados" in du and "Chaqueta_Maleta_Pantera" in du.accesorios_desbloqueados
+			if es_owner or desbloqueado:
+				res.append({"label": NOMBRES_PRENDAS.get("Chaqueta_Maleta_Pantera", "Maleta Pantera"), "value": "Chaqueta_Maleta_Pantera"})
+		"cabeza":
+			res.append({"label": "Sin Sombrero", "value": "ninguna"})
+			res.append({"label": NOMBRES_PRENDAS.get("Sombrero_Clasico", "Sombrero Clásico"), "value": "Sombrero_Clasico"})
 		"pantalon":
 			res.append({"label": "Sin Pantalón", "value": "ninguno"})
 			for nombre in _descubrir_nombres("Pantalon_", ["Pantalon_Jean"]):
 				res.append({"label": NOMBRES_PRENDAS.get(nombre, nombre.replace("_", " ")), "value": nombre})
+			res.append({"label": NOMBRES_PRENDAS.get("Jean_Clasico", "Jean Clásico (Modular)"), "value": "Jean_Clasico"})
+			var du_p := get_node_or_null("/root/DatosUsuario")
+			var es_owner_p: bool = du_p != null and du_p.has_method("es_creador_principal") and du_p.es_creador_principal()
+			var desb_p: bool = du_p != null and "accesorios_desbloqueados" in du_p and "Pantalon_Pantera" in du_p.accesorios_desbloqueados
+			if es_owner_p or desb_p:
+				res.append({"label": NOMBRES_PRENDAS.get("Pantalon_Pantera", "Pantalón Pantera"), "value": "Pantalon_Pantera"})
 		"zapatos":
 			res.append({"label": "Descalzo", "value": "ninguno"})
 			res.append({"label": "Zapatillas Retro", "value": "Zapatilla"})
+			var du_z := get_node_or_null("/root/DatosUsuario")
+			var es_owner_z: bool = du_z != null and du_z.has_method("es_creador_principal") and du_z.es_creador_principal()
+			var desb_z: bool = du_z != null and "accesorios_desbloqueados" in du_z and "Zapatilla_NT" in du_z.accesorios_desbloqueados
+			if es_owner_z or desb_z:
+				res.append({"label": NOMBRES_PRENDAS.get("Zapatilla_NT", "Zapatillas NT (Pase Élite)"), "value": "Zapatilla_NT"})
 		"boxers":
 			res.append({"label": "Bóxers Clásicos", "value": true})
 			res.append({"label": "Sin Bóxers", "value": false})
@@ -489,9 +562,11 @@ func _actualizar_resumen() -> void:
 	var ros_idx: int = clampi(int(_apariencia_borrador.get("rostro", 0)), 0, NOMBRES_ROSTROS.size() - 1)
 	var ros_txt: String = NOMBRES_ROSTROS[ros_idx]
 	var cam_txt: String = NOMBRES_PRENDAS.get(str(_apariencia_borrador.get("camisa", "ninguna")), "Sin camisa")
+	var cha_val: String = str(_apariencia_borrador.get("chaqueta", "ninguna"))
+	var cha_txt: String = "Sin chaqueta" if cha_val == "ninguna" else NOMBRES_PRENDAS.get(cha_val, cha_val.replace("_", " "))
 	var pan_txt: String = NOMBRES_PRENDAS.get(str(_apariencia_borrador.get("pantalon", "ninguno")), "Sin pantalón")
 	var zap_txt: String = "Descalzo" if str(_apariencia_borrador.get("zapatos", "ninguno")) == "ninguno" else "Zapatillas"
-	label_resumen.text = "%s  •  %s  •  %s  •  %s  •  %s" % [cab_txt, ros_txt, cam_txt, pan_txt, zap_txt]
+	label_resumen.text = "%s  •  %s  •  %s  •  %s  •  %s  •  %s" % [cab_txt, ros_txt, cam_txt, cha_txt, pan_txt, zap_txt]
 
 func _crear_estilo_boton(activo: bool, hover: bool = false) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()

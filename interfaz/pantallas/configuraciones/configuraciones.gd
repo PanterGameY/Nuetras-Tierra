@@ -514,6 +514,69 @@ func _construir_dashboard_interactivo() -> void:
 		_actualizar_telemetria_opt()
 	))
 
+	pagina_demas.add_child(_crear_card_legal_tableta())
+
+func _crear_card_legal_tableta() -> PanelContainer:
+	var shell := _crear_card_shell_tableta()
+	var body: VBoxContainer = shell["body"]
+
+	var lbl := Label.new()
+	lbl.text = "LEGAL Y SOPORTE (PANTER STUDIO)"
+	if FONT: lbl.add_theme_font_override("font", FONT)
+	lbl.add_theme_font_size_override("font_size", 22)
+	lbl.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 0.98))
+	body.add_child(lbl)
+
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 10)
+	body.add_child(hbox)
+
+	var botones := [
+		["PRIVACIDAD", "privacidad", Color(0.88, 0.68, 0.28, 0.92)],
+		["TERMINOS", "terminos", Color(0.88, 0.68, 0.28, 0.92)],
+		["ELIMINAR DATOS", "eliminacion", Color(0.78, 0.28, 0.26, 0.95)],
+		["SOPORTE WEB", "soporte", Color(0.88, 0.68, 0.28, 0.92)],
+	]
+	for item in botones:
+		var b := Button.new()
+		b.text = item[0]
+		b.focus_mode = Control.FOCUS_NONE
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 52)
+		if FONT: b.add_theme_font_override("font", FONT)
+		b.add_theme_font_size_override("font_size", 16)
+		b.add_theme_color_override("font_color", Color(0.94, 0.95, 0.97, 0.98))
+
+		var st := StyleBoxFlat.new()
+		st.bg_color = Color(0.08, 0.09, 0.11, 0.78)
+		st.set_corner_radius_all(10)
+		st.set_border_width_all(1)
+		st.border_color = Color(0.78, 0.81, 0.85, 0.22)
+		st.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
+		st.shadow_size = 4
+		b.add_theme_stylebox_override("normal", st)
+
+		var sth := st.duplicate() as StyleBoxFlat
+		sth.bg_color = Color(0.14, 0.16, 0.20, 0.90)
+		sth.border_color = item[2]
+		b.add_theme_stylebox_override("hover", sth)
+
+		var stp := st.duplicate() as StyleBoxFlat
+		stp.bg_color = Color(item[2].r * 0.32, item[2].g * 0.32, item[2].b * 0.32, 0.95)
+		stp.border_color = item[2]
+		b.add_theme_stylebox_override("pressed", stp)
+
+		var clave: String = item[1]
+		b.pressed.connect(func():
+			var sm := get_node_or_null("/root/SettingsManager")
+			if sm and sm.has_method("abrir_url_legal"):
+				sm.call("abrir_url_legal", clave)
+		)
+		hbox.add_child(b)
+
+	return shell["card"]
+
 # =======================================================================
 # CONSTRUCCION DE LA COLUMNA DERECHA: PANEL INSPECTOR INTERACTIVO
 # =======================================================================
@@ -2234,12 +2297,18 @@ func _on_volver_pressed() -> void:
 		get_tree().change_scene_to_file("res://interfaz/pantallas/perfil/Perfil_Menu.tscn")
 
 func _on_salir_menu_pressed() -> void:
-	var datos = get_node_or_null("/root/DatosUsuario")
-	if datos:
-		datos.next_scene = "res://interfaz/pantallas/menu_principal/MainMenuModerno.tscn"
+	var es_login := (get_tree().current_scene != null and get_tree().current_scene.scene_file_path.contains("Login.tscn"))
+	var sb := get_node_or_null("/root/SupabaseManager")
+	var autenticado: bool = sb != null and sb.has_method("esta_autenticado") and sb.esta_autenticado()
 	get_tree().paused = false
 	if has_node("/root/SettingsManager"):
 		get_node("/root/SettingsManager").return_from_settings()
+	if es_login or not autenticado:
+		get_tree().change_scene_to_file("res://interfaz/pantallas/login/Login.tscn")
+		return
+	var datos = get_node_or_null("/root/DatosUsuario")
+	if datos:
+		datos.next_scene = "res://interfaz/pantallas/menu_principal/MainMenuModerno.tscn"
 	get_tree().change_scene_to_file("res://interfaz/sistema/escena_carga.tscn")
 
 func _on_render_changed(val: float) -> void:

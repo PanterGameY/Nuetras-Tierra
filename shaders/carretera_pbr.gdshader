@@ -103,10 +103,14 @@ void fragment() {
 
 	vec3 albedo_final = mix(asf_alb, col_pintura, mask_efectiva);
 
-	// 5. Rugosidad y AO PBR
-	float rgh_asfalto = clamp(asf_rgh * rugosidad_base - factor_rodadura * 0.06 - mask_parche * 0.05, 0.38, 0.98);
+	// 5. Rugosidad, AO PBR y sutil brillo Fresnel de horizonte en el asfalto
+	float rgh_asfalto = clamp(asf_rgh * rugosidad_base - factor_rodadura * 0.08 - mask_parche * 0.06, 0.36, 0.98);
 	float rgh_final = mix(rgh_asfalto, rugosidad_pintura, mask_efectiva);
-	float ao_final = clamp(0.88 + 0.12 * asf_alb.r, 0.65, 1.0);
+	float ao_final = clamp(0.80 + 0.20 * asf_alb.r - mask_parche * 0.06, 0.58, 1.0);
+	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+	float road_fresnel = pow(1.0 - ndv, 4.0);
+	vec3 sky_sheen = vec3(0.54, 0.68, 0.86) * road_fresnel * mix(0.06, 0.24, max(factor_rodadura, humedad));
+	albedo_final = clamp(albedo_final + sky_sheen, vec3(0.0), vec3(1.0));
 
 	// 7. Humedad y charcos cuando llueve
 	if (humedad > 0.01) {

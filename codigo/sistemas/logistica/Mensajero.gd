@@ -136,6 +136,10 @@ var tiempo_etapa_desaparecer: float = 10.0 # 10 segundos finales de aviso
 var caja_actual_delicada: bool = false
 var caja_salud: float = 100.0
 
+const CHALECO_MENSAJERO := "Chaqueta_Chaleco_Mensajero"
+var _chaqueta_previa_trabajo: String = "ninguna"
+var _chaleco_equipado_por_trabajo: bool = false
+
 
 
 func _es_fantasma_editor() -> bool:
@@ -602,6 +606,7 @@ func iniciar_trabajo() -> void:
 
 	estado_actual = EstadoTrabajo.CARGANDO
 	cajas_cargadas = 0
+	_equipar_chaleco_mensajero()
 	_crear_zona_recogida()
 	
 	# Mostrar HUD de progreso de carga inicialmente
@@ -683,6 +688,9 @@ func entregar_paquete() -> void:
 		return
 
 	entregas_completadas += 1
+	var md_diarias := get_node_or_null("/root/MisionesDiarias")
+	if md_diarias and md_diarias.has_method("registrar_evento"):
+		md_diarias.call("registrar_evento", "entregas", 1.0)
 	if not destinos_pendientes.is_empty():
 		destinos_pendientes.remove_at(0)
 
@@ -839,6 +847,7 @@ func _resetear_sistema() -> void:
 	_limpiar_zona_entrega()
 	_limpiar_zona_recogida()
 	_limpiar_guias_suelo()
+	_restaurar_chaqueta_previa()
 	
 	# Soltar y borrar la caja que lleva el jugador si canceló/terminó
 	var jugador = _obtener_jugador_local()
@@ -853,6 +862,36 @@ func _resetear_sistema() -> void:
 		hud_progreso.visible = false
 	if gps_linea and gps_linea.has_method("clear_route"):
 		gps_linea.clear_route()
+
+func _equipar_chaleco_mensajero() -> void:
+	var du := get_node_or_null("/root/DatosUsuario")
+	if du and "apariencia_jugador" in du and du.apariencia_jugador is Dictionary:
+		if not _chaleco_equipado_por_trabajo:
+			_chaqueta_previa_trabajo = str(du.apariencia_jugador.get("chaqueta", "ninguna"))
+		_chaleco_equipado_por_trabajo = true
+		if du.has_method("actualizar_apariencia_jugador"):
+			du.call("actualizar_apariencia_jugador", {"chaqueta": CHALECO_MENSAJERO}, false)
+			return
+	var jugador := _obtener_jugador_local()
+	if jugador:
+		var modelo := jugador.find_child("Modelo", true, false)
+		if modelo and modelo.has_method("aplicar_apariencia"):
+			_chaleco_equipado_por_trabajo = true
+			modelo.call("aplicar_apariencia", {"chaqueta": CHALECO_MENSAJERO})
+
+func _restaurar_chaqueta_previa() -> void:
+	if not _chaleco_equipado_por_trabajo:
+		return
+	_chaleco_equipado_por_trabajo = false
+	var du := get_node_or_null("/root/DatosUsuario")
+	if du and du.has_method("actualizar_apariencia_jugador"):
+		du.call("actualizar_apariencia_jugador", {"chaqueta": _chaqueta_previa_trabajo}, false)
+		return
+	var jugador := _obtener_jugador_local()
+	if jugador:
+		var modelo := jugador.find_child("Modelo", true, false)
+		if modelo and modelo.has_method("aplicar_apariencia"):
+			modelo.call("aplicar_apariencia", {"chaqueta": _chaqueta_previa_trabajo})
 
 func _ejecutar_cinematica_inicio() -> void:
 	var jugador = _obtener_jugador_local()
@@ -1674,7 +1713,7 @@ func _crear_ui_entrega_y_factura() -> void:
 	var cols_hd := HBoxContainer.new()
 	cols_hd.add_theme_constant_override("separation", 12)
 	vbox_factura.add_child(cols_hd)
-	for col_info in [["CONCEPTO / DESTINATARIO", true], ["ESTADO", false], ["VALOR COP", false]]:
+	for col_info in [["CONCEPTO / DESTINATARIO", true], ["ESTADO", false], ["VALOR", false]]:
 		var lc := Label.new()
 		lc.text = str(col_info[0])
 		if bool(col_info[1]):
@@ -1703,7 +1742,7 @@ func _crear_ui_entrega_y_factura() -> void:
 	vbox_factura.add_child(sep_tot)
 	
 	label_factura_total = Label.new()
-	label_factura_total.text = "TOTAL NETO A PAGAR: $ 0 COP"
+	label_factura_total.text = "TOTAL NETO A PAGAR: $ 0"
 	label_factura_total.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	label_factura_total.add_theme_font_size_override("font_size", 30)
 	label_factura_total.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.98))
@@ -1898,6 +1937,9 @@ func _completar_espera_cliente() -> void:
 	
 	# Siguiente parada con un retraso para poder leer la notificacion
 	entregas_completadas += 1
+	var md_diarias := get_node_or_null("/root/MisionesDiarias")
+	if md_diarias and md_diarias.has_method("registrar_evento"):
+		md_diarias.call("registrar_evento", "entregas", 1.0)
 	if not destinos_pendientes.is_empty():
 		destinos_pendientes.remove_at(0)
 	get_tree().create_timer(4.0).timeout.connect(func(): _siguiente_entrega())
@@ -2018,7 +2060,7 @@ func _mostrar_reporte_final() -> void:
 	if is_instance_valid(label_factura_resumen):
 		var fecha_str := Time.get_datetime_string_from_system(false, true)
 		label_factura_resumen.text = "FECHA: %s  ·  PARADAS: %d / %d  ·  IVA: 0%% (EXENTO)" % [fecha_str, exitos, reporte_ruta.size()]
-	label_factura_total.text = "TOTAL NETO A PAGAR: " + _formatear_cop(total_acumulado) + " COP"
+	label_factura_total.text = "TOTAL NETO A PAGAR: " + _formatear_cop(total_acumulado)
 	mision_activa["recompensa"] = total_acumulado
 	panel_factura.visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE

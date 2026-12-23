@@ -544,7 +544,8 @@ func _descargar_video(v: Dictionary) -> void:
 	if res.get("ok", false):
 		_ultima_carpeta_exportada = str(res.get("dir", ""))
 		if _btn_abrir_carpeta: _btn_abrir_carpeta.visible = OS.get_name() in ["Windows", "macOS", "Linux"]
-		_mostrar_toast("Guardado (%d KB)" % int(res.get("size_kb", 0)))
+		var destino := " en Galería" if res.get("gallery", false) else (" en Archivos" if OS.get_name() == "iOS" else "")
+		_mostrar_toast("Guardado%s (%d KB)" % [destino, int(res.get("size_kb", 0))])
 	else:
 		_mostrar_toast("Error: " + str(res.get("error", "")))
 
@@ -553,7 +554,8 @@ func _descargar_foto(f: Dictionary) -> void:
 	if res.get("ok", false):
 		_ultima_carpeta_exportada = str(res.get("dir", ""))
 		if _btn_abrir_carpeta: _btn_abrir_carpeta.visible = OS.get_name() in ["Windows", "macOS", "Linux"]
-		_mostrar_toast("Guardado (%d KB)" % int(res.get("size_kb", 0)))
+		var destino := " en Galería" if res.get("gallery", false) else (" en Archivos" if OS.get_name() == "iOS" else "")
+		_mostrar_toast("Guardado%s (%d KB)" % [destino, int(res.get("size_kb", 0))])
 	else:
 		_mostrar_toast("Error: " + str(res.get("error", "")))
 

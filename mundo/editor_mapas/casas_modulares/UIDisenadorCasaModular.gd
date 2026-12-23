@@ -372,12 +372,20 @@ func _configurar_escena_preview() -> void:
 func _actualizar_camara_preview() -> void:
 	if not _pivote_camara or not _camara_preview:
 		return
-	var n_mod: int = clampi(int(_config.get("modulos_conjunto", 1)), 1, 5)
-	var ancho: float = float(_config.get("ancho", 9.0)) * float(n_mod)
+	var n_mod: int = clampi(int(_config.get("modulos_conjunto", 1)), 1, 12)
+	var sep: float = float(_config.get("separacion_torres", 0.0))
+	var cols: int = n_mod
+	if n_mod > 1 and sep > 0.5:
+		cols = 2 if (n_mod == 2 or n_mod == 4) else (3 if (n_mod == 3 or n_mod == 5 or n_mod == 6 or n_mod == 9) else 4)
+	var rows: int = 1 if (n_mod <= 1 or sep <= 0.5) else int(ceil(float(n_mod) / float(cols)))
+	var ancho: float = float(_config.get("ancho", 9.0)) * float(cols) + maxf(0, cols - 1) * sep
 	if int(_config.get("silos_laterales", 0)) > 0:
 		ancho += 4.5
-	var fondo: float = float(_config.get("fondo", 8.0))
-	if bool(_config.get("tiene_porteria", false)):
+	var fondo: float = float(_config.get("fondo", 8.0)) * float(rows) + maxf(0, rows - 1) * maxf(sep, 4.5)
+	if bool(_config.get("tiene_parqueadero", false)) or bool(_config.get("tiene_cerramiento", false)) or bool(_config.get("tiene_zonas_verdes", false)):
+		ancho += 9.0
+		fondo += 13.5
+	elif bool(_config.get("tiene_porteria", false)):
 		fondo += 6.0
 	var pisos: int = int(_config.get("pisos", 2))
 	var h_piso: float = float(_config.get("altura_piso", 3.0))
@@ -532,7 +540,8 @@ func _tab_estructura() -> void:
 	_add_slider("Cantidad de Pisos", "pisos", 1, 12, 1, true)
 	_add_slider("Altura por Piso (m)", "altura_piso", 2.4, 7.5, 0.1)
 	_add_slider("Altura de Zócalo / Base (m)", "altura_zocalo", 0.0, 1.4, 0.05)
-	_add_slider("Módulos Adosados (Conjunto)", "modulos_conjunto", 1, 5, 1, true)
+	_add_slider("Torres / Módulos (Conjunto)", "modulos_conjunto", 1, 12, 1, true)
+	_add_slider("Separación entre Torres (m)", "separacion_torres", 0.0, 14.0, 0.5)
 
 	_add_seccion("FORMA VOLUMÉTRICA")
 	var hbox_f := HBoxContainer.new()
@@ -622,6 +631,9 @@ func _tab_techo_extras() -> void:
 	_add_seccion("MÓDULOS EDIFICIOS, INDUSTRIA, CONJUNTOS Y COMERCIO")
 	_add_check("Marquesina de Entrada (Lobby / Centro Comercial)", "tiene_marquesina")
 	_add_check("Portería con Talanquera (Conjunto Residencial)", "tiene_porteria")
+	_add_check("Cerramiento Perimetral (Muro + Reja)", "tiene_cerramiento")
+	_add_check("Parqueadero Asfaltado y Demarcado", "tiene_parqueadero")
+	_add_check("Zonas Verdes (Césped PBR)", "tiene_zonas_verdes")
 	_add_slider("Muelles de Carga Logísticos", "muelles_carga", 0, 5, 1, true)
 	_add_slider("Silos Industriales Laterales", "silos_laterales", 0, 4, 1, true)
 	_add_check("Chimenea Industrial Alta", "tiene_chimenea_ind")

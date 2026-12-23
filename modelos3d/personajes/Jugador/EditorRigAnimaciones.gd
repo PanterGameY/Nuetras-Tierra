@@ -5,7 +5,7 @@ extends Node3D
 # Sistema "Nuestra Tierra 2.0" - Glassmorphism Automotriz
 # ==============================================================================
 
-const RUTA_MODELO := "res://modelos3d/personajes/Jugador/humano_nuevo.glb"
+const RUTA_MODELO := "res://modelos3d/personajes/Jugador/personaje_humano_modular.glb"
 const RUTA_CARPETA_ANIMS := "res://modelos3d/personajes/Jugador/animaciones"
 const RUTA_FONT_MODERNIZ := "res://recursos/fonts/Moderniz.otf"
 const RUTA_MAIN_MENU := "res://interfaz/pantallas/menu_principal/MainMenuModerno.tscn"

@@ -28,7 +28,7 @@ const RUTA_FONT_MODERNIZ := "res://recursos/fonts/Moderniz.otf"
 const RUTA_ICONO_PERSONALIZAR := "res://recursos/botones/fa_personalizar.svg"
 const ESCENA_DIVISAS := preload("res://interfaz/componentes/divisas/BarraDivisas.tscn")
 
-const FILTRO_MARCAS := ["TODAS", "KENWORTH", "CHEVROLET", "RENAULT", "TOYOTA"]
+const FILTRO_MARCAS := ["TODAS", "KEN", "CHEVROLET", "RENAULT", "TOYOTA"]
 const FILTRO_TIPOS := ["TODOS", "AUTOMOVIL", "SUV", "VAN", "CAMION_RIGIDO", "TRACTOCAMION", "BUS"]
 const FILTRO_PRECIOS := ["TODOS", "HASTA $ 60.000", "$ 60.001 - $ 120.000", "MAS DE $ 120.000"]
 const FILTRO_ESTADOS := ["TODOS", "COMPRADOS", "BLOQUEADOS"]
@@ -48,12 +48,12 @@ const CATEGORIAS_VEHICULOS := [
 const LISTA_VEHICULOS := [
 	{
 		"id": "T800_A",
-		"nombre": "Kenworth T800 Alargada",
-		"nombre_corto": "T800_A",
+		"nombre": "Ken T800",
+		"nombre_corto": "T800",
 		"categoria": "TRACTOCAMIÓN PESADO",
-		"marca": "Kenworth",
+		"marca": "Ken",
 		"tipo_vehiculo": "TRACTOCAMION",
-		"precio": 150000,
+		"precio": 4200000,
 		"tipo": "Articulado 6x4",
 		"motor": "Cummins ISX 500 HP",
 		"traccion": "6x4 Doble Troque",
@@ -71,7 +71,7 @@ const LISTA_VEHICULOS := [
 		"categoria": "AUTOMÓVIL URBANO",
 		"marca": "Chevrolet",
 		"tipo_vehiculo": "AUTOMOVIL",
-		"precio": 45000,
+		"precio": 380000,
 		"tipo": "Hatchback 5P",
 		"motor": "1.2L DOHC 16V 80 HP",
 		"traccion": "Delantera (FWD)",
@@ -89,7 +89,7 @@ const LISTA_VEHICULOS := [
 		"categoria": "SUV TODOTERRENO",
 		"marca": "Renault",
 		"tipo_vehiculo": "SUV",
-		"precio": 95000,
+		"precio": 950000,
 		"tipo": "Camioneta 4WD",
 		"motor": "2.0L 16V 143 HP",
 		"traccion": "Total 4WD con Bloqueo",
@@ -107,7 +107,7 @@ const LISTA_VEHICULOS := [
 		"categoria": "VANS & INTERMUNICIPAL",
 		"marca": "Toyota",
 		"tipo_vehiculo": "VAN",
-		"precio": 120000,
+		"precio": 1650000,
 		"tipo": "Van Colectivo / Reparto",
 		"motor": "2.8L Turbo Diesel 174 HP",
 		"traccion": "Trasera (RWD)",
@@ -125,7 +125,7 @@ const LISTA_VEHICULOS := [
 		"categoria": "CAMIONETA 4X4 DE LUJO",
 		"marca": "Toyota",
 		"tipo_vehiculo": "SUV",
-		"precio": 220000,
+		"precio": 3400000,
 		"tipo": "SUV Todoterreno 4WD",
 		"motor": "4.0L V6 Dual VVT-i 271 HP",
 		"traccion": "4x4 Permanente con Reductora",
@@ -562,7 +562,7 @@ func _crear_ficha_tecnica() -> void:
 
 	# Nombre del Vehículo
 	lbl_spec_nombre = Label.new()
-	lbl_spec_nombre.text = "Kenworth T800 Alargada"
+	lbl_spec_nombre.text = "Ken T800"
 	lbl_spec_nombre.add_theme_font_size_override("font_size", 26)
 	lbl_spec_nombre.add_theme_color_override("font_color", Color(0.92, 0.94, 0.96, 0.98))
 	lbl_spec_nombre.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -943,7 +943,7 @@ func _seleccionar_vehiculo(id_vehiculo: String, emitir_senial: bool = true) -> v
 	# Actualizar Ficha Técnica
 	_actualizar_ficha_tecnica(datos_encontrados)
 
-	if emitir_senial and _es_propietario(id_vehiculo_actual):
+	if emitir_senial:
 		emit_signal("vehiculo_seleccionado", id_vehiculo_actual)
 
 func _actualizar_ficha_tecnica(datos: Dictionary) -> void:

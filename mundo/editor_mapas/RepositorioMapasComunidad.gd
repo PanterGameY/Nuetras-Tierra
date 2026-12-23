@@ -62,14 +62,24 @@ func _leer_texto_ntmap(ruta: String) -> String:
 		return txt_p
 	return ""
 
+func buscar_mapa_por_id_async(id_mapa: String, callback: Callable) -> void:
+	var objetivo := id_mapa.strip_edges()
+	if objetivo.is_empty():
+		callback.call({})
+		return
+	_buscar_mapa_por_filtro_async("id_mapa=eq.%s" % objetivo.uri_encode(), callback)
+
 func buscar_mapa_por_nombre_async(nombre_mapa: String, callback: Callable) -> void:
 	var objetivo := nombre_mapa.strip_edges()
 	if objetivo.is_empty():
 		callback.call({})
 		return
-	var campos := "id,id_mapa,nombre,autor,autor_uid,categoria,descripcion,portada_url,num_vias,num_objetos,descargas,fecha,tamano_bytes"
-	var url := "%s/rest/v1/%s?select=%s&nombre=ilike.%s&limit=1" % [
-		_obtener_supabase_url(), TABLA_SUPABASE, campos, objetivo.uri_encode()
+	_buscar_mapa_por_filtro_async("nombre=ilike.%s" % objetivo.uri_encode(), callback)
+
+func _buscar_mapa_por_filtro_async(filtro: String, callback: Callable) -> void:
+	var campos := "id,id_mapa,nombre,autor,autor_uid,categoria,descripcion,portada_url,num_vias,num_objetos,descargas,fecha,actualizado_en,tamano_bytes"
+	var url := "%s/rest/v1/%s?select=%s&%s&limit=1" % [
+		_obtener_supabase_url(), TABLA_SUPABASE, campos, filtro
 	]
 	var http := HTTPRequest.new()
 	http.timeout = 12.0
@@ -92,7 +102,7 @@ func buscar_mapa_por_nombre_async(nombre_mapa: String, callback: Callable) -> vo
 
 func cargar_mapas_comunidad(offset: int = 0, limite: int = LIMITE_PAGINA) -> void:
 	# Consulta ligera: solo metadatos (sin descargar ntmap_b64 ni terreno_zip_b64 hasta que el jugador compre/descargue)
-	var campos := "id,id_mapa,nombre,autor,autor_uid,categoria,descripcion,portada_url,num_vias,num_objetos,descargas,fecha,tamano_bytes"
+	var campos := "id,id_mapa,nombre,autor,autor_uid,categoria,descripcion,portada_url,num_vias,num_objetos,descargas,fecha,actualizado_en,tamano_bytes"
 	var url := "%s/rest/v1/%s?select=%s&order=fecha.desc&limit=%d&offset=%d" % [_obtener_supabase_url(), TABLA_SUPABASE, campos, limite, offset]
 	var http := HTTPRequest.new()
 	http.timeout = 12.0
@@ -136,7 +146,7 @@ func cargar_estadisticas_creador_async(callback: Callable) -> void:
 		callback.call({"exito": false, "mapas": [], "mensaje": "Inicia sesión para ver tus estadísticas de creador."})
 		return
 
-	var campos := "id,id_mapa,nombre,autor,autor_uid,categoria,num_vias,num_objetos,descargas,fecha,tamano_bytes"
+	var campos := "id,id_mapa,nombre,autor,autor_uid,categoria,num_vias,num_objetos,descargas,fecha,actualizado_en,tamano_bytes"
 	var url := "%s/rest/v1/%s?select=%s&%s&order=descargas.desc,fecha.desc" % [
 		_obtener_supabase_url(), TABLA_SUPABASE, campos, filtro
 	]
@@ -269,6 +279,7 @@ func subir_mapa(ruta_ntmap: String, categoria: String, descripcion: String, port
 			du.pases_mapa = maxi(0, int(du.pases_mapa) - 1)
 			if du.has_method("save_local"):
 				du.save_local()
+			_vincular_mapa_local(ruta_ntmap, doc_id, categoria, str(payload["descripcion"]), portada_limpia, autor_uid)
 			_guardar_en_cache_local(doc_id, payload)
 			subida_completada.emit(true, "¡Mapa publicado (-1 Pase de Mapa)! ID: %s" % doc_id)
 		else:
@@ -285,6 +296,119 @@ func subir_mapa(ruta_ntmap: String, categoria: String, descripcion: String, port
 
 	return {"exito": true, "mensaje": "Publicando mapa en la nube..."}
 
+func _guardar_texto_ntmap(ruta: String, texto: String) -> bool:
+	var fw := FileAccess.open_compressed(ruta, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
+	if not fw:
+		fw = FileAccess.open(ruta, FileAccess.WRITE)
+	if not fw:
+		return false
+	fw.store_string(texto)
+	fw.close()
+	return true
+
+func _vincular_mapa_local(ruta_ntmap: String, id_mapa: String, categoria: String, descripcion: String, portada_url: String, autor_uid: String) -> void:
+	var txt := _leer_texto_ntmap(ruta_ntmap)
+	if txt.is_empty():
+		return
+	var j := JSON.new()
+	if j.parse(txt) != OK or not (j.data is Dictionary):
+		return
+	var datos: Dictionary = j.data
+	datos["id_mapa_publicado"] = id_mapa
+	datos["categoria_publicada"] = categoria
+	if not descripcion.strip_edges().is_empty():
+		datos["descripcion"] = descripcion.strip_edges()
+	if not portada_url.strip_edges().is_empty():
+		datos["portada_url"] = portada_url.strip_edges()
+	if not autor_uid.is_empty():
+		datos["autor_uid_publicado"] = autor_uid
+	datos["fecha_publicado"] = int(Time.get_unix_time_from_system())
+	_guardar_texto_ntmap(ruta_ntmap, JSON.stringify(datos))
+
+func actualizar_mapa_publicado(ruta_ntmap: String, id_mapa_publicado: String, categoria: String, descripcion: String, portada_url: String = "") -> Dictionary:
+	var id_objetivo := id_mapa_publicado.strip_edges()
+	if id_objetivo.is_empty():
+		return {"exito": false, "mensaje": "No hay un proyecto enlazado para actualizar."}
+	if not FileAccess.file_exists(ruta_ntmap):
+		return {"exito": false, "mensaje": "No se encontró el archivo del mapa."}
+
+	var sm := get_node_or_null("/root/SupabaseManager")
+	if not sm or not sm.has_method("esta_autenticado") or not sm.esta_autenticado():
+		return {"exito": false, "mensaje": "Inicia sesión con tu cuenta para actualizar tu mapa publicado."}
+
+	var texto := _leer_texto_ntmap(ruta_ntmap)
+	if texto.is_empty():
+		return {"exito": false, "mensaje": "No se pudo leer el archivo del mapa."}
+
+	var json := JSON.new()
+	if json.parse(texto) != OK or not (json.data is Dictionary):
+		return {"exito": false, "mensaje": "El archivo del mapa no es válido."}
+	var datos: Dictionary = json.data
+
+	var ntmap_bytes := FileAccess.get_file_as_bytes(ruta_ntmap)
+	var terr_res := _empaquetar_terreno_zip_b64(ruta_ntmap.get_basename() + "_terreno")
+	var tamano_total_bytes: int = ntmap_bytes.size() + int(terr_res.get("bytes", 0))
+	if tamano_total_bytes > MAX_BYTES_PAQUETE:
+		return {"exito": false, "mensaje": "El mapa supera el límite de 5 MB comprimido (%s)." % _formatear_peso(tamano_total_bytes)}
+
+	var du = get_node_or_null("/root/DatosUsuario")
+	var autor_uid := ""
+	if du and "supabase_uid" in du and str(du.supabase_uid) != "":
+		autor_uid = str(du.supabase_uid)
+	if autor_uid.is_empty() and "user_id" in sm:
+		autor_uid = str(sm.user_id)
+
+	var nombre := str(datos.get("nombre", ruta_ntmap.get_file().get_basename()))
+	var desc_limpia := descripcion.strip_edges() if not descripcion.strip_edges().is_empty() else "Ruta publicada por la comunidad de Nuestra Tierra."
+	var portada_limpia := portada_url.strip_edges()
+	var vias_arr: Array = datos.get("carreteras", []) if datos.get("carreteras") is Array else []
+	var objs_arr: Array = datos.get("objetos", []) if datos.get("objetos") is Array else []
+	var ahora := int(Time.get_unix_time_from_system())
+
+	var payload := {
+		"nombre": nombre,
+		"categoria": categoria,
+		"descripcion": desc_limpia,
+		"portada_url": portada_limpia,
+		"num_vias": vias_arr.size(),
+		"num_objetos": objs_arr.size(),
+		"actualizado_en": ahora,
+		"tamano_bytes": tamano_total_bytes,
+		"ntmap_b64": Marshalls.raw_to_base64(ntmap_bytes),
+		"terreno_zip_b64": str(terr_res.get("b64", ""))
+	}
+
+	var url := "%s/rest/v1/%s?id_mapa=eq.%s" % [_obtener_supabase_url(), TABLA_SUPABASE, id_objetivo.uri_encode()]
+	var http := HTTPRequest.new()
+	http.timeout = 25.0
+	add_child(http)
+	http.request_completed.connect(func(res: int, status: int, _hdrs: PackedStringArray, resp_body: PackedByteArray):
+		http.queue_free()
+		if res == HTTPRequest.RESULT_SUCCESS and status >= 200 and status < 300:
+			var j_resp := JSON.new()
+			var actualizado_ok := false
+			if j_resp.parse(resp_body.get_string_from_utf8()) == OK and j_resp.data is Array:
+				actualizado_ok = not (j_resp.data as Array).is_empty()
+			if not actualizado_ok:
+				subida_completada.emit(false, "No se pudo actualizar: el mapa no existe o no eres el autor.")
+				return
+			_vincular_mapa_local(ruta_ntmap, id_objetivo, categoria, desc_limpia, portada_limpia, autor_uid)
+			_guardar_en_cache_local(id_objetivo, payload)
+			subida_completada.emit(true, "¡Proyecto enlazado actualizado (%s)!" % id_objetivo)
+		else:
+			var err_txt := resp_body.get_string_from_utf8().left(220)
+			push_warning("[RepositorioMapasComunidad] Supabase PATCH %d (res=%d): %s" % [status, res, err_txt])
+			subida_completada.emit(false, "Error al actualizar en Supabase (%d): %s" % [status, err_txt if not err_txt.is_empty() else "Sin respuesta"])
+	)
+	var headers := _obtener_headers_supabase(PackedStringArray(["Prefer: return=representation"]))
+	var err := http.request(url, headers, HTTPClient.METHOD_PATCH, JSON.stringify(payload))
+	if err != OK:
+		http.queue_free()
+		subida_completada.emit(false, "No se pudo conectar con Supabase (código %d)." % err)
+		return {"exito": false, "mensaje": "Error de conexión al actualizar."}
+
+	return {"exito": true, "mensaje": "Actualizando proyecto enlazado en la nube..."}
+
 func mapa_ya_descargado(id_mapa: String) -> bool:
 	return FileAccess.file_exists(_ruta_local_comunidad(id_mapa))
 
@@ -299,14 +423,35 @@ func mapa_ya_comprado(id_mapa: String) -> bool:
 func ruta_mapa_descargado(id_mapa: String) -> String:
 	return _ruta_local_comunidad(id_mapa)
 
-func descargar_y_preparar_async(item: Dictionary, callback: Callable) -> void:
+func mapa_tiene_actualizacion(item: Dictionary) -> bool:
+	var id_mapa := str(item.get("id_mapa", ""))
+	if id_mapa.is_empty() or not mapa_ya_descargado(id_mapa):
+		return false
+	var act_remoto := int(item.get("actualizado_en", 0))
+	if act_remoto <= 0:
+		return false
+	var meta_path := _ruta_local_comunidad(id_mapa).get_basename() + ".meta.json"
+	if not FileAccess.file_exists(meta_path):
+		return false
+	var fm := FileAccess.open(meta_path, FileAccess.READ)
+	if not fm:
+		return false
+	var j := JSON.new()
+	var ok := j.parse(fm.get_as_text()) == OK and j.data is Dictionary
+	fm.close()
+	if not ok:
+		return false
+	var act_local := int((j.data as Dictionary).get("actualizado_en", 0))
+	return act_remoto > act_local
+
+func descargar_y_preparar_async(item: Dictionary, callback: Callable, forzar_actualizacion: bool = false) -> void:
 	var id_mapa := str(item.get("id_mapa", ""))
 	if id_mapa.is_empty():
 		callback.call({"exito": false, "mensaje": "Mapa inválido."})
 		return
 
-	# Si ya está en la biblioteca local, abrir directo sin cobrar ni descargar
-	if mapa_ya_descargado(id_mapa):
+	# Si ya está en la biblioteca local y no se pidió actualización, abrir directo sin cobrar ni descargar
+	if mapa_ya_descargado(id_mapa) and not forzar_actualizacion:
 		callback.call(preparar_mapa_para_jugar(item))
 		return
 
@@ -324,7 +469,7 @@ func descargar_y_preparar_async(item: Dictionary, callback: Callable) -> void:
 	# Si el item ya trae el payload completo, preparar de inmediato
 	if not str(item.get("ntmap_b64", "")).is_empty() or not str(item.get("datos_json", "")).is_empty():
 		var res_dir := preparar_mapa_para_jugar(item)
-		if res_dir.get("exito", false):
+		if res_dir.get("exito", false) and not ya_comprado:
 			_registrar_descarga_en_supabase(id_mapa)
 		callback.call(res_dir)
 		return
@@ -351,7 +496,7 @@ func descargar_y_preparar_async(item: Dictionary, callback: Callable) -> void:
 		item_completo["ntmap_b64"] = str(fila.get("ntmap_b64", ""))
 		item_completo["terreno_zip_b64"] = str(fila.get("terreno_zip_b64", ""))
 		var res_prep := preparar_mapa_para_jugar(item_completo)
-		if res_prep.get("exito", false):
+		if res_prep.get("exito", false) and not ya_comprado:
 			_registrar_descarga_en_supabase(id_mapa)
 		callback.call(res_prep)
 	)
@@ -455,16 +600,19 @@ func preparar_mapa_para_jugar(item: Dictionary) -> Dictionary:
 			"categoria": str(item.get("categoria", "Urbano")),
 			"descripcion": str(item.get("descripcion", "")),
 			"portada_url": str(item.get("portada_url", "")),
-			"peso_texto": str(item.get("peso_texto", "Ligero"))
+			"peso_texto": str(item.get("peso_texto", "Ligero")),
+			"fecha": int(item.get("fecha", 0)),
+			"actualizado_en": int(item.get("actualizado_en", 0))
 		}))
 		fm.close()
 
+	var msg_exito := "¡Mapa actualizado!" if ya_en_biblioteca else ("Mapa descargado (-%d Esmeraldas) y guardado en tu Biblioteca." % PRECIO_DESCARGA_ESMERALDAS)
 	return {
 		"exito": true,
 		"ya_en_biblioteca": ya_en_biblioteca,
 		"ruta": ruta_dest,
 		"nombre": str(item.get("nombre", "Mapa Comunidad")),
-		"mensaje": "¡Abriendo mapa!" if ya_en_biblioteca else ("Mapa descargado (-%d Esmeraldas) y guardado en tu Biblioteca." % PRECIO_DESCARGA_ESMERALDAS)
+		"mensaje": msg_exito
 	}
 
 func listar_biblioteca_local() -> Array[Dictionary]:
@@ -584,6 +732,8 @@ func _normalizar_doc_comunidad(d: Dictionary) -> Dictionary:
 		"portada_url": str(d.get("portada_url", "")),
 		"peso_texto": _formatear_peso(peso_b),
 		"descargas": int(d.get("descargas", 0)),
+		"fecha": int(d.get("fecha", 0)),
+		"actualizado_en": int(d.get("actualizado_en", 0)),
 		"num_vias": int(d.get("num_vias", 0)),
 		"num_objetos": int(d.get("num_objetos", 0)),
 		"ntmap_b64": nt_b64,

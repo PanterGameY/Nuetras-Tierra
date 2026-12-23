@@ -12,7 +12,9 @@ extends Node3D
 @onready var modo_prueba: ModoPrueba = $ModoPrueba
 @onready var ui_editor: UIEditorMapas = $UIEditorMapas
 
+const ControladorAcerasScript := preload("res://mundo/editor_mapas/ControladorAceras.gd")
 var controlador_equipamiento: ControladorEquipamientoVias = null
+var controlador_aceras: Node3D = null
 
 const ControladorAgua = preload("res://mundo/editor_mapas/ControladorAgua.gd")
 const ControladorMuros = preload("res://mundo/editor_mapas/ControladorMuros.gd")
@@ -87,12 +89,64 @@ func _ready() -> void:
 	controlador_equipamiento.name = "ControladorEquipamientoVias"
 	add_child(controlador_equipamiento)
 
+	controlador_aceras = ControladorAcerasScript.new()
+	controlador_aceras.name = "ControladorAceras"
+	add_child(controlador_aceras)
+
 	if controlador_carreteras:
 		if controlador_terreno:
 			controlador_carreteras.controlador_terreno = controlador_terreno
 		controlador_carreteras.equipamiento_controller = controlador_equipamiento
 		controlador_equipamiento.road_container = controlador_carreteras.road_container
 		controlador_equipamiento.controlador_carreteras = controlador_carreteras
+		controlador_aceras.road_container = controlador_carreteras.road_container
+		controlador_aceras.controlador_carreteras = controlador_carreteras
+		controlador_aceras.controlador_equipamiento = controlador_equipamiento
+	controlador_aceras.acera_estado_cambiado.connect(func(estado: Dictionary):
+		if ui_editor and _categoria_activa == "vias" and _subherramienta_activa == "aceras":
+			ui_editor.mostrar_panel_aceras(estado)
+	)
+	if ui_editor:
+		if ui_editor.has_signal("acera_crear_solicitada"):
+			ui_editor.acera_crear_solicitada.connect(func():
+				if not controlador_aceras:
+					return
+				var era_cruce := bool(controlador_aceras.es_punto_cruce_seleccionado())
+				if controlador_aceras.crear_acera_en_punto_actual():
+					if era_cruce:
+						_marcar_cambios_sin_guardar()
+						ui_editor.mostrar_notificacion("✓ Aceras de cruce adaptadas y guardadas.")
+					else:
+						ui_editor.mostrar_notificacion("Arrastra las flechas 3D para ajustar largo y ancho. Pulsa LISTO al terminar.")
+			)
+		if ui_editor.has_signal("acera_listo_solicitada"):
+			ui_editor.acera_listo_solicitada.connect(func():
+				if controlador_aceras and controlador_aceras.finalizar_acera():
+					_marcar_cambios_sin_guardar()
+					ui_editor.mostrar_notificacion("✓ Acera guardada correctamente.")
+			)
+		if ui_editor.has_signal("acera_cancelar_solicitada"):
+			ui_editor.acera_cancelar_solicitada.connect(func():
+				if controlador_aceras:
+					controlador_aceras.cancelar_edicion()
+					ui_editor.mostrar_notificacion("Edicion de acera cancelada.")
+			)
+		if ui_editor.has_signal("acera_estilo_cambiado"):
+			ui_editor.acera_estilo_cambiado.connect(func(idx: int):
+				if controlador_aceras: controlador_aceras.configurar_estilo(idx)
+			)
+		if ui_editor.has_signal("acera_lado_cambiado"):
+			ui_editor.acera_lado_cambiado.connect(func(es_izq: bool):
+				if controlador_aceras: controlador_aceras.configurar_lado(es_izq)
+			)
+		if ui_editor.has_signal("acera_ancho_cambiado"):
+			ui_editor.acera_ancho_cambiado.connect(func(a: float):
+				if controlador_aceras: controlador_aceras.configurar_ancho(a)
+			)
+		if ui_editor.has_signal("acera_altura_cambiado"):
+			ui_editor.acera_altura_cambiado.connect(func(h: float):
+				if controlador_aceras: controlador_aceras.configurar_altura(h)
+			)
 	_conectar_senales_ui()
 	_conectar_senales_prueba()
 	_configurar_entorno_iluminacion()
@@ -341,6 +395,12 @@ var _historial_vias_undo: Array = []
 var _historial_vias_redo: Array = []
 var _ruta_mapa_actual: String = "user://mapas/mapa_guardado.ntmap"
 var _nombre_mapa_actual: String = "Mapa Guardado"
+var _descripcion_mapa_actual: String = ""
+var _portada_url_actual: String = ""
+var _id_mapa_publicado: String = ""
+var _categoria_publicada: String = ""
+var _autor_uid_publicado: String = ""
+var _fecha_publicado: int = 0
 
 func _conectar_senales_ui() -> void:
 	if _senales_ui_conectadas:
@@ -628,6 +688,8 @@ func _conectar_senales_ui() -> void:
 			if colab_manager:
 				colab_manager.abrir_modal_colab()
 		)
+	if ui_editor.has_signal("generar_mapa_ia_solicitado"):
+		ui_editor.generar_mapa_ia_solicitado.connect(_on_generar_mapa_ia_solicitado)
 	ui_editor.cargar_mapa_solicitado.connect(cargar_mapa)
 	ui_editor.iniciar_prueba_solicitado.connect(_on_iniciar_prueba)
 	
@@ -1430,7 +1492,7 @@ func _on_categoria_cambiada(cat: String) -> void:
 	if controlador_carreteras:
 		if cat != "vias":
 			controlador_carreteras.limpiar_preview_demolicion()
-		var mostrar_puntos_vias := (_modo_camara_movil == "seleccionar") or (cat == "vias" and _subherramienta_activa in ["conectar_vias", "equipamiento_vias", "demoler"])
+		var mostrar_puntos_vias := (_modo_camara_movil == "seleccionar") or (cat == "vias" and _subherramienta_activa in ["conectar_vias", "equipamiento_vias", "aceras", "demoler"])
 		controlador_carreteras.establecer_visibilidad_manejadores_curva(mostrar_puntos_vias)
 	if cat != "vias":
 		controlador_carreteras.deseleccionar_todo()
@@ -1446,6 +1508,9 @@ func _on_categoria_cambiada(cat: String) -> void:
 		if controlador_equipamiento:
 			controlador_equipamiento.limpiar_seleccion_tramo()
 			ui_editor.ocultar_panel_equipamiento_vias()
+		if controlador_aceras and controlador_aceras.modo_activo:
+			controlador_aceras.activar_modo_aceras(false)
+			ui_editor.ocultar_panel_aceras()
 	if cat != "terreno" and controlador_terreno:
 		controlador_terreno.mostrar_lotes_disponibles(false)
 	if cat != "muros" and controlador_muros:
@@ -1469,6 +1534,9 @@ func _on_subherramienta_seleccionada(id_herramienta: String) -> void:
 	if id_herramienta != "equipamiento_vias" and controlador_equipamiento and not controlador_equipamiento.tramo_segmentos.is_empty():
 		controlador_equipamiento.limpiar_seleccion_tramo()
 		ui_editor.ocultar_panel_equipamiento_vias()
+	if id_herramienta != "aceras" and controlador_aceras and controlador_aceras.modo_activo:
+		controlador_aceras.activar_modo_aceras(false)
+		ui_editor.ocultar_panel_aceras()
 	match _categoria_activa:
 		"agua":
 			if id_herramienta != "rio" and controlador_agua:
@@ -1583,6 +1651,20 @@ func _on_subherramienta_seleccionada(id_herramienta: String) -> void:
 					ui_editor.actualizar_boton_modo_conectar(false)
 					ui_editor.mostrar_panel_equipamiento_vias({"paso": 0})
 					ui_editor.mostrar_notificacion("Modo Aceras y Bermas: Toca el punto donde INICIA el tramo.")
+				"aceras":
+					controlador_carreteras.desactivar_modo_conexion()
+					controlador_carreteras.finalizar_tramo_actual()
+					controlador_carreteras.deseleccionar_punto_carretera()
+					controlador_carreteras.deseleccionar_cruce()
+					controlador_carreteras.actualizar_cursor_via(Vector3.ZERO, false)
+					ui_editor.actualizar_boton_modo_conectar(false)
+					ui_editor.ocultar_panel_edicion_punto_via()
+					ui_editor.ocultar_panel_edicion_cruce()
+					ui_editor.ocultar_panel_equipamiento_vias()
+					if controlador_aceras:
+						controlador_aceras.activar_modo_aceras(true)
+						ui_editor.mostrar_panel_aceras(controlador_aceras.obtener_estado())
+					ui_editor.mostrar_notificacion("Modo Aceras: Toca un punto amarillo de la via y pulsa 'CREAR ACERA'.")
 				"reductor_velocidad":
 					controlador_carreteras.desactivar_modo_conexion()
 					controlador_carreteras.finalizar_tramo_actual()
@@ -1729,7 +1811,7 @@ func _actualizar_visibilidad_cursores() -> void:
 	if controlador_equipamiento:
 		var en_reductor: bool = modo_pincel and (_categoria_activa == "vias") and (_subherramienta_activa == "reductor_velocidad")
 		controlador_equipamiento.actualizar_cursor_reductor(_pos_impacto_terreno, _impacto_valido and en_reductor)
-	var mostrar_puntos_via: bool = (_modo_camara_movil == "seleccionar") or (_categoria_activa == "vias" and _subherramienta_activa in ["conectar_vias", "equipamiento_vias", "demoler"])
+	var mostrar_puntos_via: bool = (_modo_camara_movil == "seleccionar") or (_categoria_activa == "vias" and _subherramienta_activa in ["conectar_vias", "equipamiento_vias", "aceras", "demoler"])
 	controlador_carreteras.establecer_visibilidad_manejadores_curva(mostrar_puntos_via)
 	controlador_objetos.modo_auto_casas = modo_pincel and (_categoria_activa == "ciudad" and _subherramienta_activa == "auto_casas")
 	controlador_objetos.actualizar_cursor_objeto(_pos_impacto_terreno, _impacto_valido and en_objetos)
@@ -1893,6 +1975,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					if t_pl > 0.0:
 						pos_rot_t = r_o + r_d * t_pl
 			controlador_carreteras.rotar_punto_por_arrastre(_rotando_punto_carretera_lado, pos_rot_t, true)
+		if controlador_aceras and controlador_aceras.esta_arrastrando_flecha():
+			controlador_aceras.arrastrar_flecha(_pos_impacto_terreno)
 		elif _arrastrando_punto_carretera and is_instance_valid(controlador_carreteras.punto_carretera_seleccionado):
 			if event.position.distance_to(_pos_toque_pantalla_anterior) > 5.0 or _punto_carretera_fue_arrastrado:
 				_punto_carretera_fue_arrastrado = true
@@ -2019,6 +2103,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					if t_pl > 0.0:
 						pos_rot_t = r_o + r_d * t_pl
 			controlador_carreteras.rotar_punto_por_arrastre(_rotando_punto_carretera_lado, pos_rot_t, true)
+		if controlador_aceras and controlador_aceras.esta_arrastrando_flecha():
+			controlador_aceras.arrastrar_flecha(_pos_impacto_terreno)
 		elif _arrastrando_punto_carretera and is_instance_valid(controlador_carreteras.punto_carretera_seleccionado):
 			if event.position.distance_to(_pos_toque_pantalla_anterior) > 5.0 or _punto_carretera_fue_arrastrado:
 				_punto_carretera_fue_arrastrado = true
@@ -2182,6 +2268,8 @@ func _finalizar_interaccion_puntero() -> void:
 		_arrastrando_objeto = null
 		_objeto_fue_arrastrado = false
 		_eje_arrastre_objeto = Vector3.ZERO
+	if controlador_aceras and controlador_aceras.esta_arrastrando_flecha():
+		controlador_aceras.terminar_arrastre_flecha()
 	if _rotando_punto_carretera_lado != 0:
 		controlador_carreteras.rotar_punto_por_arrastre(_rotando_punto_carretera_lado, _pos_impacto_terreno, false)
 		_rotando_punto_carretera_lado = 0
@@ -2579,6 +2667,19 @@ func _seleccionar_vias_en_posicion_actual() -> bool:
 func _verificar_seleccion_en_click() -> bool:
 	if _procesar_accion_boton_objeto_3d():
 		return true
+	if _categoria_activa == "vias" and _subherramienta_activa == "aceras" and controlador_aceras:
+		if camara_editor:
+			var r_o_ac := camara_editor.proyectar_rayo_origen(_pos_toque_pantalla_anterior)
+			var r_d_ac := camara_editor.proyectar_rayo_direccion(_pos_toque_pantalla_anterior).normalized()
+			var fid_ac: int = int(controlador_aceras.detectar_flecha_por_rayo(r_o_ac, r_d_ac, 2.8))
+			if fid_ac != ControladorAcerasScript.FlechaActiva.NINGUNA:
+				controlador_aceras.iniciar_arrastre_flecha(fid_ac, _pos_impacto_terreno)
+				return true
+		var rp_ac := controlador_carreteras.buscar_punto_carretera_cercano(_pos_impacto_terreno, 5.0) if _impacto_valido else _buscar_punto_via_bajo_puntero()
+		if rp_ac != null:
+			controlador_aceras.seleccionar_punto(rp_ac)
+			return true
+		return false
 	if _categoria_activa == "vias" and _subherramienta_activa == "equipamiento_vias":
 		if _impacto_valido:
 			var seg_directo = controlador_carreteras.buscar_segmento_por_posicion(_pos_impacto_terreno, 10.0)
@@ -3256,6 +3357,17 @@ func _aplicar_distancia_renderizado(dist: float) -> void:
 func _process(delta: float) -> void:
 	if controlador_objetos and camara_editor:
 		controlador_objetos.actualizar_posiciones_botones_3d(camara_editor.obtener_camara())
+	if controlador_aceras and ui_editor and camara_editor:
+		if controlador_aceras.modo_activo and not controlador_aceras.esta_en_edicion():
+			var rp_ac: Node3D = controlador_aceras.obtener_punto_ancla()
+			var cam_ac := camara_editor.obtener_camara()
+			if is_instance_valid(rp_ac) and is_instance_valid(cam_ac) and not cam_ac.is_position_behind(rp_ac.global_position):
+				var p2d_ac := cam_ac.unproject_position(rp_ac.global_position + Vector3(0.0, 2.2, 0.0))
+				ui_editor.actualizar_boton_crear_acera_3d(true, p2d_ac, bool(controlador_aceras.es_punto_cruce_seleccionado()))
+			else:
+				ui_editor.actualizar_boton_crear_acera_3d(false, Vector2.ZERO, false)
+		else:
+			ui_editor.actualizar_boton_crear_acera_3d(false, Vector2.ZERO, false)
 	if not modo_prueba.en_prueba and not _en_modo_multijugador:
 		_accum_telemetria += delta
 		if _accum_telemetria >= 0.25:
@@ -3467,7 +3579,7 @@ func _cargar_mapa_inicial_hub() -> void:
 		call_deferred("_on_iniciar_prueba")
 
 func serializar_estado_mapa_dict(dir_terreno: String = "") -> Dictionary:
-	return {
+	var out := {
 		"formato": "NT_MAP",
 		"version": 2,
 		"nombre": _nombre_mapa_actual,
@@ -3479,6 +3591,7 @@ func serializar_estado_mapa_dict(dir_terreno: String = "") -> Dictionary:
 		"vegetacion_multimesh": controlador_objetos.serializar_vegetacion_multimesh(),
 		"carreteras": controlador_carreteras.serializar_carreteras(),
 		"equipamiento_vias": controlador_equipamiento.serializar_equipamiento() if controlador_equipamiento else [],
+		"aceras_manuales": controlador_aceras.serializar_aceras() if controlador_aceras else [],
 		"muros": controlador_muros.serializar_muros() if controlador_muros else [],
 		"estacionamientos": controlador_estacionamientos.serializar_estacionamientos() if controlador_estacionamientos else [],
 		"zonas_concreto": controlador_concreto.serializar_zonas() if controlador_concreto else [],
@@ -3487,10 +3600,35 @@ func serializar_estado_mapa_dict(dir_terreno: String = "") -> Dictionary:
 		"cuerpos_agua": controlador_agua.serializar_aguas() if controlador_agua else [],
 		"spawn": controlador_spawn.serializar_spawn()
 	}
+	if not _descripcion_mapa_actual.is_empty():
+		out["descripcion"] = _descripcion_mapa_actual
+	if not _portada_url_actual.is_empty():
+		out["portada_url"] = _portada_url_actual
+	if not _id_mapa_publicado.is_empty():
+		out["id_mapa_publicado"] = _id_mapa_publicado
+	if not _categoria_publicada.is_empty():
+		out["categoria_publicada"] = _categoria_publicada
+	if not _autor_uid_publicado.is_empty():
+		out["autor_uid_publicado"] = _autor_uid_publicado
+	if _fecha_publicado > 0:
+		out["fecha_publicado"] = _fecha_publicado
+	return out
 
 func aplicar_estado_mapa_dict(datos: Dictionary, cargar_terreno_disco: bool = true, ruta_archivo: String = "") -> void:
 	if datos.has("nombre"):
 		_nombre_mapa_actual = str(datos["nombre"])
+	if datos.has("descripcion"):
+		_descripcion_mapa_actual = str(datos["descripcion"])
+	if datos.has("portada_url"):
+		_portada_url_actual = str(datos["portada_url"])
+	if datos.has("id_mapa_publicado"):
+		_id_mapa_publicado = str(datos["id_mapa_publicado"])
+	if datos.has("categoria_publicada"):
+		_categoria_publicada = str(datos["categoria_publicada"])
+	if datos.has("autor_uid_publicado"):
+		_autor_uid_publicado = str(datos["autor_uid_publicado"])
+	if datos.has("fecha_publicado"):
+		_fecha_publicado = int(datos["fecha_publicado"])
 	if cargar_terreno_disco:
 		var dir_terreno := str(datos.get("terreno_dir", ""))
 		if dir_terreno.is_empty() and not ruta_archivo.is_empty():
@@ -3503,6 +3641,8 @@ func aplicar_estado_mapa_dict(datos: Dictionary, cargar_terreno_disco: bool = tr
 		controlador_carreteras.deserializar_carreteras(datos["carreteras"])
 	if datos.has("equipamiento_vias") and controlador_equipamiento:
 		controlador_equipamiento.deserializar_equipamiento(datos["equipamiento_vias"])
+	if datos.has("aceras_manuales") and controlador_aceras and datos["aceras_manuales"] is Array:
+		controlador_aceras.deserializar_aceras(datos["aceras_manuales"])
 	if datos.has("muros") and controlador_muros and datos["muros"] is Array:
 		controlador_muros.deserializar_muros(datos["muros"])
 	if datos.has("estacionamientos") and controlador_estacionamientos and datos["estacionamientos"] is Array:
@@ -3513,16 +3653,31 @@ func aplicar_estado_mapa_dict(datos: Dictionary, cargar_terreno_disco: bool = tr
 		controlador_gasolineras.deserializar_gasolineras(datos["gasolineras"])
 	if datos.has("zonas_cs2") and controlador_zonificacion and datos["zonas_cs2"] is Array:
 		controlador_zonificacion.deserializar_zonas(datos["zonas_cs2"])
-	if datos.has("objetos"):
-		controlador_objetos.deserializar_objetos(datos["objetos"])
-	if datos.has("vegetacion_multimesh") and datos["vegetacion_multimesh"] is Dictionary:
-		controlador_objetos.deserializar_vegetacion_multimesh(datos["vegetacion_multimesh"])
-	if datos.has("cuerpos_agua") and controlador_agua:
-		controlador_agua.deserializar_aguas(datos["cuerpos_agua"])
+	var pos_prioridad := Vector3.INF
 	if datos.has("spawn"):
 		controlador_spawn.deserializar_spawn(datos["spawn"])
+		pos_prioridad = controlador_spawn.obtener_posicion()
 		if cargar_terreno_disco and camara_editor and controlador_spawn:
-			camara_editor.enfocar_punto(controlador_spawn.obtener_posicion() + Vector3(0.0, 4.0, 0.0))
+			camara_editor.enfocar_punto(pos_prioridad + Vector3(0.0, 4.0, 0.0))
+	if datos.has("objetos"):
+		var lista_obj: Array = datos["objetos"] if datos["objetos"] is Array else []
+		if lista_obj.size() > 15 and controlador_objetos.has_method("deserializar_objetos_progresivo"):
+			if ui_editor:
+				ui_editor.mostrar_notificacion("Cargando %d objetos (cercanos primero)..." % lista_obj.size())
+			controlador_objetos.deserializar_objetos_progresivo(lista_obj, func(act: int, tot: int):
+				if ui_editor and act == tot:
+					ui_editor.mostrar_notificacion("¡Mapa cargado (%d objetos)!" % tot)
+			, 10, 3, pos_prioridad)
+		else:
+			controlador_objetos.deserializar_objetos(lista_obj)
+	if datos.has("vegetacion_multimesh") and datos["vegetacion_multimesh"] is Dictionary:
+		var dic_veg: Dictionary = datos["vegetacion_multimesh"]
+		if not dic_veg.is_empty() and controlador_objetos.has_method("deserializar_vegetacion_multimesh_progresivo"):
+			controlador_objetos.deserializar_vegetacion_multimesh_progresivo(dic_veg)
+		else:
+			controlador_objetos.deserializar_vegetacion_multimesh(dic_veg)
+	if datos.has("cuerpos_agua") and controlador_agua:
+		controlador_agua.deserializar_aguas(datos["cuerpos_agua"])
 	if datos.has("hora_dia"):
 		_cambiar_hora_dia(int(datos["hora_dia"]))
 	if not cargar_terreno_disco and datos.has("terreno_heights"):
@@ -3689,6 +3844,7 @@ func _conectar_objeto_a_carretera_cercana() -> void:
 
 	var prev := obj.get_node_or_null("ConexionCarretera")
 	if prev:
+		obj.remove_child(prev)
 		prev.queue_free()
 
 	var cont := Node3D.new()
@@ -3779,8 +3935,8 @@ func _adaptar_terreno_bajo_fabrica(obj: Node3D) -> void:
 
 	var esquinas_local: Array[Vector3] = [
 		Vector3(-13.5, 0.0, -10.2),
-		Vector3(16.5, 0.0, -10.2),
-		Vector3(16.5, 0.0, 23.6),
+		Vector3(36.5, 0.0, -10.2),
+		Vector3(36.5, 0.0, 23.6),
 		Vector3(-13.5, 0.0, 23.6),
 	]
 	var poly := PackedVector2Array()
@@ -4165,6 +4321,19 @@ func _rehacer_accion() -> void:
 	else:
 		ui_editor.mostrar_notificacion("No hay acciones por rehacer.")
 
+func _aplicar_hora_solar_ia(hora_solar: float) -> void:
+	# El .ntdsl usa hora solar 0..24; el editor guarda 4 presets (0..3).
+	var h := clampf(hora_solar, 0.0, 24.0)
+	var opciones := [6.5, 12.0, 18.25, 22.5]
+	var mejor_idx := 0
+	var mejor_dist := 999.0
+	for idx in range(opciones.size()):
+		var d: float = absf(h - float(opciones[idx]))
+		if d < mejor_dist:
+			mejor_dist = d
+			mejor_idx = idx
+	_cambiar_hora_dia(mejor_idx)
+
 func _cambiar_hora_dia(hora: int) -> void:
 	hora_actual_editor = hora
 	if _sky_mat_editor:
@@ -4254,3 +4423,86 @@ func _on_variacion_garaje_cambiada(nuevo_id: String) -> void:
 		if is_instance_valid(nuevo_obj):
 			set_meta("ultimo_garaje_colocado", nuevo_obj)
 			ui_editor.mostrar_notificacion("✓ Variación cambiada: %s" % nuevo_id.replace("_", " ").capitalize())
+
+
+func _on_generar_mapa_ia_solicitado(codigo: String, on_progreso: Callable, on_fin: Callable) -> void:
+	const CompiladorES = preload("res://mundo/editor_mapas/CompiladorMapaES.gd")
+	var res: Dictionary = CompiladorES.compilar_dict(codigo)
+	var errores: Array = res.get("errores", [])
+	var avisos: Array = res.get("avisos", [])
+	var mapa: Dictionary = res.get("mapa", {})
+	if mapa.is_empty():
+		on_fin.call(false, "Error al compilar el código.")
+		return
+	if not errores.is_empty():
+		on_fin.call(false, "Corrige los errores de sintaxis antes de generar.")
+		return
+
+	if on_progreso.is_valid():
+		on_progreso.call(10.0, "Configurando mapa y hora del día...")
+	await get_tree().process_frame
+
+	if mapa.has("nombre"):
+		_nombre_mapa_actual = str(mapa["nombre"])
+	if mapa.has("hora_dia"):
+		_aplicar_hora_solar_ia(float(mapa["hora_dia"]))
+
+	if on_progreso.is_valid():
+		on_progreso.call(22.0, "Construyendo carreteras...")
+	await get_tree().process_frame
+
+	if controlador_carreteras and mapa.has("carreteras"):
+		controlador_carreteras.deserializar_carreteras(mapa["carreteras"])
+	await get_tree().process_frame
+
+	if on_progreso.is_valid():
+		on_progreso.call(30.0, "Aplicando gasolineras, parqueos, concreto y agua...")
+	await get_tree().process_frame
+	# Se deserializa siempre (aunque el arreglo venga vacío) para limpiar el mapa anterior.
+	if controlador_muros:
+		controlador_muros.deserializar_muros(mapa.get("muros", []))
+	if controlador_estacionamientos:
+		controlador_estacionamientos.deserializar_estacionamientos(mapa.get("estacionamientos", []))
+	if controlador_concreto:
+		controlador_concreto.deserializar_zonas(mapa.get("zonas_concreto", []))
+	if controlador_gasolineras:
+		controlador_gasolineras.deserializar_gasolineras(mapa.get("gasolineras", []))
+	if controlador_agua:
+		controlador_agua.deserializar_aguas(mapa.get("cuerpos_agua", []))
+	if controlador_zonificacion:
+		controlador_zonificacion.deserializar_zonas(mapa.get("zonas_cs2", []))
+	if controlador_equipamiento:
+		controlador_equipamiento.deserializar_equipamiento(mapa.get("equipamiento_vias", []))
+	await get_tree().process_frame
+
+	var objetos: Array = mapa.get("objetos", [])
+	var total_obj := objetos.size()
+	if controlador_objetos:
+		controlador_objetos.limpiar_todos_los_objetos()
+		for i in range(total_obj):
+			var d = objetos[i]
+			if d is Dictionary:
+				controlador_objetos.agregar_objeto_desde_dict(d)
+			var pct := 34.0 + (56.0 * float(i + 1) / float(maxi(1, total_obj)))
+			if on_progreso.is_valid():
+				on_progreso.call(pct, "Colocando objeto %d / %d..." % [i + 1, total_obj])
+			await get_tree().process_frame
+		controlador_objetos.lista_objetos_actualizada.emit(controlador_objetos._objetos_en_escena.size())
+
+	if on_progreso.is_valid():
+		on_progreso.call(94.0, "Aplicando spawn y nivelando terreno...")
+	await get_tree().process_frame
+
+	if controlador_spawn and mapa.has("spawn"):
+		controlador_spawn.deserializar_spawn(mapa["spawn"])
+		if camara_editor:
+			camara_editor.enfocar_punto(controlador_spawn.obtener_posicion() + Vector3(0.0, 4.0, 0.0))
+	if controlador_carreteras and not controlador_carreteras._puntos_creados.is_empty():
+		controlador_carreteras.nivelar_terreno_bajo_carreteras()
+
+	var msg_final := "¡Mapa '%s' creado (%d objetos)!" % [_nombre_mapa_actual, total_obj]
+	if not avisos.is_empty():
+		msg_final += " (%d aviso(s))" % avisos.size()
+	if ui_editor:
+		ui_editor.mostrar_notificacion("✨ " + msg_final)
+	on_fin.call(true, msg_final)

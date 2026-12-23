@@ -1,0 +1,12 @@
+{
+  "name": "nuestra-tierra-admin-pc",
+  "version": "1.0.0",
+  "description": "Panel de Administración de PC para Nuestra Tierra 2.0 (Juego y Comunidad)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

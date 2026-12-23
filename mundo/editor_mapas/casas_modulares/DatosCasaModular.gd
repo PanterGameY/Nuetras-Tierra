@@ -157,19 +157,19 @@ static func crear_config_defecto() -> Dictionary:
 		"color_molduras": "#e8e3d9",
 		"escala_textura": 0.35,
 
-		# Puertas y garaje
+		# Puertas y garaje (tinte neutro para respetar colores hiperrealistas del atlas)
 		"tipo_puerta": 1,
-		"color_puerta": "#2e754c",
+		"color_puerta": "#ffffff",
 		"pos_puerta": "centro", # izquierda, centro, derecha
 		"puerta_doble": false,
 		"tiene_garaje": false,
 		"tipo_garaje": 6,
-		"color_garaje": "#5a6068",
+		"color_garaje": "#ffffff",
 
 		# Ventanas
 		"tipo_ventana_p1": 8,
 		"tipo_ventana_sup": 0,
-		"color_ventanas": "#2e754c",
+		"color_ventanas": "#ffffff",
 		"ventanas_frente": 2,
 		"ventanas_lados": 2,
 		"ventanas_atras": 2,
@@ -201,6 +201,10 @@ static func crear_config_defecto() -> Dictionary:
 		# Expansión Edificios, Industrias, Conjuntos y Comercial
 		"categoria": "casa",
 		"modulos_conjunto": 1,
+		"separacion_torres": 0.0,
+		"tiene_cerramiento": false,
+		"tiene_parqueadero": false,
+		"tiene_zonas_verdes": false,
 		"tiene_porteria": false,
 		"tiene_marquesina": false,
 		"muelles_carga": 0,
@@ -232,8 +236,8 @@ static func obtener_presets() -> Array[Dictionary]:
 				"mat_fachada": 1, "color_fachada": "#f5f0e1",
 				"usar_mat_piso1": true, "mat_piso1": 11, "color_piso1": "#ffffff",
 				"mat_zocalo": 7, "color_zocalo": "#ffffff",
-				"tipo_puerta": 0, "color_puerta": "#6e3f22", "puerta_doble": true,
-				"tipo_ventana_p1": 0, "tipo_ventana_sup": 0, "color_ventanas": "#245c3c",
+				"tipo_puerta": 0, "color_puerta": "#ffffff", "puerta_doble": true,
+				"tipo_ventana_p1": 0, "tipo_ventana_sup": 0, "color_ventanas": "#ffffff",
 				"ventanas_frente": 4, "ventanas_lados": 3,
 				"tipo_techo": "cuatro_aguas", "mat_techo": 0, "alero": 1.1, "pendiente_techo": 22.0,
 				"tiene_balcon": true, "tipo_balcon": "madera", "tiene_porche": true, "tiene_jardineras": true
@@ -249,9 +253,9 @@ static func obtener_presets() -> Array[Dictionary]:
 				"mat_fachada": 0, "color_fachada": "#e8b458",
 				"usar_mat_piso1": true, "mat_piso1": 2, "color_piso1": "#ffffff",
 				"mat_zocalo": 15, "color_zocalo": "#75787d",
-				"tipo_puerta": 4, "color_puerta": "#3b3f45", "pos_puerta": "izquierda",
-				"tiene_garaje": true, "tipo_garaje": 14, "color_garaje": "#454a52",
-				"tipo_ventana_p1": 4, "tipo_ventana_sup": 4, "color_ventanas": "#d9dde2",
+				"tipo_puerta": 4, "color_puerta": "#ffffff", "pos_puerta": "izquierda",
+				"tiene_garaje": true, "tipo_garaje": 14, "color_garaje": "#ffffff",
+				"tipo_ventana_p1": 4, "tipo_ventana_sup": 4, "color_ventanas": "#ffffff",
 				"ventanas_frente": 2, "ventanas_lados": 1,
 				"tipo_techo": "plano", "mat_techo": 10, "color_techo": "#ffffff", "alero": 0.15,
 				"tiene_balcon": true, "tipo_balcon": "hierro", "color_balcon": "#2b2d30",
@@ -269,9 +273,9 @@ static func obtener_presets() -> Array[Dictionary]:
 				"mat_fachada": 0, "color_fachada": "#ebedf0",
 				"usar_mat_piso1": true, "mat_piso1": 4, "color_piso1": "#9fa4ab",
 				"mat_zocalo": 4, "color_zocalo": "#54585e", "color_molduras": "#2b2e33",
-				"tipo_puerta": 3, "color_puerta": "#3a322c", "pos_puerta": "centro",
-				"tiene_garaje": true, "tipo_garaje": 7, "color_garaje": "#383c42",
-				"tipo_ventana_p1": 3, "tipo_ventana_sup": 3, "color_ventanas": "#1f2226",
+				"tipo_puerta": 3, "color_puerta": "#ffffff", "pos_puerta": "centro",
+				"tiene_garaje": true, "tipo_garaje": 7, "color_garaje": "#ffffff",
+				"tipo_ventana_p1": 3, "tipo_ventana_sup": 3, "color_ventanas": "#ffffff",
 				"ventanas_frente": 2, "ventanas_lados": 2, "escala_ventana": 1.25,
 				"tipo_techo": "plano", "mat_techo": 5, "color_techo": "#70757d", "alero": 0.45,
 				"tiene_balcon": true, "tipo_balcon": "vidrio", "color_balcon": "#22252a",
@@ -463,17 +467,18 @@ static func obtener_presets() -> Array[Dictionary]:
 		{
 			"id": "conjunto_adosado",
 			"nombre": "Conjunto Casas Adosadas",
-			"desc": "Hilera de 4 viviendas pareadas con portería y talanquera.",
+			"desc": "Hilera de 4 viviendas pareadas con cerramiento, parqueadero, zonas verdes y portería.",
 			"config": _merge(crear_config_defecto(), {
 				"preset": "conjunto_adosado", "categoria": "conjunto",
 				"ancho": 7.0, "fondo": 8.5, "pisos": 2, "altura_piso": 2.9, "altura_zocalo": 0.35,
-				"modulos_conjunto": 4, "tiene_porteria": true,
+				"modulos_conjunto": 4, "separacion_torres": 0.0,
+				"tiene_cerramiento": true, "tiene_parqueadero": true, "tiene_zonas_verdes": true, "tiene_porteria": true,
 				"mat_fachada": 0, "color_fachada": "#d9d4c7",
 				"usar_mat_piso1": true, "mat_piso1": 2, "color_piso1": "#ffffff",
 				"mat_zocalo": 15, "color_zocalo": "#6b6e73",
 				"color_molduras": "#cfcac0",
-				"tipo_puerta": 2, "color_puerta": "#473222",
-				"tipo_ventana_p1": 2, "tipo_ventana_sup": 2, "color_ventanas": "#2a2d32",
+				"tipo_puerta": 2, "color_puerta": "#ffffff",
+				"tipo_ventana_p1": 2, "tipo_ventana_sup": 2, "color_ventanas": "#ffffff",
 				"ventanas_frente": 2, "ventanas_lados": 1, "ventanas_atras": 2,
 				"tipo_techo": "dos_aguas", "mat_techo": 0, "pendiente_techo": 20.0, "alero": 0.45,
 				"tiene_balcon": true, "tipo_balcon": "hierro", "color_balcon": "#24272b",
@@ -482,21 +487,43 @@ static func obtener_presets() -> Array[Dictionary]:
 		},
 		{
 			"id": "conjunto_torres",
-			"nombre": "Conjunto Cerrado Torre",
-			"desc": "Bloque residencial multifamiliar con portería de acceso.",
+			"nombre": "Conjunto Cerrado Torres",
+			"desc": "4 torres residenciales en ladrillo con cerramiento, parqueadero asfaltado, césped y portería.",
 			"config": _merge(crear_config_defecto(), {
 				"preset": "conjunto_torres", "categoria": "conjunto",
-				"ancho": 14.0, "fondo": 11.0, "pisos": 5, "altura_piso": 2.9, "altura_zocalo": 0.35,
-				"modulos_conjunto": 1, "tiene_porteria": true,
-				"mat_fachada": 0, "color_fachada": "#cfc9bc",
-				"usar_mat_piso1": true, "mat_piso1": 7, "color_piso1": "#ffffff",
-				"color_molduras": "#87847d",
-				"tipo_puerta": 15, "color_puerta": "#24272b", "puerta_doble": true,
-				"tipo_ventana_p1": 2, "tipo_ventana_sup": 2, "color_ventanas": "#222529",
+				"ancho": 12.0, "fondo": 10.0, "pisos": 5, "altura_piso": 2.9, "altura_zocalo": 0.35,
+				"modulos_conjunto": 4, "separacion_torres": 5.5,
+				"tiene_cerramiento": true, "tiene_parqueadero": true, "tiene_zonas_verdes": true, "tiene_porteria": true,
+				"mat_fachada": 2, "color_fachada": "#ffffff",
+				"usar_mat_piso1": true, "mat_piso1": 4, "color_piso1": "#9da1a8",
+				"color_molduras": "#c9c4ba",
+				"tipo_puerta": 15, "color_puerta": "#ffffff", "puerta_doble": true,
+				"tipo_ventana_p1": 2, "tipo_ventana_sup": 2, "color_ventanas": "#ffffff",
 				"ventanas_frente": 4, "ventanas_lados": 2, "ventanas_atras": 4,
 				"tipo_techo": "plano", "mat_techo": 5, "alero": 0.2,
 				"tiene_balcon": true, "tipo_balcon": "vidrio", "color_balcon": "#26292e",
 				"detalles_azotea": true, "tiene_paneles_solares": true, "tiene_jardineras": false
+			})
+		},
+		{
+			"id": "conjunto_vis_moderno",
+			"nombre": "Conjunto Torres VIS (6 Torres)",
+			"desc": "Urbanización de 6 torres en 2 filas con parqueadero central, zonas verdes y cerramiento.",
+			"config": _merge(crear_config_defecto(), {
+				"preset": "conjunto_vis_moderno", "categoria": "conjunto",
+				"ancho": 10.5, "fondo": 9.0, "pisos": 6, "altura_piso": 2.8, "altura_zocalo": 0.35,
+				"modulos_conjunto": 6, "separacion_torres": 5.0,
+				"tiene_cerramiento": true, "tiene_parqueadero": true, "tiene_zonas_verdes": true, "tiene_porteria": true,
+				"mat_fachada": 0, "color_fachada": "#e6e2d8",
+				"usar_mat_piso1": true, "mat_piso1": 2, "color_piso1": "#ffffff",
+				"mat_zocalo": 15, "color_zocalo": "#75787d",
+				"color_molduras": "#d4cfc5",
+				"tipo_puerta": 5, "color_puerta": "#ffffff", "puerta_doble": true,
+				"tipo_ventana_p1": 4, "tipo_ventana_sup": 4, "color_ventanas": "#ffffff",
+				"ventanas_frente": 3, "ventanas_lados": 2, "ventanas_atras": 3,
+				"tipo_techo": "plano", "mat_techo": 5, "alero": 0.15,
+				"tiene_balcon": true, "tipo_balcon": "hierro", "color_balcon": "#22252a",
+				"detalles_azotea": true, "tiene_jardineras": false
 			})
 		},
 		# ── CENTROS COMERCIALES ──
@@ -556,7 +583,8 @@ static func normalizar_config(cfg: Dictionary) -> Dictionary:
 	out["pendiente_techo"] = clampf(float(out.get("pendiente_techo", 24.0)), 8.0, 48.0)
 	out["alero"] = clampf(float(out.get("alero", 0.6)), 0.0, 1.5)
 	out["escala_ventana"] = clampf(float(out.get("escala_ventana", 1.0)), 0.65, 1.45)
-	out["modulos_conjunto"] = clampi(int(out.get("modulos_conjunto", 1)), 1, 5)
+	out["modulos_conjunto"] = clampi(int(out.get("modulos_conjunto", 1)), 1, 12)
+	out["separacion_torres"] = clampf(float(out.get("separacion_torres", 0.0)), 0.0, 14.0)
 	out["muelles_carga"] = clampi(int(out.get("muelles_carga", 0)), 0, 5)
 	out["silos_laterales"] = clampi(int(out.get("silos_laterales", 0)), 0, 4)
 	out["unidades_hvac"] = clampi(int(out.get("unidades_hvac", 0)), 0, 6)

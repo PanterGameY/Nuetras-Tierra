@@ -11,12 +11,12 @@ extends Node
 const PLAYER_SCENE: String = "res://modelos3d/personajes/Jugador/JugadorVoxel.tscn"
 const VEHICLE_SCENE: String = "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn"
 const VEHICLE_SCENE_FALLBACK: String = "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn"
-const MAX_JUGADORES: int = 6
+const MAX_JUGADORES: int = 10
 
 # Coordenadas base en el parqueadero principal (junto al remolque carpado)
 const BASE_PLAYER_POS := Vector3(30.4923, 0.95, 786.3555)
 const BASE_VEHICLE_POS := Vector3(33.8119, 1.11, 783.8547)
-const SPAWN_OFFSETS_X: Array[float] = [0.0, 8.0, -8.0, 16.0, -16.0]
+const SPAWN_OFFSETS_X: Array[float] = [0.0, 8.0, -8.0, 16.0, -16.0, 24.0, -24.0, 32.0, -32.0, 40.0]
 
 var _slots_ocupados: Dictionary = {} # peer_id (int) -> slot_index (0..4)
 var _peers_spawneados: Dictionary = {} # peer_id (int) -> bool
@@ -116,14 +116,17 @@ func _ready() -> void:
 
 		# Esperar brevemente a que los clientes terminen de cambiar a esta escena antes de consultar
 		# para evitar errores "Node not found: EditorMapas/MultiplayerManager" durante la pantalla de carga.
-		var t_srv := get_tree().create_timer(2.0)
-		t_srv.timeout.connect(func() -> void:
-			if not is_inside_tree() or not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
-				return
-			for p in multiplayer.get_peers():
-				if _buscar_entidad("Jugador_" + str(p)) == null:
-					solicitar_listo_a_peer.rpc_id(p)
-		)
+		# En el servidor dedicado 24/7 los clientes llegan desde la Sala de Espera al pulsar JUGAR
+		# y son ellos quienes inician el handshake, así que no se les sondea antes de tiempo.
+		if not es_dedicado:
+			var t_srv := get_tree().create_timer(2.0)
+			t_srv.timeout.connect(func() -> void:
+				if not is_inside_tree() or not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+					return
+				for p in multiplayer.get_peers():
+					if _buscar_entidad("Jugador_" + str(p)) == null:
+						solicitar_listo_a_peer.rpc_id(p)
+			)
 	else:
 		# Somos Cliente: iniciar ciclo de handshake robusto con el Host
 		_iniciar_handshake_cliente()
@@ -191,9 +194,50 @@ func _obtener_apariencia_local_dict() -> Dictionary:
 		return (du.apariencia_jugador as Dictionary).duplicate(true)
 	return {}
 
+func _compactar_valor_red(v: Variant) -> Variant:
+	if v is float:
+		return snappedf(v, 0.01)
+	if v is Array:
+		var out: Array = []
+		out.resize((v as Array).size())
+		for i in range((v as Array).size()):
+			out[i] = _compactar_valor_red(v[i])
+		return out
+	if v is Dictionary:
+		var out_d: Dictionary = {}
+		for k in (v as Dictionary).keys():
+			out_d[k] = _compactar_valor_red(v[k])
+		return out_d
+	return v
+
+func _serializar_json_comprimido(d: Dictionary) -> String:
+	if d.is_empty():
+		return ""
+	var compactado: Variant = _compactar_valor_red(d)
+	var raw := JSON.stringify(compactado).to_utf8_buffer()
+	var comp := raw.compress(FileAccess.COMPRESSION_GZIP)
+	if comp.size() > 0 and comp.size() + 4 < raw.size():
+		return "GZ:%d:%s" % [raw.size(), Marshalls.raw_to_base64(comp)]
+	return raw.get_string_from_utf8()
+
+func _deserializar_json_comprimido(txt: String) -> Variant:
+	var limpio := txt.strip_edges()
+	if limpio.is_empty():
+		return null
+	if limpio.begins_with("GZ:"):
+		var partes := limpio.split(":", true, 2)
+		if partes.size() == 3:
+			var orig_size := int(partes[1])
+			var comp := Marshalls.base64_to_raw(partes[2])
+			if orig_size > 0 and not comp.is_empty():
+				var decomp := comp.decompress(orig_size, FileAccess.COMPRESSION_GZIP)
+				if not decomp.is_empty():
+					return JSON.parse_string(decomp.get_string_from_utf8())
+		return null
+	return JSON.parse_string(limpio)
+
 func _obtener_apariencia_local_json() -> String:
-	var d := _obtener_apariencia_local_dict()
-	return JSON.stringify(d) if not d.is_empty() else ""
+	return _serializar_json_comprimido(_obtener_apariencia_local_dict())
 
 func _obtener_personalizacion_vehiculo_local_dict() -> Dictionary:
 	var du := get_node_or_null("/root/DatosUsuario")
@@ -219,15 +263,14 @@ func _obtener_personalizacion_vehiculo_local_dict() -> Dictionary:
 	return {}
 
 func _obtener_personalizacion_vehiculo_local_json() -> String:
-	var d := _obtener_personalizacion_vehiculo_local_dict()
-	return JSON.stringify(d) if not d.is_empty() else ""
+	return _serializar_json_comprimido(_obtener_personalizacion_vehiculo_local_dict())
 
 func _on_apariencia_local_cambiada(apariencia: Dictionary) -> void:
 	if not is_inside_tree() or not multiplayer or not multiplayer.has_multiplayer_peer():
 		return
 	var mi_id := multiplayer.get_unique_id()
 	_apariencias_jugadores[mi_id] = apariencia.duplicate(true)
-	sincronizar_apariencia_jugador_json.rpc(mi_id, JSON.stringify(apariencia))
+	sincronizar_apariencia_jugador_json.rpc(mi_id, _serializar_json_comprimido(apariencia))
 
 func _enviar_peer_listo() -> void:
 	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
@@ -376,9 +419,9 @@ func _asignar_y_spawnear_peer(peer_id: int) -> void:
 	spawn_entidad.rpc("vehicle", peer_id, coords.vehicle_pos, nombre, modelo_veh)
 	spawn_entidad.rpc("player", peer_id, coords.player_pos, nombre, "")
 	if _apariencias_jugadores.has(peer_id):
-		sincronizar_apariencia_jugador_json.rpc(peer_id, JSON.stringify(_apariencias_jugadores[peer_id]))
+		sincronizar_apariencia_jugador_json.rpc(peer_id, _serializar_json_comprimido(_apariencias_jugadores[peer_id]))
 	if _personalizacion_vehiculos.has(peer_id):
-		sincronizar_personalizacion_vehiculo_json.rpc(peer_id, JSON.stringify(_personalizacion_vehiculos[peer_id]))
+		sincronizar_personalizacion_vehiculo_json.rpc(peer_id, _serializar_json_comprimido(_personalizacion_vehiculos[peer_id]))
 	_actualizar_hud_multijugador()
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -391,11 +434,11 @@ func peer_listo(nombre_cliente: String = "", modelo_vehiculo: String = "", apari
 	if modelo_vehiculo.strip_edges() != "":
 		_vehiculos_peers[peer_id] = modelo_vehiculo.strip_edges()
 	if apariencia_json.strip_edges() != "":
-		var ap_parsed = JSON.parse_string(apariencia_json)
+		var ap_parsed = _deserializar_json_comprimido(apariencia_json)
 		if ap_parsed is Dictionary and not ap_parsed.is_empty():
 			_apariencias_jugadores[peer_id] = ap_parsed
 	if personalizacion_veh_json.strip_edges() != "":
-		var pv_parsed = JSON.parse_string(personalizacion_veh_json)
+		var pv_parsed = _deserializar_json_comprimido(personalizacion_veh_json)
 		if pv_parsed is Dictionary and not pv_parsed.is_empty():
 			_personalizacion_vehiculos[peer_id] = pv_parsed
 
@@ -432,9 +475,9 @@ func peer_listo(nombre_cliente: String = "", modelo_vehiculo: String = "", apari
 		if p_node:
 			spawn_entidad.rpc_id(peer_id, "player", ep, p_node.global_position, p_nombre, "")
 		if _apariencias_jugadores.has(ep):
-			sincronizar_apariencia_jugador_json.rpc_id(peer_id, ep, JSON.stringify(_apariencias_jugadores[ep]))
+			sincronizar_apariencia_jugador_json.rpc_id(peer_id, ep, _serializar_json_comprimido(_apariencias_jugadores[ep]))
 		if _personalizacion_vehiculos.has(ep):
-			sincronizar_personalizacion_vehiculo_json.rpc_id(peer_id, ep, JSON.stringify(_personalizacion_vehiculos[ep]))
+			sincronizar_personalizacion_vehiculo_json.rpc_id(peer_id, ep, _serializar_json_comprimido(_personalizacion_vehiculos[ep]))
 		var t_node = _buscar_entidad("Trailer_" + str(ep))
 		if t_node and _trailers_activos.has(ep):
 			var td: Dictionary = _trailers_activos[ep]
@@ -581,7 +624,7 @@ func _crear_capsula_jugador_remoto(_peer_id: int) -> CharacterBody3D:
 	col.position = Vector3(0.0, 0.88, 0.0)
 	cuerpo.add_child(col)
 
-	var glb_path := "res://modelos3d/personajes/Jugador/humano_nuevo.glb"
+	var glb_path := "res://modelos3d/personajes/Jugador/personaje_humano_modular.glb"
 	var escena_voxel := load(glb_path) as PackedScene if ResourceLoader.exists(glb_path) else null
 	if escena_voxel:
 		var modelo := escena_voxel.instantiate() as Node3D
@@ -673,14 +716,19 @@ func _estabilizar_entidad_en_suelo(entidad: Node3D, pos_base: Vector3, margen_y:
 
 func _on_peer_connected(peer_id: int) -> void:
 	print("[MultiplayerManager] Peer conectado a la partida: ", peer_id)
-	solicitar_listo_a_peer.rpc_id(peer_id)
+	var net = get_node_or_null("/root/Network")
+	var es_dedicado = (net != null and net.get("is_dedicated_vps") == true)
+	if not es_dedicado:
+		solicitar_listo_a_peer.rpc_id(peer_id)
 	_actualizar_hud_multijugador()
 
 func _on_peer_disconnected(peer_id: int) -> void:
 	print("[MultiplayerManager] Peer desconectado de la partida: ", peer_id)
+	var estaba_en_partida := _slots_ocupados.has(peer_id) or _peers_spawneados.has(peer_id)
 	_slots_ocupados.erase(peer_id)
 	_peers_spawneados.erase(peer_id)
-	despawn_entidades_peer.rpc(peer_id)
+	if estaba_en_partida:
+		despawn_entidades_peer.rpc(peer_id)
 	_actualizar_hud_multijugador()
 
 @rpc("authority", "call_local", "reliable")
@@ -718,7 +766,7 @@ func _enviar_personalizacion_guardada_deferred(peer_id: int) -> void:
 	var d := _obtener_personalizacion_vehiculo_local_dict()
 	if d.is_empty():
 		return
-	var json_str := JSON.stringify(d)
+	var json_str := _serializar_json_comprimido(d)
 	if is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer():
 		sincronizar_personalizacion_vehiculo_json.rpc(peer_id, json_str)
 	else:
@@ -756,7 +804,7 @@ func _aplicar_personalizacion_vehiculo_en_nodo(peer_id: int, pdata: Dictionary) 
 func sincronizar_personalizacion_vehiculo_json(peer_id: int, personalizacion_json: String) -> void:
 	if personalizacion_json.strip_edges() == "":
 		return
-	var parsed = JSON.parse_string(personalizacion_json)
+	var parsed = _deserializar_json_comprimido(personalizacion_json)
 	if not (parsed is Dictionary) or parsed.is_empty():
 		return
 	_personalizacion_vehiculos[peer_id] = parsed
@@ -779,7 +827,7 @@ func sincronizar_personalizacion_vehiculo(peer_id: int, color_hex: String, metal
 func sincronizar_apariencia_jugador_json(peer_id: int, apariencia_json: String) -> void:
 	if apariencia_json.strip_edges() == "":
 		return
-	var parsed = JSON.parse_string(apariencia_json)
+	var parsed = _deserializar_json_comprimido(apariencia_json)
 	if not (parsed is Dictionary) or parsed.is_empty():
 		return
 	_apariencias_jugadores[peer_id] = parsed

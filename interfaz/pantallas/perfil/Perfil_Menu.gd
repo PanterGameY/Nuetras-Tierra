@@ -62,6 +62,12 @@ const CATALOGO_TARJETAS_PERFIL: Array[Dictionary] = [
 		"nombre": "Tarjeta Gracias",
 		"sub": "Premio Especial",
 		"ruta": "res://recursos/tarjetas/Tarjeta_Gracias.jpg"
+	},
+	{
+		"id": "tarjeta_pantera",
+		"nombre": "Tarjeta Pantera",
+		"sub": "Pase Élite Pantera",
+		"ruta": "res://recursos/tarjetas/Tarjeta_Pantera.jpg"
 	}
 ]
 
@@ -752,7 +758,7 @@ func _on_btn_nick_pressed() -> void:
 	_crear_modal_nick()
 
 func _on_btn_vestier_pressed() -> void:
-	_play_sfx()
+	_play_sfx("res://recursos/efectos/vestier_entrar.wav")
 	var prev := get_node_or_null("ModalVestierLayer")
 	if prev:
 		prev.queue_free()
@@ -870,7 +876,7 @@ func _crear_preview_jugador_izquierda() -> void:
 	base_node.position = Vector3(0.0, -0.02, 0.0)
 	_pivote_jugador_preview.add_child(base_node)
 
-	var ruta_modelo := "res://modelos3d/personajes/Jugador/humano_nuevo.glb"
+	var ruta_modelo := "res://modelos3d/personajes/Jugador/personaje_humano_modular.glb"
 	var ruta_selector := "res://modelos3d/personajes/Jugador/SelectorCabello.gd"
 	if ResourceLoader.exists(ruta_modelo):
 		var packed := load(ruta_modelo) as PackedScene
@@ -920,7 +926,7 @@ func _crear_panel_tarjetas_grande() -> void:
 
 	_panel_tarjetas_grande = PanelContainer.new()
 	_panel_tarjetas_grande.name = "PanelTarjetasGrande"
-	_panel_tarjetas_grande.custom_minimum_size = Vector2(680, 185)
+	_panel_tarjetas_grande.custom_minimum_size = Vector2(680, 250)
 	_panel_tarjetas_grande.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_panel_tarjetas_grande.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
 	_panel_tarjetas_grande.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -931,7 +937,7 @@ func _crear_panel_tarjetas_grande() -> void:
 	)
 
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.06, 0.07, 0.08, 0.94)
+	sb.bg_color = Color(0.05, 0.06, 0.08, 0.96)
 	sb.set_border_width_all(2)
 	sb.border_color = Color(0.88, 0.68, 0.28, 0.65)
 	sb.set_corner_radius_all(18)
@@ -944,7 +950,7 @@ func _crear_panel_tarjetas_grande() -> void:
 	_tex_tarjeta_grande.name = "FondoTarjetaActiva"
 	_tex_tarjeta_grande.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_tex_tarjeta_grande.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_tex_tarjeta_grande.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_tex_tarjeta_grande.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_tex_tarjeta_grande.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel_tarjetas_grande.add_child(_tex_tarjeta_grande)
 
@@ -1125,9 +1131,12 @@ func _obtener_tarjetas_adquiridas() -> Array[Dictionary]:
 	cfg.load(ARCHIVO_COMPRAS_TIENDA)
 	var du := get_node_or_null("/root/DatosUsuario")
 	var id_actual := str(du.tarjeta_id) if (du and "tarjeta_id" in du) else ""
+	var url_actual := str(du.tarjeta_url) if (du and "tarjeta_url" in du) else ""
+	var dias_pase := int(du.pase_elite_dias_reclamados) if (du and "pase_elite_dias_reclamados" in du) else 0
 	var adquiridas: Array[Dictionary] = []
 	for t in CATALOGO_TARJETAS_PERFIL:
 		var tid := str(t["id"])
+		var truta := str(t["ruta"])
 		var val_compra = cfg.get_value("compras", tid, null)
 		var tiene_reg := false
 		if val_compra is bool:
@@ -1136,7 +1145,7 @@ func _obtener_tarjetas_adquiridas() -> Array[Dictionary]:
 			tiene_reg = not val_compra.is_empty()
 		elif val_compra is int or val_compra is float:
 			tiene_reg = float(val_compra) > 0.0
-		var comprada: bool = tiene_reg or (id_actual == tid)
+		var comprada: bool = tiene_reg or (id_actual == tid) or (url_actual == truta) or (tid == "tarjeta_pantera" and dias_pase >= 7)
 		if comprada:
 			adquiridas.append(t)
 	return adquiridas
@@ -1167,7 +1176,7 @@ func _abrir_modal_tarjetas() -> void:
 	layer.add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(960, 560)
+	panel.custom_minimum_size = Vector2(1080, 680)
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	var sb_panel := StyleBoxFlat.new()
 	sb_panel.bg_color = Color(0.06, 0.07, 0.08, 0.96)
@@ -1298,7 +1307,7 @@ func _abrir_modal_tarjetas() -> void:
 			var equipada := (id_eq == tid)
 
 			var card := PanelContainer.new()
-			card.custom_minimum_size = Vector2(0, 210)
+			card.custom_minimum_size = Vector2(0, 315)
 			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			var sb_card := StyleBoxFlat.new()
 			sb_card.bg_color = Color(0.09, 0.10, 0.12, 0.92)
@@ -1317,7 +1326,7 @@ func _abrir_modal_tarjetas() -> void:
 			card.add_child(vb_c)
 
 			var preview_box := PanelContainer.new()
-			preview_box.custom_minimum_size = Vector2(0, 124)
+			preview_box.custom_minimum_size = Vector2(0, 236)
 			preview_box.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
 			var sb_pv := StyleBoxFlat.new()
 			sb_pv.bg_color = Color(0.05, 0.06, 0.08, 1.0)
@@ -1330,7 +1339,7 @@ func _abrir_modal_tarjetas() -> void:
 				tr.texture = load(truta) as Texture2D
 				tr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 				tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-				tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+				tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 				preview_box.add_child(tr)
 
 			var hb_foot := HBoxContainer.new()

@@ -293,12 +293,16 @@ static func eliminar_foto(foto_id: String) -> void:
 
 static func obtener_carpeta_descargas(es_foto: bool = false) -> String:
 	var base := ""
-	if es_foto:
+	if OS.get_name() == "iOS":
+		base = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)
+	elif es_foto:
 		base = OS.get_system_dir(OS.SYSTEM_DIR_PICTURES)
 	else:
 		base = OS.get_system_dir(OS.SYSTEM_DIR_MOVIES)
 	if base.is_empty():
 		base = OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
+	if base.is_empty():
+		base = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)
 	if base.is_empty():
 		base = OS.get_system_dir(OS.SYSTEM_DIR_DESKTOP)
 	if base.is_empty():
@@ -307,19 +311,45 @@ static func obtener_carpeta_descargas(es_foto: bool = false) -> String:
 	DirAccess.make_dir_recursive_absolute(dest)
 	return dest
 
+static func _exportar_a_galeria_android(src_abs_path: String, display_name: String, mime_type: String, is_video: bool) -> Dictionary:
+	if OS.get_name() != "Android":
+		return {"ok": false, "fallback": true}
+	var godot_app = JavaClassWrapper.wrap("com.godot.game.GodotApp")
+	if godot_app == null:
+		return {"ok": false, "fallback": true}
+	var res_str := str(godot_app.saveMediaToGallery(src_abs_path, display_name, mime_type, is_video))
+	if res_str.begins_with("OK:"):
+		var saved_path := res_str.substr(3)
+		var folder_label := ("Movies" if is_video else "Pictures") + "/NuestraTierra_Dron"
+		return {"ok": true, "path": saved_path, "dir": folder_label, "gallery": true}
+	if res_str.begins_with("ERR_PERM:"):
+		OS.request_permission("android.permission.WRITE_EXTERNAL_STORAGE")
+		return {"ok": false, "error": "Concede el permiso de almacenamiento e intenta de nuevo"}
+	return {"ok": false, "error": res_str.trim_prefix("ERR:")}
+
 static func exportar_foto_a_dispositivo(foto_info: Dictionary) -> Dictionary:
 	var src := ProjectSettings.globalize_path(str(foto_info.get("path", "")))
 	if not FileAccess.file_exists(src):
 		return {"ok": false, "error": "Archivo de foto no encontrado"}
 	var bytes := FileAccess.get_file_as_bytes(src)
+	var file_name := str(foto_info.get("id", "DronFoto")) + ".png"
+	var size_kb := int(bytes.size() / 1024)
+
+	if OS.get_name() == "Android":
+		var android_res := _exportar_a_galeria_android(src, file_name, "image/png", false)
+		if not android_res.get("fallback", false):
+			if android_res.get("ok", false):
+				android_res["size_kb"] = size_kb
+			return android_res
+
 	var dest_dir := obtener_carpeta_descargas(true)
-	var dest_path := dest_dir.path_join(str(foto_info.get("id", "DronFoto")) + ".png")
+	var dest_path := dest_dir.path_join(file_name)
 	var out := FileAccess.open(dest_path, FileAccess.WRITE)
 	if not out:
 		return {"ok": false, "error": "No se pudo escribir en: " + dest_path}
 	out.store_buffer(bytes)
 	out.close()
-	return {"ok": true, "path": dest_path, "dir": dest_dir, "size_kb": int(bytes.size() / 1024)}
+	return {"ok": true, "path": dest_path, "dir": dest_dir, "size_kb": size_kb}
 
 static func exportar_video_avi(video_info: Dictionary, progress_cb: Callable = Callable()) -> Dictionary:
 	var video_id := str(video_info.get("id", ""))
@@ -343,11 +373,18 @@ static func exportar_video_avi(video_info: Dictionary, progress_cb: Callable = C
 		return {"ok": false, "error": "No hay fotogramas para exportar"}
 
 	var total := frame_files.size()
-	var dest_dir := obtener_carpeta_descargas(false)
-	var dest_path := dest_dir.path_join("NuestraTierra_" + video_id + ".avi")
+	var file_name := "NuestraTierra_" + video_id + ".avi"
+	var use_android_gallery := (OS.get_name() == "Android")
+	var dest_dir := ""
+	var dest_path := ""
+	if use_android_gallery:
+		dest_path = ProjectSettings.globalize_path(folder + "/_export_tmp.avi")
+	else:
+		dest_dir = obtener_carpeta_descargas(false)
+		dest_path = dest_dir.path_join(file_name)
 	var out := FileAccess.open(dest_path, FileAccess.WRITE)
 	if not out:
-		return {"ok": false, "error": "Sin permiso de escritura en: " + dest_dir}
+		return {"ok": false, "error": "Sin permiso de escritura en: " + (dest_dir if not dest_dir.is_empty() else dest_path)}
 
 	# Calcular tamaños de frames primero para cabecera precisa
 	var max_frame_bytes := 0
@@ -476,6 +513,25 @@ static func exportar_video_avi(video_info: Dictionary, progress_cb: Callable = C
 
 	var file_size := out.get_position()
 	out.close()
+
+	if use_android_gallery:
+		var android_res := _exportar_a_galeria_android(dest_path, file_name, "video/x-msvideo", true)
+		if not android_res.get("fallback", false):
+			if FileAccess.file_exists(dest_path):
+				DirAccess.remove_absolute(dest_path)
+			if android_res.get("ok", false):
+				android_res["size_kb"] = int(file_size / 1024)
+				android_res["frames"] = total
+			return android_res
+		# Fallback si no existe el puente Java
+		dest_dir = obtener_carpeta_descargas(false)
+		var fallback_path := dest_dir.path_join(file_name)
+		var err := DirAccess.copy_absolute(dest_path, fallback_path)
+		if FileAccess.file_exists(dest_path):
+			DirAccess.remove_absolute(dest_path)
+		if err != OK:
+			return {"ok": false, "error": "Sin permiso de escritura en: " + dest_dir}
+		dest_path = fallback_path
 
 	return {
 		"ok": true,

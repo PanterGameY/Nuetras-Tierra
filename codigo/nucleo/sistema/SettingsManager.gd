@@ -2,6 +2,18 @@ extends Node
 
 const SAVE_PATH = "user://settings.cfg"
 
+const LEGAL_URLS := {
+	"privacidad": "https://panterstudio.lat/pages/privacidad.html",
+	"terminos": "https://panterstudio.lat/pages/terminos.html",
+	"eliminacion": "https://panterstudio.lat/pages/eliminacion-datos.html",
+	"soporte": "https://panterstudio.lat/pages/soporte.html",
+	"web": "https://panterstudio.lat/pages/nuestra-tierra.html",
+}
+
+func abrir_url_legal(clave: String) -> void:
+	var url: String = LEGAL_URLS.get(clave, "https://panterstudio.lat")
+	OS.shell_open(url)
+
 signal modo_pc_cambiado(activo: bool)
 signal trafico_activo_cambiado(activo: bool)
 signal trafico_densidad_cambiada(densidad: int)

@@ -196,7 +196,7 @@ func _construir_interfaz() -> void:
 	header.add_child(card_saldo)
 
 	label_saldo = Label.new()
-	label_saldo.text = "SALDO: $ 0 COP"
+	label_saldo.text = "SALDO: $ 0"
 	_aplicar_estilo_texto(label_saldo, 26, Color(0.88, 0.68, 0.28, 0.98))
 	card_saldo.add_child(label_saldo)
 
@@ -364,7 +364,7 @@ func _crear_tarjeta_producto(item: Dictionary) -> PanelContainer:
 	vbox.add_child(row_bot)
 
 	var lbl_precio := Label.new()
-	lbl_precio.text = "$ " + _formatear_moneda(item.get("precio", 0.0)) + " COP"
+	lbl_precio.text = "$ " + _formatear_moneda(item.get("precio", 0.0))
 	lbl_precio.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_aplicar_estilo_texto(lbl_precio, 26, Color(0.88, 0.68, 0.28, 0.98)) # Vibrant Amber
 	row_bot.add_child(lbl_precio)
@@ -386,7 +386,7 @@ func _intentar_compra(item: Dictionary) -> void:
 
 	# Comprobación de saldo
 	if saldo_actual < costo:
-		_mostrar_notificacion_temporal("Saldo insuficiente. Necesitas $ " + _formatear_moneda(costo) + " COP", true)
+		_mostrar_notificacion_temporal("Saldo insuficiente. Necesitas $ " + _formatear_moneda(costo), true)
 		return
 
 	# Deducción y guardado del estado
@@ -453,7 +453,7 @@ func _actualizar_saldo_ui() -> void:
 		return
 	var datos = get_node_or_null("/root/DatosUsuario")
 	var saldo: float = datos.dinero if datos else 0.0
-	label_saldo.text = "SALDO: $ " + _formatear_moneda(saldo) + " COP"
+	label_saldo.text = "SALDO: $ " + _formatear_moneda(saldo)
 
 func _formatear_moneda(val: float) -> String:
 	var s := str(int(val))

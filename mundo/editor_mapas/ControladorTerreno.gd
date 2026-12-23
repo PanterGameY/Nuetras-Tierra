@@ -334,6 +334,8 @@ func _inicializar_terreno() -> void:
 		mat.shader_override_enabled = true
 	mat.world_background = Terrain3DMaterial.NONE
 	mat.set_shader_param("blend_sharpness", 0.0)
+	mat.set_shader_param("auto_base_texture", 6)
+	mat.set_shader_param("auto_overlay_texture", 0)
 	terrain.material = mat
 	
 	# Configurar materiales de terreno reales (0: Césped, 1: Tierra, 2: Roca)
@@ -510,8 +512,8 @@ func _crear_textura_terreno(
 	tex_asset.id = id_tex
 	tex_asset.name = nombre
 	tex_asset.albedo_color = color_tinte
-	tex_asset.uv_scale = 0.36
-	tex_asset.normal_depth = 1.2
+	tex_asset.uv_scale = 0.22
+	tex_asset.normal_depth = 1.65
 	tex_asset.ao_strength = 0.85
 	tex_asset.detiling_rotation = 0.15
 

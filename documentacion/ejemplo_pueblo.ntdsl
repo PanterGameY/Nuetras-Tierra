@@ -1,0 +1,53 @@
+mapa "Corredor Industrial del Valle"
+autor "PanterStudio"
+hora 16.5
+
+# Aparición del camión sobre la avenida principal
+spawn 0 1.0 -110 0
+
+# Red vial principal: avenida recta + curva de montaña suave + calle transversal sin encimar
+via avenida_4 0 0 -160 0 0 160 asfalto verde
+ruta nacional asfalto ninguno 0 0 160 25 0 215 80 0 240 160 0 240
+via calle_2 -130 0 0 -14 0 0 adoquin
+via calle_2 14 0 0 130 0 0 adoquin
+via trocha -130 0 0 -220 0 60 tierra
+
+# Lotes de zonificación alineados a la avenida (sin tocar la calzada)
+lote industrial -38 -105 28 24 0 true 0
+lote industrial 38 -105 28 24 0 true 0
+lote comercial -34 25 22 26 0 false 0
+lote comercial 34 25 22 26 0 false 0
+lote residencial -34 104 24 38 0 true 0
+lote residencial 34 104 24 38 0 true 0
+
+# Zona de servicios: gasolinera y parqueadero de tractomulas
+gasolinera -36 -50 28 22 2 4 5.2 0
+parqueo 38 -52 34 26 1 true true 0
+concreto 0 42 36 28 0 true 0
+
+# Plaza y servicios públicos
+objeto "plaza_parque" 0 0 42 0 1.0
+objeto "hospital" -46 0 42 90 1.0
+objeto "estacion_bomberos" 46 0 42 -90 1.0
+objeto "fabrica_mensajeria" 48 0 -105 -90 1.0
+objeto "bodega_industrial" -48 0 -105 90 1.0
+
+# Casas y edificios procedurales
+casa_procedural -24 0 90 90 12 10 2 dos_aguas true false true
+casa_procedural -24 0 118 90 14 10 3 plano false true true
+casa_procedural 24 0 90 -90 11 9 2 cuatro_aguas true true true
+casa_procedural 24 0 118 -90 16 12 4 plano false true true
+
+# Casas y comercios en fila
+fila "tienda_barrio" -22 18 -22 32 3 0 90
+fila "casa_moderna" 22 18 22 32 3 0 -90
+
+# Postes de luz y señalización
+fila "poste_luz" -13 -140 -13 140 8 0 0
+fila "poste_luz" 13 -140 13 140 8 0 180
+
+# Lago y bosques alrededor
+agua -105 0 95 26 3.5 0
+bosque "arbol_roble" -105 -65 30 22 0
+bosque "arbol_pino" 105 85 32 24 0
+bosque "arbusto_flores" 0 42 18 14 0

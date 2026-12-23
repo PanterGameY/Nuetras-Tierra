@@ -20,3 +20,6 @@ city_optimizer_distances.txt
 scratch/
 *.broken
 *.working
+
+# Admin PC local data (credentials, hashes, webhooks)
+admin_pc/data/

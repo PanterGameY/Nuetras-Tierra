@@ -1,0 +1,55 @@
+# Zona logistica — patio de tractomulas, galpones, puntos de carga y servicios
+mapa "Zona Logistica Puerto Seco"
+autor "NuestraTierra"
+hora 7.5
+
+spawn 0 1.0 -118 0
+
+# Avenida de acceso y dos calles transversales partidas en el cruce
+via avenida_4 0 0 -130 0 0 60 asfalto
+via calle_2 -140 0 -40 -14 0 -40 asfalto
+via calle_2 14 0 -40 140 0 -40 asfalto
+via calle_2 -140 0 60 -14 0 60 asfalto
+via calle_2 14 0 60 140 0 60 asfalto
+
+# Patio de parqueo de tractomulas y gasolinera de camiones
+parqueo 32 20 30 26 1 true true 0
+gasolinera -34 20 28 24 3 6 5.2 0
+
+# Galpones logisticos a ambos lados de la avenida
+objeto "bodega_industrial" 60 0 -10 -90 1.0
+objeto "bodega_industrial" -60 0 -10 90 1.0
+objeto "fabrica_mensajeria" 75 0 110 0 1.0
+
+# Servicios y patio de concreto
+objeto "estacion_bomberos" -50 0 -80 90 1.0
+concreto 32 -80 30 22 0 true 0
+parqueo -34 -90 30 22 0 true true 0
+
+# Puntos de carga, descarga y alquiler de trailer
+objeto "zona_carga" 30 0 120 0 1.0
+objeto "zona_descarga" -30 0 120 0 1.0
+objeto "zona_alquiler_trailer" 48 0 -70 0 1.0
+
+# Viviendas del personal
+casa_procedural -70 0 110 0 14 10 3 dos_aguas true true true
+casa_procedural -100 0 110 0 12 10 2 plano false true true
+
+# Lotes industriales
+lote industrial -34 20 26 24 0 true 0
+lote industrial 32 20 28 24 0 true 0
+lote industrial 60 -10 20 24 0 true 0
+
+# Alumbrado de la avenida y de la calle norte
+fila "poste_luz" -11 -110 -11 50 8 0 0
+fila "poste_luz" 11 -110 11 50 8 0 180
+fila "poste_luz" -120 68 -30 68 5 0 0
+fila "poste_luz" 30 68 120 68 5 0 0
+
+# Muro perimetral del galpon oeste
+muro "muro_prefabricado_industrial" -72 -24 -72 4 1.2 0
+
+# Agua y vegetacion en las afueras
+agua 110 0 -100 22 4.0 0
+bosque "arbol_sabanero" 125 100 18 22 0
+bosque "arbol_pino" -125 15 15 16 0

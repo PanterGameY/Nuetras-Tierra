@@ -129,6 +129,7 @@ func establecer_config_casa_modular(cfg: Dictionary) -> void:
 func aplicar_config_a_casa_seleccionada(cfg: Dictionary) -> bool:
 	if objeto_seleccionado and is_instance_valid(objeto_seleccionado) and objeto_seleccionado.get_meta("es_casa_modular", false):
 		GeneradorCasaModular.reconstruir_casa(objeto_seleccionado, cfg)
+		_agregar_base_concreto_casa(objeto_seleccionado)
 		_actualizar_caja_delimitadora(_calcular_aabb_objeto(objeto_seleccionado))
 		return true
 	return false
@@ -1107,9 +1108,20 @@ func obtener_id_en_posicion(pos_mundo: Vector3, radio: float = 6.0) -> String:
 var _mat_base_concreto_casa: StandardMaterial3D = null
 
 func _agregar_base_concreto_casa(obj: Node3D) -> void:
-	if not is_instance_valid(obj) or obj.get_node_or_null("BaseConcretoCasa") != null:
+	if not is_instance_valid(obj):
 		return
+	var prev_base := obj.get_node_or_null("BaseConcretoCasa")
+	if prev_base:
+		obj.remove_child(prev_base)
+		prev_base.queue_free()
+
 	var aabb := _calcular_aabb_objeto(obj)
+	_nivelar_terreno_para_casa_modular(obj, aabb)
+
+	# Los conjuntos ya poseen su propio césped, andenes y parqueadero asfaltado a nivel y=0.015..0.046
+	if obj.get_node_or_null("ConjuntoResidencial") != null:
+		return
+
 	var sx := maxf(8.2, aabb.size.x + 2.4)
 	var sz := maxf(10.5, aabb.size.z + 4.2)
 	var cx := aabb.position.x + aabb.size.x * 0.5
@@ -1130,6 +1142,54 @@ func _agregar_base_concreto_casa(obj: Node3D) -> void:
 	# Tope a +0.15m para nivelarse y unirse con la acera (+0.165m), enterrado -0.45m
 	mi.position = Vector3(cx, -0.15, cz)
 	obj.add_child(mi)
+
+func _nivelar_terreno_para_casa_modular(obj: Node3D, aabb: AABB) -> void:
+	if not is_instance_valid(obj) or not controlador_terreno:
+		return
+	var min_lx := aabb.position.x - 1.0
+	var max_lx := aabb.position.x + aabb.size.x + 1.0
+	var min_lz := aabb.position.z - 1.0
+	var max_lz := aabb.position.z + aabb.size.z + 1.0
+	var cx := (min_lx + max_lx) * 0.5
+	var cz := (min_lz + max_lz) * 0.5
+
+	var max_h := obj.global_position.y
+	if controlador_terreno.has_method("obtener_altura"):
+		var xf := obj.global_transform
+		for off_v in [
+			Vector3(min_lx, 0, min_lz), Vector3(max_lx, 0, min_lz),
+			Vector3(min_lx, 0, max_lz), Vector3(max_lx, 0, max_lz),
+			Vector3(cx, 0, cz)
+		]:
+			var p_w: Vector3 = xf * (off_v as Vector3)
+			var h := float(controlador_terreno.obtener_altura(p_w))
+			if h > max_h:
+				max_h = h
+		obj.global_position.y = max_h + 0.04
+
+	var terrain = controlador_terreno.get("terrain")
+	if not terrain or not is_instance_valid(terrain) or not terrain.data:
+		return
+	var t_data = terrain.data
+	var step: float = terrain.vertex_spacing if terrain.vertex_spacing > 0.0 else 1.0
+	var xf_inv := obj.global_transform.affine_inverse()
+	var centro := obj.global_position
+	var radio_b: float = maxf(aabb.size.x, aabb.size.z) * 0.8 + 4.0
+	var min_x := centro.x - radio_b
+	var max_x := centro.x + radio_b
+	var min_z := centro.z - radio_b
+	var max_z := centro.z + radio_b
+	var h_target := obj.global_position.y - 0.03
+	var x := floorf(min_x / step) * step
+	while x <= max_x:
+		var z := floorf(min_z / step) * step
+		while z <= max_z:
+			var p_loc := xf_inv * Vector3(x, centro.y, z)
+			if p_loc.x >= min_lx and p_loc.x <= max_lx and p_loc.z >= min_lz and p_loc.z <= max_lz:
+				t_data.set_height(Vector3(x, 0.0, z), h_target)
+			z += step
+		x += step
+	t_data.update_maps(Terrain3DRegion.TYPE_HEIGHT, false, true)
 
 func _nivelar_terreno_para_garaje(obj: Node3D) -> void:
 	if not is_instance_valid(obj) or not controlador_terreno:
@@ -1634,37 +1694,95 @@ func serializar_objetos() -> Array:
 			lista.append(item_dict)
 	return lista
 
+func agregar_objeto_desde_dict(d: Dictionary) -> Node3D:
+	var id_mod: String = str(d.get("id", "casa_suburbana"))
+	var pos_arr = d.get("posicion", [0, 0, 0])
+	var rot_y: float = float(d.get("rotacion_y", 0.0))
+	var rot_z: float = float(d.get("rotacion_z", 0.0))
+	var off_y: float = float(d.get("offset_y", 0.0))
+
+	var obj: Node3D
+	if id_mod == "casa_modular" and d.has("config_casa") and d["config_casa"] is Dictionary:
+		obj = GeneradorCasaModular.crear_casa(d["config_casa"])
+		obj.set_meta("config_casa", (d["config_casa"] as Dictionary).duplicate(true))
+		obj.set_meta("es_casa_modular", true)
+	else:
+		obj = GeneradorModelosCiudad.crear_instancia_objeto(id_mod)
+	if not obj:
+		return null
+	_contenedor_objetos.add_child(obj)
+	if pos_arr is Array and pos_arr.size() >= 3:
+		obj.global_position = Vector3(float(pos_arr[0]), float(pos_arr[1]), float(pos_arr[2]))
+	obj.rotation_degrees.y = rot_y
+	obj.rotation_degrees.z = rot_z
+	var esc_arr = d.get("escala", null)
+	if esc_arr is Array and esc_arr.size() >= 3:
+		obj.scale = Vector3(float(esc_arr[0]), float(esc_arr[1]), float(esc_arr[2]))
+	obj.set_meta("id_modelo", id_mod)
+	obj.set_meta("offset_y", off_y)
+	obj.set_meta("es_objeto_ciudad", true)
+	if _cache_radio_huella.has(id_mod) and id_mod != "casa_modular":
+		obj.set_meta("radio_huella", float(_cache_radio_huella[id_mod]))
+	else:
+		var r_huella := _obtener_radio_huella(obj)
+		obj.set_meta("radio_huella", r_huella)
+		if id_mod != "casa_modular":
+			_cache_radio_huella[id_mod] = r_huella
+	_objetos_en_escena.append(obj)
+	return obj
+
+var _token_carga_objetos: int = 0
+var _cache_radio_huella: Dictionary = {}
+
 func deserializar_objetos(lista: Array) -> void:
+	_token_carga_objetos += 1
 	limpiar_todos_los_objetos()
 	for d in lista:
 		if not (d is Dictionary):
 			continue
-		var id_mod: String = str(d.get("id", "casa_suburbana"))
-		var pos_arr = d.get("posicion", [0, 0, 0])
-		var rot_y: float = float(d.get("rotacion_y", 0.0))
-		var rot_z: float = float(d.get("rotacion_z", 0.0))
-		var off_y: float = float(d.get("offset_y", 0.0))
-		
-		var obj: Node3D
-		if id_mod == "casa_modular" and d.has("config_casa") and d["config_casa"] is Dictionary:
-			obj = GeneradorCasaModular.crear_casa(d["config_casa"])
-			obj.set_meta("config_casa", (d["config_casa"] as Dictionary).duplicate(true))
-			obj.set_meta("es_casa_modular", true)
-		else:
-			obj = GeneradorModelosCiudad.crear_instancia_objeto(id_mod)
-		_contenedor_objetos.add_child(obj)
-		if pos_arr is Array and pos_arr.size() >= 3:
-			obj.global_position = Vector3(float(pos_arr[0]), float(pos_arr[1]), float(pos_arr[2]))
-		obj.rotation_degrees.y = rot_y
-		obj.rotation_degrees.z = rot_z
-		var esc_arr = d.get("escala", null)
-		if esc_arr is Array and esc_arr.size() >= 3:
-			obj.scale = Vector3(float(esc_arr[0]), float(esc_arr[1]), float(esc_arr[2]))
-		obj.set_meta("id_modelo", id_mod)
-		obj.set_meta("offset_y", off_y)
-		obj.set_meta("es_objeto_ciudad", true)
-		obj.set_meta("radio_huella", _obtener_radio_huella(obj))
-		_objetos_en_escena.append(obj)
+		agregar_objeto_desde_dict(d)
+	lista_objetos_actualizada.emit(_objetos_en_escena.size())
+
+func deserializar_objetos_progresivo(lista: Array, on_progreso: Callable = Callable(), presupuesto_ms: int = 10, lote_max: int = 3, centro_prioridad: Vector3 = Vector3.INF) -> void:
+	_token_carga_objetos += 1
+	var mi_token: int = _token_carga_objetos
+	limpiar_todos_los_objetos()
+	var total: int = lista.size()
+	if total == 0:
+		lista_objetos_actualizada.emit(0)
+		return
+
+	# Ordenar por distancia al jugador/spawn para que lo cercano cargue primero
+	var ordenada: Array = lista.duplicate()
+	if centro_prioridad.is_finite():
+		ordenada.sort_custom(func(a, b) -> bool:
+			var pa = a.get("posicion", [0, 0, 0]) if a is Dictionary else [0, 0, 0]
+			var pb = b.get("posicion", [0, 0, 0]) if b is Dictionary else [0, 0, 0]
+			var va := Vector3(float(pa[0]), float(pa[1]), float(pa[2])) if (pa is Array and pa.size() >= 3) else Vector3.ZERO
+			var vb := Vector3(float(pb[0]), float(pb[1]), float(pb[2])) if (pb is Array and pb.size() >= 3) else Vector3.ZERO
+			return va.distance_squared_to(centro_prioridad) < vb.distance_squared_to(centro_prioridad)
+		)
+
+	var procesados: int = 0
+	var en_lote: int = 0
+	var t_inicio: int = Time.get_ticks_msec()
+	for d in ordenada:
+		if mi_token != _token_carga_objetos:
+			return
+		procesados += 1
+		if d is Dictionary:
+			agregar_objeto_desde_dict(d)
+			en_lote += 1
+		if en_lote >= lote_max or (Time.get_ticks_msec() - t_inicio) >= presupuesto_ms:
+			if on_progreso.is_valid():
+				on_progreso.call(procesados, total)
+			await get_tree().process_frame
+			en_lote = 0
+			t_inicio = Time.get_ticks_msec()
+	if mi_token != _token_carga_objetos:
+		return
+	if on_progreso.is_valid():
+		on_progreso.call(total, total)
 	lista_objetos_actualizada.emit(_objetos_en_escena.size())
 
 
@@ -2149,3 +2267,34 @@ func deserializar_vegetacion_multimesh(datos: Dictionary) -> void:
 		_transforms_por_modelo[id_mod] = transforms
 		_obtener_o_crear_multimesh(id_mod)
 		_actualizar_buffer_multimesh(id_mod)
+
+func deserializar_vegetacion_multimesh_progresivo(datos: Dictionary, on_progreso: Callable = Callable()) -> void:
+	limpiar_vegetacion_multimesh()
+	var claves: Array = datos.keys()
+	var total: int = claves.size()
+	if total == 0:
+		return
+	for i in range(total):
+		var id_mod = claves[i]
+		var ser_arr = datos[id_mod]
+		var transforms: Array = []
+		var t_inicio: int = Time.get_ticks_msec()
+		if ser_arr is Array:
+			for item in ser_arr:
+				var pos := Vector3(item[0], item[1], item[2])
+				var rot_y: float = float(item[3])
+				var escala: float = float(item[4])
+				var t := Transform3D()
+				t = t.scaled(Vector3.ONE * escala)
+				t = t.rotated(Vector3.UP, rot_y)
+				t.origin = pos
+				transforms.append(t)
+				if transforms.size() % 150 == 0 and (Time.get_ticks_msec() - t_inicio) >= 12:
+					await get_tree().process_frame
+					t_inicio = Time.get_ticks_msec()
+		_transforms_por_modelo[id_mod] = transforms
+		_obtener_o_crear_multimesh(id_mod)
+		_actualizar_buffer_multimesh(id_mod)
+		if on_progreso.is_valid():
+			on_progreso.call(i + 1, total)
+		await get_tree().process_frame

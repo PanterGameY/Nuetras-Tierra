@@ -22,7 +22,7 @@ const C_YELLOW           := Color(0.88, 0.68, 0.28, 1.00)
 const C_RED              := Color(0.78, 0.28, 0.26, 0.95)  # Technical Crimson
 
 # ─── Variables de Red & Servidor ──────────────────────────────────────────────
-const URL_SIGNALLING_VPS := "wss://nuestra-tierra-signaling.onrender.com"
+const URL_SIGNALLING_VPS := "ws://85.239.244.153:8080"
 const URL_SIGNALLING_FALLBACK := "wss://nuestra-tierra-signaling.onrender.com"
 const URL_SIGNALLING_LOCAL := "ws://127.0.0.1:8080"
 const DISCORD_CATEGORY_ID := "1487700686819823747"
@@ -263,6 +263,51 @@ func _construir_interfaz_pantalla_completa() -> void:
 		_iniciar_conexion_soporte()
 	)
 	header_hbox.add_child(_status_btn)
+
+	# ─── BARRA DE ENLACES LEGALES Y WEB OFICIAL ──────────────────────────────
+	var legal_hbox := HBoxContainer.new()
+	legal_hbox.add_theme_constant_override("separation", 10)
+	root_vbox.add_child(legal_hbox)
+
+	var legal_links := [
+		["PRIVACIDAD", "privacidad", C_BORDER_ORANGE],
+		["TERMINOS", "terminos", C_BORDER_ORANGE],
+		["ELIMINAR DATOS", "eliminacion", C_RED],
+		["WEB OFICIAL", "web", C_BORDER_ORANGE],
+	]
+	for item in legal_links:
+		var lb := Button.new()
+		lb.text = item[0]
+		lb.focus_mode = Control.FOCUS_NONE
+		lb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		lb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lb.custom_minimum_size = Vector2(0, 44)
+		if _font_moderniz: lb.add_theme_font_override("font", _font_moderniz)
+		lb.add_theme_font_size_override("font_size", 15)
+		lb.add_theme_color_override("font_color", C_TEXT_MAIN)
+
+		var st := StyleBoxFlat.new()
+		st.bg_color = Color(0.08, 0.09, 0.11, 0.78)
+		st.set_corner_radius_all(10)
+		st.set_border_width_all(1)
+		st.border_color = C_BORDER_CYAN
+		st.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
+		st.shadow_size = 4
+		lb.add_theme_stylebox_override("normal", st)
+
+		var sth := st.duplicate() as StyleBoxFlat
+		sth.bg_color = Color(0.14, 0.16, 0.20, 0.90)
+		sth.border_color = item[2]
+		lb.add_theme_stylebox_override("hover", sth)
+		lb.add_theme_stylebox_override("pressed", sth)
+
+		var clave: String = item[1]
+		lb.pressed.connect(func():
+			var sm := get_node_or_null("/root/SettingsManager")
+			if sm and sm.has_method("abrir_url_legal"):
+				sm.call("abrir_url_legal", clave)
+		)
+		legal_hbox.add_child(lb)
 
 	# ─── VISTA 1: FORMULARIO PANTALLA COMPLETA ────────────────────────────────
 	_form_scroll = ScrollContainer.new()
@@ -943,7 +988,7 @@ func _procesar_mensaje_servidor(raw_text: String) -> void:
 			_aplicar_bonificacion_jugador(amount)
 			_agregar_tarjeta_compensacion(staff, amount, reason)
 			_reproducir_sonido("res://recursos/efectos/money.mp3")
-			emit_signal("mensaje_soporte_recibido", staff, "🎁 Has recibido una bonificación de $" + str(amount) + " COP.")
+			emit_signal("mensaje_soporte_recibido", staff, "🎁 Has recibido una bonificación de $" + str(amount) + ".")
 
 		"ticket_request_telemetry":
 			var tele = _obtener_telemetria_jugador()
@@ -1594,7 +1639,7 @@ func _agregar_tarjeta_compensacion(staff: String, amount: int, reason: String) -
 	vb.add_child(tit_h)
 
 	var amount_lbl = Label.new()
-	amount_lbl.text = "+$" + _formatear_numero(amount) + " COP"
+	amount_lbl.text = "+$" + _formatear_numero(amount)
 	amount_lbl.add_theme_font_size_override("font_size", 34)
 	amount_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.25, 1.0))
 	if _font_moderniz: amount_lbl.add_theme_font_override("font", _font_moderniz)

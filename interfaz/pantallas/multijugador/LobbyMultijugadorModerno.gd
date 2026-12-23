@@ -8,10 +8,10 @@ const FONT = preload("res://recursos/fonts/Moderniz.otf")
 const MAIN_MENU_SCENE = "res://interfaz/pantallas/menu_principal/MainMenuModerno.tscn"
 const MAIN_MENU_FALLBACK = "res://interfaz/pantallas/menu_principal/MainMenuModerno.tscn"
 const GAME_SCENE = "res://mundo/principal/PrincipalMultijugador.tscn"
-const EDITOR_MAPAS_SCENE = "res://mundo/editor_mapas/EditorMapas.tscn"
+const EDITOR_MAPAS_SCENE = "res://mundo/cargador_mapas/CargadorMapas.tscn"
 const HUB_MAPAS_SCENE = "res://mundo/editor_mapas/HubEditorMapas.tscn"
 const RepositorioComunidad = preload("res://mundo/editor_mapas/RepositorioMapasComunidad.gd")
-const MAX_JUGADORES: int = 6
+const MAX_JUGADORES: int = 10
 
 ## Links directos (Discord / Imgur / PNG / JPG / WEBP) para el fondo de cada espacio (1..6).
 ## También se lee automáticamente `DatosUsuario.tarjeta_url` si existe para el jugador local.
@@ -94,8 +94,7 @@ func _ready() -> void:
 	option_cupos.add_item("6 CONDUCTORES (MÁX)", 6)
 	option_cupos.selected = 4
 
-	var mi_ip = network.get_ip_address() if network else "127.0.0.1"
-	badge_ip.text = "EN LÍNEA • " + mi_ip
+	badge_ip.text = "EN LÍNEA"
 	lbl_status.text = "CONECTANDO AL SERVIDOR DE CONVOY..."
 	btn_unirse_ip.text = "UNIRSE POR CÓDIGO"
 	input_puerto.visible = false
@@ -165,13 +164,13 @@ func _exit_tree() -> void:
 
 func _estilizar_controles() -> void:
 	_aplicar_estilo_boton(btn_crear_sala, C_AMBER, 22, true)
-	_aplicar_estilo_boton(btn_unirse_ip, C_AMBER, 22, false)
-	_aplicar_estilo_boton(btn_iniciar, C_ONLINE, 24, true)
+	_estilizar_boton_unirse_codigo()
+	_aplicar_estilo_boton(btn_iniciar, C_ONLINE, 26, true)
 	_aplicar_estilo_boton(btn_salir, C_CRIMSON, 22, false)
-	_aplicar_estilo_boton(btn_volver, C_CRIMSON, 18, false)
+	_estilizar_y_mover_boton_volver()
 
-	_asignar_icono_solo(btn_iniciar, "res://recursos/botones/ico_iniciar_convoy.svg", 54, C_ONLINE, "Iniciar Partida (Host)")
-	_asignar_icono_solo(btn_salir, "res://recursos/botones/ico_salir_sala.svg", 50, C_CRIMSON, "Salir de la Sala")
+	_asignar_icono_y_texto(btn_iniciar, "res://recursos/botones/ico_iniciar_convoy.svg", "JUGAR", 46, C_ONLINE, "Jugar ahora")
+	_asignar_icono_y_texto(btn_salir, "res://recursos/botones/ico_salir_sala.svg", "SALIR", 42, C_CRIMSON, "Salir de la Sala")
 
 	_aplicar_estilo_boton(btn_confirmar_crear, C_AMBER, 22, true)
 	_aplicar_estilo_boton(btn_cancelar_crear, C_CRIMSON, 22, false)
@@ -212,6 +211,67 @@ func _estilizar_controles() -> void:
 		inp.add_theme_stylebox_override("focus", input_focus)
 
 	_estilizar_scrollbars()
+
+func _estilizar_y_mover_boton_volver() -> void:
+	if not is_instance_valid(btn_volver):
+		return
+	var header_node := btn_volver.get_parent()
+	if is_instance_valid(header_node):
+		if is_instance_valid(badge_ip) and badge_ip.get_parent() == header_node:
+			header_node.move_child(badge_ip, 0)
+		header_node.move_child(btn_volver, header_node.get_child_count() - 1)
+	btn_volver.custom_minimum_size = Vector2(168, 62)
+	btn_volver.add_theme_font_override("font", FONT)
+	btn_volver.add_theme_font_size_override("font_size", 22)
+	var sb_n := StyleBoxFlat.new()
+	sb_n.bg_color = Color(0.78, 0.28, 0.26, 0.22)
+	sb_n.set_border_width_all(2)
+	sb_n.border_color = Color(0.78, 0.28, 0.26, 0.85)
+	sb_n.set_corner_radius_all(12)
+	sb_n.shadow_color = Color(0.78, 0.28, 0.26, 0.22)
+	sb_n.shadow_size = 6
+	var sb_h := sb_n.duplicate() as StyleBoxFlat
+	sb_h.bg_color = Color(0.78, 0.28, 0.26, 0.95)
+	sb_h.border_color = Color(1.0, 0.60, 0.58, 1.0)
+	sb_h.shadow_size = 10
+	var sb_p := sb_n.duplicate() as StyleBoxFlat
+	sb_p.bg_color = Color(0.62, 0.20, 0.18, 1.0)
+	btn_volver.add_theme_color_override("font_color", Color(1.0, 0.72, 0.70))
+	btn_volver.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0))
+	btn_volver.add_theme_color_override("font_pressed_color", Color(1.0, 1.0, 1.0))
+	btn_volver.add_theme_stylebox_override("normal", sb_n)
+	btn_volver.add_theme_stylebox_override("hover", sb_h)
+	btn_volver.add_theme_stylebox_override("pressed", sb_p)
+
+func _estilizar_boton_unirse_codigo() -> void:
+	if not is_instance_valid(btn_unirse_ip):
+		return
+	btn_unirse_ip.text = "UNIRSE POR CÓDIGO"
+	btn_unirse_ip.custom_minimum_size = Vector2(0, 96)
+	btn_unirse_ip.add_theme_font_override("font", FONT)
+	btn_unirse_ip.add_theme_font_size_override("font_size", 22)
+	var sb_n := StyleBoxFlat.new()
+	sb_n.bg_color = Color(0.13, 0.11, 0.08, 0.94)
+	sb_n.set_border_width_all(2)
+	sb_n.border_width_left = 4
+	sb_n.border_color = C_AMBER
+	sb_n.set_corner_radius_all(14)
+	sb_n.shadow_color = Color(0.88, 0.68, 0.28, 0.25)
+	sb_n.shadow_size = 8
+	sb_n.content_margin_left = 18
+	sb_n.content_margin_right = 18
+	var sb_h := sb_n.duplicate() as StyleBoxFlat
+	sb_h.bg_color = Color(0.88, 0.68, 0.28, 0.95)
+	sb_h.border_color = Color(1.0, 0.88, 0.56, 1.0)
+	sb_h.shadow_size = 12
+	var sb_p := sb_n.duplicate() as StyleBoxFlat
+	sb_p.bg_color = Color(0.76, 0.56, 0.20, 1.0)
+	btn_unirse_ip.add_theme_color_override("font_color", Color(0.99, 0.86, 0.52))
+	btn_unirse_ip.add_theme_color_override("font_hover_color", Color(0.08, 0.06, 0.03))
+	btn_unirse_ip.add_theme_color_override("font_pressed_color", Color(0.08, 0.06, 0.03))
+	btn_unirse_ip.add_theme_stylebox_override("normal", sb_n)
+	btn_unirse_ip.add_theme_stylebox_override("hover", sb_h)
+	btn_unirse_ip.add_theme_stylebox_override("pressed", sb_p)
 
 func _estilizar_scrollbars() -> void:
 	var sb_track := StyleBoxFlat.new()
@@ -276,12 +336,13 @@ func _aplicar_estilo_boton(btn: Button, color: Color, font_size: int, destacado:
 	btn.add_theme_stylebox_override("pressed", prs)
 	btn.add_theme_stylebox_override("focus", hov)
 
-func _asignar_icono_solo(btn: Button, ruta_svg: String, max_px: int, acento: Color, tip: String) -> void:
+func _asignar_icono_y_texto(btn: Button, ruta_svg: String, texto: String, max_px: int, acento: Color, tip: String) -> void:
 	if not is_instance_valid(btn):
 		return
-	btn.text = ""
+	btn.text = texto
 	btn.tooltip_text = tip
 	btn.custom_minimum_size = Vector2(0, 96)
+	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 
 	var norm := StyleBoxFlat.new()
 	norm.bg_color = Color(acento.r * 0.16, acento.g * 0.16, acento.b * 0.16, 0.90)
@@ -291,6 +352,8 @@ func _asignar_icono_solo(btn: Button, ruta_svg: String, max_px: int, acento: Col
 	norm.shadow_color = Color(acento.r, acento.g, acento.b, 0.24)
 	norm.shadow_size = 10
 	norm.shadow_offset = Vector2(0, 4)
+	norm.content_margin_left = 26
+	norm.content_margin_right = 22
 
 	var hov := norm.duplicate() as StyleBoxFlat
 	hov.bg_color = Color(acento.r * 0.28, acento.g * 0.28, acento.b * 0.28, 0.96)
@@ -302,18 +365,29 @@ func _asignar_icono_solo(btn: Button, ruta_svg: String, max_px: int, acento: Col
 	prs.bg_color = Color(acento.r * 0.38, acento.g * 0.38, acento.b * 0.38, 1.0)
 	prs.border_color = Color.WHITE
 
+	var dis := norm.duplicate() as StyleBoxFlat
+	dis.bg_color = Color(acento.r * 0.08, acento.g * 0.08, acento.b * 0.08, 0.72)
+	dis.border_color = Color(acento.r, acento.g, acento.b, 0.28)
+	dis.shadow_size = 0
+
+	btn.add_theme_color_override("font_color", C_TEXT_MAIN if acento.g > 0.7 else Color(1.0, 0.72, 0.70))
+	btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	btn.add_theme_color_override("font_pressed_color", Color.WHITE)
+	btn.add_theme_color_override("font_disabled_color", C_TEXT_MUTED)
 	btn.add_theme_stylebox_override("normal", norm)
 	btn.add_theme_stylebox_override("hover", hov)
 	btn.add_theme_stylebox_override("pressed", prs)
 	btn.add_theme_stylebox_override("focus", hov)
+	btn.add_theme_stylebox_override("disabled", dis)
 
 	if ResourceLoader.exists(ruta_svg):
 		var tex := load(ruta_svg) as Texture2D
 		if tex:
 			btn.icon = tex
 			btn.expand_icon = true
-			btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 			btn.add_theme_constant_override("icon_max_width", max_px)
+			btn.add_theme_constant_override("h_separation", 14)
 
 func _on_estado_senalizacion(conectado: bool, mensaje: String) -> void:
 	if network and network.current_room_code != "":
@@ -343,24 +417,46 @@ func _on_crear_sala_confirmar() -> void:
 	if network:
 		network.crear_sala_webrtc(nombre, max_p, _mapa_nombre, _mapa_ruta)
 
+func _obtener_subtitulo_base() -> String:
+	if _mapa_nombre != "":
+		return "MAPA SELECCIONADO: " + _mapa_nombre.to_upper()
+	return "UNETE A UNA SALA ACTIVA • CREA SALAS DESDE EL CENTRO DE MAPAS"
+
+func _mostrar_seccion_espera() -> void:
+	panel_salas.visible = false
+	panel_jugadores.visible = true
+	btn_crear_sala.visible = false
+	btn_unirse_ip.visible = false
+	btn_iniciar.visible = true
+	btn_iniciar.disabled = false
+	btn_iniciar.text = "JUGAR"
+	btn_salir.visible = true
+	btn_salir.text = "SALIR"
+	_actualizar_ui_jugadores(network.nombres_jugadores if network else {})
+
+func _mostrar_seccion_salas() -> void:
+	_cerrar_modal_comprar_mapa()
+	panel_salas.visible = true
+	panel_jugadores.visible = false
+	btn_iniciar.visible = false
+	btn_iniciar.disabled = false
+	btn_salir.visible = false
+	# Solo se permite crear sala cuando se entra desde un mapa en el Centro de Mapas
+	btn_crear_sala.visible = (_mapa_ruta != "" or _mapa_nombre != "")
+	btn_unirse_ip.visible = true
+	lbl_titulo.text = "CONVOY ONLINE"
+	lbl_subtitulo.text = _obtener_subtitulo_base()
+
 func _on_sala_creada_exito(info: Dictionary) -> void:
 	var code := String(info.get("room_code", ""))
 	var nombre := String(info.get("room_name", "SALA DE CONVOY"))
 	var max_p := int(info.get("max_players", MAX_JUGADORES))
-	lbl_titulo.text = nombre.to_upper()
+	lbl_titulo.text = "SALA DE ESPERA"
+	lbl_subtitulo.text = "SALA: %s%s" % [nombre.to_upper(), ("  •  CÓDIGO: " + code) if code != "" else ""]
 	lbl_status.text = "SALA ACTIVA • CÓDIGO: %s • CUPO: %d" % [code, max_p]
 	lbl_status.add_theme_color_override("font_color", Color(0.3, 0.95, 0.5))
 
-	panel_salas.visible = false
-	panel_jugadores.visible = true
-	btn_iniciar.visible = true
-	btn_iniciar.text = ""
-	btn_salir.visible = true
-	btn_salir.text = ""
-	btn_crear_sala.visible = false
-	btn_unirse_ip.visible = false
-
-	_actualizar_ui_jugadores(network.nombres_jugadores if network else {})
+	_mostrar_seccion_espera()
 
 func _on_unirse_ip_abrir() -> void:
 	input_ip.text = ""
@@ -390,24 +486,50 @@ func _mostrar_modal_suave(modal: Control) -> void:
 	tw.tween_property(modal, "modulate:a", 1.0, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tw.tween_property(modal, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
-func _on_conectado_exito(_info: Dictionary) -> void:
-	lbl_titulo.text = "EN SALA DE ESPERA"
-	lbl_status.text = "¡CONECTADO! ESPERANDO A QUE EL HOST INICIE LA RUTA..."
-	lbl_status.add_theme_color_override("font_color", Color(0.3, 0.95, 0.5))
-
-	panel_salas.visible = false
-	panel_jugadores.visible = true
-	btn_iniciar.visible = false
-	btn_salir.visible = true
-	btn_crear_sala.visible = false
-	btn_unirse_ip.visible = false
-
+func _on_conectado_exito(info: Dictionary) -> void:
+	var es_dedicada: bool = bool(network.is_dedicated_vps) if network else bool(info.get("dedicated", false))
+	var nombre_sala := String(info.get("room_name", network.current_room_name if network else "SALA DE CONVOY"))
 	var m_name: String = String(network.current_map_name) if network else ""
+	var m_path: String = String(network.current_map_path) if network else ""
+	lbl_titulo.text = "SALA DE ESPERA"
+	lbl_status.add_theme_color_override("font_color", Color(0.3, 0.95, 0.5))
+	if es_dedicada:
+		lbl_status.text = "CONECTADO A LA SALA OFICIAL 24/7 • LISTO PARA JUGAR"
+		lbl_subtitulo.text = "SALA OFICIAL 24/7" + (("  •  MAPA: " + m_name.to_upper()) if m_name != "" else "")
+	else:
+		lbl_status.text = "¡CONECTADO! ESPERANDO A QUE EL HOST INICIE LA RUTA..."
+		lbl_subtitulo.text = "SALA: " + nombre_sala.to_upper() + (("  •  MAPA: " + m_name.to_upper()) if (m_name != "" and m_name.to_lower() != "principal") else "")
+
+	_mostrar_seccion_espera()
+
 	if m_name != "" and m_name.to_lower() != "principal":
-		lbl_subtitulo.text = "MAPA DE LA SALA: " + m_name.to_upper()
-		var ruta_local: String = String(network._resolver_ruta_mapa_local("", m_name)) if network else ""
+		var ruta_local: String = String(network._resolver_ruta_mapa_local(m_path, m_name)) if network else ""
 		if ruta_local == "":
-			_mostrar_modal_comprar_mapa(m_name)
+			_intentar_preparar_o_mostrar_compra(m_name)
+
+func _intentar_preparar_o_mostrar_compra(nombre_mapa: String) -> void:
+	if not is_instance_valid(_repo_comunidad):
+		_repo_comunidad = RepositorioComunidad.new()
+		add_child(_repo_comunidad)
+	lbl_status.text = "VERIFICANDO MAPA EN LA NUBE..."
+	_repo_comunidad.buscar_mapa_por_nombre_async(nombre_mapa, func(item: Dictionary):
+		if not is_inside_tree():
+			return
+		var id_mapa := str(item.get("id_mapa", ""))
+		if not id_mapa.is_empty() and _repo_comunidad.mapa_ya_comprado(id_mapa):
+			lbl_status.text = "DESCARGANDO MAPA DE LA SALA..."
+			_repo_comunidad.descargar_y_preparar_async(item, func(res: Dictionary):
+				if not is_inside_tree():
+					return
+				if res.get("exito", false):
+					lbl_status.text = "¡MAPA LISTO! ESPERANDO AL HOST..."
+					lbl_status.add_theme_color_override("font_color", Color(0.3, 0.95, 0.5))
+				else:
+					_mostrar_modal_comprar_mapa(nombre_mapa)
+			)
+		else:
+			_mostrar_modal_comprar_mapa(nombre_mapa)
+	)
 
 func _cerrar_modal_comprar_mapa() -> void:
 	if is_instance_valid(_modal_comprar_mapa):
@@ -538,15 +660,10 @@ func _mostrar_modal_comprar_mapa(nombre_mapa: String) -> void:
 	tw.tween_property(panel, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 func _on_error_red(msg: String) -> void:
+	_mostrar_seccion_salas()
+	_renderizar_salas()
 	lbl_status.text = msg
 	lbl_status.add_theme_color_override("font_color", Color(0.95, 0.25, 0.25))
-	panel_salas.visible = true
-	panel_jugadores.visible = false
-	btn_iniciar.visible = false
-	btn_salir.visible = false
-	# Solo se permite crear sala cuando se entra desde un mapa en el Centro de Mapas
-	btn_crear_sala.visible = (_mapa_ruta != "" or _mapa_nombre != "")
-	btn_unirse_ip.visible = true
 
 func _on_salas_actualizadas(salas: Array) -> void:
 	_salas_cache = salas
@@ -556,87 +673,315 @@ func _renderizar_salas() -> void:
 	for c in lista_salas.get_children():
 		c.queue_free()
 
-	var header = Label.new()
-	header.text = "SALAS DE CONVOY DISPONIBLES"
-	header.add_theme_font_override("font", FONT)
-	header.add_theme_font_size_override("font_size", 20)
-	header.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
-	lista_salas.add_child(header)
-
-	if _salas_cache.is_empty():
-		var empty = Label.new()
-		empty.text = "No hay salas públicas abiertas actualmente.\nPuedes crear una desde el Centro de Mapas o unirte por código."
-		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		empty.add_theme_font_size_override("font_size", 16)
-		empty.add_theme_color_override("font_color", Color(0.65, 0.75, 0.85))
-		lista_salas.add_child(empty)
-		return
-
+	var salas_mostrar: Array = []
+	var tiene_oficial := false
+	var total_en_linea := 0
 	for s in _salas_cache:
-		_crear_tarjeta_sala(s)
+		if bool(s.get("dedicated", false)) or String(s.get("code", "")) == "OFICIAL":
+			tiene_oficial = true
+		total_en_linea += int(s.get("players", 0))
+		salas_mostrar.append(s)
+	if not tiene_oficial:
+		salas_mostrar.push_front({
+			"code": "OFICIAL",
+			"name": "SALA OFICIAL 24/7 · CONVOY",
+			"host_name": "SERVIDOR DEDICADO",
+			"players": 0,
+			"max_players": 10,
+			"started": true,
+			"dedicated": true,
+			"host": network.vps_ip if network else "85.239.244.153",
+			"port": 10567,
+			"map_name": "Ciudad Prueba Grande",
+			"map_path": "res://mundo/editor_mapas/mapas_defecto/ciudad_prueba_grande.ntmap"
+		})
 
-func _crear_tarjeta_sala(s: Dictionary) -> void:
+	var header_row := HBoxContainer.new()
+	header_row.add_theme_constant_override("separation", 12)
+	lista_salas.add_child(header_row)
+
+	var header := Label.new()
+	header.text = "SALAS DE CONVOY DISPONIBLES"
+	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_theme_font_override("font", FONT)
+	header.add_theme_font_size_override("font_size", 26)
+	header.add_theme_color_override("font_color", C_AMBER)
+	header_row.add_child(header)
+
+	var resumen_lbl := _crear_chip_sala(
+		"%d SALAS  ·  %d CONDUCTORES" % [salas_mostrar.size(), total_en_linea],
+		Color(0.11, 0.13, 0.16, 0.92),
+		C_BORDER_FROST,
+		C_TEXT_MAIN,
+		18
+	)
+	header_row.add_child(resumen_lbl)
+
+	var idx := 0
+	for s in salas_mostrar:
+		_crear_tarjeta_sala(s, idx)
+		idx += 1
+
+func _crear_chip_sala(texto: String, bg: Color, borde: Color, color_texto: Color, font_size: int = 18, usar_punto_parpadeante: bool = false) -> PanelContainer:
+	var pill := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.set_border_width_all(1)
+	sb.border_color = borde
+	sb.set_corner_radius_all(8)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 7
+	sb.content_margin_bottom = 7
+	pill.add_theme_stylebox_override("panel", sb)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	pill.add_child(row)
+
+	if usar_punto_parpadeante:
+		var dot := Label.new()
+		dot.text = "●"
+		dot.add_theme_font_size_override("font_size", font_size)
+		dot.add_theme_color_override("font_color", color_texto)
+		dot.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(dot)
+		var tw_dot := dot.create_tween().set_loops()
+		tw_dot.tween_property(dot, "modulate:a", 0.22, 0.60).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		tw_dot.tween_property(dot, "modulate:a", 1.0, 0.60).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+	var lbl := Label.new()
+	lbl.text = texto
+	lbl.add_theme_font_override("font", FONT)
+	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.add_theme_color_override("font_color", color_texto)
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(lbl)
+	return pill
+
+const BANNER_SALA_OFICIAL := "res://recursos/ui/sala_oficial_banner.png"
+const BANNER_SALA_COMUNIDAD := "res://recursos/ui/sala_comunidad_banner.png"
+
+func _crear_tarjeta_sala(s: Dictionary, indice: int = 0) -> void:
+	var code := String(s.get("code", ""))
+	var m_name_raw := String(s.get("map_name", "Principal"))
+	var m_path := String(s.get("map_path", ""))
+	var players := int(s.get("players", 0))
+	var max_p := maxi(1, int(s.get("max_players", 10)))
+	var es_dedicada := bool(s.get("dedicated", false))
+	var en_curso := bool(s.get("started", false))
+	var llena := players >= max_p
+	var host_ip := String(s.get("host", network.vps_ip if network else "85.239.244.153"))
+	var host_port := int(s.get("port", 10567))
+	var ocupacion := clampf(float(players) / float(max_p), 0.0, 1.0)
+	var color_acento := C_CRIMSON if llena else (C_AMBER if es_dedicada else C_ONLINE)
+
+	# Contenedor principal grande con imagen panorámica recortada
 	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(0, 260 if es_dedicada else 210)
+	panel.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
 	var style := StyleBoxFlat.new()
-	style.bg_color = C_BG_CARD
-	style.set_border_width_all(1)
-	style.border_color = C_BORDER_FROST
-	style.set_corner_radius_all(12)
-	style.content_margin_left = 20
-	style.content_margin_right = 20
-	style.content_margin_top = 14
-	style.content_margin_bottom = 14
+	style.bg_color = Color(0.06, 0.07, 0.09, 0.96)
+	style.set_border_width_all(2 if es_dedicada else 1)
+	style.border_color = Color(color_acento.r, color_acento.g, color_acento.b, 0.85 if es_dedicada else 0.48)
+	style.set_corner_radius_all(16)
+	style.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	style.shadow_size = 12 if es_dedicada else 6
+	style.shadow_offset = Vector2(0, 4)
+
+	var style_hover := style.duplicate() as StyleBoxFlat
+	style_hover.border_width_left = 3
+	style_hover.border_width_right = 3
+	style_hover.border_width_top = 3
+	style_hover.border_width_bottom = 3
+	style_hover.border_color = Color(color_acento.r, color_acento.g, color_acento.b, 1.0)
 	panel.add_theme_stylebox_override("panel", style)
+	panel.mouse_entered.connect(func():
+		panel.add_theme_stylebox_override("panel", style_hover)
+	)
+	panel.mouse_exited.connect(func():
+		panel.add_theme_stylebox_override("panel", style)
+	)
+
+	# Imagen de fondo panorámica (sin texto, con degradado oscuro integrado)
+	var ruta_banner := BANNER_SALA_OFICIAL if es_dedicada else BANNER_SALA_COMUNIDAD
+	var tex := _cargar_textura_banner(ruta_banner)
+	if tex:
+		var bg_rect := TextureRect.new()
+		bg_rect.texture = tex
+		bg_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		bg_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		bg_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		panel.add_child(bg_rect)
+
+	# Contenido interior con márgenes amplios
+	var margin := MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 36)
+	margin.add_theme_constant_override("margin_right", 36)
+	margin.add_theme_constant_override("margin_top", 28)
+	margin.add_theme_constant_override("margin_bottom", 28)
+	panel.add_child(margin)
 
 	var hbox := HBoxContainer.new()
-	hbox.add_theme_constant_override("separation", 16)
+	hbox.add_theme_constant_override("separation", 28)
+	margin.add_child(hbox)
 
-	var dot := Label.new()
-	dot.text = "●"
-	dot.add_theme_font_size_override("font_size", 16)
-	dot.add_theme_color_override("font_color", C_ONLINE if int(s.get("players", 1)) < int(s.get("max_players", 5)) else C_CRIMSON)
-	dot.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	hbox.add_child(dot)
-
+	# Columna izquierda: Badges superiores + Título grande (sin descripción inferior)
 	var vbox := VBoxContainer.new()
 	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vbox.add_theme_constant_override("separation", 4)
+	vbox.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	vbox.add_theme_constant_override("separation", 14)
+
+	var badges_row := HBoxContainer.new()
+	badges_row.add_theme_constant_override("separation", 14)
+	if es_dedicada:
+		badges_row.add_child(_crear_chip_sala("OFICIAL · 24/7", Color(0.24, 0.17, 0.05, 0.94), C_AMBER, C_AMBER, 20))
+	else:
+		badges_row.add_child(_crear_chip_sala("SALA P2P", Color(0.08, 0.10, 0.14, 0.92), C_BORDER_FROST, C_TEXT_MAIN, 20))
+
+	if llena:
+		badges_row.add_child(_crear_chip_sala("LLENA", Color(0.26, 0.08, 0.08, 0.94), C_CRIMSON, Color(1.0, 0.62, 0.60), 20))
+	elif en_curso:
+		badges_row.add_child(_crear_chip_sala("EN LÍNEA", Color(0.05, 0.22, 0.12, 0.94), C_ONLINE, C_ONLINE, 20, true))
+	else:
+		badges_row.add_child(_crear_chip_sala("ESPERANDO", Color(0.10, 0.12, 0.16, 0.92), C_BORDER_FROST, C_TEXT_MUTED, 20))
+	vbox.add_child(badges_row)
 
 	var name_lbl := Label.new()
 	name_lbl.text = String(s.get("name", "SALA DE CONVOY")).to_upper()
 	name_lbl.add_theme_font_override("font", FONT)
-	name_lbl.add_theme_font_size_override("font_size", 22)
-	name_lbl.add_theme_color_override("font_color", C_TEXT_MAIN)
-
-	var info_lbl := Label.new()
-	var code := String(s.get("code", ""))
-	var host_name := String(s.get("host_name", "Anfitrión")).to_upper()
-	var m_name := String(s.get("map_name", "Principal")).to_upper()
-	var players := int(s.get("players", 1))
-	var max_p := int(s.get("max_players", 5))
-	info_lbl.text = "MAPA: %s  ·  HOST: %s  ·  CÓDIGO: %s  ·  %d/%d" % [m_name, host_name, code, players, max_p]
-	info_lbl.add_theme_font_size_override("font_size", 15)
-	info_lbl.add_theme_color_override("font_color", C_TEXT_MUTED)
-
+	name_lbl.add_theme_font_size_override("font_size", 38 if es_dedicada else 30)
+	name_lbl.add_theme_color_override("font_color", Color(0.99, 0.95, 0.84) if es_dedicada else C_TEXT_MAIN)
+	name_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
+	name_lbl.add_theme_constant_override("shadow_offset_x", 0)
+	name_lbl.add_theme_constant_override("shadow_offset_y", 3)
 	vbox.add_child(name_lbl)
-	vbox.add_child(info_lbl)
 	hbox.add_child(vbox)
 
+	# Bloque derecho: Panel de capacidad + botón grande
+	var cap_card := PanelContainer.new()
+	cap_card.custom_minimum_size = Vector2(180, 100)
+	cap_card.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var sb_cap := StyleBoxFlat.new()
+	sb_cap.bg_color = Color(0.06, 0.07, 0.09, 0.84)
+	sb_cap.set_border_width_all(1)
+	sb_cap.border_color = C_BORDER_FROST
+	sb_cap.set_corner_radius_all(12)
+	sb_cap.content_margin_left = 18
+	sb_cap.content_margin_right = 18
+	sb_cap.content_margin_top = 12
+	sb_cap.content_margin_bottom = 12
+	cap_card.add_theme_stylebox_override("panel", sb_cap)
+
+	var cap_vb := VBoxContainer.new()
+	cap_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	cap_vb.add_theme_constant_override("separation", 8)
+
+	var cap_lbl := Label.new()
+	cap_lbl.text = "%d / %d" % [players, max_p]
+	cap_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cap_lbl.add_theme_font_override("font", FONT)
+	cap_lbl.add_theme_font_size_override("font_size", 28)
+	cap_lbl.add_theme_color_override("font_color", C_CRIMSON if llena else C_TEXT_MAIN)
+	cap_vb.add_child(cap_lbl)
+
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(0, 10)
+	bar.max_value = max_p
+	bar.value = players
+	var sb_bg := StyleBoxFlat.new()
+	sb_bg.bg_color = Color(0.02, 0.03, 0.05, 0.95)
+	sb_bg.set_corner_radius_all(5)
+	var sb_fill := StyleBoxFlat.new()
+	sb_fill.bg_color = C_CRIMSON if llena else (C_AMBER if ocupacion >= 0.7 else C_ONLINE)
+	sb_fill.set_corner_radius_all(5)
+	bar.add_theme_stylebox_override("background", sb_bg)
+	bar.add_theme_stylebox_override("fill", sb_fill)
+	cap_vb.add_child(bar)
+	cap_card.add_child(cap_vb)
+	hbox.add_child(cap_card)
+
 	var btn := Button.new()
-	btn.text = "UNIRSE" if players < max_p else "LLENA"
-	btn.disabled = players >= max_p
-	btn.custom_minimum_size = Vector2(150, 54)
-	_aplicar_estilo_boton(btn, C_AMBER if players < max_p else C_TEXT_MUTED, 20, players < max_p)
+	btn.text = "LLENA" if llena else ("ENTRAR" if es_dedicada else "UNIRSE")
+	btn.disabled = llena
+	btn.custom_minimum_size = Vector2(236, 92)
+	btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	btn.add_theme_font_override("font", FONT)
+	btn.add_theme_font_size_override("font_size", 28)
+	var sb_btn := StyleBoxFlat.new()
+	sb_btn.bg_color = Color(0.88, 0.68, 0.28, 0.95) if not llena else Color(0.14, 0.16, 0.19, 0.85)
+	sb_btn.set_border_width_all(2)
+	sb_btn.border_color = Color(1.0, 0.88, 0.56, 0.95) if not llena else C_BORDER_FROST
+	sb_btn.set_corner_radius_all(14)
+	sb_btn.shadow_color = Color(0.88, 0.68, 0.28, 0.35) if not llena else Color(0, 0, 0, 0.3)
+	sb_btn.shadow_size = 10
+	var sb_btn_hover := sb_btn.duplicate() as StyleBoxFlat
+	sb_btn_hover.bg_color = Color(0.96, 0.78, 0.36, 1.0)
+	sb_btn_hover.shadow_size = 14
+	var sb_btn_press := sb_btn.duplicate() as StyleBoxFlat
+	sb_btn_press.bg_color = Color(0.76, 0.56, 0.20, 1.0)
+	btn.add_theme_color_override("font_color", Color(0.08, 0.06, 0.03) if not llena else C_TEXT_MUTED)
+	btn.add_theme_color_override("font_hover_color", Color(0.04, 0.03, 0.01))
+	btn.add_theme_color_override("font_pressed_color", Color(0.04, 0.03, 0.01))
+	btn.add_theme_stylebox_override("normal", sb_btn)
+	btn.add_theme_stylebox_override("hover", sb_btn_hover)
+	btn.add_theme_stylebox_override("pressed", sb_btn_press)
+	btn.add_theme_stylebox_override("disabled", sb_btn)
 	btn.pressed.connect(func():
 		if network:
-			lbl_status.text = "CONECTANDO A LA SALA %s..." % code
-			network.unirse_sala_webrtc(code)
+			btn.disabled = true
+			btn.text = "CONECTANDO..."
+			if es_dedicada:
+				lbl_status.text = "CONECTANDO AL SERVIDOR OFICIAL 24/7..."
+				lbl_status.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
+				network.unirse_servidor_dedicado_enet(host_ip, host_port, m_name_raw, m_path)
+			else:
+				lbl_status.text = "CONECTANDO A LA SALA %s..." % code
+				lbl_status.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
+				network.unirse_sala_webrtc(code)
 	)
 	hbox.add_child(btn)
-	panel.add_child(hbox)
+
 	lista_salas.add_child(panel)
 
+	# Entrada animada suave escalonada (Glassmorphism)
+	panel.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_interval(minf(float(indice) * 0.06, 0.25))
+	tw.tween_property(panel, "modulate:a", 1.0, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+func _cargar_textura_banner(ruta: String) -> Texture2D:
+	if _tarjeta_cache.has(ruta):
+		return _tarjeta_cache[ruta]
+	if ResourceLoader.exists(ruta):
+		var tex := load(ruta) as Texture2D
+		if tex:
+			_tarjeta_cache[ruta] = tex
+			return tex
+	var abs_path := ProjectSettings.globalize_path(ruta)
+	if FileAccess.file_exists(abs_path):
+		var img := Image.load_from_file(abs_path)
+		if img and not img.is_empty():
+			var tex_img := ImageTexture.create_from_image(img)
+			_tarjeta_cache[ruta] = tex_img
+			return tex_img
+	return null
+
 func _on_jugadores_actualizados(nombres: Dictionary) -> void:
+	# Fallback para el servidor 24/7: si llega la lista de conectados y aún estamos en la lista de salas, abrir la Sala de Espera.
+	if network and network.is_dedicated_vps and network.current_room_code != "" and not panel_jugadores.visible:
+		var m_name := String(network.current_map_name)
+		lbl_titulo.text = "SALA DE ESPERA"
+		lbl_status.text = "CONECTADO A LA SALA OFICIAL 24/7 • LISTO PARA JUGAR"
+		lbl_status.add_theme_color_override("font_color", Color(0.3, 0.95, 0.5))
+		lbl_subtitulo.text = "SALA OFICIAL 24/7" + (("  •  MAPA: " + m_name.to_upper()) if m_name != "" else "")
+		_mostrar_seccion_espera()
+		return
 	_actualizar_ui_jugadores(nombres)
 
 func _actualizar_ui_jugadores(nombres: Dictionary) -> void:
@@ -647,7 +992,7 @@ func _actualizar_ui_jugadores(nombres: Dictionary) -> void:
 	cupo = clampi(cupo, 1, MAX_JUGADORES)
 
 	var header := Label.new()
-	header.text = "CONDUCTORES EN CONVOY (%d / %d)  ·  %d ESPACIOS DISPONIBLES" % [nombres.size(), cupo, maxi(cupo - nombres.size(), 0)]
+	header.text = "PERSONAS CONECTADAS (%d / %d)  ·  %d ESPACIOS DISPONIBLES" % [nombres.size(), cupo, maxi(cupo - nombres.size(), 0)]
 	header.add_theme_font_override("font", FONT)
 	header.add_theme_font_size_override("font_size", 20)
 	header.add_theme_color_override("font_color", C_AMBER)
@@ -1041,28 +1386,48 @@ func _decodificar_imagen_buffer(body: PackedByteArray) -> Image:
 	return null
 
 func _on_iniciar_partida_pressed() -> void:
-	var escena := EDITOR_MAPAS_SCENE if (_mapa_ruta != "" or _mapa_nombre != "") else GAME_SCENE
-	if network and network.is_host:
+	if not network:
+		return
+	# Cliente conectado al servidor dedicado 24/7: entra a la partida que ya está en curso.
+	if bool(network.is_dedicated_vps) and not bool(network.is_host):
+		var m_name_d := String(network.current_map_name)
+		var m_path_d := String(network.current_map_path)
+		var escena_d := EDITOR_MAPAS_SCENE if (m_path_d != "" or (m_name_d != "" and m_name_d.to_lower() != "principal")) else GAME_SCENE
+		lbl_status.text = "ENTRANDO A LA PARTIDA 24/7..."
+		lbl_status.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
+		btn_iniciar.disabled = true
+		network._cargar_escena_multijugador_local(escena_d, m_name_d, m_path_d)
+		return
+
+	var m_name := String(network.current_map_name)
+	var m_path := String(network.current_map_path)
+	if _mapa_nombre != "" or _mapa_ruta != "":
+		m_name = _mapa_nombre
+		m_path = _mapa_ruta
+	var escena := EDITOR_MAPAS_SCENE if (m_path != "" or (m_name != "" and m_name.to_lower() != "principal")) else GAME_SCENE
+	if network.is_host:
 		lbl_status.text = "CARGANDO MAPA MULTIJUGADOR..."
-		network.iniciar_partida_multijugador(escena, _mapa_nombre, _mapa_ruta)
+		lbl_status.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
+		btn_iniciar.disabled = true
+		network.iniciar_partida_multijugador(escena, m_name, m_path)
 	else:
-		get_tree().change_scene_to_file(escena)
+		lbl_status.text = "SOLICITANDO INICIO DE PARTIDA AL ANFITRIÓN..."
+		lbl_status.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
+		btn_iniciar.disabled = true
+		network.solicitar_inicio_partida()
+		get_tree().create_timer(5.0).timeout.connect(func() -> void:
+			if is_inside_tree() and is_instance_valid(btn_iniciar) and panel_jugadores.visible and not bool(network.partida_en_curso):
+				btn_iniciar.disabled = false
+		)
 
 func _on_salir_sala_pressed() -> void:
-	_cerrar_modal_comprar_mapa()
 	if network:
 		network.cerrar_conexion()
 		network.iniciar_escucha_lan()
 
-	lbl_titulo.text = "CONVOY ONLINE"
+	_mostrar_seccion_salas()
 	lbl_status.text = "BUSCANDO SALAS DE CONVOY DISPONIBLES..."
-	panel_salas.visible = true
-	panel_jugadores.visible = false
-	btn_iniciar.visible = false
-	btn_salir.visible = false
-	# Solo se permite crear sala cuando se entra desde un mapa en el Centro de Mapas
-	btn_crear_sala.visible = (_mapa_ruta != "" or _mapa_nombre != "")
-	btn_unirse_ip.visible = true
+	lbl_status.add_theme_color_override("font_color", Color(0.85, 0.9, 1, 1))
 	_renderizar_salas()
 
 func _on_volver_pressed() -> void:

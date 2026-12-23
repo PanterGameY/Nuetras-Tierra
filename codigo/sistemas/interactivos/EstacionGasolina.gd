@@ -115,7 +115,7 @@ func detener_repostaje() -> void:
 	if datos and datos.has_method("save_local"):
 		datos.save_local()
 
-	_notificar("Tanqueo finalizado: %s galones cargados por $%s COP." % [
+	_notificar("Tanqueo finalizado: %s galones cargados por $%s." % [
 		_formatear_decimal(_litros_cargados_sesion / litros_por_galon, 1),
 		_formatear_pesos(_costo_acumulado_sesion)
 	], "exito")
@@ -171,7 +171,7 @@ func _actualizar_displays(litros: float, total_cop: float) -> void:
 	if display_litros_3d:
 		display_litros_3d.text = "%s L\n(%s gal)" % [_formatear_decimal(litros, 1), _formatear_decimal(litros / litros_por_galon, 1)]
 	if display_total_3d:
-		display_total_3d.text = "$%s COP" % _formatear_pesos(total_cop)
+		display_total_3d.text = "$%s" % _formatear_pesos(total_cop)
 
 func _mostrar_ui_tanqueo(visible: bool) -> void:
 	if visible:

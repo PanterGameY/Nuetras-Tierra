@@ -11,6 +11,7 @@ config_version=5
 [application]
 
 config/name="NuestraTierra2.0"
+config/version="0.0.8"
 run/main_scene="uid://cexlh7tlehyj"
 config/features=PackedStringArray("4.7", "Mobile")
 config/icon="res://icon.svg"
@@ -25,9 +26,13 @@ Firebase="*uid://1tu2hgwphuxb"
 SettingsManager="*res://codigo/nucleo/sistema/SettingsManager.gd"
 FpScontador="*res://codigo/nucleo/sistema/FPScontador.gd"
 PlayersManager="*res://codigo/nucleo/red/PlayersManager.gd"
+Network="*res://codigo/nucleo/red/Network.gd"
 GestorVehiculos="*res://codigo/entidades/vehiculo/GestorVehiculos.gd"
 GestorAnuncios="*res://codigo/sistemas/anuncios/GestorAnuncios.gd"
 AntiCheat="*res://anticheat/AntiCheat.gd"
+AutoIluminacionVehiculo="*res://codigo/entidades/vehiculo/AutoIluminacionVehiculo.gd"
+AutoEntornoRealista="*res://codigo/sistemas/entorno/AutoEntornoRealista.gd"
+MisionesDiarias="*res://codigo/sistemas/misiones/MisionesDiarias.gd"
 
 [display]
 

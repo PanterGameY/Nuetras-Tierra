@@ -23,6 +23,7 @@ const TrafficNetworkManager3D = preload("res://sistema_trafico_gps/TrafficNetwor
 const RedTraficoEditor = preload("res://mundo/editor_mapas/RedTraficoEditor.gd")
 
 var en_prueba: bool = false
+var permitir_volver_al_editor: bool = true
 var _instancia_vehiculo: Node3D = null
 var _instancia_jugador: Node3D = null
 var _canvas_hud_prueba: CanvasLayer = null
@@ -72,6 +73,70 @@ func iniciar_prueba(nodo_padre: Node3D, transform_spawn: Transform3D, _modo_spaw
 		nodo_padre.add_child(_sonido_ambiental)
 
 	prueba_iniciada.emit()
+
+func iniciar_prueba_progresiva(nodo_padre: Node3D, transform_spawn: Transform3D, _modo_spawn: String = "vehiculo", on_progreso: Callable = Callable()) -> void:
+	if en_prueba:
+		return
+	en_prueba = true
+	_nodo_padre_ref = nodo_padre
+
+	if on_progreso.is_valid():
+		on_progreso.call(0.05, "PREPARANDO INTERFAZ DE JUEGO...")
+	_crear_hud_prueba()
+	await get_tree().process_frame
+
+	if on_progreso.is_valid():
+		on_progreso.call(0.28, "CARGANDO VEHÍCULO...")
+	await _iniciar_vehiculo_asincrono(nodo_padre, transform_spawn)
+	await get_tree().process_frame
+
+	if on_progreso.is_valid():
+		on_progreso.call(0.55, "CARGANDO PERSONAJE...")
+	_iniciar_jugador(nodo_padre, transform_spawn)
+	await get_tree().process_frame
+
+	if on_progreso.is_valid():
+		on_progreso.call(0.70, "VINCULANDO COLISIONES DEL TERRENO...")
+	_configurar_colision_terreno(nodo_padre, _instancia_jugador)
+	await get_tree().process_frame
+
+	if on_progreso.is_valid():
+		on_progreso.call(0.84, "GENERANDO TRÁFICO Y GPS...")
+	var ctrl_carr = nodo_padre.find_child("ControladorCarreteras", true, false)
+	if ctrl_carr and "road_container" in ctrl_carr and ctrl_carr.road_container:
+		_generar_red_trafico_ia(ctrl_carr.road_container)
+	await get_tree().process_frame
+
+	if on_progreso.is_valid():
+		on_progreso.call(0.95, "INICIANDO AUDIO AMBIENTAL...")
+	if not is_instance_valid(_sonido_ambiental):
+		_sonido_ambiental = SonidoAmbiental.new()
+		_sonido_ambiental.name = "SonidoAmbiental"
+		nodo_padre.add_child(_sonido_ambiental)
+	await get_tree().process_frame
+
+	prueba_iniciada.emit()
+
+func _iniciar_vehiculo_asincrono(nodo_padre: Node3D, transform_spawn: Transform3D) -> void:
+	var sel := _obtener_vehiculo_seleccionado()
+	var ruta_veh: String = sel["ruta"]
+	if not ResourceLoader.exists(ruta_veh):
+		ruta_veh = PATH_T800
+	var escena_precargada: Resource = null
+	if ResourceLoader.exists(ruta_veh):
+		var err := ResourceLoader.load_threaded_request(ruta_veh, "", true)
+		if err == OK:
+			var t_lim := Time.get_ticks_msec() + 15000
+			while Time.get_ticks_msec() < t_lim:
+				var st := ResourceLoader.load_threaded_get_status(ruta_veh)
+				if st == ResourceLoader.THREAD_LOAD_LOADED:
+					escena_precargada = ResourceLoader.load_threaded_get(ruta_veh)
+					break
+				elif st == ResourceLoader.THREAD_LOAD_FAILED or st == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+					break
+				await get_tree().process_frame
+	_iniciar_t800(nodo_padre, transform_spawn)
+	escena_precargada = null
 
 func finalizar_prueba() -> void:
 	if not en_prueba:
@@ -445,12 +510,13 @@ func _crear_hud_prueba() -> void:
 	_lbl_info_banner = lbl_info
 
 	# Botón "✕ VOLVER AL EDITOR" (Technical Crimson Glassmorphic)
-	var btn_volver := Button.new()
-	btn_volver.text = "✕ VOLVER AL EDITOR"
-	btn_volver.custom_minimum_size = Vector2(260, 60)
-	_estilar_boton_crimson(btn_volver)
-	btn_volver.pressed.connect(finalizar_prueba)
-	top_bar.add_child(btn_volver)
+	if permitir_volver_al_editor:
+		var btn_volver := Button.new()
+		btn_volver.text = "✕ VOLVER AL EDITOR"
+		btn_volver.custom_minimum_size = Vector2(260, 60)
+		_estilar_boton_crimson(btn_volver)
+		btn_volver.pressed.connect(finalizar_prueba)
+		top_bar.add_child(btn_volver)
 
 	# Contenedor flotante de botones del Taller (aparece al acercarse a un garaje)
 	_hbox_botones_taller = HBoxContainer.new()

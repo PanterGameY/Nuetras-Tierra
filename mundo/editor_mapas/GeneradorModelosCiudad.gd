@@ -153,8 +153,8 @@ static func obtener_catalogo() -> Array[Dictionary]:
 			"nombre": "Fábrica Mensajería",
 			"categoria": Categoria.SERVICIOS,
 			"icono": "📦",
-			"tamano": Vector3(30.0, 8.6, 31.2),
-			"desc": "Centro de distribución para el trabajo de mensajero con Prolet Hiage."
+			"tamano": Vector3(50.0, 8.6, 31.2),
+			"desc": "Centro de distribución con patio para vehículos pequeños y zona lateral para tractocamiones."
 		},
 
 		# VEGETACIÓN (MODELOS OFICIALES DE LA ESCENA DE MAPA)
@@ -1010,8 +1010,8 @@ static func _construir_fabrica_mensajeria(raiz: StaticBody3D) -> void:
 			raiz.add_child(modelo)
 			_aplicar_albedo_fabrica_en_godot(modelo)
 
-	# Colisión del suelo completo de la fábrica y patio vehicular (cubre X=[-13.5..16.5], Z=[-10.2..21.0])
-	_agregar_colision_caja(raiz, Vector3(30.0, 0.25, 31.2), Vector3(1.5, -0.08, 5.4))
+	# Colisión del suelo completo de la fábrica, patio vehículos pequeños y zona tractocamiones (cubre X=[-13.5..36.5], Z=[-10.2..21.0])
+	_agregar_colision_caja(raiz, Vector3(50.0, 0.25, 31.2), Vector3(11.5, -0.08, 5.4))
 
 	# Colisiones físicas de muros (dejando abierta la bahía de carga y el patio)
 	_agregar_colision_caja(raiz, Vector3(18.0, 6.4, 0.5), Vector3(0.0, 3.2, -8.9))
@@ -1019,17 +1019,27 @@ static func _construir_fabrica_mensajeria(raiz: StaticBody3D) -> void:
 	_agregar_colision_caja(raiz, Vector3(0.5, 6.4, 13.8), Vector3(8.8, 3.2, -2.0))
 	_agregar_colision_caja(raiz, Vector3(7.6, 6.4, 0.6), Vector3(-5.0, 3.2, 4.8))
 	_agregar_colision_caja(raiz, Vector3(18.6, 0.3, 14.6), Vector3(0.0, 0.15, -2.0))
+	# Bodega trasera de conexión con bahías de carga para tractocamiones (X=[9.2..35.8], Z=[-10.1..-2.5])
+	_agregar_colision_caja(raiz, Vector3(26.6, 6.4, 7.6), Vector3(22.5, 3.2, -6.3))
 
-	# Colisiones del cerramiento perimetral ampliado (acceso vehicular X=[1.0..13.0] y peatonal X=[-6.2..-3.8] abiertos)
+	# Colisiones del cerramiento perimetral ampliado (acceso vehículos pequeños X=[1.0..13.0], tractocamiones X=[20.5..32.5] y peatonal X=[-6.2..-3.8] abiertos)
 	_agregar_colision_caja(raiz, Vector3(0.35, 2.5, 31.2), Vector3(-13.5, 1.25, 5.4))
-	_agregar_colision_caja(raiz, Vector3(0.35, 2.5, 31.2), Vector3(16.5, 1.25, 5.4))
-	_agregar_colision_caja(raiz, Vector3(30.0, 2.5, 0.35), Vector3(1.5, 1.25, -10.2))
+	_agregar_colision_caja(raiz, Vector3(0.35, 2.5, 31.2), Vector3(36.5, 1.25, 5.4))
+	_agregar_colision_caja(raiz, Vector3(50.0, 2.5, 0.35), Vector3(11.5, 1.25, -10.2))
 	_agregar_colision_caja(raiz, Vector3(7.3, 2.5, 0.35), Vector3(-9.85, 1.25, 21.0))
 	_agregar_colision_caja(raiz, Vector3(4.8, 2.5, 0.35), Vector3(-1.4, 1.25, 21.0))
-	_agregar_colision_caja(raiz, Vector3(3.5, 2.5, 0.35), Vector3(14.75, 1.25, 21.0))
+	_agregar_colision_caja(raiz, Vector3(7.5, 2.5, 0.35), Vector3(16.75, 1.25, 21.0))
+	_agregar_colision_caja(raiz, Vector3(4.0, 2.5, 0.35), Vector3(34.5, 1.25, 21.0))
 
-	# Acera exterior frontal y puntos de conexión a carretera cercana (salida vehicular X=[1..13], Z=23.6)
-	_agregar_colision_caja(raiz, Vector3(30.0, 0.16, 2.6), Vector3(1.5, 0.08, 22.3))
+	# Acera exterior frontal y acceso a ras de suelo para tractocamiones (X=[20.5..32.5])
+	_agregar_colision_caja(raiz, Vector3(34.0, 0.16, 2.6), Vector3(3.5, 0.08, 22.3))
+	_agregar_colision_caja(raiz, Vector3(4.0, 0.16, 2.6), Vector3(34.5, 0.08, 22.3))
+	_agregar_colision_caja(raiz, Vector3(12.0, 0.25, 2.6), Vector3(26.5, -0.08, 22.3))
+
+	var pt_tracto := Marker3D.new()
+	pt_tracto.name = "PuntoConexionTractomulas"
+	pt_tracto.position = Vector3(26.5, 0.0, 23.6)
+	raiz.add_child(pt_tracto)
 
 	var pt_con := Marker3D.new()
 	pt_con.name = "PuntoConexionCarretera"
@@ -1147,6 +1157,16 @@ static func _construir_fabrica_mensajeria(raiz: StaticBody3D) -> void:
 	talanquera.name = "TalanqueraAutomatica"
 	raiz.add_child(talanquera)
 
+	var script_porton = preload("res://codigo/sistemas/interactivos/PortonCorredizoAutomatico.gd")
+	var porton: Node3D = script_porton.new()
+	porton.name = "PortonCorredizoAutomatico"
+	raiz.add_child(porton)
+
+	var script_zona_tracto = preload("res://codigo/sistemas/logistica/ZonaEstacionamientoTractomula.gd")
+	var zona_tracto: Node3D = script_zona_tracto.new()
+	zona_tracto.name = "ZonaEstacionamientoTractomula"
+	raiz.add_child(zona_tracto)
+
 
 static func _aplicar_albedo_fabrica_en_godot(modelo: Node) -> void:
 	var ruta_atlas := "res://modelos3d/mapa/texturas/fabrica_atlas_albedo.jpg"
@@ -1175,6 +1195,14 @@ static func _aplicar_albedo_fabrica_en_godot(modelo: Node) -> void:
 						sm_copia.albedo_texture = tex_atlas
 						sm_copia.normal_enabled = false
 						mi.set_surface_override_material(s, sm_copia)
+					elif nom == "PBR_Fabrica_Asfalto" and sm.albedo_texture == null:
+						var ruta_asf := "res://modelos3d/mapa/fabrica_mensajeria_asfalto_pbr_albedo.png"
+						if ResourceLoader.exists(ruta_asf):
+							var tex_asf := load(ruta_asf) as Texture2D
+							if tex_asf:
+								var sm_asf := sm.duplicate() as StandardMaterial3D
+								sm_asf.albedo_texture = tex_asf
+								mi.set_surface_override_material(s, sm_asf)
 
 static func _crear_instancia_arboleda_unidad() -> Node3D:
 	if _cache_malla_arboleda_unidad == null:

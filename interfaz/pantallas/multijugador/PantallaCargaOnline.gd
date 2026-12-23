@@ -13,7 +13,10 @@ var _tiempo_restante: float = 10.0
 var _ultimo_numero: int = 10
 var _escena_cargada: bool = false
 var _escena_cambiada: bool = false
+var _mapa_listo: bool = false
 var _frames_post_cambio: int = 0
+var _espera_spawn: float = 0.0
+var _espera_mapa: float = 0.0
 var _finalizando: bool = false
 var _precarga_rutas: Array[String] = []
 var _precarga_refs: Array = []
@@ -35,19 +38,12 @@ func iniciar_carga(escena_destino: String, nombre_mapa: String = "") -> void:
 	_construir_ui()
 
 	if _escena_destino != "":
-		var err := ResourceLoader.load_threaded_request(_escena_destino, "", true)
+		var err := ResourceLoader.load_threaded_request(_escena_destino, "", false)
 		if err != OK:
 			push_warning("[PantallaCargaOnline] Fallback a carga directa (err=%d)" % err)
 			_escena_cargada = true
 			get_tree().change_scene_to_file(_escena_destino)
 			_escena_cambiada = true
-		for extra in [
-			"res://modelos3d/personajes/Jugador/JugadorVoxel.tscn",
-			"res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
-			"res://modelos3d/personajes/Jugador/humano_nuevo.glb"
-		]:
-			if ResourceLoader.exists(extra) and ResourceLoader.load_threaded_request(extra, "", true) == OK:
-				_precarga_rutas.append(extra)
 
 func _construir_ui() -> void:
 	_fondo = ColorRect.new()
@@ -157,6 +153,14 @@ func _construir_ui() -> void:
 	tw.tween_property(_panel, "modulate:a", 1.0, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tw.tween_property(_panel, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
+func actualizar_progreso(_progreso: float, estado: String, detalle: String = "", _paso_texto: String = "") -> void:
+	if is_instance_valid(_lbl_estado):
+		var msg := estado if detalle.is_empty() else ("%s — %s" % [estado, detalle])
+		_lbl_estado.text = msg
+
+func marcar_mapa_listo() -> void:
+	_mapa_listo = true
+
 func _process(delta: float) -> void:
 	if _finalizando:
 		return
@@ -189,8 +193,24 @@ func _process(delta: float) -> void:
 		_frames_post_cambio += 1
 
 	# 2. Avanzar contador de 10 a 1 (si aún está cargando al llegar a 1, espera en "1" hasta terminar)
-	var paso := clampf(delta, 0.0, 0.05)
-	if _tiempo_restante > 1.0 or (_escena_cargada and _escena_cambiada and _frames_post_cambio >= 10):
+	var escena_actual := get_tree().current_scene
+	var cargador_listo := _mapa_listo or not (escena_actual and "_cargando" in escena_actual and bool(escena_actual.get("_cargando")))
+	if not cargador_listo and _tiempo_restante <= 1.0:
+		_espera_mapa += clampf(delta, 0.0, 0.20)
+		if _espera_mapa >= 25.0:
+			push_warning("[PantallaCargaOnline] Timeout esperando fin de carga del mapa; revelando escena.")
+			cargador_listo = true
+	var spawn_listo := true
+	if cargador_listo and escena_actual and multiplayer and multiplayer.has_multiplayer_peer():
+		var mp_mgr := escena_actual.get_node_or_null("MultiplayerManager")
+		if mp_mgr and mp_mgr.has_method("_buscar_entidad"):
+			spawn_listo = mp_mgr.call("_buscar_entidad", "Jugador_" + str(multiplayer.get_unique_id())) != null
+			if not spawn_listo and _tiempo_restante <= 1.0:
+				_espera_spawn += clampf(delta, 0.0, 0.20)
+				if _espera_spawn >= 8.0:
+					spawn_listo = true
+	var paso := clampf(delta, 0.0, 0.20)
+	if _tiempo_restante > 1.0 or (_escena_cargada and _escena_cambiada and cargador_listo and spawn_listo and _frames_post_cambio >= 10):
 		_tiempo_restante = maxf(0.0, _tiempo_restante - paso)
 
 	var num_actual := clampi(int(ceilf(_tiempo_restante)), 1, 10)
@@ -213,7 +233,7 @@ func _process(delta: float) -> void:
 	_barra.value = clampf(((10.0 - _tiempo_restante) / 10.0) * 100.0, 0.0, 100.0)
 
 	# 3. Cuando terminó el conteo (0.0s) Y la escena ya cargó, oscurecer y revelar el juego
-	if _tiempo_restante <= 0.0 and _escena_cargada and _escena_cambiada and _frames_post_cambio >= 10:
+	if _tiempo_restante <= 0.0 and _escena_cargada and _escena_cambiada and cargador_listo and _frames_post_cambio >= 10:
 		_finalizar_con_oscurecimiento()
 
 func _finalizar_con_oscurecimiento() -> void:

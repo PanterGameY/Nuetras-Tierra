@@ -15,6 +15,10 @@ var firebase_uid : String = ""
 var id_publico_numero: int = 0
 var nombre_usuario : String = ""
 var email_usuario : String = ""
+const OWNER_EMAILS := ["pantergamey@gmail.com"]
+
+func es_creador_principal() -> bool:
+	return email_usuario.strip_edges().to_lower() in OWNER_EMAILS
 var discord_username : String = ""
 var proveedor_auth : String = ""
 var esmeraldas : int = 0
@@ -40,6 +44,7 @@ var mapas_comprados : Array = []
 var remolques_activos : Dictionary = {}
 var tutorial_completado : bool = true
 var tutorial_celular_completado : bool = false
+var onboarding_menu_completado : bool = false
 var mision_licencia_completada : bool = false
 var mision_reparto_completada : bool = false
 var experiencia : int = 0
@@ -47,17 +52,47 @@ var nivel : int = 0
 
 # ── Pase Élite ────────────────────────────────────────────────────────────
 # Membresía de pago único con recompensa diaria (monedas + experiencia).
-const PASE_ELITE_COSTO : float = 2500.0
+const PASE_ELITE_NOMBRE : String = "TEMPORADA 01 · PANTERA"
+const PASE_ELITE_COSTO_ESMERALDAS : int = 100
+const PASE_ELITE_COSTO : float = 100.0
 const PASE_ELITE_MULT_XP : float = 1.15
-const PASE_ELITE_DIAS_CICLO : int = 7
+const PASE_ELITE_DIAS_CICLO : int = 30
 const PASE_ELITE_RECOMPENSAS : Array = [
-	{"monedas": 500.0, "experiencia": 60, "bono": false},
-	{"monedas": 700.0, "experiencia": 80, "bono": false},
-	{"monedas": 900.0, "experiencia": 100, "bono": false},
-	{"monedas": 1200.0, "experiencia": 130, "bono": false},
-	{"monedas": 1500.0, "experiencia": 160, "bono": false},
-	{"monedas": 1900.0, "experiencia": 200, "bono": false},
-	{"monedas": 2800.0, "experiencia": 320, "bono": true},
+	# Semana 1 (alternando monedas, esmeraldas, pase de mapa e item 3D)
+	{"monedas": 25000.0, "esmeraldas": 0, "pases_mapa": 0, "experiencia": 60, "bono": false},
+	{"monedas": 0.0, "esmeraldas": 2, "pases_mapa": 0, "experiencia": 70, "bono": false},
+	{"monedas": 35000.0, "esmeraldas": 0, "pases_mapa": 0, "experiencia": 80, "bono": false},
+	{"monedas": 0.0, "esmeraldas": 0, "pases_mapa": 1, "experiencia": 90, "bono": false},
+	{"monedas": 0.0, "esmeraldas": 2, "pases_mapa": 0, "experiencia": 100, "bono": false},
+	{"monedas": 45000.0, "esmeraldas": 0, "pases_mapa": 0, "experiencia": 110, "bono": false},
+	{"monedas": 0.0, "esmeraldas": 0, "pases_mapa": 0, "accesorio_id": "Chaqueta_Maleta_Pantera", "accesorio_nombre": "Maleta Pantera", "accesorio_slot": "espalda", "experiencia": 250, "bono": true, "titulo": "MALETA PANTERA"},
+	# Semana 2
+	{"monedas": 40000.0, "esmeraldas": 0, "pases_mapa": 0, "experiencia": 100, "bono": false},
+	{"monedas": 0.0, "esmeraldas": 2, "pases_mapa": 0, "experiencia": 110, "bono": false},
+	{"monedas": 50000.0, "esmeraldas": 0, "pases_mapa": 0, "experiencia": 120, "bono": false},
+	{"monedas": 0.0, "esmeraldas": 3, "pases_mapa": 0, "experiencia": 125, "bono": false},
+	{"monedas": 60000.0, "esmeraldas": 0, "pases_mapa": 0, "experiencia": 130, "bono": false},
+	{"monedas": 0.0, "esmeraldas": 3, "pases_mapa": 0, "experiencia": 140, "bono": false},
+	{"monedas": 0.0, "esmeraldas": 0, "pases_mapa": 0, "experiencia": 400, "bono": true, "titulo": "TARJETA PANTERA", "tarjeta_id": "tarjeta_pantera", "tarjeta_url": "res://recursos/tarjetas/Tarjeta_Pantera.jpg"},
+	# Semana 3
+	{"monedas": 55000.0, "esmeraldas": 0, "pases_mapa": 0, "experiencia": 130, "bono": false},
+	{"monedas": 0.0, "esmeraldas": 3, "pases_mapa": 0, "experiencia": 140, "bono": false},
+	{"monedas": 65000.0, "esmeraldas": 0, "pases_mapa": 0, "experiencia": 150, "bono": false},
+	{"monedas": 0.0, "esmeraldas": 0, "pases_mapa": 0, "accesorio_id": "Zapatilla_NT", "accesorio_nombre": "Zapatillas NT", "accesorio_slot": "zapatos", "experiencia": 300, "bono": true, "titulo": "ZAPATILLAS NT"},
+	{"monedas": 75000.0, "esmeraldas": 0, "pases_mapa": 0, "experiencia": 160, "bono": false},
+	{"monedas": 0.0, "esmeraldas": 4, "pases_mapa": 0, "experiencia": 170, "bono": false},
+	{"monedas": 200000.0, "esmeraldas": 0, "pases_mapa": 1, "experiencia": 550, "bono": true, "titulo": "PASE DE MAPA"},
+	# Semana 4
+	{"monedas": 70000.0, "esmeraldas": 0, "pases_mapa": 0, "experiencia": 160, "bono": false},
+	{"monedas": 0.0, "esmeraldas": 4, "pases_mapa": 0, "experiencia": 170, "bono": false},
+	{"monedas": 80000.0, "esmeraldas": 0, "pases_mapa": 0, "experiencia": 180, "bono": false},
+	{"monedas": 0.0, "esmeraldas": 0, "pases_mapa": 0, "volante_id": "volante_pantera", "volante_nombre": "Volante Pantera", "experiencia": 350, "bono": true, "titulo": "VOLANTE PANTERA"},
+	{"monedas": 95000.0, "esmeraldas": 0, "pases_mapa": 0, "experiencia": 200, "bono": false},
+	{"monedas": 0.0, "esmeraldas": 5, "pases_mapa": 0, "experiencia": 210, "bono": false},
+	{"monedas": 0.0, "esmeraldas": 0, "pases_mapa": 0, "accesorio_id": "Pantalon_Pantera", "accesorio_nombre": "Pantalón Pantera", "accesorio_slot": "pantalon", "experiencia": 750, "bono": true, "titulo": "PANTALON PANTERA"},
+	# Cierre de Etapa 1 (1 Mes)
+	{"monedas": 0.0, "esmeraldas": 6, "pases_mapa": 0, "experiencia": 240, "bono": false},
+	{"monedas": 500000.0, "esmeraldas": 15, "pases_mapa": 1, "experiencia": 1000, "bono": true, "titulo": "GRAN FINAL"},
 ]
 
 var pase_elite_activo : bool = false
@@ -65,6 +100,9 @@ var pase_elite_desde : String = ""
 var pase_elite_ultimo_reclamo : String = ""
 var pase_elite_dias_reclamados : int = 0
 var pases_mapa : int = 0
+var accesorios_desbloqueados : Array = []
+var volantes_desbloqueados : Array = []
+var volante_actual : String = "madera_cromo"
 var stocks_editor_online : int = 0
 var slots_colab_por_mapa : Dictionary = {}
 var trabajos_legales_desbloqueados : bool = false
@@ -88,6 +126,8 @@ var apariencia_jugador : Dictionary = {
 	"rostro": 0,
 	"tono_piel": "#FFFFFF",
 	"camisa": "Camisa_Urbana",
+	"chaqueta": "ninguna",
+	"espalda": "ninguna",
 	"pantalon": "Pantalon_Jean",
 	"zapatos": "Zapatilla",
 	"boxers": true,
@@ -262,6 +302,7 @@ func _ejecutar_guardado_disco() -> bool:
 	cfg.set_value("usuario", "remolques_activos", remolques_activos)
 	cfg.set_value("usuario", "tutorial_completado", tutorial_completado)
 	cfg.set_value("usuario", "tutorial_celular_completado", tutorial_celular_completado)
+	cfg.set_value("usuario", "onboarding_menu_completado", onboarding_menu_completado)
 	cfg.set_value("usuario", "mision_licencia_completada", mision_licencia_completada)
 	cfg.set_value("usuario", "mision_reparto_completada", mision_reparto_completada)
 	cfg.set_value("usuario", "experiencia", experiencia)
@@ -271,6 +312,9 @@ func _ejecutar_guardado_disco() -> bool:
 	cfg.set_value("usuario", "pase_elite_ultimo_reclamo", pase_elite_ultimo_reclamo)
 	cfg.set_value("usuario", "pase_elite_dias_reclamados", pase_elite_dias_reclamados)
 	cfg.set_value("usuario", "pases_mapa", pases_mapa)
+	cfg.set_value("usuario", "accesorios_desbloqueados", accesorios_desbloqueados)
+	cfg.set_value("usuario", "volantes_desbloqueados", volantes_desbloqueados)
+	cfg.set_value("usuario", "volante_actual", volante_actual)
 	cfg.set_value("usuario", "stocks_editor_online", stocks_editor_online)
 	cfg.set_value("usuario", "slots_colab_por_mapa", slots_colab_por_mapa)
 	cfg.set_value("usuario", "trabajos_legales_desbloqueados", trabajos_legales_desbloqueados)
@@ -330,6 +374,7 @@ func load_local() -> bool:
 			remolques_activos = cfg.get_value("usuario", "remolques_activos", {})
 			tutorial_completado = bool(cfg.get_value("usuario", "tutorial_completado", true))
 			tutorial_celular_completado = bool(cfg.get_value("usuario", "tutorial_celular_completado", false))
+			onboarding_menu_completado = bool(cfg.get_value("usuario", "onboarding_menu_completado", false))
 			mision_licencia_completada = bool(cfg.get_value("usuario", "mision_licencia_completada", false))
 			mision_reparto_completada = bool(cfg.get_value("usuario", "mision_reparto_completada", false))
 			experiencia = int(cfg.get_value("usuario", "experiencia", 0))
@@ -343,6 +388,15 @@ func load_local() -> bool:
 				cfg.get_value("usuario", "pase_elite_dias_reclamados", 0)
 			)
 			pases_mapa = int(cfg.get_value("usuario", "pases_mapa", 0))
+			var acc_raw = cfg.get_value("usuario", "accesorios_desbloqueados", [])
+			if acc_raw is Array:
+				accesorios_desbloqueados = acc_raw.duplicate()
+			var vol_raw = cfg.get_value("usuario", "volantes_desbloqueados", [])
+			if vol_raw is Array:
+				volantes_desbloqueados = vol_raw.duplicate()
+			volante_actual = str(cfg.get_value("usuario", "volante_actual", "madera_cromo"))
+			if volante_actual.is_empty() or volante_actual == "original" or (volante_actual == "volante_pantera" and not ("volante_pantera" in volantes_desbloqueados)):
+				volante_actual = "madera_cromo"
 			stocks_editor_online = int(cfg.get_value("usuario", "stocks_editor_online", 0))
 			var slots_raw = cfg.get_value("usuario", "slots_colab_por_mapa", {})
 			slots_colab_por_mapa = slots_raw if slots_raw is Dictionary else {}
@@ -971,8 +1025,25 @@ func tiene_pase_elite() -> bool:
 	return pase_elite_activo
 
 
-func costo_pase_elite() -> float:
-	return PASE_ELITE_COSTO
+func obtener_volantes_adquiridos() -> Array:
+	var lista: Array = [
+		{"id": "madera_cromo", "label": "Madera y Cromo"},
+	]
+	if "volante_pantera" in volantes_desbloqueados:
+		lista.append({"id": "volante_pantera", "label": "Volante Pantera"})
+	return lista
+
+
+func desbloquear_volante(vid: String) -> void:
+	if vid.is_empty() or vid == "original":
+		return
+	if not (vid in volantes_desbloqueados):
+		volantes_desbloqueados.append(vid)
+		save_local(true)
+
+
+func costo_pase_elite() -> int:
+	return PASE_ELITE_COSTO_ESMERALDAS
 
 
 func recompensas_pase() -> Array:
@@ -982,15 +1053,19 @@ func recompensas_pase() -> Array:
 func comprar_pase_elite() -> bool:
 	if pase_elite_activo:
 		return false
-	if dinero < PASE_ELITE_COSTO:
+	var es_owner := es_creador_principal()
+	if not es_owner and esmeraldas < PASE_ELITE_COSTO_ESMERALDAS:
 		return false
-	dinero -= PASE_ELITE_COSTO
+	if esmeraldas >= PASE_ELITE_COSTO_ESMERALDAS:
+		esmeraldas -= PASE_ELITE_COSTO_ESMERALDAS
+	elif not es_owner:
+		return false
 	pase_elite_activo = true
 	pase_elite_desde = fecha_hoy()
 	pase_elite_ultimo_reclamo = "" # Permite reclamar el primer día justo después de comprar.
 	pase_elite_dias_reclamados = 0
 	save_local(true)
-	print("[DatosUsuario] Pase Elite activado. Efectivo restante: ", dinero)
+	print("[DatosUsuario] Pase Elite activado. Esmeraldas restantes: ", esmeraldas)
 	return true
 
 
@@ -1004,6 +1079,8 @@ func fecha_hoy() -> String:
 func puede_reclamar_pase() -> bool:
 	if not pase_elite_activo:
 		return false
+	if es_creador_principal():
+		return true
 	return pase_elite_ultimo_reclamo != fecha_hoy()
 
 
@@ -1031,8 +1108,35 @@ func reclamar_pase_diario() -> Dictionary:
 	var dia := dia_pase_actual()
 	var premio := recompensa_pase_dia(dia)
 	var monedas := float(premio.get("monedas", 0.0))
+	var esm_premio := int(premio.get("esmeraldas", 0))
+	var pases_premio := int(premio.get("pases_mapa", 0))
 	var xp := int(premio.get("experiencia", 0))
+	var tarjeta_premio_id := str(premio.get("tarjeta_id", ""))
+	var tarjeta_premio_url := str(premio.get("tarjeta_url", ""))
+	var acc_id := str(premio.get("accesorio_id", ""))
+	var acc_nombre := str(premio.get("accesorio_nombre", ""))
+	var acc_slot := str(premio.get("accesorio_slot", "espalda"))
+	var vol_id := str(premio.get("volante_id", ""))
+	var vol_nombre := str(premio.get("volante_nombre", ""))
 	dinero += monedas
+	esmeraldas += esm_premio
+	pases_mapa += pases_premio
+	if not tarjeta_premio_url.is_empty():
+		tarjeta_id = tarjeta_premio_id
+		tarjeta_url = tarjeta_premio_url
+		if not tarjeta_premio_id.is_empty():
+			var cfg_t := ConfigFile.new()
+			cfg_t.load("user://tienda_compras.cfg")
+			cfg_t.set_value("compras", tarjeta_premio_id, true)
+			cfg_t.save("user://tienda_compras.cfg")
+	if not acc_id.is_empty():
+		if not (acc_id in accesorios_desbloqueados):
+			accesorios_desbloqueados.append(acc_id)
+		apariencia_jugador[acc_slot] = acc_id
+		emit_signal("apariencia_cambiada", apariencia_jugador.duplicate(true))
+	if not vol_id.is_empty():
+		if not (vol_id in volantes_desbloqueados):
+			volantes_desbloqueados.append(vol_id)
 	pase_elite_ultimo_reclamo = fecha_hoy()
 	pase_elite_dias_reclamados += 1
 	# Se usa la base para no duplicar el bono de experiencia del pase.
@@ -1041,6 +1145,14 @@ func reclamar_pase_diario() -> Dictionary:
 	return {
 		"dia": dia,
 		"monedas": monedas,
+		"esmeraldas": esm_premio,
+		"pases_mapa": pases_premio,
+		"tarjeta_id": tarjeta_premio_id,
+		"tarjeta_url": tarjeta_premio_url,
+		"accesorio_id": acc_id,
+		"accesorio_nombre": acc_nombre,
+		"volante_id": vol_id,
+		"volante_nombre": vol_nombre,
 		"experiencia": xp,
 		"bono": bool(premio.get("bono", false)),
 		"dias_totales": pase_elite_dias_reclamados,
@@ -1059,10 +1171,10 @@ func segundos_hasta_proximo_pase() -> int:
 
 
 func _otorgar_premios_nivel(n: int) -> void:
-	var premio_esmeraldas = n
+	var premio_esmeraldas := 1 if n < 5 else (2 if n < 10 else 3)
 	esmeraldas += premio_esmeraldas
 	
-	var premio_monedas = 100 + (n - 1) * 50
+	var premio_monedas := 15000 + (n - 1) * 5000
 	dinero += premio_monedas
 	
 	# Mostrar celebraciÃ³n en pantalla completa
@@ -1165,7 +1277,7 @@ func _mostrar_celebracion_nivel(n: int, prem_esm: int, prem_mon: int) -> void:
 	mon_vbox.add_child(mon_icon)
 
 	var mon_lbl = Label.new()
-	mon_lbl.text = "+$%d COP" % prem_mon
+	mon_lbl.text = "+$ %d" % prem_mon
 	mon_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	mon_lbl.add_theme_font_size_override("font_size", 28)
 	mon_lbl.add_theme_color_override("font_color", Color(0.20, 0.80, 1.00)) # Azul
