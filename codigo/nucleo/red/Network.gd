@@ -101,6 +101,60 @@ func _ready() -> void:
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 	_check_dedicated_cmdline()
+	_iniciar_presencia_global()
+
+var _http_presence: HTTPRequest = null
+var _presence_timer: Timer = null
+
+func _iniciar_presencia_global() -> void:
+	if is_dedicated_vps or ("--server" in OS.get_cmdline_args()):
+		return
+	_http_presence = HTTPRequest.new()
+	_http_presence.name = "PresenceHTTP"
+	add_child(_http_presence)
+
+	_presence_timer = Timer.new()
+	_presence_timer.wait_time = 20.0
+	_presence_timer.autostart = true
+	_presence_timer.timeout.connect(_enviar_presencia_global)
+	add_child(_presence_timer)
+	get_tree().create_timer(2.0).timeout.connect(_enviar_presencia_global)
+
+func _enviar_presencia_global() -> void:
+	if _http_presence == null or _http_presence.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
+	var du = get_node_or_null("/root/DatosUsuario")
+	var uid := ""
+	var pname := "Conductor"
+	var lvl := 0
+	var disc := ""
+	var prov := ""
+	if du:
+		uid = str(du.get("id_usuario") if du.get("id_usuario") else "")
+		if not str(du.get("nombre_usuario") if du.get("nombre_usuario") else "").strip_edges().is_empty():
+			pname = str(du.get("nombre_usuario")).strip_edges()
+		lvl = int(du.get("nivel") if du.get("nivel") != null else 0)
+		disc = str(du.get("discord_username") if du.get("discord_username") else "")
+		prov = str(du.get("proveedor_auth") if du.get("proveedor_auth") else "")
+	if uid.is_empty():
+		uid = OS.get_unique_id()
+
+	var estado := "En menú"
+	if not current_room_code.is_empty():
+		estado = "En sala " + current_room_code
+	elif partida_en_curso:
+		estado = "En ruta (Solo)"
+
+	var base := vps_signaling_url.replace("wss://", "https://").replace("ws://", "http://")
+	var payload := JSON.stringify({
+		"id": uid,
+		"name": pname,
+		"level": lvl,
+		"discord": disc,
+		"provider": prov,
+		"status": estado,
+	})
+	_http_presence.request(base + "/presence", ["Content-Type: application/json"], HTTPClient.METHOD_POST, payload)
 
 func _check_dedicated_cmdline() -> void:
 	var args := OS.get_cmdline_args()
