@@ -102,6 +102,7 @@ func _ready() -> void:
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 	_check_dedicated_cmdline()
 	_iniciar_presencia_global()
+	_iniciar_notificaciones_globales()
 
 var _http_presence: HTTPRequest = null
 var _presence_timer: Timer = null
@@ -246,6 +247,238 @@ func _mostrar_overlay_moderacion(titulo: String, cuerpo: String, es_ban: bool) -
 	)
 	vbox.add_child(btn)
 	get_tree().root.add_child(layer)
+
+var _http_notif: HTTPRequest = null
+var _http_notif_img: HTTPRequest = null
+var _notif_overlay: CanvasLayer = null
+var _notif_pending: Dictionary = {}
+
+func _iniciar_notificaciones_globales() -> void:
+	if is_dedicated_vps or ("--server" in OS.get_cmdline_args()):
+		return
+	_http_notif = HTTPRequest.new()
+	_http_notif.name = "GlobalNotifHTTP"
+	_http_notif.request_completed.connect(_on_global_notif_completed)
+	add_child(_http_notif)
+	get_tree().create_timer(3.0).timeout.connect(func():
+		if is_instance_valid(_http_notif):
+			_http_notif.request("http://%s:8080/notifications/active" % vps_ip)
+	)
+
+func _notif_ya_vista(id: String) -> bool:
+	if id.is_empty():
+		return false
+	var cfg := ConfigFile.new()
+	if cfg.load("user://notif_seen.cfg") != OK:
+		return false
+	var seen: Array = cfg.get_value("notifs", "seen", [])
+	return id in seen
+
+func _marcar_notif_vista(id: String) -> void:
+	if id.is_empty():
+		return
+	var cfg := ConfigFile.new()
+	cfg.load("user://notif_seen.cfg")
+	var seen: Array = cfg.get_value("notifs", "seen", [])
+	if not (id in seen):
+		seen.append(id)
+	if seen.size() > 50:
+		seen = seen.slice(seen.size() - 50)
+	cfg.set_value("notifs", "seen", seen)
+	cfg.save("user://notif_seen.cfg")
+
+func _on_global_notif_completed(_result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if response_code != 200 or body.is_empty():
+		return
+	var parsed = JSON.parse_string(body.get_string_from_utf8())
+	if typeof(parsed) != TYPE_DICTIONARY or not parsed.get("ok", false):
+		return
+	var list: Array = parsed.get("notifications", [])
+	for item in list:
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		if not bool(item.get("active", true)):
+			continue
+		if not bool(item.get("show_on_game", true)):
+			continue
+		var nid := str(item.get("id", ""))
+		if _notif_ya_vista(nid):
+			continue
+		_notif_pending = item
+		var img_url := str(item.get("image_url", "")).strip_edges()
+		if img_url.begins_with("http"):
+			_http_notif_img = HTTPRequest.new()
+			_http_notif_img.name = "GlobalNotifImgHTTP"
+			_http_notif_img.request_completed.connect(_on_global_notif_img_completed)
+			add_child(_http_notif_img)
+			_http_notif_img.request(img_url)
+		else:
+			_mostrar_overlay_notificacion(_notif_pending, null)
+		break
+
+func _on_global_notif_img_completed(_result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	var tex: Texture2D = null
+	if response_code == 200 and not body.is_empty():
+		var img := Image.new()
+		if img.load_png_from_buffer(body) == OK or img.load_jpg_from_buffer(body) == OK or img.load_webp_from_buffer(body) == OK:
+			tex = ImageTexture.create_from_image(img)
+	if is_instance_valid(_http_notif_img):
+		_http_notif_img.queue_free()
+		_http_notif_img = null
+	_mostrar_overlay_notificacion(_notif_pending, tex)
+
+func _reproducir_sonido_notificacion() -> void:
+	var sample_rate := 22050
+	var duration := 0.55
+	var num_samples := int(sample_rate * duration)
+	var data := PackedByteArray()
+	data.resize(num_samples * 2)
+	var freqs := [523.25, 659.25, 783.99]
+	for i in range(num_samples):
+		var t := float(i) / float(sample_rate)
+		var val := 0.0
+		for idx in range(freqs.size()):
+			var start_t := idx * 0.11
+			if t >= start_t:
+				var local_t := t - start_t
+				var env := exp(-local_t * 7.5) * minf(1.0, local_t / 0.015)
+				val += sin(TAU * freqs[idx] * local_t) * env * 0.25
+		var s := clampi(int(val * 32767.0), -32767, 32767)
+		data[i * 2] = s & 0xFF
+		data[i * 2 + 1] = (s >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sample_rate
+	wav.data = data
+	var player := AudioStreamPlayer.new()
+	player.stream = wav
+	player.volume_db = -4.0
+	add_child(player)
+	player.finished.connect(player.queue_free)
+	player.play()
+
+func _mostrar_overlay_notificacion(notif: Dictionary, tex: Texture2D) -> void:
+	if is_instance_valid(_notif_overlay):
+		_notif_overlay.queue_free()
+	var nid := str(notif.get("id", ""))
+	var layer := CanvasLayer.new()
+	layer.layer = 115
+	_notif_overlay = layer
+
+	var bg := ColorRect.new()
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.color = Color(0.03, 0.04, 0.05, 0.84)
+	layer.add_child(bg)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(760, 420)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.07, 0.08, 0.95)
+	sb.border_color = Color(0.78, 0.81, 0.85, 0.25)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(12)
+	sb.shadow_color = Color(0, 0, 0, 0.55)
+	sb.shadow_size = 6
+	sb.set_content_margin_all(26)
+	panel.add_theme_stylebox_override("panel", sb)
+	panel.modulate.a = 0.0
+	panel.scale = Vector2(0.92, 0.92)
+	center.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 16)
+	panel.add_child(vbox)
+
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
+	vbox.add_child(header)
+
+	var badge_lbl := Label.new()
+	badge_lbl.text = "  %s  " % str(notif.get("badge", "COMUNICADO OFICIAL")).to_upper()
+	badge_lbl.add_theme_font_size_override("font_size", 16)
+	badge_lbl.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
+	var badge_sb := StyleBoxFlat.new()
+	badge_sb.bg_color = Color(0.88, 0.68, 0.28, 0.16)
+	badge_sb.border_color = Color(0.88, 0.68, 0.28, 0.65)
+	badge_sb.set_border_width_all(1)
+	badge_sb.set_corner_radius_all(8)
+	badge_sb.set_content_margin_all(6)
+	badge_lbl.add_theme_stylebox_override("normal", badge_sb)
+	header.add_child(badge_lbl)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(spacer)
+
+	var close_x := Button.new()
+	close_x.text = "✕"
+	close_x.custom_minimum_size = Vector2(44, 40)
+	var x_sb := StyleBoxFlat.new()
+	x_sb.bg_color = Color(0.78, 0.28, 0.26, 0.22)
+	x_sb.border_color = Color(0.78, 0.28, 0.26, 0.95)
+	x_sb.set_border_width_all(1)
+	x_sb.set_corner_radius_all(8)
+	close_x.add_theme_stylebox_override("normal", x_sb)
+	close_x.add_theme_font_size_override("font_size", 20)
+	header.add_child(close_x)
+
+	if tex != null:
+		var img_rect := TextureRect.new()
+		img_rect.texture = tex
+		img_rect.custom_minimum_size = Vector2(700, 220)
+		img_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		img_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		vbox.add_child(img_rect)
+
+	var lbl_t := Label.new()
+	lbl_t.text = str(notif.get("title", "Anuncio de Nuestra Tierra 2.0"))
+	lbl_t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_t.add_theme_font_size_override("font_size", 32)
+	lbl_t.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 1.0))
+	vbox.add_child(lbl_t)
+
+	var lbl_b := Label.new()
+	lbl_b.text = str(notif.get("message", ""))
+	lbl_b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_b.add_theme_font_size_override("font_size", 22)
+	lbl_b.add_theme_color_override("font_color", Color(0.78, 0.81, 0.85, 0.92))
+	vbox.add_child(lbl_b)
+
+	var footer := HBoxContainer.new()
+	footer.alignment = BoxContainer.ALIGNMENT_END
+	vbox.add_child(footer)
+
+	var btn := Button.new()
+	btn.text = "Entendido / Cerrar"
+	btn.custom_minimum_size = Vector2(240, 50)
+	var btn_sb := StyleBoxFlat.new()
+	btn_sb.bg_color = Color(0.88, 0.68, 0.28, 0.92)
+	btn_sb.set_corner_radius_all(10)
+	btn.add_theme_stylebox_override("normal", btn_sb)
+	btn.add_theme_color_override("font_color", Color(0.06, 0.07, 0.08, 1.0))
+	btn.add_theme_font_size_override("font_size", 22)
+	footer.add_child(btn)
+
+	var cerrar := func():
+		_marcar_notif_vista(nid)
+		if is_instance_valid(layer):
+			layer.queue_free()
+
+	close_x.pressed.connect(cerrar)
+	btn.pressed.connect(cerrar)
+
+	get_tree().root.add_child(layer)
+	panel.pivot_offset = panel.custom_minimum_size * 0.5
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(panel, "modulate:a", 1.0, 0.3).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(panel, "scale", Vector2.ONE, 0.32).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+	if bool(notif.get("play_sound", true)):
+		_reproducir_sonido_notificacion()
 
 func _check_dedicated_cmdline() -> void:
 	var args := OS.get_cmdline_args()

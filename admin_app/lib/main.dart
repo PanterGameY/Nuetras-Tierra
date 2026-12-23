@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'api_client.dart';
 import 'platform_helper.dart';
 import 'ui_theme.dart';
+import 'studio_tabs.dart';
 
 void main() {
   runApp(const NtAdminApp());
@@ -405,6 +406,9 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
       ('jugadores', Icons.verified_user_outlined, 'Beta Testers', BetaTestersTab(api: widget.api)),
       ('comunidad', Icons.campaign_outlined, 'Servidor & Anuncios', ServerTab(api: widget.api)),
       ('comunidad', Icons.gavel_outlined, 'Baneos', BansTab(api: widget.api)),
+      ('liveops', Icons.card_giftcard_outlined, 'LiveOps & Eventos', LiveOpsTab(api: widget.api)),
+      ('liveops', Icons.notifications_active_outlined, 'Notificaciones', NotificationsTab(api: widget.api)),
+      ('infra', Icons.dns_outlined, 'VPS & Seguridad', InfraTab(api: widget.api)),
       ('webadmin', Icons.public_outlined, 'Web & Galería', WebMediaTab(api: widget.api)),
       ('staff', Icons.admin_panel_settings_outlined, 'Staff & Roles', StaffTab(api: widget.api)),
     ];

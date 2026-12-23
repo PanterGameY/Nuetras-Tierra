@@ -2,6 +2,8 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const os = require("os");
+const { execFile } = require("child_process");
 const { createDiscordTicketBot, resolveSupportPersona } = require("./discord-tickets-bot");
 
 const PORT = Number(process.env.ADMIN_PORT || 4177);
@@ -27,6 +29,8 @@ const ALL_SECTIONS = [
   "tickets_reportes",
   "comunidad",
   "jugadores",
+  "liveops",
+  "infra",
   "webadmin",
   "medios",
   "staff",
@@ -1425,6 +1429,17 @@ const server = http.createServer(async (req, res) => {
           updatedAt: new Date().toISOString(),
         });
         addLog("web-jugador", pid, `Perfil actualizado (${Object.keys(patch).join(", ")})`, me.name);
+        if (!Array.isArray(store.economy_audit)) store.economy_audit = [];
+        store.economy_audit.unshift({
+          id: "ECO-" + Date.now(),
+          player_id: pid,
+          player_name: patch.nombre || pid,
+          monedas: patch.monedas,
+          esmeraldas: patch.esmeraldas,
+          staff: me.name,
+          ts: Date.now(),
+        });
+        if (store.economy_audit.length > 200) store.economy_audit.length = 200;
         saveStore();
         return sendJson(res, 200, { ok: true });
       }
@@ -2078,6 +2093,270 @@ const server = http.createServer(async (req, res) => {
         addLog("moderacion", bid, req.method === "DELETE" ? "Desbaneado" : `Baneo actualizado (${data?.duration_hours ?? "Permanente"}h)`, me.name);
         saveStore();
         return sendJson(res, r.ok ? 200 : 400, r.data || { ok: r.ok });
+      }
+
+      // ── LiveOps, Economía, Remote Config, Omnicanal, VPS y Seguridad ───
+      if (pathname === "/api/economy/audit" && req.method === "GET") {
+        if (!requirePerm("jugadores")) return;
+        return sendJson(res, 200, { ok: true, logs: (store.economy_audit || []).slice(0, 100) });
+      }
+
+      if (pathname === "/api/notifications" && req.method === "GET") {
+        if (!requirePerm("liveops")) return;
+        const list = await getWebCollection("notificaciones_globales").catch(() => []);
+        list.sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
+        return sendJson(res, 200, { ok: true, notifications: list });
+      }
+      if (pathname === "/api/notifications" && req.method === "POST") {
+        if (!requirePerm("liveops")) return;
+        const data = await readBody(req);
+        const id = "NOTIF-" + Date.now();
+        const item = {
+          id,
+          title: String(data.title || "").trim().slice(0, 120),
+          message: String(data.message || "").trim().slice(0, 1200),
+          image_url: String(data.image_url || "").trim().slice(0, 500),
+          badge: String(data.badge || "AVISO").trim().slice(0, 30),
+          play_sound: data.play_sound !== false,
+          show_on_web: data.show_on_web !== false,
+          show_on_game: data.show_on_game !== false,
+          active: data.active !== false,
+          created_at: Date.now(),
+          created_by: me.name,
+        };
+        if (!item.title || !item.message) return sendJson(res, 400, { ok: false, error: "Título y mensaje requeridos." });
+        await upsertWebDoc("notificaciones_globales", id, item);
+        await remoteRequest("/admin/notifications", { method: "POST", body: item });
+        addLog("notificaciones", item.title, "Notificación publicada", me.name);
+        saveStore();
+        return sendJson(res, 201, { ok: true, notification: item });
+      }
+      const notifMatch = pathname.match(/^\/api\/notifications\/([^/]+)$/);
+      if (notifMatch && (req.method === "PATCH" || req.method === "DELETE")) {
+        if (!requirePerm("liveops")) return;
+        const nid = decodeURIComponent(notifMatch[1]);
+        if (req.method === "DELETE") {
+          await deleteWebDoc("notificaciones_globales", nid);
+          await remoteRequest(`/admin/notifications/${encodeURIComponent(nid)}`, { method: "DELETE" });
+          return sendJson(res, 200, { ok: true });
+        }
+        const data = await readBody(req);
+        const updated = await upsertWebDoc("notificaciones_globales", nid, { active: Boolean(data.active) });
+        await remoteRequest("/admin/notifications", { method: "POST", body: updated });
+        return sendJson(res, 200, { ok: true, notification: updated });
+      }
+
+      if (pathname === "/api/codes" && req.method === "GET") {
+        if (!requirePerm("liveops")) return;
+        const codes = await getWebCollection("codigos_promo").catch(() => []);
+        return sendJson(res, 200, { ok: true, codes });
+      }
+      if (pathname === "/api/codes" && req.method === "POST") {
+        if (!requirePerm("liveops")) return;
+        const data = await readBody(req);
+        const code = String(data.code || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 24);
+        if (!code) return sendJson(res, 400, { ok: false, error: "Código inválido." });
+        const saved = await upsertWebDoc("codigos_promo", code, {
+          codigo: code,
+          monedas: Number(data.monedas || 0),
+          esmeraldas: Number(data.esmeraldas || 0),
+          max_usos: Number(data.max_usos || 100),
+          usos_actuales: 0,
+          activo: true,
+          expira_en: data.expira_en || null,
+          creado_por: me.name,
+          creado_en: new Date().toISOString(),
+        });
+        addLog("liveops", code, `Código creado (${saved.monedas} monedas, ${saved.esmeraldas} esmeraldas)`, me.name);
+        saveStore();
+        return sendJson(res, 201, { ok: true, code: saved });
+      }
+      const codeDelMatch = pathname.match(/^\/api\/codes\/([^/]+)$/);
+      if (codeDelMatch && req.method === "DELETE") {
+        if (!requirePerm("liveops")) return;
+        const code = decodeURIComponent(codeDelMatch[1]).toUpperCase();
+        await deleteWebDoc("codigos_promo", code);
+        addLog("liveops", code, "Código eliminado.", me.name);
+        saveStore();
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname === "/api/game/config" && req.method === "GET") {
+        if (!requirePerm("liveops")) return;
+        const r = await remoteRequest("/admin/config");
+        return sendJson(res, r.ok ? 200 : 500, r.data || { ok: false, error: r.error });
+      }
+      if (pathname === "/api/game/config" && req.method === "PUT") {
+        if (!requirePerm("liveops")) return;
+        const data = await readBody(req);
+        const r = await remoteRequest("/admin/config", { method: "PUT", body: data });
+        if (r.ok && r.data?.config) {
+          await upsertWebDoc("settings", "game", { ...r.data.config, actualizado_en: new Date().toISOString() }).catch(() => null);
+        }
+        addLog("remote-config", "juego", "Configuración remota actualizada.", me.name);
+        saveStore();
+        return sendJson(res, r.ok ? 200 : 400, r.data || { ok: false, error: r.error });
+      }
+
+      if (pathname === "/api/publish/omnichannel" && req.method === "POST") {
+        if (!requirePerm("liveops")) return;
+        const data = await readBody(req);
+        const title = String(data.title || "").trim().slice(0, 120);
+        const message = String(data.message || "").trim().slice(0, 1800);
+        const version = String(data.version || "").trim().slice(0, 32);
+        if (!title || !message) return sendJson(res, 400, { ok: false, error: "Título y mensaje requeridos." });
+        const results = { game: false, web: false, discord: false };
+
+        if (data.send_game !== false) {
+          const gr = await remoteRequest("/admin/announcements", {
+            method: "POST",
+            body: { title, message, priority: "importante", kind: "actualizacion", author: "Panter Studio", active: true },
+          });
+          results.game = Boolean(gr.ok);
+        }
+        if (data.send_web !== false) {
+          const wid = "upd-" + Date.now();
+          await upsertWebDoc("actualizaciones", wid, {
+            titulo: title,
+            descripcion: message,
+            version,
+            fecha: new Date().toISOString(),
+            autor: "Panter Studio",
+          }).then(() => { results.web = true; }).catch(() => null);
+        }
+        if (data.send_discord !== false && DISCORD_BOT_TOKEN) {
+          const chId = String(data.discord_channel_id || "1475957590902181919");
+          await discordApi(`/channels/${encodeURIComponent(chId)}/messages`, {
+            method: "POST",
+            body: {
+              embeds: [{
+                title: version ? `${title} (${version})` : title,
+                description: message,
+                color: 0xe0ad47,
+                footer: { text: "Panter Studio • Actualización Oficial" },
+                timestamp: new Date().toISOString(),
+              }],
+            },
+          }).then(() => { results.discord = true; }).catch(() => null);
+        }
+        addLog("omnichannel", title, `Juego:${results.game} Web:${results.web} Discord:${results.discord}`, me.name);
+        saveStore();
+        return sendJson(res, 200, { ok: true, results });
+      }
+
+      if (pathname === "/api/anticheat" && req.method === "GET") {
+        if (!requirePerm("infra")) return;
+        const r = await remoteRequest("/admin/anticheat");
+        return sendJson(res, r.ok ? 200 : 500, r.data || { ok: false, alerts: [] });
+      }
+
+      if (pathname === "/api/chat/history" && req.method === "GET") {
+        if (!requirePerm("comunidad")) return;
+        const r = await remoteRequest("/admin/chat");
+        return sendJson(res, r.ok ? 200 : 500, r.data || { ok: false, messages: [] });
+      }
+
+      const roomMsgApi = pathname.match(/^\/api\/rooms\/([^/]+)\/message$/);
+      if (roomMsgApi && req.method === "POST") {
+        if (!requirePerm("comunidad")) return;
+        const code = decodeURIComponent(roomMsgApi[1]).toUpperCase();
+        const data = await readBody(req);
+        const r = await remoteRequest(`/admin/rooms/${encodeURIComponent(code)}/message`, { method: "POST", body: { message: data.message } });
+        return sendJson(res, r.ok ? 200 : 400, r.data || { ok: r.ok });
+      }
+
+      if (pathname === "/api/vps/metrics" && req.method === "GET") {
+        if (!requirePerm("infra")) return;
+        const runCmd = (cmd, args) => new Promise((resolve) => {
+          execFile(cmd, args, { timeout: 3000 }, (err, stdout) => resolve(err ? "" : String(stdout || "").trim()));
+        });
+        const [sDed, sSig, sAdm, sWeb, diskLine] = await Promise.all([
+          runCmd("systemctl", ["is-active", "nt-dedicated"]),
+          runCmd("systemctl", ["is-active", "nt-signaling"]),
+          runCmd("systemctl", ["is-active", "nt-admin"]),
+          runCmd("systemctl", ["is-active", "panterstudio-web"]),
+          runCmd("df", ["-h", "/"]),
+        ]);
+        const totalMem = os.totalmem();
+        const freeMem = os.freemem();
+        return sendJson(res, 200, {
+          ok: true,
+          uptime_sec: Math.round(os.uptime()),
+          cpu_cores: os.cpus().length || 1,
+          load_avg: os.loadavg(),
+          mem_total_mb: Math.round(totalMem / 1048576),
+          mem_used_mb: Math.round((totalMem - freeMem) / 1048576),
+          disk_summary: diskLine.split("\n")[1] || "",
+          services: {
+            "nt-dedicated": sDed || "unknown",
+            "nt-signaling": sSig || "unknown",
+            "nt-admin": sAdm || "unknown",
+            "panterstudio-web": sWeb || "unknown",
+          },
+        });
+      }
+
+      if (pathname === "/api/vps/restart" && req.method === "POST") {
+        if (!isOwner && me.rank_id !== "fundador") return sendJson(res, 403, { ok: false, error: "Solo el Fundador puede reiniciar servicios." });
+        const data = await readBody(req);
+        const svc = String(data.service || "");
+        if (!["nt-dedicated", "nt-signaling"].includes(svc)) {
+          return sendJson(res, 400, { ok: false, error: "Servicio no permitido." });
+        }
+        execFile("systemctl", ["restart", svc], { timeout: 8000 }, () => {});
+        addLog("vps", svc, "Reinicio solicitado desde el panel.", me.name);
+        saveStore();
+        return sendJson(res, 200, { ok: true, message: `Reiniciando ${svc}...` });
+      }
+
+      if (pathname === "/api/sessions" && req.method === "GET") {
+        if (!isOwner && me.rank_id !== "fundador") return sendJson(res, 403, { ok: false, error: "Solo el Fundador." });
+        const list = [];
+        for (const [tok, sess] of sessions.entries()) {
+          const u = store.staff.find((x) => x.id === sess.userId);
+          list.push({
+            prefix: tok.slice(0, 10),
+            user_name: u?.name || sess.userId,
+            email: u?.email || "",
+            expires_at: sess.expiresAt,
+          });
+        }
+        return sendJson(res, 200, { ok: true, sessions: list });
+      }
+
+      const sessDelMatch = pathname.match(/^\/api\/sessions\/([^/]+)$/);
+      if (sessDelMatch && req.method === "DELETE") {
+        if (!isOwner && me.rank_id !== "fundador") return sendJson(res, 403, { ok: false, error: "Solo el Fundador." });
+        const prefix = decodeURIComponent(sessDelMatch[1]);
+        for (const tok of Array.from(sessions.keys())) {
+          if (tok.startsWith(prefix)) sessions.delete(tok);
+        }
+        addLog("seguridad", prefix, "Sesión revocada manualmente.", me.name);
+        saveStore();
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname === "/api/backup/full" && req.method === "GET") {
+        if (!isOwner && me.rank_id !== "fundador") return sendJson(res, 403, { ok: false, error: "Solo el Fundador." });
+        const [conductores, perfiles, bansRes, cfgRes] = await Promise.all([
+          getWebCollection("conductores").catch(() => []),
+          supabaseReq("/perfiles?select=*&limit=1000").catch(() => []),
+          remoteRequest("/admin/bans").catch(() => ({ data: { bans: [] } })),
+          remoteRequest("/admin/config").catch(() => ({ data: { config: {} } })),
+        ]);
+        const payload = {
+          exported_at: new Date().toISOString(),
+          store,
+          bans: bansRes.data?.bans || [],
+          remote_config: cfgRes.data?.config || {},
+          conductores,
+          perfiles,
+        };
+        res.writeHead(200, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="nuestra-tierra-full-backup.json"',
+        });
+        return res.end(JSON.stringify(payload, null, 2));
       }
 
       const reportStatusMatch = pathname.match(/^\/api\/reports\/([^/]+)\/status$/);

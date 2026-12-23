@@ -204,4 +204,54 @@ class ApiClient {
 
   Future<void> unbanPlayer(String id) =>
       request('DELETE', '/api/moderation/bans/${Uri.encodeComponent(id)}');
+
+  // --- LiveOps & Códigos Promo ---
+  Future<Map<String, dynamic>> getCodes() => request('GET', '/api/codes');
+  Future<Map<String, dynamic>> createCode({
+    required String code,
+    int monedas = 0,
+    int esmeraldas = 0,
+    int maxUses = 100,
+  }) =>
+      request('POST', '/api/codes', body: {
+        'code': code,
+        'monedas': monedas,
+        'esmeraldas': esmeraldas,
+        'max_usos': maxUses,
+      });
+  Future<void> deleteCode(String code) =>
+      request('DELETE', '/api/codes/${Uri.encodeComponent(code)}');
+
+  // --- VPS & Seguridad ---
+  Future<Map<String, dynamic>> getVpsMetrics() => request('GET', '/api/vps/metrics');
+  Future<Map<String, dynamic>> restartVpsService(String service) =>
+      request('POST', '/api/vps/restart', body: {'service': service});
+  Future<Map<String, dynamic>> getSessions() => request('GET', '/api/sessions');
+  Future<void> revokeSession(String prefix) =>
+      request('DELETE', '/api/sessions/${Uri.encodeComponent(prefix)}');
+
+  // --- Notificaciones Globales (Web + Juego) ---
+  Future<Map<String, dynamic>> getNotifications() => request('GET', '/api/notifications');
+  Future<Map<String, dynamic>> createNotification({
+    required String title,
+    required String message,
+    String imageUrl = '',
+    String badge = 'ANUNCIO',
+    bool playSound = true,
+    bool showOnWeb = true,
+    bool showOnGame = true,
+  }) =>
+      request('POST', '/api/notifications', body: {
+        'title': title,
+        'message': message,
+        'image_url': imageUrl,
+        'badge': badge,
+        'play_sound': playSound,
+        'show_on_web': showOnWeb,
+        'show_on_game': showOnGame,
+      });
+  Future<void> toggleNotification(String id, bool active) =>
+      request('PATCH', '/api/notifications/${Uri.encodeComponent(id)}', body: {'active': active});
+  Future<void> deleteNotification(String id) =>
+      request('DELETE', '/api/notifications/${Uri.encodeComponent(id)}');
 }
