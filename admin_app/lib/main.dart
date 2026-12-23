@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'api_client.dart';
 import 'platform_helper.dart';
+import 'ui_theme.dart';
 
 void main() {
   runApp(const NtAdminApp());
@@ -269,14 +270,15 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 400),
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
+      body: AmbientCockpitBg(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: GlassCard(
+                glow: true,
+                padding: const EdgeInsets.all(28),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -284,28 +286,29 @@ class _LoginScreenState extends State<LoginScreen> {
                     Row(
                       children: [
                         Container(
-                          width: 44,
-                          height: 44,
+                          width: 48,
+                          height: 48,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: _amber,
-                            borderRadius: BorderRadius.circular(10),
+                            gradient: const LinearGradient(colors: [kAmber, Color(0xFFF3C969)]),
+                            borderRadius: BorderRadius.circular(12),
+                            boxShadow: [BoxShadow(color: kAmber.withAlpha(90), blurRadius: 16)],
                           ),
-                          child: const Text('NT', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 18)),
+                          child: const Text('NT', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 19)),
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 14),
                         const Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('NUESTRA TIERRA 2.0', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: _amber)),
+                              Text('NUESTRA TIERRA 2.0', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: kAmber, letterSpacing: 0.6)),
                               Text('Centro de Soporte y Administración', style: TextStyle(fontSize: 12, color: Colors.white60)),
                             ],
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 22),
+                    const SizedBox(height: 24),
                     TextField(
                       controller: _emailCtrl,
                       keyboardType: TextInputType.emailAddress,
@@ -340,32 +343,31 @@ class _LoginScreenState extends State<LoginScreen> {
                       controlAffinity: ListTileControlAffinity.leading,
                     ),
                     if (_error != null) ...[
-                      Text(_error!, style: const TextStyle(color: _crimson, fontSize: 13)),
+                      Text(_error!, style: const TextStyle(color: kCrimson, fontSize: 13)),
                       const SizedBox(height: 10),
                     ],
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: _amber,
-                        foregroundColor: Colors.black,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
+                    const SizedBox(height: 4),
+                    GlassButton(
                       onPressed: _loading ? null : _submit,
-                      child: _loading
-                          ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Text('Entrar con Correo', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                      child: Center(
+                        child: _loading
+                            ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
+                            : const Text('Entrar con Correo', style: TextStyle(fontSize: 15)),
+                      ),
                     ),
                     const SizedBox(height: 10),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF5865F2),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
+                    GlassButton(
+                      color: const Color(0xFF5865F2),
+                      textColor: Colors.white,
                       onPressed: _loading ? null : _loginWithDiscord,
-                      icon: const Icon(Icons.discord, size: 20),
-                      label: const Text('Iniciar sesión con Discord', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.discord, size: 20),
+                          SizedBox(width: 8),
+                          Text('Iniciar sesión con Discord', style: TextStyle(fontSize: 14)),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -412,40 +414,193 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     final safeIdx = _tab.clamp(0, visibleTabs.length - 1);
 
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: _cardDark,
-        elevation: 0,
-        title: Text('NT Admin • ${widget.user['name'] ?? 'Staff'}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-        actions: [
-          IconButton(
-            tooltip: 'Cerrar sesión',
-            icon: const Icon(Icons.logout, color: _crimson),
-            onPressed: widget.onLogout,
-          ),
-        ],
-      ),
-      body: Row(
-        children: [
-          if (wide)
-            NavigationRail(
-              backgroundColor: _cardDark,
-              selectedIndex: safeIdx,
-              onDestinationSelected: (i) => setState(() => _tab = i),
-              labelType: NavigationRailLabelType.all,
-              selectedIconTheme: const IconThemeData(color: _amber),
-              selectedLabelTextStyle: const TextStyle(color: _amber, fontWeight: FontWeight.bold, fontSize: 12),
-              destinations: visibleTabs
-                  .map((e) => NavigationRailDestination(icon: Icon(e.$2), label: Text(e.$3)))
-                  .toList(),
+      appBar: wide
+          ? null
+          : AppBar(
+              backgroundColor: kCardGlass,
+              elevation: 0,
+              title: Text(visibleTabs[safeIdx].$3, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: kAmber)),
+              actions: [
+                IconButton(
+                  tooltip: 'Cerrar sesión',
+                  icon: const Icon(Icons.logout, color: kCrimson),
+                  onPressed: widget.onLogout,
+                ),
+              ],
             ),
-          Expanded(child: visibleTabs[safeIdx].$4),
-        ],
+      body: AmbientCockpitBg(
+        child: Row(
+          children: [
+            if (wide)
+              Container(
+                width: 248,
+                decoration: const BoxDecoration(
+                  color: Color(0xEB0E1219),
+                  border: Border(right: BorderSide(color: kFrostBorder)),
+                ),
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 20, 18, 16),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 38,
+                            height: 38,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(colors: [kAmber, Color(0xFFF3C969)]),
+                              borderRadius: BorderRadius.circular(10),
+                              boxShadow: [BoxShadow(color: kAmber.withAlpha(70), blurRadius: 12)],
+                            ),
+                            child: const Text('NT', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 16)),
+                          ),
+                          const SizedBox(width: 10),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('NUESTRA TIERRA', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Colors.white)),
+                                Text('PANEL ADMIN 2.0', style: TextStyle(fontSize: 10, color: kAmber, fontWeight: FontWeight.w700, letterSpacing: 1)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1, color: kFrostBorder),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: ListView.builder(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        itemCount: visibleTabs.length,
+                        itemBuilder: (_, i) {
+                          final item = visibleTabs[i];
+                          final active = i == safeIdx;
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Material(
+                              color: Colors.transparent,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () => setState(() => _tab = i),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(10),
+                                    color: active ? kAmber.withAlpha(32) : Colors.transparent,
+                                    border: Border.all(color: active ? kAmber.withAlpha(140) : Colors.transparent),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(item.$2, size: 19, color: active ? kAmber : Colors.white60),
+                                      const SizedBox(width: 11),
+                                      Expanded(
+                                        child: Text(
+                                          item.$3,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                                            color: active ? Colors.white : Colors.white70,
+                                          ),
+                                        ),
+                                      ),
+                                      if (active)
+                                        Container(width: 6, height: 6, decoration: const BoxDecoration(color: kAmber, shape: BoxShape.circle)),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: GlassCard(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Container(width: 8, height: 8, decoration: const BoxDecoration(color: kGreen, shape: BoxShape.circle)),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    '${widget.user['name'] ?? 'Staff'}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${widget.user['rank']?['name'] ?? widget.user['rank_id'] ?? 'Staff'}',
+                              style: const TextStyle(fontSize: 11, color: kAmber),
+                            ),
+                            const SizedBox(height: 10),
+                            GlassButton(
+                              color: kCrimson,
+                              outlined: true,
+                              onPressed: widget.onLogout,
+                              child: const Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [Icon(Icons.logout, size: 15), SizedBox(width: 6), Text('Cerrar Sesión', style: TextStyle(fontSize: 12))],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: Column(
+                children: [
+                  if (wide)
+                    Container(
+                      height: 58,
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      decoration: const BoxDecoration(
+                        color: Color(0xCC0D1016),
+                        border: Border(bottom: BorderSide(color: kFrostBorder)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(visibleTabs[safeIdx].$2, color: kAmber, size: 20),
+                          const SizedBox(width: 10),
+                          Text(
+                            visibleTabs[safeIdx].$3.toUpperCase(),
+                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: 0.8),
+                          ),
+                          const Spacer(),
+                          const StatusPill(label: 'VPS Conectado', color: kGreen, icon: Icons.shield_outlined),
+                        ],
+                      ),
+                    ),
+                  Expanded(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      child: KeyedSubtree(key: ValueKey(safeIdx), child: visibleTabs[safeIdx].$4),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
       bottomNavigationBar: wide
           ? null
           : NavigationBar(
-              backgroundColor: _cardDark,
-              indicatorColor: _amber.withAlpha(45),
+              backgroundColor: kPanelDark,
+              indicatorColor: kAmber.withAlpha(45),
               selectedIndex: safeIdx,
               onDestinationSelected: (i) => setState(() => _tab = i),
               destinations: visibleTabs
@@ -1119,33 +1274,60 @@ class _PlayersTabState extends State<PlayersTab> {
                       itemCount: rows.length,
                       itemBuilder: (ctx, i) {
                         final p = rows[i];
+                        final nombre = (p['nombre'] ?? 'Sin nombre').toString();
+                        final initial = nombre.isNotEmpty ? nombre[0].toUpperCase() : '?';
                         final vehCount = (p['vehiculos_comprados'] is Map) ? (p['vehiculos_comprados'] as Map).length : 0;
                         final mapCount = (p['mapas_comprados'] is List) ? (p['mapas_comprados'] as List).length : 0;
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          child: ListTile(
-                            title: Row(
+                        return GlassCard(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          child: InkWell(
+                            onTap: () => _openPlayerEditor(p),
+                            child: Row(
                               children: [
-                                Text('${p['nombre'] ?? 'Sin nombre'}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                                const SizedBox(width: 8),
-                                if (p['pase_elite_activo'] == true)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(color: _amber.withAlpha(40), borderRadius: BorderRadius.circular(6)),
-                                    child: const Text('ÉLITE', style: TextStyle(color: _amber, fontSize: 10, fontWeight: FontWeight.bold)),
+                                CircleAvatar(
+                                  radius: 21,
+                                  backgroundColor: kAmber.withAlpha(35),
+                                  child: Text(initial, style: const TextStyle(color: kAmber, fontWeight: FontWeight.w800, fontSize: 16)),
+                                ),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Text(nombre, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                                          const SizedBox(width: 8),
+                                          if (p['pase_elite_activo'] == true) const StatusPill(label: 'ÉLITE', color: kAmber),
+                                          const SizedBox(width: 6),
+                                          StatusPill(label: 'Nv.${p['nivel'] ?? 0}', color: kBlue),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 4,
+                                        children: [
+                                          StatusPill(label: '🪙 ${p['monedas'] ?? 0}', color: kAmber),
+                                          StatusPill(label: '💎 ${p['esmeraldas'] ?? 0}', color: kGreen),
+                                          StatusPill(label: '🚛 $vehCount', color: Colors.white70),
+                                          StatusPill(label: '🗺️ $mapCount', color: Colors.white70),
+                                        ],
+                                      ),
+                                    ],
                                   ),
+                                ),
+                                const SizedBox(width: 10),
+                                GlassButton(
+                                  onPressed: () => _openPlayerEditor(p),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [Icon(Icons.tune), SizedBox(width: 6), Text('Fondos / Inv.')],
+                                  ),
+                                ),
                               ],
                             ),
-                            subtitle: Text(
-                              'Nv.${p['nivel'] ?? 0} • 🪙 ${p['monedas'] ?? 0} • 💎 ${p['esmeraldas'] ?? 0} • 🚛 $vehCount • 🗺️ $mapCount • ${p['role'] ?? 'usuario'}',
-                              style: const TextStyle(fontSize: 12, color: Colors.white70),
-                            ),
-                            trailing: ElevatedButton(
-                              style: ElevatedButton.styleFrom(backgroundColor: _amber, foregroundColor: Colors.black),
-                              onPressed: () => _openPlayerEditor(p),
-                              child: const Text('Fondos / Inventario', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                            ),
-                            onTap: () => _openPlayerEditor(p),
                           ),
                         );
                       },
