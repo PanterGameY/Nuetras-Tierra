@@ -75,6 +75,7 @@ var _hud_mp_canvas: CanvasLayer = null
 var _lbl_estado_sala: Label = null
 var _timer_handshake_cliente: Timer = null
 var _intentos_handshake: int = 0
+var _relay_veh_accum: float = 0.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -136,6 +137,71 @@ func _ready() -> void:
 		du.apariencia_cambiada.connect(_on_apariencia_local_cambiada)
 
 	_actualizar_hud_multijugador()
+
+func _physics_process(delta: float) -> void:
+	if not is_inside_tree() or not multiplayer or not multiplayer.has_multiplayer_peer():
+		return
+	if multiplayer.is_server():
+		return
+	var net := get_node_or_null("/root/Network")
+	if not net or net.get("is_dedicated_vps") != true:
+		return
+	_relay_veh_accum += delta
+	if _relay_veh_accum < 0.04:
+		return
+	_relay_veh_accum = 0.0
+	var mi_id := multiplayer.get_unique_id()
+	var veh := _buscar_entidad("Vehiculo_" + str(mi_id))
+	if not is_instance_valid(veh) or not veh.is_multiplayer_authority():
+		return
+	var lin_v := veh.linear_velocity if veh is RigidBody3D else Vector3.ZERO
+	var ang_v := veh.angular_velocity if veh is RigidBody3D else Vector3.ZERO
+	var activo_v := bool(veh.get("activo")) if "activo" in veh else false
+	var emerg_v := bool(veh.get("luces_emergencia")) if "luces_emergencia" in veh else false
+	var dir_i := bool(veh.get("direccional_izquierda")) if "direccional_izquierda" in veh else false
+	var dir_d := bool(veh.get("direccional_derecha")) if "direccional_derecha" in veh else false
+	var ang_d := float(veh.get("angulo_direccion_red")) if "angulo_direccion_red" in veh else 0.0
+	_rpc_relay_vehiculo.rpc_id(1, mi_id, veh.global_position, veh.global_rotation, lin_v, ang_v, activo_v, emerg_v, dir_i, dir_d, ang_d)
+
+@rpc("any_peer", "unreliable_ordered")
+func _rpc_relay_vehiculo(peer_id: int, pos: Vector3, rot: Vector3, lin_v: Vector3, ang_v: Vector3, activo_v: bool, emerg_v: bool, dir_i: bool, dir_d: bool, ang_d: float) -> void:
+	if multiplayer.is_server():
+		var remitente := multiplayer.get_remote_sender_id()
+		var id_real := remitente if remitente > 0 else peer_id
+		var net := get_node_or_null("/root/Network")
+		if net and net.get("is_dedicated_vps") == true:
+			for p in multiplayer.get_peers():
+				if p != id_real:
+					_rpc_relay_vehiculo.rpc_id(p, id_real, pos, rot, lin_v, ang_v, activo_v, emerg_v, dir_i, dir_d, ang_d)
+		_aplicar_estado_vehiculo_remoto(id_real, pos, rot, lin_v, ang_v, activo_v, emerg_v, dir_i, dir_d, ang_d)
+		return
+	if peer_id == multiplayer.get_unique_id():
+		return
+	_aplicar_estado_vehiculo_remoto(peer_id, pos, rot, lin_v, ang_v, activo_v, emerg_v, dir_i, dir_d, ang_d)
+
+func _aplicar_estado_vehiculo_remoto(peer_id: int, pos: Vector3, rot: Vector3, lin_v: Vector3, ang_v: Vector3, activo_v: bool, emerg_v: bool, dir_i: bool, dir_d: bool, ang_d: float) -> void:
+	var veh := _buscar_entidad("Vehiculo_" + str(peer_id))
+	if not is_instance_valid(veh) or veh.is_multiplayer_authority():
+		return
+	veh.global_position = veh.global_position.lerp(pos, 0.45)
+	veh.global_rotation = Vector3(
+		lerp_angle(veh.global_rotation.x, rot.x, 0.45),
+		lerp_angle(veh.global_rotation.y, rot.y, 0.45),
+		lerp_angle(veh.global_rotation.z, rot.z, 0.45)
+	)
+	if veh is RigidBody3D:
+		(veh as RigidBody3D).linear_velocity = lin_v
+		(veh as RigidBody3D).angular_velocity = ang_v
+	if "activo" in veh:
+		veh.set("activo", activo_v)
+	if "luces_emergencia" in veh:
+		veh.set("luces_emergencia", emerg_v)
+	if "direccional_izquierda" in veh:
+		veh.set("direccional_izquierda", dir_i)
+	if "direccional_derecha" in veh:
+		veh.set("direccional_derecha", dir_d)
+	if "angulo_direccion_red" in veh:
+		veh.set("angulo_direccion_red", ang_d)
 
 func _configurar_contenedores(raiz: Node) -> void:
 	_contenedor_jugadores = raiz.get_node_or_null("ContenedorJugadores") as Node3D
@@ -552,11 +618,18 @@ func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: Str
 		var modelo_resuelto := modelo_vehiculo if modelo_vehiculo != "" else (_obtener_vehiculo_local_id() if peer_id == multiplayer.get_unique_id() else "T800_A")
 		var ruta_veh := _resolver_ruta_vehiculo(modelo_resuelto)
 		var scene = load(ruta_veh) as PackedScene
-		if not scene:
+		var vehicle: Node3D = null
+		if scene:
+			vehicle = scene.instantiate() as Node3D
+		elif multiplayer.is_server():
+			push_warning("[MultiplayerManager] Usando nodo RigidBody3D placeholder en servidor para: " + ruta_veh)
+			var rb_ph := RigidBody3D.new()
+			rb_ph.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+			rb_ph.freeze = true
+			vehicle = rb_ph
+		else:
 			push_error("[MultiplayerManager] No se encontró escena de vehículo: " + ruta_veh)
 			return
-
-		var vehicle = scene.instantiate()
 		var es_veh_local := (peer_id == multiplayer.get_unique_id())
 		var pos_veh_segura := _ajustar_pos_sobre_suelo(get_parent(), pos, 0.35)
 		vehicle.name = node_name
@@ -804,6 +877,13 @@ func _aplicar_personalizacion_vehiculo_en_nodo(peer_id: int, pdata: Dictionary) 
 func sincronizar_personalizacion_vehiculo_json(peer_id: int, personalizacion_json: String) -> void:
 	if personalizacion_json.strip_edges() == "":
 		return
+	if multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+		var rem := multiplayer.get_remote_sender_id()
+		var net := get_node_or_null("/root/Network")
+		if net and net.get("is_dedicated_vps") == true and rem > 0:
+			for p in multiplayer.get_peers():
+				if p != rem:
+					sincronizar_personalizacion_vehiculo_json.rpc_id(p, peer_id, personalizacion_json)
 	var parsed = _deserializar_json_comprimido(personalizacion_json)
 	if not (parsed is Dictionary) or parsed.is_empty():
 		return
@@ -827,6 +907,13 @@ func sincronizar_personalizacion_vehiculo(peer_id: int, color_hex: String, metal
 func sincronizar_apariencia_jugador_json(peer_id: int, apariencia_json: String) -> void:
 	if apariencia_json.strip_edges() == "":
 		return
+	if multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+		var rem := multiplayer.get_remote_sender_id()
+		var net := get_node_or_null("/root/Network")
+		if net and net.get("is_dedicated_vps") == true and rem > 0:
+			for p in multiplayer.get_peers():
+				if p != rem:
+					sincronizar_apariencia_jugador_json.rpc_id(p, peer_id, apariencia_json)
 	var parsed = _deserializar_json_comprimido(apariencia_json)
 	if not (parsed is Dictionary) or parsed.is_empty():
 		return

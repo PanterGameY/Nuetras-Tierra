@@ -94,6 +94,13 @@ func _reproducir_animacion(nombre: String, blend: float = 0.18) -> void:
 
 @rpc("any_peer", "unreliable")
 func actualizar_transform_remoto(pos: Vector3, rot_y: float, vel: Vector3, anim: String, cond: bool) -> void:
+	if multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+		var remitente := multiplayer.get_remote_sender_id()
+		var net := get_node_or_null("/root/Network")
+		if net and net.get("is_dedicated_vps") == true and remitente > 0:
+			for p in multiplayer.get_peers():
+				if p != remitente:
+					actualizar_transform_remoto.rpc_id(p, pos, rot_y, vel, anim, cond)
 	if not is_multiplayer_authority():
 		_pos_objetivo = pos
 		_rot_y_objetivo = rot_y

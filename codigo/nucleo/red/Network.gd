@@ -317,6 +317,7 @@ func unirse_servidor_dedicado_enet(host: String, port: int = DEFAULT_PORT, map_n
 	return OK
 
 func _process(delta: float) -> void:
+	_procesar_precarga_secuencial(delta)
 	if _enet_conectando:
 		_enet_connect_timer -= delta
 		if _enet_connect_timer <= 0.0:
@@ -903,6 +904,10 @@ var _descargando_mapa_mp: bool = false
 var _precarga_24_7_iniciada: bool = false
 var _cache_ntmap_dedicado: Dictionary = {}
 var _cache_recursos_mp: Dictionary = {}
+var _cola_precarga_rutas: Array[String] = []
+var _precarga_en_curso: String = ""
+var _cache_objetos_precarga: Dictionary = {}
+var _precarga_cooldown: float = 0.0
 
 const CATALOGO_VEHICULOS_PRECARGA := {
 	"T800_A": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
@@ -938,19 +943,54 @@ func _obtener_ruta_vehiculo_local_precarga() -> String:
 
 func precargar_recursos_sala_24_7() -> void:
 	var ruta_veh := _obtener_ruta_vehiculo_local_precarga()
-	if ResourceLoader.exists(ruta_veh) and not _cache_recursos_mp.has(ruta_veh):
-		_cache_recursos_mp[ruta_veh] = true
-		ResourceLoader.load_threaded_request(ruta_veh, "", false)
+	_encolar_precarga_unica(ruta_veh)
 	if _precarga_24_7_iniciada:
 		return
 	_precarga_24_7_iniciada = true
-	if ResourceLoader.exists(CARGADOR_MAPAS_SCENE):
-		ResourceLoader.load_threaded_request(CARGADOR_MAPAS_SCENE, "", false)
-	var ruta_player := "res://modelos3d/personajes/Jugador/JugadorVoxel.tscn"
-	if ResourceLoader.exists(ruta_player) and not _cache_recursos_mp.has(ruta_player):
-		_cache_recursos_mp[ruta_player] = true
-		ResourceLoader.load_threaded_request(ruta_player, "", false)
+	for r in [
+		CARGADOR_MAPAS_SCENE,
+		"res://modelos3d/personajes/Jugador/JugadorVoxel.tscn",
+		"res://mundo/editor_mapas/modelos/acera_latinoamericana.glb",
+		"res://mundo/editor_mapas/modelos/poste_baranda_puente.glb",
+		"res://recursos/texturas/mapas/02_vias_urbanismo/aceras_bordillos/acera_concreto_latino_albedo.png",
+		"res://recursos/texturas/mapas/02_vias_urbanismo/aceras_bordillos/acera_concreto_latino_normal.png",
+		"res://recursos/texturas/mapas/02_vias_urbanismo/aceras_bordillos/prop_mat_hierro_fundido_vial_albedo.png",
+		"res://recursos/texturas/mapas/02_vias_urbanismo/aceras_bordillos/prop_mat_loseta_tactil_alerta_albedo.png",
+		"res://recursos/texturas/mapas/02_vias_urbanismo/aceras_bordillos/prop_mat_bolardo_urbano_latino_albedo.png"
+	]:
+		_encolar_precarga_unica(r)
 	call_deferred("_precargar_ntmap_dedicado_bg")
+
+func _encolar_precarga_unica(ruta: String) -> void:
+	if ruta == "" or _cache_recursos_mp.has(ruta) or _cache_objetos_precarga.has(ruta):
+		return
+	if ResourceLoader.exists(ruta):
+		_cache_recursos_mp[ruta] = true
+		_cola_precarga_rutas.append(ruta)
+
+func _procesar_precarga_secuencial(delta: float) -> void:
+	if partida_en_curso:
+		return
+	var sc := get_tree().current_scene
+	if sc and (sc.name.contains("CargadorMapas") or sc.name.contains("Principal") or sc.name.contains("EditorMapas")):
+		return
+	if _precarga_en_curso != "":
+		var st := ResourceLoader.load_threaded_get_status(_precarga_en_curso)
+		if st == ResourceLoader.THREAD_LOAD_LOADED:
+			_cache_objetos_precarga[_precarga_en_curso] = ResourceLoader.load_threaded_get(_precarga_en_curso)
+			_precarga_en_curso = ""
+			_precarga_cooldown = 0.25
+		elif st == ResourceLoader.THREAD_LOAD_FAILED or st == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			_precarga_en_curso = ""
+			_precarga_cooldown = 0.25
+		return
+	if _precarga_cooldown > 0.0:
+		_precarga_cooldown -= delta
+		return
+	if not _cola_precarga_rutas.is_empty():
+		var siguiente: String = _cola_precarga_rutas.pop_front()
+		if ResourceLoader.load_threaded_request(siguiente, "", false) == OK:
+			_precarga_en_curso = siguiente
 
 func _precargar_ntmap_dedicado_bg() -> void:
 	if not _cache_ntmap_dedicado.is_empty():

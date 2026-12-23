@@ -928,6 +928,10 @@ func _entrar_al_juego():
 		nombre_usuario = generar_nombre_aleatorio()
 		save_local()
 
+	var net := get_node_or_null("/root/Network")
+	if net and net.has_method("precargar_recursos_sala_24_7"):
+		net.call_deferred("precargar_recursos_sala_24_7")
+
 	var path = "res://interfaz/pantallas/carga/Escena_carga.tscn"
 	if ResourceLoader.exists(path):
 		next_scene = "res://interfaz/pantallas/menu_principal/MainMenuModerno.tscn"
