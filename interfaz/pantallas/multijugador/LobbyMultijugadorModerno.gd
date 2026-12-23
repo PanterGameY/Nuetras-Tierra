@@ -146,6 +146,8 @@ func _ready() -> void:
 
 	_renderizar_salas()
 	_animar_entrada_lobby()
+	if network and network.has_method("precargar_recursos_sala_24_7"):
+		network.call_deferred("precargar_recursos_sala_24_7")
 
 func _animar_entrada_lobby() -> void:
 	var card := get_node_or_null("Margin/MainCard") as Control

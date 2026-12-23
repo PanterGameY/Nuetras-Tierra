@@ -339,21 +339,33 @@ func _cargar_y_arrancar() -> void:
 	_reportar_carga(0.20, "LEYENDO ARCHIVO DEL MAPA", _nombre_mapa_actual, "PASO 1 / 12")
 	await get_tree().process_frame
 
-	var texto := _leer_texto_ntmap(ruta)
-	if not texto.is_empty():
-		_reportar_carga(0.24, "INTERPRETANDO DATOS DEL MAPA", "Analizando estructura .ntmap...", "PASO 2 / 12")
+	var red_cache := get_node_or_null("/root/Network")
+	var datos_precargados: Dictionary = {}
+	if red_cache and red_cache.has_method("obtener_ntmap_precargado"):
+		datos_precargados = red_cache.call("obtener_ntmap_precargado", ruta)
+
+	if not datos_precargados.is_empty():
+		_reportar_carga(0.24, "MAPA PRECARGADO", "Aplicando estructura del mapa...", "PASO 2 / 12")
 		await get_tree().process_frame
-		var json := JSON.new()
-		var parse_err := json.parse(texto)
-		texto = "" # Liberar texto crudo lo antes posible para reducir picos de RAM
-		if parse_err == OK and json.data is Dictionary:
-			var datos_dict: Dictionary = json.data
-			await _aplicar_estado_mapa_progresivo(datos_dict, ruta)
-			datos_dict.clear()
-		else:
-			push_warning("[CargadorMapas] No se pudo interpretar el mapa: " + ruta)
+		var datos_dict: Dictionary = datos_precargados.duplicate(true)
+		await _aplicar_estado_mapa_progresivo(datos_dict, ruta)
+		datos_dict.clear()
 	else:
-		push_warning("[CargadorMapas] No se pudo leer el mapa: " + ruta)
+		var texto := _leer_texto_ntmap(ruta)
+		if not texto.is_empty():
+			_reportar_carga(0.24, "INTERPRETANDO DATOS DEL MAPA", "Analizando estructura .ntmap...", "PASO 2 / 12")
+			await get_tree().process_frame
+			var json := JSON.new()
+			var parse_err := json.parse(texto)
+			texto = "" # Liberar texto crudo lo antes posible para reducir picos de RAM
+			if parse_err == OK and json.data is Dictionary:
+				var datos_dict: Dictionary = json.data
+				await _aplicar_estado_mapa_progresivo(datos_dict, ruta)
+				datos_dict.clear()
+			else:
+				push_warning("[CargadorMapas] No se pudo interpretar el mapa: " + ruta)
+		else:
+			push_warning("[CargadorMapas] No se pudo leer el mapa: " + ruta)
 
 	await get_tree().process_frame
 	print("[CargadorMapas] Iniciando juego progresivo (mp=%s)..." % str(_en_modo_multijugador))
@@ -417,7 +429,7 @@ func _aplicar_estado_mapa_progresivo(datos: Dictionary, ruta_archivo: String) ->
 		_reportar_carga(0.41, "COLOCANDO SEÑALIZACIÓN", "Instalando postes y equipamiento (%d)..." % arr_eq.size(), "PASO 5 / 12")
 		await get_tree().process_frame
 		if controlador_equipamiento.has_method("deserializar_equipamiento_progresivo"):
-			await controlador_equipamiento.deserializar_equipamiento_progresivo(arr_eq, 3)
+			await controlador_equipamiento.deserializar_equipamiento_progresivo(arr_eq, 12)
 		else:
 			controlador_equipamiento.deserializar_equipamiento(arr_eq)
 		datos.erase("equipamiento_vias")
@@ -475,8 +487,8 @@ func _aplicar_estado_mapa_progresivo(datos: Dictionary, ruta_archivo: String) ->
 						"Instanciando %d / %d objetos..." % [actual, total],
 						"PASO 9 / 12"
 					),
-				12,
-				4
+				16,
+				24
 			)
 		else:
 			controlador_objetos.deserializar_objetos(lista_obj)

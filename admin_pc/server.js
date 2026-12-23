@@ -2040,6 +2040,46 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true });
       }
 
+      // ── Moderación en vivo y Baneos ─────────────────────────────────────
+      if (pathname === "/api/moderation/bans" && req.method === "GET") {
+        if (!requirePerm("comunidad")) return;
+        const r = await remoteRequest("/admin/bans");
+        return sendJson(res, r.ok ? 200 : 500, r.ok ? { ok: true, bans: r.data?.bans || [] } : { ok: false, error: r.error || "Error consultando baneos" });
+      }
+
+      if (pathname === "/api/moderation/action" && req.method === "POST") {
+        if (!requirePerm("comunidad")) return;
+        const data = await readBody(req);
+        const r = await remoteRequest("/admin/moderation/action", {
+          method: "POST",
+          body: {
+            player_id: data.player_id,
+            player_name: data.player_name,
+            type: data.type,
+            message: data.message,
+            duration_hours: data.duration_hours,
+            by: me.name,
+          },
+        });
+        addLog("moderacion", String(data.player_name || data.player_id), `${data.type}: ${data.message || ""}`, me.name);
+        saveStore();
+        return sendJson(res, r.ok ? 200 : 400, r.data || { ok: r.ok });
+      }
+
+      const modBanMatch = pathname.match(/^\/api\/moderation\/bans\/([^/]+)$/);
+      if (modBanMatch && (req.method === "PATCH" || req.method === "DELETE")) {
+        if (!requirePerm("comunidad")) return;
+        const bid = decodeURIComponent(modBanMatch[1]);
+        const data = req.method === "PATCH" ? await readBody(req) : null;
+        const r = await remoteRequest(`/admin/bans/${encodeURIComponent(bid)}`, {
+          method: req.method,
+          ...(data ? { body: data } : {}),
+        });
+        addLog("moderacion", bid, req.method === "DELETE" ? "Desbaneado" : `Baneo actualizado (${data?.duration_hours ?? "Permanente"}h)`, me.name);
+        saveStore();
+        return sendJson(res, r.ok ? 200 : 400, r.data || { ok: r.ok });
+      }
+
       const reportStatusMatch = pathname.match(/^\/api\/reports\/([^/]+)\/status$/);
       if (reportStatusMatch && req.method === "POST") {
         if (!requirePerm("tickets")) return;

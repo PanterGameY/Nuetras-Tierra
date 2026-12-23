@@ -402,6 +402,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
       ('jugadores', Icons.account_balance_wallet_outlined, 'Jugadores & Fondos', PlayersTab(api: widget.api)),
       ('jugadores', Icons.verified_user_outlined, 'Beta Testers', BetaTestersTab(api: widget.api)),
       ('comunidad', Icons.campaign_outlined, 'Servidor & Anuncios', ServerTab(api: widget.api)),
+      ('comunidad', Icons.gavel_outlined, 'Baneos', BansTab(api: widget.api)),
       ('webadmin', Icons.public_outlined, 'Web & Galería', WebMediaTab(api: widget.api)),
       ('staff', Icons.admin_panel_settings_outlined, 'Staff & Roles', StaffTab(api: widget.api)),
     ];
@@ -1521,6 +1522,22 @@ class _ServerTabState extends State<ServerTab> {
                             ),
                             if ((p['provider'] ?? '').toString().isNotEmpty)
                               Chip(label: Text('${p['provider']}', style: const TextStyle(fontSize: 11))),
+                            const SizedBox(width: 6),
+                            IconButton(
+                              tooltip: 'Advertir en pantalla',
+                              icon: const Icon(Icons.warning_amber_rounded, color: _amber, size: 20),
+                              onPressed: () => _openModDialog(p, 'warn'),
+                            ),
+                            IconButton(
+                              tooltip: 'Expulsar (Kick)',
+                              icon: const Icon(Icons.exit_to_app, color: _blue, size: 20),
+                              onPressed: () => _openModDialog(p, 'kick'),
+                            ),
+                            IconButton(
+                              tooltip: 'Banear',
+                              icon: const Icon(Icons.block, color: _crimson, size: 20),
+                              onPressed: () => _openModDialog(p, 'ban'),
+                            ),
                           ],
                         ),
                       );
@@ -1597,6 +1614,206 @@ class _ServerTabState extends State<ServerTab> {
               ],
             ),
           ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openModDialog(Map<dynamic, dynamic> p, String type) async {
+    final msgCtrl = TextEditingController();
+    double? durationHours = 24;
+    final title = type == 'ban' ? '⛔ Banear a ${p['name']}' : (type == 'kick' ? '🚪 Kickear a ${p['name']}' : '⚠️ Advertir a ${p['name']}');
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSt) => AlertDialog(
+          backgroundColor: _cardDark,
+          title: Text(title, style: const TextStyle(color: _amber, fontWeight: FontWeight.bold)),
+          content: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: msgCtrl,
+                  maxLines: 2,
+                  decoration: InputDecoration(labelText: type == 'warn' ? 'Mensaje en pantalla' : 'Motivo'),
+                ),
+                if (type == 'ban') ...[
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<double?>(
+                    value: durationHours,
+                    decoration: const InputDecoration(labelText: 'Duración del baneo'),
+                    items: const [
+                      DropdownMenuItem(value: 1, child: Text('1 hora')),
+                      DropdownMenuItem(value: 24, child: Text('24 horas (1 día)')),
+                      DropdownMenuItem(value: 168, child: Text('7 días')),
+                      DropdownMenuItem(value: 720, child: Text('30 días')),
+                      DropdownMenuItem(value: null, child: Text('Permanente')),
+                    ],
+                    onChanged: (v) => setSt(() => durationHours = v),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+            _GlassButton(
+              color: type == 'ban' ? _crimson : _amber,
+              onPressed: () async {
+                await widget.api.sendModerationAction(
+                  playerId: '${p['id']}',
+                  playerName: '${p['name'] ?? 'Jugador'}',
+                  type: type,
+                  message: msgCtrl.text.trim().isEmpty ? 'Aviso del Staff' : msgCtrl.text.trim(),
+                  durationHours: type == 'ban' ? durationHours : null,
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Acción ($type) enviada a ${p['name']}')));
+              },
+              child: const Text('Aplicar'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class BansTab extends StatefulWidget {
+  final ApiClient api;
+  const BansTab({super.key, required this.api});
+
+  @override
+  State<BansTab> createState() => _BansTabState();
+}
+
+class _BansTabState extends State<BansTab> {
+  List<Map<String, dynamic>> _bans = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final res = await widget.api.getBans();
+      _bans = ((res['bans'] as List?) ?? []).cast<Map<String, dynamic>>();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  String _formatExp(dynamic exp) {
+    if (exp == null) return 'Permanente';
+    final ms = (exp as num).toInt() - DateTime.now().millisecondsSinceEpoch;
+    if (ms <= 0) return 'Expirado';
+    final hrs = ms / 3600000;
+    if (hrs < 24) return '${hrs.toStringAsFixed(1)} horas restantes';
+    return '${(hrs / 24).toStringAsFixed(1)} días restantes';
+  }
+
+  Future<void> _editBanDialog(Map<String, dynamic> b) async {
+    double? durationHours = (b['duration_hours'] is num) ? (b['duration_hours'] as num).toDouble() : null;
+    final reasonCtrl = TextEditingController(text: '${b['reason'] ?? ''}');
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSt) => AlertDialog(
+          backgroundColor: _cardDark,
+          title: Text('Editar Baneo: ${b['name']}', style: const TextStyle(color: _amber, fontWeight: FontWeight.bold)),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: reasonCtrl, decoration: const InputDecoration(labelText: 'Motivo')),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<double?>(
+                  value: const [1.0, 24.0, 168.0, 720.0].contains(durationHours) ? durationHours : null,
+                  decoration: const InputDecoration(labelText: 'Nuevo tiempo de baneo'),
+                  items: const [
+                    DropdownMenuItem(value: 1, child: Text('1 hora')),
+                    DropdownMenuItem(value: 24, child: Text('24 horas')),
+                    DropdownMenuItem(value: 168, child: Text('7 días')),
+                    DropdownMenuItem(value: 720, child: Text('30 días')),
+                    DropdownMenuItem(value: null, child: Text('Permanente')),
+                  ],
+                  onChanged: (v) => setSt(() => durationHours = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+            _GlassButton(
+              onPressed: () async {
+                await widget.api.updateBan('${b['id']}', durationHours: durationHours, reason: reasonCtrl.text.trim());
+                if (ctx.mounted) Navigator.pop(ctx);
+                _load();
+              },
+              child: const Text('Guardar'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              Expanded(child: Text('Jugadores Baneados (${_bans.length})', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: _amber))),
+              IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _bans.isEmpty
+                  ? const Center(child: Text('No hay baneos activos.', style: TextStyle(color: Colors.white60)))
+                  : ListView.builder(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      itemCount: _bans.length,
+                      itemBuilder: (_, i) {
+                        final b = _bans[i];
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          child: ListTile(
+                            title: Text('${b['name'] ?? b['id']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                            subtitle: Text('${b['reason'] ?? ''}\n⏱️ ${_formatExp(b['expires_at'])} • Por: ${b['banned_by'] ?? 'Staff'}'),
+                            isThreeLine: true,
+                            trailing: Wrap(
+                              spacing: 6,
+                              children: [
+                                OutlinedButton(onPressed: () => _editBanDialog(b), child: const Text('Tiempo')),
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.black),
+                                  onPressed: () async {
+                                    await widget.api.unbanPlayer('${b['id']}');
+                                    _load();
+                                  },
+                                  child: const Text('Desbanear', style: TextStyle(fontWeight: FontWeight.bold)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
         ),
       ],
     );

@@ -111,6 +111,7 @@ func _iniciar_presencia_global() -> void:
 		return
 	_http_presence = HTTPRequest.new()
 	_http_presence.name = "PresenceHTTP"
+	_http_presence.request_completed.connect(_on_presence_completed)
 	add_child(_http_presence)
 
 	_presence_timer = Timer.new()
@@ -155,6 +156,96 @@ func _enviar_presencia_global() -> void:
 		"status": estado,
 	})
 	_http_presence.request(base + "/presence", ["Content-Type: application/json"], HTTPClient.METHOD_POST, payload)
+
+var _mod_overlay: CanvasLayer = null
+
+func _on_presence_completed(_result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if response_code != 200 or body.is_empty():
+		return
+	var parsed = JSON.parse_string(body.get_string_from_utf8())
+	if not (parsed is Dictionary):
+		return
+	var ban_info = parsed.get("ban", null)
+	if ban_info is Dictionary and not ban_info.is_empty():
+		var reason := str(ban_info.get("reason", "Cuenta suspendida."))
+		var exp = ban_info.get("expires_at", null)
+		var tiempo := "Permanente"
+		if exp != null and float(exp) > 0:
+			var rem_min := int(max(1.0, (float(exp) - Time.get_unix_time_from_system() * 1000.0) / 60000.0))
+			tiempo = "%d min restantes" % rem_min if rem_min < 120 else "%.1f horas restantes" % (rem_min / 60.0)
+		_mostrar_overlay_moderacion("⛔ CUENTA SUSPENDIDA", "%s\n\nDuración: %s" % [reason, tiempo], true)
+		return
+
+	var actions = parsed.get("actions", [])
+	if actions is Array:
+		for act in actions:
+			if not (act is Dictionary):
+				continue
+			var t := str(act.get("type", "warn"))
+			var msg := str(act.get("message", ""))
+			if t == "kick":
+				if has_method("cerrar_conexion"):
+					call("cerrar_conexion")
+				_mostrar_overlay_moderacion("🚪 EXPULSADO DE LA SESIÓN", msg, false)
+			else:
+				_mostrar_overlay_moderacion("⚠️ ADVERTENCIA DEL STAFF", msg, false)
+
+func _mostrar_overlay_moderacion(titulo: String, cuerpo: String, es_ban: bool) -> void:
+	if is_instance_valid(_mod_overlay):
+		_mod_overlay.queue_free()
+	var layer := CanvasLayer.new()
+	layer.layer = 120
+	_mod_overlay = layer
+
+	var bg := ColorRect.new()
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.color = Color(0.03, 0.04, 0.05, 0.85)
+	layer.add_child(bg)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(540, 260)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.07, 0.08, 0.95)
+	sb.border_color = Color(0.78, 0.28, 0.26, 0.95) if es_ban else Color(0.88, 0.68, 0.28, 0.92)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(12)
+	sb.set_content_margin_all(24)
+	panel.add_theme_stylebox_override("panel", sb)
+	center.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 16)
+	panel.add_child(vbox)
+
+	var lbl_t := Label.new()
+	lbl_t.text = titulo
+	lbl_t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_t.add_theme_font_size_override("font_size", 28)
+	lbl_t.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 1.0) if not es_ban else Color(0.95, 0.35, 0.32, 1.0))
+	vbox.add_child(lbl_t)
+
+	var lbl_b := Label.new()
+	lbl_b.text = cuerpo
+	lbl_b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_b.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_b.add_theme_font_size_override("font_size", 20)
+	vbox.add_child(lbl_b)
+
+	var btn := Button.new()
+	btn.text = "Salir del Juego" if es_ban else "Entendido"
+	btn.custom_minimum_size = Vector2(200, 48)
+	btn.pressed.connect(func():
+		if es_ban:
+			get_tree().quit()
+		elif is_instance_valid(layer):
+			layer.queue_free()
+	)
+	vbox.add_child(btn)
+	get_tree().root.add_child(layer)
 
 func _check_dedicated_cmdline() -> void:
 	var args := OS.get_cmdline_args()
@@ -809,6 +900,91 @@ func _rpc_cargar_escena_multijugador(escena_destino: String, map_name: String = 
 	_cargar_escena_multijugador_local(escena_destino, map_name, map_path)
 
 var _descargando_mapa_mp: bool = false
+var _precarga_24_7_iniciada: bool = false
+var _cache_ntmap_dedicado: Dictionary = {}
+var _cache_recursos_mp: Dictionary = {}
+
+const CATALOGO_VEHICULOS_PRECARGA := {
+	"T800_A": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
+	"T800_Alargada": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
+	"T800": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
+	"800_Modular": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
+	"T680": "res://modelos3d/vehiculos/tractomulas/cabezotes/T680/T680.tscn",
+	"Kodiak": "res://modelos3d/vehiculos/tractomulas/cabezotes/KODIAK/kodiak.tscn",
+	"NPR": "res://modelos3d/vehiculos/NPR/npr.tscn",
+	"Marcopolo": "res://modelos3d/vehiculos/Buses/MarcopoloG8-1200/MarcopoloG8-1200.tscn",
+	"Duster": "res://modelos3d/vehiculos/automoviles/Duster/duster.tscn",
+	"Mespark": "res://modelos3d/vehiculos/automoviles/Mespark/mespark.tscn",
+	"ToyotaHiace": "res://modelos3d/vehiculos/automoviles/toyota-hiace/hiage.tscn",
+	"Hiage": "res://modelos3d/vehiculos/automoviles/toyota-hiace/hiage.tscn",
+	"Pardo": "res://modelos3d/vehiculos/automoviles/Pardo/pardo.tscn",
+	"Sprinter": "res://modelos3d/vehiculos/automoviles/sprinter/sprinter_repartidor.tscn"
+}
+
+func _obtener_ruta_vehiculo_local_precarga() -> String:
+	var du := get_node_or_null("/root/DatosUsuario")
+	var id_veh := "T800_A"
+	if du:
+		if "guardado_player_vehiculo_nombre" in du and str(du.guardado_player_vehiculo_nombre) != "":
+			id_veh = str(du.guardado_player_vehiculo_nombre)
+		elif "vehiculo_actual" in du and str(du.vehiculo_actual) != "":
+			id_veh = str(du.vehiculo_actual)
+	if not CATALOGO_VEHICULOS_PRECARGA.has(id_veh):
+		for k in CATALOGO_VEHICULOS_PRECARGA.keys():
+			if k.to_lower() in id_veh.to_lower() or id_veh.to_lower() in k.to_lower():
+				id_veh = k
+				break
+	return String(CATALOGO_VEHICULOS_PRECARGA.get(id_veh, CATALOGO_VEHICULOS_PRECARGA["T800_A"]))
+
+func precargar_recursos_sala_24_7() -> void:
+	var ruta_veh := _obtener_ruta_vehiculo_local_precarga()
+	if ResourceLoader.exists(ruta_veh) and not _cache_recursos_mp.has(ruta_veh):
+		_cache_recursos_mp[ruta_veh] = true
+		ResourceLoader.load_threaded_request(ruta_veh, "", false)
+	if _precarga_24_7_iniciada:
+		return
+	_precarga_24_7_iniciada = true
+	if ResourceLoader.exists(CARGADOR_MAPAS_SCENE):
+		ResourceLoader.load_threaded_request(CARGADOR_MAPAS_SCENE, "", false)
+	var ruta_player := "res://modelos3d/personajes/Jugador/JugadorVoxel.tscn"
+	if ResourceLoader.exists(ruta_player) and not _cache_recursos_mp.has(ruta_player):
+		_cache_recursos_mp[ruta_player] = true
+		ResourceLoader.load_threaded_request(ruta_player, "", false)
+	call_deferred("_precargar_ntmap_dedicado_bg")
+
+func _precargar_ntmap_dedicado_bg() -> void:
+	if not _cache_ntmap_dedicado.is_empty():
+		return
+	if not FileAccess.file_exists(DEDICATED_MAPA_DEFECTO):
+		return
+	var f_cab := FileAccess.open(DEDICATED_MAPA_DEFECTO, FileAccess.READ)
+	if not f_cab:
+		return
+	var cabecera := f_cab.get_buffer(4)
+	f_cab.close()
+	var txt := ""
+	if cabecera == "GCPF".to_utf8_buffer() or cabecera == PackedByteArray([0x28, 0xB5, 0x2F, 0xFD]):
+		for modo in [FileAccess.COMPRESSION_ZSTD, FileAccess.COMPRESSION_GZIP]:
+			var fc := FileAccess.open_compressed(DEDICATED_MAPA_DEFECTO, FileAccess.READ, modo)
+			if fc:
+				txt = fc.get_as_text()
+				fc.close()
+				if txt.strip_edges().begins_with("{"):
+					break
+	else:
+		var fp := FileAccess.open(DEDICATED_MAPA_DEFECTO, FileAccess.READ)
+		if fp:
+			txt = fp.get_as_text()
+			fp.close()
+	if txt.strip_edges().begins_with("{"):
+		var parsed = JSON.parse_string(txt)
+		if parsed is Dictionary:
+			_cache_ntmap_dedicado = parsed
+
+func obtener_ntmap_precargado(ruta: String) -> Dictionary:
+	if ruta == DEDICATED_MAPA_DEFECTO and not _cache_ntmap_dedicado.is_empty():
+		return _cache_ntmap_dedicado
+	return {}
 
 func _cargar_escena_multijugador_local(escena_destino: String, map_name: String = "", map_path: String = "") -> void:
 	# Compatibilidad con destinos antiguos que apuntaban al editor de mapas.

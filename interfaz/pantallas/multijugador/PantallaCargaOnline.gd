@@ -9,8 +9,8 @@ const FONT_MODERNIZ := preload("res://recursos/fonts/Moderniz.otf")
 
 var _escena_destino: String = ""
 var _nombre_mapa: String = ""
-var _tiempo_restante: float = 10.0
-var _ultimo_numero: int = 10
+var _tiempo_restante: float = 3.0
+var _ultimo_numero: int = 3
 var _escena_cargada: bool = false
 var _escena_cambiada: bool = false
 var _mapa_listo: bool = false
@@ -103,7 +103,7 @@ func _construir_ui() -> void:
 	vb.add_child(_lbl_subtitulo)
 
 	_lbl_contador = Label.new()
-	_lbl_contador.text = "10"
+	_lbl_contador.text = "3"
 	_lbl_contador.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lbl_contador.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_lbl_contador.custom_minimum_size = Vector2(0, 170)
@@ -213,7 +213,7 @@ func _process(delta: float) -> void:
 	if _tiempo_restante > 1.0 or (_escena_cargada and _escena_cambiada and cargador_listo and spawn_listo and _frames_post_cambio >= 10):
 		_tiempo_restante = maxf(0.0, _tiempo_restante - paso)
 
-	var num_actual := clampi(int(ceilf(_tiempo_restante)), 1, 10)
+	var num_actual := clampi(int(ceilf(_tiempo_restante)), 1, 3)
 	if num_actual != _ultimo_numero:
 		_ultimo_numero = num_actual
 		_lbl_contador.text = str(num_actual)
@@ -230,7 +230,7 @@ func _process(delta: float) -> void:
 		else:
 			_lbl_estado.text = "¡Casi listo! Preparando entrada a la ruta..."
 
-	_barra.value = clampf(((10.0 - _tiempo_restante) / 10.0) * 100.0, 0.0, 100.0)
+	_barra.value = clampf(((3.0 - _tiempo_restante) / 3.0) * 100.0, 0.0, 100.0)
 
 	# 3. Cuando terminó el conteo (0.0s) Y la escena ya cargó, oscurecer y revelar el juego
 	if _tiempo_restante <= 0.0 and _escena_cargada and _escena_cambiada and cargador_listo and _frames_post_cambio >= 10:

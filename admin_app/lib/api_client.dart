@@ -178,4 +178,30 @@ class ApiClient {
 
   Future<void> deleteMedia(String col, String id) =>
       request('DELETE', '/api/web/media/$col/${Uri.encodeComponent(id)}');
+
+  Future<Map<String, dynamic>> getBans() => request('GET', '/api/moderation/bans');
+
+  Future<void> sendModerationAction({
+    required String playerId,
+    required String playerName,
+    required String type,
+    required String message,
+    double? durationHours,
+  }) =>
+      request('POST', '/api/moderation/action', body: {
+        'player_id': playerId,
+        'player_name': playerName,
+        'type': type,
+        'message': message,
+        'duration_hours': durationHours,
+      });
+
+  Future<void> updateBan(String id, {double? durationHours, String? reason}) =>
+      request('PATCH', '/api/moderation/bans/${Uri.encodeComponent(id)}', body: {
+        if (durationHours != null || durationHours == null) 'duration_hours': durationHours,
+        if (reason != null) 'reason': reason,
+      });
+
+  Future<void> unbanPlayer(String id) =>
+      request('DELETE', '/api/moderation/bans/${Uri.encodeComponent(id)}');
 }
