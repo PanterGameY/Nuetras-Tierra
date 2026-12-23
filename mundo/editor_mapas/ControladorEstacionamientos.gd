@@ -802,10 +802,11 @@ func _reconstruir_estacionamiento(idx: int) -> void:
 	sb.add_child(cs)
 	nodo.add_child(sb)
 
-	# Dimensiones promedio en metros y ancho constante de la entrada (9.2m)
+	# Dimensiones promedio en metros y ancho de la entrada (12.4m para tractomulas, 11.2m para autos/buses)
 	var ancho_prom: float = 0.5 * (float(pts[0].distance_to(pts[1])) + float(pts[3].distance_to(pts[2])))
 	var largo_prom: float = 0.5 * (float(pts[0].distance_to(pts[3])) + float(pts[1].distance_to(pts[2])))
-	var u_ent_half := clampf(4.6 / maxf(ancho_prom, 1.0), 0.04, 0.40)
+	var semi_ent_m: float = 6.2 if tipo == TipoEstacionamiento.TRACTOMULAS else 5.6
+	var u_ent_half := clampf(semi_ent_m / maxf(ancho_prom, 1.0), 0.04, 0.42)
 	var margin_m := 1.8 if arbolado else 0.7
 	var u_margin := clampf(margin_m / maxf(ancho_prom, 1.0), 0.02, 0.14)
 	var u_min_c := minf(0.49, u_margin + u_ent_half)
@@ -830,10 +831,18 @@ func _reconstruir_estacionamiento(idx: int) -> void:
 		else:
 			_agregar_segmento_caja(st_bord, p_a, p_b, 0.28, 0.18)
 	st_bord.generate_normals()
+	var mesh_bord := st_bord.commit()
 	var mi_bord := MeshInstance3D.new()
-	mi_bord.mesh = st_bord.commit()
+	mi_bord.mesh = mesh_bord
 	mi_bord.material_override = _mat_bordillo
 	nodo.add_child(mi_bord)
+	if mesh_bord and mesh_bord.get_surface_count() > 0:
+		var sb_bord := StaticBody3D.new()
+		sb_bord.name = "ColisionBordillos"
+		var cs_bord := CollisionShape3D.new()
+		cs_bord.shape = mesh_bord.create_trimesh_shape()
+		sb_bord.add_child(cs_bord)
+		nodo.add_child(sb_bord)
 
 	# 3. Cajones de parqueo procedurales densos (filas perimetrales + islas centrales dobles + banquetas con árboles)
 	var cajon_w := 3.15 if tipo == TipoEstacionamiento.AUTOS_90 else (4.6 if tipo == TipoEstacionamiento.TRACTOMULAS else 3.85)
@@ -994,8 +1003,9 @@ func _reconstruir_estacionamiento(idx: int) -> void:
 				var pos_ai := _bilerp(pts, ua, 0.5 * (m_ini + m_fin)) + Vector3(0, 0.20, 0)
 				posiciones_robles.append({"pos": pos_ai, "escala": 0.44, "rot": float(a_i) * 1.7 + m_ini * 5.0})
 
-	# 3B. Entrada principal de tamaño constante en metros (9.2m de ancho, profundidades fijas en metros)
+	# 3B. Entrada principal con islas laterales protectoras para talanqueras y carriles amplios
 	var u_cen_half := clampf(0.45 / maxf(ancho_prom, 1.0), 0.005, 0.04)
+	var u_isla_lat := clampf(0.65 / maxf(ancho_prom, 1.0), 0.006, 0.05)
 	var v_ceb0 := clampf(0.35 / maxf(largo_prom, 1.0), 0.005, 0.04)
 	var v_ceb1 := clampf(2.20 / maxf(largo_prom, 1.0), 0.02, 0.10)
 	var v_tal := clampf(2.90 / maxf(largo_prom, 1.0), 0.03, 0.14)
@@ -1005,48 +1015,58 @@ func _reconstruir_estacionamiento(idx: int) -> void:
 	var v_div_fin := clampf(7.80 / maxf(largo_prom, 1.0), 0.08, 0.30)
 
 	if ancho_prom >= 12.0:
+		# Isla central con lector de tarjetas
 		_agregar_plataforma_uv(st_banq, pts, u_ent_centro - u_cen_half, v_ceb0, u_ent_centro + u_cen_half, v_isl_ent1, 0.22)
+		# Islas laterales elevadas (fuera de los carriles) para montar y proteger los postes de las talanqueras
+		_agregar_plataforma_uv(st_banq, pts, u_ent_izq, v_ceb0, u_ent_izq + u_isla_lat, v_isl_ent1, 0.22)
+		_agregar_plataforma_uv(st_banq, pts, u_ent_der - u_isla_lat, v_ceb0, u_ent_der, v_isl_ent1, 0.22)
+
 		var pos_pil_cen := _bilerp(pts, u_ent_centro, v_tal) + Vector3(0, 0.22, 0)
 		_agregar_bloque_3d(st_metal, pos_pil_cen + Vector3(0, 0.55, 0), Vector3(0.32, 1.10, 0.45))
 		_agregar_bloque_3d(st_verde, pos_pil_cen + Vector3(0, 1.12, 0), Vector3(0.24, 0.12, 0.34))
-		# Instanciar talanqueras 3D dinámicas en posición fija respecto a la entrada (en metros)
-		var dir_ent_xz := Vector3(pts[1].x - pts[0].x, 0.0, pts[1].z - pts[0].z)
+		# Instanciar talanqueras 3D sobre las islas laterales protectoras (fuera de la calzada)
+		var p_tal_i := _bilerp(pts, u_ent_izq + u_isla_lat * 0.5, v_tal)
+		var p_tal_d := _bilerp(pts, u_ent_der - u_isla_lat * 0.5, v_tal)
+		var dir_ent_xz := Vector3(p_tal_d.x - p_tal_i.x, 0.0, p_tal_d.z - p_tal_i.z)
 		var ang_ent := atan2(-dir_ent_xz.z, dir_ent_xz.x) if dir_ent_xz.length_squared() > 0.01 else 0.0
-		var u_tal_off := clampf(0.30 / maxf(ancho_prom, 1.0), 0.003, 0.03)
 		if _escena_talanquera:
 			var scr_tal := load("res://mundo/editor_mapas/TalanqueraParqueo.gd")
 			for t_cfg in [
-				{"u": u_ent_der - u_tal_off, "rot": ang_ent + PI},
-				{"u": u_ent_izq + u_tal_off, "rot": ang_ent}
+				{"u": u_ent_der - u_isla_lat * 0.5, "rot": ang_ent + PI},
+				{"u": u_ent_izq + u_isla_lat * 0.5, "rot": ang_ent}
 			]:
 				var tal_root := Node3D.new()
-				tal_root.position = _bilerp(pts, t_cfg["u"], v_tal) + Vector3(0, 0.12, 0)
+				tal_root.position = _bilerp(pts, t_cfg["u"], v_tal) + Vector3(0, 0.22, 0)
 				tal_root.rotation.y = t_cfg["rot"]
 				var tal_mesh: Node3D = _escena_talanquera.instantiate()
+				tal_mesh.scale = Vector3.ONE * 1.22
 				tal_root.add_child(tal_mesh)
 				if scr_tal:
 					tal_root.set_script(scr_tal)
 				nodo.add_child(tal_root)
 		else:
-			for u_pil in [u_ent_izq + u_tal_off, u_ent_der - u_tal_off]:
-				var pos_p := _bilerp(pts, u_pil, v_tal) + Vector3(0, 0.16, 0)
+			for u_pil in [u_ent_izq + u_isla_lat * 0.5, u_ent_der - u_isla_lat * 0.5]:
+				var pos_p := _bilerp(pts, u_pil, v_tal) + Vector3(0, 0.22, 0)
 				_agregar_bloque_3d(st_metal, pos_p + Vector3(0, 0.55, 0), Vector3(0.30, 1.10, 0.38))
 				_agregar_bloque_3d(st_verde, pos_p + Vector3(0, 1.12, 0), Vector3(0.22, 0.10, 0.28))
 
-	# Paso peatonal (cebra) dividido en ambos carriles de entrada/salida
-	var u_pad_ceb := u_cen_half * 1.4
-	for u_rango in [[u_ent_izq + u_pad_ceb, u_ent_centro - u_pad_ceb], [u_ent_centro + u_pad_ceb, u_ent_der - u_pad_ceb]]:
+	# Paso peatonal (cebra) centrado estrictamente dentro de ambos carriles libres
+	var u_pad_ceb := u_cen_half * 1.3
+	var u_lat_pad := u_isla_lat + u_cen_half * 0.5
+	for u_rango in [[u_ent_izq + u_lat_pad, u_ent_centro - u_pad_ceb], [u_ent_centro + u_pad_ceb, u_ent_der - u_lat_pad]]:
 		for z_i in range(4):
 			var uz := lerpf(u_rango[0], u_rango[1], float(z_i) / 3.0)
 			_agregar_segmento_caja(st_simb_blanco, _bilerp(pts, uz, v_ceb0) + Vector3(0, 0.11, 0), _bilerp(pts, uz, v_ceb1) + Vector3(0, 0.11, 0), 0.36, 0.02)
 
 	# Línea divisoria continua entre carril de entrada y salida + barra de PARE en salida
 	_agregar_segmento_caja(st_lin, _bilerp(pts, u_ent_centro, v_isl_ent1) + Vector3(0, 0.11, 0), _bilerp(pts, u_ent_centro, v_div_fin) + Vector3(0, 0.11, 0), 0.14, 0.02)
-	_agregar_segmento_caja(st_simb_blanco, _bilerp(pts, u_ent_izq + u_pad_ceb, v_pare) + Vector3(0, 0.11, 0), _bilerp(pts, u_ent_centro - u_pad_ceb, v_pare) + Vector3(0, 0.11, 0), 0.24, 0.02)
+	_agregar_segmento_caja(st_simb_blanco, _bilerp(pts, u_ent_izq + u_lat_pad, v_pare) + Vector3(0, 0.11, 0), _bilerp(pts, u_ent_centro - u_pad_ceb, v_pare) + Vector3(0, 0.11, 0), 0.24, 0.02)
 
-	# Flechas de ENTRADA (+v) y SALIDA (-v) proporcionadas al carril
-	_agregar_flecha_uv(st_simb_blanco, pts, u_ent_centro + u_ent_half * 0.5, v_flecha_ent, 0.0, 1.0, 2.4, 1.25, 0.112)
-	_agregar_flecha_uv(st_simb_blanco, pts, u_ent_centro - u_ent_half * 0.5, v_flecha_ent, 0.0, -1.0, 2.4, 1.25, 0.112)
+	# Flechas de ENTRADA (+v) y SALIDA (-v) centradas en cada carril libre
+	var u_carril_izq := 0.5 * ((u_ent_izq + u_isla_lat) + (u_ent_centro - u_cen_half))
+	var u_carril_der := 0.5 * ((u_ent_centro + u_cen_half) + (u_ent_der - u_isla_lat))
+	_agregar_flecha_uv(st_simb_blanco, pts, u_carril_der, v_flecha_ent, 0.0, 1.0, 2.4, 1.25, 0.112)
+	_agregar_flecha_uv(st_simb_blanco, pts, u_carril_izq, v_flecha_ent, 0.0, -1.0, 2.4, 1.25, 0.112)
 
 	# Flechas direccionales y líneas de eje proporcionadas en cada pasillo de circulación
 	for p_info in pasillos_v:
@@ -1087,6 +1107,12 @@ func _reconstruir_estacionamiento(idx: int) -> void:
 			mi_banq.mesh = mesh_b
 			mi_banq.material_override = _mat_banqueta
 			nodo.add_child(mi_banq)
+			var sb_banq := StaticBody3D.new()
+			sb_banq.name = "ColisionBanquetas"
+			var cs_banq := CollisionShape3D.new()
+			cs_banq.shape = mesh_b.create_trimesh_shape()
+			sb_banq.add_child(cs_banq)
+			nodo.add_child(sb_banq)
 
 	st_jard.generate_normals()
 	var mesh_j := st_jard.commit()
