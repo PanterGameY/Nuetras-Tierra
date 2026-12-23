@@ -570,12 +570,19 @@ func iniciar_trabajo() -> void:
 			if result and result.has("position"):
 				spawn_pos.y = result.position.y + 0.15 # Margen pequeño
 		
-		vehiculo_instanciado.global_position = spawn_pos
-		vehiculo_instanciado.global_rotation = Vector3(
+		var spawn_rot := Vector3(
 			deg_to_rad(spawn_vehiculo_rotacion.x),
 			deg_to_rad(spawn_vehiculo_rotacion.y),
 			deg_to_rad(spawn_vehiculo_rotacion.z)
 		)
+		vehiculo_instanciado.global_position = spawn_pos
+		vehiculo_instanciado.global_rotation = spawn_rot
+
+		if multiplayer and multiplayer.has_multiplayer_peer():
+			var escena_m := get_tree().current_scene if get_tree() else null
+			var mm_m := escena_m.get_node_or_null("MultiplayerManager") if escena_m else null
+			if mm_m and mm_m.has_method("registrar_y_sincronizar_vehiculo_trabajo_local"):
+				mm_m.call("registrar_y_sincronizar_vehiculo_trabajo_local", vehiculo_instanciado, vehiculo_reparto_scene.resource_path, spawn_pos, spawn_rot)
 
 	# Garantizar Marker3D EspacioCajas dentro de la Prolet Hiage si no lo trae en la escena
 	if is_instance_valid(vehiculo_instanciado) and not vehiculo_instanciado.find_child("EspacioCajas", true, false):
@@ -828,7 +835,17 @@ func _despawnear_vehiculo() -> void:
 		if is_instance_valid(ui_veh):
 			ui_veh.visible = false
 			
-		vehiculo_instanciado.queue_free()
+		var era_alquiler := bool(vehiculo_instanciado.get_meta("es_alquiler_mensajero", false))
+		if era_alquiler and multiplayer and multiplayer.has_multiplayer_peer():
+			var escena_d := get_tree().current_scene if get_tree() else null
+			var mm_d := escena_d.get_node_or_null("MultiplayerManager") if escena_d else null
+			if mm_d and mm_d.has_method("solicitar_despawn_vehiculo_trabajo"):
+				if multiplayer.is_server():
+					mm_d.solicitar_despawn_vehiculo_trabajo(multiplayer.get_unique_id())
+				else:
+					mm_d.solicitar_despawn_vehiculo_trabajo.rpc_id(1, multiplayer.get_unique_id())
+		if is_instance_valid(vehiculo_instanciado):
+			vehiculo_instanciado.queue_free()
 		vehiculo_instanciado = null
 
 func _resetear_sistema() -> void:

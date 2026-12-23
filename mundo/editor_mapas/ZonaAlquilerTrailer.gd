@@ -447,6 +447,32 @@ func _spawnear_trailer(ruta_escena: String, nombre_tipo: String) -> void:
 
 	var pos_sp: Vector3 = pos_bahia + Vector3(0.0, 0.45, 0.0)
 	var rot_sp := global_rotation
+
+	# En multijugador delegar el spawn al servidor para que todos los jugadores vean el tráiler
+	if multiplayer != null and multiplayer.has_multiplayer_peer():
+		var escena_mp := get_tree().current_scene if get_tree() else null
+		var mm := escena_mp.get_node_or_null("MultiplayerManager") if escena_mp else null
+		if mm and mm.has_method("solicitar_spawn_trailer"):
+			var mi_id := multiplayer.get_unique_id()
+			if multiplayer.is_server():
+				mm.solicitar_spawn_trailer(mi_id, ruta_escena, true, pos_sp, rot_sp)
+			else:
+				mm.solicitar_spawn_trailer.rpc_id(1, mi_id, ruta_escena, true, pos_sp, rot_sp)
+			_ocultar_ui()
+			var resumen_mp: Array[Dictionary] = [
+				{"label": "SEMIRREMOLQUE", "valor": nombre_tipo},
+				{"label": "UBICACION", "valor": "Bahia trasera (sin enganchar)"},
+			]
+			ZonaCargaInteractiva.mostrar_notificacion_global(
+				self,
+				"ALQUILER · BAHIA TRASERA",
+				"TRAILER DESPLEGADO",
+				"Tu semirremolque aparecio en la bahia trasera sin enganchar. Retrocede suavemente con el cabezote para acoplarlo.",
+				"LISTO",
+				resumen_mp
+			)
+			return
+
 	var trailer := TrailerFactory.crear_trailer(ruta_escena, "rin_t2_cromo", pos_sp, rot_sp)
 	if not trailer:
 		if _lbl_estado:

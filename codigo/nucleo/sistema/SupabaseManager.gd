@@ -1012,3 +1012,44 @@ func rechazar_o_eliminar_amistad(registro_id: String, amigo_id: String) -> void:
 	if http.request(url, headers, HTTPClient.METHOD_DELETE) != OK:
 		http.queue_free()
 		solicitud_respondida.emit(false, "eliminar", amigo_id)
+
+
+func consultar_nombre_verificado_por_id(uid: String, callback: Callable) -> void:
+	var uid_limpio := uid.strip_edges()
+	if uid_limpio.is_empty():
+		if callback.is_valid():
+			callback.call("", false)
+		return
+	var url := "%s/rest/v1/perfiles?id=eq.%s&select=id,nombre,discord_usuario&limit=1" % [
+		SUPABASE_URL,
+		uid_limpio.uri_encode()
+	]
+	var bearer := access_token if esta_autenticado() else SUPABASE_KEY
+	var headers := [
+		"apikey: " + SUPABASE_KEY,
+		"Authorization: Bearer " + bearer
+	]
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(_res: int, status: int, _hdrs: PackedStringArray, resp_body: PackedByteArray):
+		http.queue_free()
+		if status >= 200 and status < 300:
+			var parsed = JSON.parse_string(resp_body.get_string_from_utf8())
+			if parsed is Array and (parsed as Array).size() > 0:
+				var fila = (parsed as Array)[0]
+				if fila is Dictionary:
+					var nom := str((fila as Dictionary).get("nombre", "")).strip_edges()
+					if nom.is_empty():
+						nom = str((fila as Dictionary).get("discord_usuario", "")).strip_edges()
+					if not nom.is_empty():
+						if callback.is_valid():
+							callback.call(nom, true)
+						return
+		if callback.is_valid():
+			callback.call("", false)
+	)
+	if http.request(url, headers, HTTPClient.METHOD_GET) != OK:
+		http.queue_free()
+		if callback.is_valid():
+			callback.call("", false)

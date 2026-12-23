@@ -648,6 +648,11 @@ func _seleccionar_carga(carga: Dictionary) -> void:
 				_lbl_estado.text = "El tráiler salió de la zona antes de completar la carga."
 			return
 		get_tree().root.set_meta("carga_activa_mapa", carga)
+		if multiplayer != null and multiplayer.has_multiplayer_peer():
+			var escena_c := get_tree().current_scene if get_tree() else null
+			var mm_c := escena_c.get_node_or_null("MultiplayerManager") if escena_c else null
+			if mm_c and mm_c.has_method("notificar_carga_trailer_local"):
+				mm_c.call("notificar_carga_trailer_local", id_carga)
 		var destino_info := _actualizar_gps_hacia_descarga(carga)
 		var peso_t := int(round(float(carga.get("peso_kg", 0)) / 1000.0))
 		var destino_txt := "Sin destino GPS"
@@ -684,6 +689,11 @@ func _on_entregar_carga() -> void:
 	_ejecutar_cinematica_operacion("Descargando %s..." % str(carga.get("nombre", "")), false, trailer_ini, "", 3.5, func():
 		get_tree().root.remove_meta("carga_activa_mapa")
 		get_tree().root.remove_meta("destino_gps_mapa")
+		if multiplayer != null and multiplayer.has_multiplayer_peer():
+			var escena_d := get_tree().current_scene if get_tree() else null
+			var mm_d := escena_d.get_node_or_null("MultiplayerManager") if escena_d else null
+			if mm_d and mm_d.has_method("notificar_carga_trailer_local"):
+				mm_d.call("notificar_carga_trailer_local", "")
 		var cel_ui := _obtener_celular_ui()
 		if cel_ui and cel_ui.has_method("limpiar_ruta_mapa"):
 			cel_ui.call("limpiar_ruta_mapa")
@@ -1023,9 +1033,14 @@ func _buscar_trailer_objetivo() -> RigidBody3D:
 
 
 func _aplicar_carga_visual_trailer(trailer: RigidBody3D, id_carga: String) -> void:
+	ZonaCargaInteractiva.aplicar_carga_visual_en_trailer(trailer, id_carga)
+
+static func aplicar_carga_visual_en_trailer(trailer: RigidBody3D, id_carga: String) -> void:
 	var previo := trailer.get_node_or_null("CargaVisual3D")
 	if previo:
 		previo.queue_free()
+	if id_carga.strip_edges().is_empty():
+		return
 
 	var cont := Node3D.new()
 	cont.name = "CargaVisual3D"
@@ -1034,16 +1049,16 @@ func _aplicar_carga_visual_trailer(trailer: RigidBody3D, id_carga: String) -> vo
 
 	match id_carga:
 		"cafe_exportacion":
-			_crear_pila_cajas(cont, Color(0.68, 0.50, 0.32), Color(0.50, 0.34, 0.18), 2, 4, Vector3(0.95, 0.65, 1.5))
+			_crear_pila_cajas_static(cont, Color(0.68, 0.50, 0.32), Color(0.50, 0.34, 0.18), 2, 4, Vector3(0.95, 0.65, 1.5))
 		"material_construccion":
-			_crear_pila_cajas(cont, Color(0.64, 0.30, 0.24), Color(0.56, 0.56, 0.58), 2, 4, Vector3(0.95, 0.72, 1.5))
+			_crear_pila_cajas_static(cont, Color(0.64, 0.30, 0.24), Color(0.56, 0.56, 0.58), 2, 4, Vector3(0.95, 0.72, 1.5))
 		"maquinaria_pesada":
-			_crear_maquinaria(cont)
+			_crear_maquinaria_static(cont)
 		_:
-			_crear_contenedor(cont)
+			_crear_contenedor_static(cont)
 
 
-func _crear_pila_cajas(cont: Node3D, col_a: Color, col_b: Color, cols: int, filas: int, tam: Vector3) -> void:
+static func _crear_pila_cajas_static(cont: Node3D, col_a: Color, col_b: Color, cols: int, filas: int, tam: Vector3) -> void:
 	var mat_a := StandardMaterial3D.new()
 	mat_a.albedo_color = col_a
 	mat_a.roughness = 0.82
@@ -1062,7 +1077,7 @@ func _crear_pila_cajas(cont: Node3D, col_a: Color, col_b: Color, cols: int, fila
 			cont.add_child(mi)
 
 
-func _crear_contenedor(cont: Node3D) -> void:
+static func _crear_contenedor_static(cont: Node3D) -> void:
 	var mat_cont := StandardMaterial3D.new()
 	mat_cont.albedo_color = Color(0.13, 0.33, 0.54)
 	mat_cont.roughness = 0.45
@@ -1076,7 +1091,7 @@ func _crear_contenedor(cont: Node3D) -> void:
 	cont.add_child(mi)
 
 
-func _crear_maquinaria(cont: Node3D) -> void:
+static func _crear_maquinaria_static(cont: Node3D) -> void:
 	var mat_cat := StandardMaterial3D.new()
 	mat_cat.albedo_color = Color(0.90, 0.65, 0.12)
 	mat_cat.roughness = 0.38

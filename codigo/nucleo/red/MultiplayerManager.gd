@@ -23,7 +23,10 @@ var _peers_spawneados: Dictionary = {} # peer_id (int) -> bool
 var _vehiculos_peers: Dictionary = {} # peer_id (int) -> String (modelo_id)
 var _personalizacion_vehiculos: Dictionary = {} # peer_id (int) -> Dictionary
 var _apariencias_jugadores: Dictionary = {} # peer_id (int) -> Dictionary
-var _trailers_activos: Dictionary = {} # peer_id (int) -> Dictionary {ruta, pos, rot_y}
+var _trailers_activos: Dictionary = {} # peer_id (int) -> Dictionary {ruta, pos, rot, carga_id}
+var _vehiculos_trabajo_activos: Dictionary = {} # peer_id (int) -> Dictionary {ruta, pos, rot}
+var _uids_supabase_peers: Dictionary = {} # peer_id (int) -> String
+var _nombres_verificados_db: Dictionary = {} # peer_id (int) -> bool
 
 const CATALOGO_VEHICULOS_MP := {
 	"T800_A": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
@@ -154,16 +157,30 @@ func _physics_process(delta: float) -> void:
 	_relay_veh_accum = 0.0
 	var mi_id := multiplayer.get_unique_id()
 	var veh := _buscar_entidad("Vehiculo_" + str(mi_id))
-	if not is_instance_valid(veh) or not veh.is_multiplayer_authority():
-		return
-	var lin_v: Vector3 = (veh as RigidBody3D).linear_velocity if veh is RigidBody3D else Vector3.ZERO
-	var ang_v: Vector3 = (veh as RigidBody3D).angular_velocity if veh is RigidBody3D else Vector3.ZERO
-	var activo_v := bool(veh.get("activo")) if "activo" in veh else false
-	var emerg_v := bool(veh.get("luces_emergencia")) if "luces_emergencia" in veh else false
-	var dir_i := bool(veh.get("direccional_izquierda")) if "direccional_izquierda" in veh else false
-	var dir_d := bool(veh.get("direccional_derecha")) if "direccional_derecha" in veh else false
-	var ang_d := float(veh.get("angulo_direccion_red")) if "angulo_direccion_red" in veh else 0.0
-	_rpc_relay_vehiculo.rpc_id(1, mi_id, veh.global_position, veh.global_rotation, lin_v, ang_v, activo_v, emerg_v, dir_i, dir_d, ang_d)
+	if is_instance_valid(veh) and veh.is_multiplayer_authority():
+		var lin_v: Vector3 = (veh as RigidBody3D).linear_velocity if veh is RigidBody3D else Vector3.ZERO
+		var ang_v: Vector3 = (veh as RigidBody3D).angular_velocity if veh is RigidBody3D else Vector3.ZERO
+		var activo_v := bool(veh.get("activo")) if "activo" in veh else false
+		var emerg_v := bool(veh.get("luces_emergencia")) if "luces_emergencia" in veh else false
+		var dir_i := bool(veh.get("direccional_izquierda")) if "direccional_izquierda" in veh else false
+		var dir_d := bool(veh.get("direccional_derecha")) if "direccional_derecha" in veh else false
+		var ang_d := float(veh.get("angulo_direccion_red")) if "angulo_direccion_red" in veh else 0.0
+		_rpc_relay_vehiculo.rpc_id(1, mi_id, veh.global_position, veh.global_rotation, lin_v, ang_v, activo_v, emerg_v, dir_i, dir_d, ang_d)
+	var tr := _buscar_entidad("Trailer_" + str(mi_id))
+	if is_instance_valid(tr) and tr.is_multiplayer_authority():
+		var lin_t: Vector3 = (tr as RigidBody3D).linear_velocity if tr is RigidBody3D else Vector3.ZERO
+		var ang_t: Vector3 = (tr as RigidBody3D).angular_velocity if tr is RigidBody3D else Vector3.ZERO
+		_rpc_relay_trailer.rpc_id(1, mi_id, tr.global_position, tr.global_rotation, lin_t, ang_t)
+	var vt := _buscar_entidad("VehiculoTrabajo_" + str(mi_id))
+	if is_instance_valid(vt) and vt.is_multiplayer_authority():
+		var lin_vt: Vector3 = (vt as RigidBody3D).linear_velocity if vt is RigidBody3D else Vector3.ZERO
+		var ang_vt: Vector3 = (vt as RigidBody3D).angular_velocity if vt is RigidBody3D else Vector3.ZERO
+		var activo_vt := bool(vt.get("activo")) if "activo" in vt else false
+		var emerg_vt := bool(vt.get("luces_emergencia")) if "luces_emergencia" in vt else false
+		var dir_i_vt := bool(vt.get("direccional_izquierda")) if "direccional_izquierda" in vt else false
+		var dir_d_vt := bool(vt.get("direccional_derecha")) if "direccional_derecha" in vt else false
+		var ang_d_vt := float(vt.get("angulo_direccion_red")) if "angulo_direccion_red" in vt else 0.0
+		_rpc_relay_vehiculo_trabajo.rpc_id(1, mi_id, vt.global_position, vt.global_rotation, lin_vt, ang_vt, activo_vt, emerg_vt, dir_i_vt, dir_d_vt, ang_d_vt)
 
 func esta_peer_listo(peer_id: int) -> bool:
 	return _peers_spawneados.has(peer_id)
@@ -221,6 +238,74 @@ func _rpc_relay_vehiculo(peer_id: int, pos: Vector3, rot: Vector3, lin_v: Vector
 
 func _aplicar_estado_vehiculo_remoto(peer_id: int, pos: Vector3, rot: Vector3, lin_v: Vector3, ang_v: Vector3, activo_v: bool, emerg_v: bool, dir_i: bool, dir_d: bool, ang_d: float) -> void:
 	var veh := _buscar_entidad("Vehiculo_" + str(peer_id))
+	if not is_instance_valid(veh) or veh.is_multiplayer_authority():
+		return
+	veh.global_position = veh.global_position.lerp(pos, 0.45)
+	veh.global_rotation = Vector3(
+		lerp_angle(veh.global_rotation.x, rot.x, 0.45),
+		lerp_angle(veh.global_rotation.y, rot.y, 0.45),
+		lerp_angle(veh.global_rotation.z, rot.z, 0.45)
+	)
+	if veh is RigidBody3D:
+		(veh as RigidBody3D).linear_velocity = lin_v
+		(veh as RigidBody3D).angular_velocity = ang_v
+	if "activo" in veh:
+		veh.set("activo", activo_v)
+	if "luces_emergencia" in veh:
+		veh.set("luces_emergencia", emerg_v)
+	if "direccional_izquierda" in veh:
+		veh.set("direccional_izquierda", dir_i)
+	if "direccional_derecha" in veh:
+		veh.set("direccional_derecha", dir_d)
+	if "angulo_direccion_red" in veh:
+		veh.set("angulo_direccion_red", ang_d)
+
+@rpc("any_peer", "unreliable_ordered")
+func _rpc_relay_trailer(peer_id: int, pos: Vector3, rot: Vector3, lin_v: Vector3, ang_v: Vector3) -> void:
+	if multiplayer.is_server():
+		var remitente := multiplayer.get_remote_sender_id()
+		var id_real := remitente if remitente > 0 else peer_id
+		var net := get_node_or_null("/root/Network")
+		if net and net.get("is_dedicated_vps") == true:
+			for p in obtener_peers_listos(id_real):
+				_rpc_relay_trailer.rpc_id(p, id_real, pos, rot, lin_v, ang_v)
+		_aplicar_estado_trailer_remoto(id_real, pos, rot, lin_v, ang_v)
+		return
+	if peer_id == multiplayer.get_unique_id():
+		return
+	_aplicar_estado_trailer_remoto(peer_id, pos, rot, lin_v, ang_v)
+
+func _aplicar_estado_trailer_remoto(peer_id: int, pos: Vector3, rot: Vector3, lin_v: Vector3, ang_v: Vector3) -> void:
+	var tr := _buscar_entidad("Trailer_" + str(peer_id))
+	if not is_instance_valid(tr) or tr.is_multiplayer_authority():
+		return
+	tr.global_position = tr.global_position.lerp(pos, 0.45)
+	tr.global_rotation = Vector3(
+		lerp_angle(tr.global_rotation.x, rot.x, 0.45),
+		lerp_angle(tr.global_rotation.y, rot.y, 0.45),
+		lerp_angle(tr.global_rotation.z, rot.z, 0.45)
+	)
+	if tr is RigidBody3D:
+		(tr as RigidBody3D).linear_velocity = lin_v
+		(tr as RigidBody3D).angular_velocity = ang_v
+
+@rpc("any_peer", "unreliable_ordered")
+func _rpc_relay_vehiculo_trabajo(peer_id: int, pos: Vector3, rot: Vector3, lin_v: Vector3, ang_v: Vector3, activo_v: bool, emerg_v: bool, dir_i: bool, dir_d: bool, ang_d: float) -> void:
+	if multiplayer.is_server():
+		var remitente := multiplayer.get_remote_sender_id()
+		var id_real := remitente if remitente > 0 else peer_id
+		var net := get_node_or_null("/root/Network")
+		if net and net.get("is_dedicated_vps") == true:
+			for p in obtener_peers_listos(id_real):
+				_rpc_relay_vehiculo_trabajo.rpc_id(p, id_real, pos, rot, lin_v, ang_v, activo_v, emerg_v, dir_i, dir_d, ang_d)
+		_aplicar_estado_vehiculo_trabajo_remoto(id_real, pos, rot, lin_v, ang_v, activo_v, emerg_v, dir_i, dir_d, ang_d)
+		return
+	if peer_id == multiplayer.get_unique_id():
+		return
+	_aplicar_estado_vehiculo_trabajo_remoto(peer_id, pos, rot, lin_v, ang_v, activo_v, emerg_v, dir_i, dir_d, ang_d)
+
+func _aplicar_estado_vehiculo_trabajo_remoto(peer_id: int, pos: Vector3, rot: Vector3, lin_v: Vector3, ang_v: Vector3, activo_v: bool, emerg_v: bool, dir_i: bool, dir_d: bool, ang_d: float) -> void:
+	var veh := _buscar_entidad("VehiculoTrabajo_" + str(peer_id))
 	if not is_instance_valid(veh) or veh.is_multiplayer_authority():
 		return
 	veh.global_position = veh.global_position.lerp(pos, 0.45)
@@ -395,8 +480,23 @@ func _enviar_peer_listo() -> void:
 	var mi_modelo := _obtener_vehiculo_local_id()
 	var ap_json := _obtener_apariencia_local_json()
 	var veh_json := _obtener_personalizacion_vehiculo_local_json()
-	print("[MultiplayerManager] Cliente (ID: %d) enviando peer_listo al Host (vehículo: %s)..." % [mi_id, mi_modelo])
-	peer_listo.rpc_id(1, mi_nombre, mi_modelo, ap_json, veh_json)
+	var mi_uid_db := _obtener_supabase_uid_local()
+	print("[MultiplayerManager] Cliente (ID: %d) enviando peer_listo al Host (vehículo: %s, uid_db: %s)..." % [mi_id, mi_modelo, mi_uid_db])
+	peer_listo.rpc_id(1, mi_nombre, mi_modelo, ap_json, veh_json, mi_uid_db)
+
+func _obtener_supabase_uid_local() -> String:
+	var sb := get_node_or_null("/root/SupabaseManager")
+	if sb and "user_id" in sb:
+		var uid_sb := str(sb.get("user_id")).strip_edges()
+		if not uid_sb.is_empty():
+			return uid_sb
+	var du := get_node_or_null("/root/DatosUsuario")
+	if du:
+		if "firebase_uid" in du:
+			var uid_fb := str(du.get("firebase_uid")).strip_edges()
+			if not uid_fb.is_empty():
+				return uid_fb
+	return ""
 
 func _on_timer_handshake_timeout() -> void:
 	var mi_id = multiplayer.get_unique_id()
@@ -552,12 +652,15 @@ func _asignar_y_spawnear_peer(peer_id: int) -> void:
 	_actualizar_hud_multijugador()
 
 @rpc("any_peer", "call_remote", "reliable")
-func peer_listo(nombre_cliente: String = "", modelo_vehiculo: String = "", apariencia_json: String = "", personalizacion_veh_json: String = "") -> void:
+func peer_listo(nombre_cliente: String = "", modelo_vehiculo: String = "", apariencia_json: String = "", personalizacion_veh_json: String = "", supabase_uid: String = "") -> void:
 	if not multiplayer.is_server():
 		return
 	var peer_id = multiplayer.get_remote_sender_id()
 	if peer_id <= 0:
 		return
+	var uid_limpio := supabase_uid.strip_edges()
+	if not uid_limpio.is_empty():
+		_uids_supabase_peers[peer_id] = uid_limpio
 	if modelo_vehiculo.strip_edges() != "":
 		_vehiculos_peers[peer_id] = modelo_vehiculo.strip_edges()
 	if apariencia_json.strip_edges() != "":
@@ -608,7 +711,13 @@ func peer_listo(nombre_cliente: String = "", modelo_vehiculo: String = "", apari
 		var t_node = _buscar_entidad("Trailer_" + str(ep))
 		if t_node and _trailers_activos.has(ep):
 			var td: Dictionary = _trailers_activos[ep]
-			spawn_trailer_red.rpc_id(peer_id, ep, str(td.get("ruta", "")), t_node.global_position, t_node.rotation.y)
+			spawn_trailer_red.rpc_id(peer_id, ep, str(td.get("ruta", "")), t_node.global_position, t_node.global_rotation, str(td.get("carga_id", "")), false)
+		var vt_node = _buscar_entidad("VehiculoTrabajo_" + str(ep))
+		if vt_node and _vehiculos_trabajo_activos.has(ep):
+			var vtd: Dictionary = _vehiculos_trabajo_activos[ep]
+			spawn_vehiculo_trabajo_red.rpc_id(peer_id, ep, str(vtd.get("ruta", "")), vt_node.global_position, vt_node.global_rotation)
+		if _nombres_verificados_db.get(ep, false) == true:
+			sincronizar_nombre_verificado_red.rpc_id(peer_id, ep, p_nombre, true)
 
 	# 3. Spawnear al nuevo cliente solo en los peers que ya están listos en partida
 	_asignar_y_spawnear_peer(peer_id)
@@ -617,8 +726,51 @@ func peer_listo(nombre_cliente: String = "", modelo_vehiculo: String = "", apari
 	for p in obtener_peers_listos(multiplayer.get_unique_id()):
 		notificar_conexion_jugador.rpc_id(p, peer_id, nom_notif)
 
-	# 4. Actualizar visibilidad de todos los sincronizadores
+	# 4. Verificar el nombre real del jugador contra Supabase (public.perfiles)
+	if not uid_limpio.is_empty():
+		_verificar_nombre_peer_en_db(peer_id, uid_limpio)
+
+	# 5. Actualizar visibilidad de todos los sincronizadores
 	_actualizar_visibilidad_sincronizadores()
+
+func _verificar_nombre_peer_en_db(peer_id: int, uid_db: String) -> void:
+	if not multiplayer.is_server() or uid_db.is_empty():
+		return
+	var sb := get_node_or_null("/root/SupabaseManager")
+	if not sb or not sb.has_method("consultar_nombre_verificado_por_id"):
+		return
+	sb.call("consultar_nombre_verificado_por_id", uid_db, func(nombre_db: String, verificado: bool):
+		if not is_inside_tree() or not verificado or nombre_db.strip_edges().is_empty():
+			return
+		var nom_final := nombre_db.strip_edges()
+		print("[MultiplayerManager] Nombre verificado en DB para peer %d: %s" % [peer_id, nom_final])
+		var net_v := get_node_or_null("/root/Network")
+		if net_v and "nombres_jugadores" in net_v:
+			net_v.nombres_jugadores[peer_id] = nom_final
+			if net_v.has_method("_rpc_sincronizar_lista_jugadores"):
+				net_v._rpc_sincronizar_lista_jugadores.rpc(net_v.nombres_jugadores, net_v.current_room_name, MAX_JUGADORES)
+		var red_v := get_node_or_null("/root/RedManager")
+		if red_v and "nombres_jugadores" in red_v:
+			red_v.nombres_jugadores[peer_id] = nom_final
+		sincronizar_nombre_verificado_red(peer_id, nom_final, true)
+		for p in obtener_peers_listos(multiplayer.get_unique_id()):
+			sincronizar_nombre_verificado_red.rpc_id(p, peer_id, nom_final, true)
+	)
+
+@rpc("authority", "call_local", "reliable")
+func sincronizar_nombre_verificado_red(peer_id: int, nombre_verificado: String, verificado_db: bool = true) -> void:
+	var nom_limpio := nombre_verificado.strip_edges()
+	if nom_limpio.is_empty():
+		return
+	_nombres_verificados_db[peer_id] = verificado_db
+	var net_v := get_node_or_null("/root/Network")
+	if net_v and "nombres_jugadores" in net_v:
+		net_v.nombres_jugadores[peer_id] = nom_limpio
+	var red_v := get_node_or_null("/root/RedManager")
+	if red_v and "nombres_jugadores" in red_v:
+		red_v.nombres_jugadores[peer_id] = nom_limpio
+	_actualizar_etiquetas_nombres_en_mundo()
+	_actualizar_hud_multijugador()
 
 @rpc("authority", "call_local", "reliable")
 func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: String = "", modelo_vehiculo: String = "") -> void:
@@ -657,8 +809,7 @@ func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: Str
 			".:_anim_actual": SceneReplicationConfig.REPLICATION_MODE_ON_CHANGE
 		})
 
-		if not es_local:
-			_agregar_etiqueta_nombre_3d(player, nombre_mostrar, Vector3(0, 2.15, 0))
+		_agregar_etiqueta_nombre_3d(player, nombre_mostrar, Vector3(0, 2.15, 0), bool(_nombres_verificados_db.get(peer_id, false)))
 
 		var parent_target: Node = _contenedor_jugadores if (is_instance_valid(_contenedor_jugadores) and _contenedor_jugadores.is_inside_tree()) else get_parent()
 		parent_target.add_child(player, true)
@@ -888,9 +1039,15 @@ func despawn_entidades_peer(peer_id: int) -> void:
 	var trailer = _buscar_entidad("Trailer_" + str(peer_id))
 	if trailer:
 		trailer.queue_free()
+	var veh_trab = _buscar_entidad("VehiculoTrabajo_" + str(peer_id))
+	if veh_trab:
+		veh_trab.queue_free()
 	_personalizacion_vehiculos.erase(peer_id)
 	_apariencias_jugadores.erase(peer_id)
 	_trailers_activos.erase(peer_id)
+	_vehiculos_trabajo_activos.erase(peer_id)
+	_uids_supabase_peers.erase(peer_id)
+	_nombres_verificados_db.erase(peer_id)
 	_actualizar_hud_multijugador()
 
 func _enviar_personalizacion_guardada_deferred(peer_id: int) -> void:
@@ -1000,45 +1157,50 @@ func sincronizar_apariencia_jugador_json(peer_id: int, apariencia_json: String) 
 			selector.call("aplicar_apariencia", parsed)
 
 @rpc("any_peer", "call_local", "reliable")
-func solicitar_spawn_trailer(peer_id: int, ruta_trailer: String = "") -> void:
+func solicitar_spawn_trailer(peer_id: int, ruta_trailer: String = "", usar_pos_custom: bool = false, pos_custom: Vector3 = Vector3.ZERO, rot_custom: Vector3 = Vector3.ZERO) -> void:
 	if not multiplayer.is_server():
 		return
 	var remitente := multiplayer.get_remote_sender_id()
 	var id_real := remitente if remitente > 0 else peer_id
-	var veh := _buscar_entidad("Vehiculo_" + str(id_real)) as Node3D
-	if not veh:
-		return
 	var ruta := ruta_trailer
 	if ruta.is_empty() or not ResourceLoader.exists(ruta):
 		ruta = TrailerFactory.RUTA_CHASIS_DEFECTO
-	var atras := veh.global_transform.basis.z.normalized()
-	var pos := veh.global_position + atras * 9.5 + Vector3(0.0, 0.35, 0.0)
-	var rot_y := veh.rotation.y
-	spawn_trailer_red(id_real, ruta, pos, rot_y)
+	var pos: Vector3 = pos_custom
+	var rot: Vector3 = rot_custom
+	if not usar_pos_custom:
+		var veh := _buscar_entidad("Vehiculo_" + str(id_real)) as Node3D
+		if not veh:
+			return
+		var atras := veh.global_transform.basis.z.normalized()
+		pos = veh.global_position + atras * 9.5 + Vector3(0.0, 0.35, 0.0)
+		rot = Vector3(0.0, veh.rotation.y, 0.0)
+	spawn_trailer_red(id_real, ruta, pos, rot, "", usar_pos_custom)
 	for p in obtener_peers_listos(multiplayer.get_unique_id()):
-		spawn_trailer_red.rpc_id(p, id_real, ruta, pos, rot_y)
+		spawn_trailer_red.rpc_id(p, id_real, ruta, pos, rot, "", usar_pos_custom)
 
 @rpc("authority", "call_local", "reliable")
-func spawn_trailer_red(peer_id: int, ruta_trailer: String, pos: Vector3, rot_y: float) -> void:
+func spawn_trailer_red(peer_id: int, ruta_trailer: String, pos: Vector3, rot: Vector3, carga_id: String = "", bloquear_enganche: bool = false) -> void:
 	var node_name := "Trailer_" + str(peer_id)
 	var previo := _buscar_entidad(node_name)
 	if previo:
 		previo.queue_free()
 	var ruta := ruta_trailer if (ruta_trailer != "" and ResourceLoader.exists(ruta_trailer)) else TrailerFactory.RUTA_CHASIS_DEFECTO
-	var trailer := TrailerFactory.crear_trailer(ruta, "rin_t2_cromo", pos, Vector3(0.0, rot_y, 0.0))
+	var trailer := TrailerFactory.crear_trailer(ruta, "rin_t2_cromo", pos, rot)
 	if not trailer and ruta != TrailerFactory.RUTA_CHASIS_DEFECTO:
-		trailer = TrailerFactory.crear_trailer(TrailerFactory.RUTA_CHASIS_DEFECTO, "rin_t2_cromo", pos, Vector3(0.0, rot_y, 0.0))
+		trailer = TrailerFactory.crear_trailer(TrailerFactory.RUTA_CHASIS_DEFECTO, "rin_t2_cromo", pos, rot)
 	if not trailer:
 		return
 	trailer.name = node_name
 	trailer.set_multiplayer_authority(peer_id)
 	trailer.position = pos
-	trailer.rotation = Vector3(0.0, rot_y, 0.0)
+	trailer.rotation = rot
+	if bloquear_enganche:
+		trailer.set_meta("no_auto_reconectar", true)
 	if trailer is RigidBody3D and peer_id != multiplayer.get_unique_id():
 		var rb_tr := trailer as RigidBody3D
 		rb_tr.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
 		rb_tr.freeze = true
-	_trailers_activos[peer_id] = {"ruta": ruta, "pos": pos, "rot_y": rot_y}
+	_trailers_activos[peer_id] = {"ruta": ruta, "pos": pos, "rot": rot, "carga_id": carga_id}
 	_add_synchronizer(trailer, peer_id, {
 		".:global_position": SceneReplicationConfig.REPLICATION_MODE_ALWAYS,
 		".:global_rotation": SceneReplicationConfig.REPLICATION_MODE_ALWAYS,
@@ -1047,7 +1209,152 @@ func spawn_trailer_red(peer_id: int, ruta_trailer: String, pos: Vector3, rot_y: 
 	})
 	var parent_target: Node = _contenedor_vehiculos if is_instance_valid(_contenedor_vehiculos) else get_parent()
 	parent_target.add_child(trailer, true)
+	trailer.global_position = pos
+	trailer.global_rotation = rot
+	if bloquear_enganche and peer_id == multiplayer.get_unique_id():
+		var bloqueo_hasta: float = (Time.get_ticks_msec() / 1000.0) + 1.5
+		var eng_tr := trailer.find_child("Enganche", true, false)
+		if eng_tr and "_tiempo_desenganche_bloqueo" in eng_tr:
+			eng_tr.set("_tiempo_desenganche_bloqueo", bloqueo_hasta)
+		var veh_loc := _buscar_entidad("Vehiculo_" + str(peer_id))
+		if is_instance_valid(veh_loc):
+			var eng_cam := veh_loc.find_child("Enganche", true, false)
+			if eng_cam and "_tiempo_desenganche_bloqueo" in eng_cam:
+				eng_cam.set("_tiempo_desenganche_bloqueo", bloqueo_hasta)
+	if carga_id != "" and trailer is RigidBody3D:
+		ZonaCargaInteractiva.aplicar_carga_visual_en_trailer(trailer as RigidBody3D, carga_id)
 	_actualizar_visibilidad_sincronizadores()
+
+func notificar_carga_trailer_local(id_carga: String) -> void:
+	if not is_inside_tree() or not multiplayer or not multiplayer.has_multiplayer_peer():
+		return
+	var mi_id := multiplayer.get_unique_id()
+	if multiplayer.is_server():
+		sincronizar_carga_trailer_red(mi_id, id_carga)
+		for p in obtener_peers_listos(mi_id):
+			sincronizar_carga_trailer_red.rpc_id(p, mi_id, id_carga)
+	else:
+		sincronizar_carga_trailer_red.rpc_id(1, mi_id, id_carga)
+
+@rpc("any_peer", "call_local", "reliable")
+func sincronizar_carga_trailer_red(peer_id: int, id_carga: String) -> void:
+	var id_real := peer_id
+	if multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+		var rem := multiplayer.get_remote_sender_id()
+		if rem > 0:
+			id_real = rem
+		if _trailers_activos.has(id_real):
+			(_trailers_activos[id_real] as Dictionary)["carga_id"] = id_carga
+		for p in obtener_peers_listos(id_real):
+			sincronizar_carga_trailer_red.rpc_id(p, id_real, id_carga)
+	var tr := _buscar_entidad("Trailer_" + str(id_real))
+	if is_instance_valid(tr) and tr is RigidBody3D:
+		ZonaCargaInteractiva.aplicar_carga_visual_en_trailer(tr as RigidBody3D, id_carga)
+
+func registrar_y_sincronizar_vehiculo_trabajo_local(vehiculo: RigidBody3D, ruta_escena: String, pos: Vector3, rot: Vector3) -> void:
+	if not is_instance_valid(vehiculo) or not multiplayer or not multiplayer.has_multiplayer_peer():
+		return
+	var mi_id := multiplayer.get_unique_id()
+	var node_name := "VehiculoTrabajo_" + str(mi_id)
+	var previo := _buscar_entidad(node_name)
+	if previo and previo != vehiculo:
+		previo.queue_free()
+	vehiculo.name = node_name
+	vehiculo.set_multiplayer_authority(mi_id)
+	var parent_target: Node = _contenedor_vehiculos if is_instance_valid(_contenedor_vehiculos) else get_parent()
+	if vehiculo.get_parent() != parent_target:
+		if vehiculo.get_parent():
+			vehiculo.get_parent().remove_child(vehiculo)
+		parent_target.add_child(vehiculo, true)
+	vehiculo.global_position = pos
+	vehiculo.global_rotation = rot
+	_add_synchronizer(vehiculo, mi_id, {
+		".:global_position": SceneReplicationConfig.REPLICATION_MODE_ALWAYS,
+		".:global_rotation": SceneReplicationConfig.REPLICATION_MODE_ALWAYS,
+		".:linear_velocity": SceneReplicationConfig.REPLICATION_MODE_ALWAYS,
+		".:angular_velocity": SceneReplicationConfig.REPLICATION_MODE_ALWAYS,
+		".:activo": SceneReplicationConfig.REPLICATION_MODE_ON_CHANGE
+	})
+	_vehiculos_trabajo_activos[mi_id] = {"ruta": ruta_escena, "pos": pos, "rot": rot}
+	if multiplayer.is_server():
+		for p in obtener_peers_listos(mi_id):
+			spawn_vehiculo_trabajo_red.rpc_id(p, mi_id, ruta_escena, pos, rot)
+	else:
+		solicitar_spawn_vehiculo_trabajo.rpc_id(1, mi_id, ruta_escena, pos, rot)
+	_actualizar_visibilidad_sincronizadores()
+
+@rpc("any_peer", "call_local", "reliable")
+func solicitar_spawn_vehiculo_trabajo(peer_id: int, ruta_escena: String, pos: Vector3, rot: Vector3) -> void:
+	if not multiplayer.is_server():
+		return
+	var rem := multiplayer.get_remote_sender_id()
+	var id_real := rem if rem > 0 else peer_id
+	if ruta_escena.is_empty() or not ResourceLoader.exists(ruta_escena):
+		return
+	_vehiculos_trabajo_activos[id_real] = {"ruta": ruta_escena, "pos": pos, "rot": rot}
+	spawn_vehiculo_trabajo_red(id_real, ruta_escena, pos, rot)
+	for p in obtener_peers_listos(id_real):
+		spawn_vehiculo_trabajo_red.rpc_id(p, id_real, ruta_escena, pos, rot)
+
+@rpc("authority", "call_local", "reliable")
+func spawn_vehiculo_trabajo_red(peer_id: int, ruta_escena: String, pos: Vector3, rot: Vector3) -> void:
+	var node_name := "VehiculoTrabajo_" + str(peer_id)
+	var previo := _buscar_entidad(node_name)
+	if is_instance_valid(previo):
+		if peer_id == multiplayer.get_unique_id():
+			return
+		previo.queue_free()
+	if ruta_escena.is_empty() or not ResourceLoader.exists(ruta_escena):
+		return
+	var scene := load(ruta_escena) as PackedScene
+	if not scene:
+		return
+	var veh := scene.instantiate() as Node3D
+	if not veh:
+		return
+	veh.name = node_name
+	veh.set_multiplayer_authority(peer_id)
+	veh.position = pos
+	veh.rotation = rot
+	veh.set_meta("es_alquiler_mensajero", true)
+	if veh is RigidBody3D and peer_id != multiplayer.get_unique_id():
+		var rb_vt := veh as RigidBody3D
+		rb_vt.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+		rb_vt.freeze = true
+		var cam_v := veh.find_child("Camera3D", true, false) as Camera3D
+		if cam_v:
+			cam_v.current = false
+	_vehiculos_trabajo_activos[peer_id] = {"ruta": ruta_escena, "pos": pos, "rot": rot}
+	_add_synchronizer(veh, peer_id, {
+		".:global_position": SceneReplicationConfig.REPLICATION_MODE_ALWAYS,
+		".:global_rotation": SceneReplicationConfig.REPLICATION_MODE_ALWAYS,
+		".:linear_velocity": SceneReplicationConfig.REPLICATION_MODE_ALWAYS,
+		".:angular_velocity": SceneReplicationConfig.REPLICATION_MODE_ALWAYS,
+		".:activo": SceneReplicationConfig.REPLICATION_MODE_ON_CHANGE
+	})
+	var parent_target: Node = _contenedor_vehiculos if is_instance_valid(_contenedor_vehiculos) else get_parent()
+	parent_target.add_child(veh, true)
+	veh.add_to_group("vehiculo")
+	veh.global_position = pos
+	veh.global_rotation = rot
+	_actualizar_visibilidad_sincronizadores()
+
+@rpc("any_peer", "call_local", "reliable")
+func solicitar_despawn_vehiculo_trabajo(peer_id: int) -> void:
+	if not multiplayer.is_server():
+		return
+	var rem := multiplayer.get_remote_sender_id()
+	var id_real := rem if rem > 0 else peer_id
+	despawn_vehiculo_trabajo_red(id_real)
+	for p in obtener_peers_listos(multiplayer.get_unique_id()):
+		despawn_vehiculo_trabajo_red.rpc_id(p, id_real)
+
+@rpc("authority", "call_local", "reliable")
+func despawn_vehiculo_trabajo_red(peer_id: int) -> void:
+	var vt := _buscar_entidad("VehiculoTrabajo_" + str(peer_id))
+	if is_instance_valid(vt):
+		vt.queue_free()
+	_vehiculos_trabajo_activos.erase(peer_id)
 
 func _add_synchronizer(node: Node, authority: int, properties: Dictionary) -> void:
 	var sync = MultiplayerSynchronizer.new()
@@ -1085,21 +1392,23 @@ func _actualizar_visibilidad_sincronizadores() -> void:
 			if sync_node and sync_node is MultiplayerSynchronizer:
 				_aplicar_visibilidad_a_sync(sync_node)
 
-func _agregar_etiqueta_nombre_3d(target: Node3D, texto: String, offset: Vector3) -> void:
-	var lbl = Label3D.new()
-	lbl.name = "NombreJugador3D"
+func _agregar_etiqueta_nombre_3d(target: Node3D, texto: String, offset: Vector3, verificado_db: bool = false) -> void:
+	var lbl := target.get_node_or_null("NombreJugador3D") as Label3D
+	if not lbl:
+		lbl = Label3D.new()
+		lbl.name = "NombreJugador3D"
+		lbl.position = offset
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.no_depth_test = false
+		lbl.pixel_size = 0.0045
+		lbl.font_size = 32
+		lbl.outline_size = 10
+		lbl.outline_modulate = Color(0.05, 0.05, 0.08, 0.95)
+		if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf"):
+			lbl.font = load("res://recursos/fonts/Moderniz.otf")
+		target.add_child(lbl)
 	lbl.text = texto.to_upper()
-	lbl.position = offset
-	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lbl.no_depth_test = false
-	lbl.pixel_size = 0.0045
-	lbl.font_size = 32
-	lbl.outline_size = 10
-	lbl.modulate = Color(1.0, 0.85, 0.15, 0.95)
-	lbl.outline_modulate = Color(0.05, 0.05, 0.08, 0.95)
-	if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf"):
-		lbl.font = load("res://recursos/fonts/Moderniz.otf")
-	target.add_child(lbl)
+	lbl.modulate = Color(0.95, 0.78, 0.30, 0.98) if verificado_db else Color(1.0, 0.85, 0.15, 0.95)
 
 func _on_lista_jugadores_red_actualizada(_nombres: Dictionary) -> void:
 	_actualizar_etiquetas_nombres_en_mundo()
@@ -1107,25 +1416,29 @@ func _on_lista_jugadores_red_actualizada(_nombres: Dictionary) -> void:
 func _actualizar_etiquetas_nombres_en_mundo() -> void:
 	if is_instance_valid(_contenedor_jugadores):
 		for child in _contenedor_jugadores.get_children():
-			if child.name.begins_with("Jugador_"):
+			if child.name.begins_with("Jugador_") and child is Node3D:
 				var pid := int(child.name.trim_prefix("Jugador_"))
-				var lbl := child.get_node_or_null("NombreJugador3D") as Label3D
-				if lbl:
-					lbl.text = _obtener_nombre_jugador(pid).to_upper()
+				var nom_j := _obtener_nombre_jugador(pid)
+				var verif: bool = bool(_nombres_verificados_db.get(pid, false))
+				_agregar_etiqueta_nombre_3d(child as Node3D, nom_j, Vector3(0, 2.15, 0), verif)
 	if is_instance_valid(_contenedor_vehiculos):
 		for child in _contenedor_vehiculos.get_children():
-			if child.name.begins_with("Vehiculo_"):
+			if child.name.begins_with("Vehiculo_") and child is Node3D:
 				var pid := int(child.name.trim_prefix("Vehiculo_"))
 				var lbl := child.get_node_or_null("NombreJugador3D") as Label3D
 				if lbl:
 					lbl.text = "🚛 " + _obtener_nombre_jugador(pid).to_upper()
 
 func _obtener_nombre_jugador(peer_id: int) -> String:
+	var net = get_node_or_null("/root/Network")
+	if _nombres_verificados_db.get(peer_id, false) == true and net and "nombres_jugadores" in net and net.nombres_jugadores.has(peer_id):
+		var nom_verif := String(net.nombres_jugadores[peer_id]).strip_edges()
+		if not nom_verif.is_empty():
+			return nom_verif
 	if is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer() and peer_id == multiplayer.get_unique_id():
 		var datos = get_node_or_null("/root/DatosUsuario")
 		if datos and "nombre_usuario" in datos and String(datos.nombre_usuario).strip_edges() != "":
 			return String(datos.nombre_usuario).strip_edges()
-	var net = get_node_or_null("/root/Network")
 	if net and "nombres_jugadores" in net and net.nombres_jugadores.has(peer_id):
 		var nom_net := String(net.nombres_jugadores[peer_id]).strip_edges()
 		if nom_net != "" and not nom_net.begins_with("JUGADOR "):
