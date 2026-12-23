@@ -429,7 +429,13 @@ func _aplicar_estado_mapa_progresivo(datos: Dictionary, ruta_archivo: String) ->
 		_reportar_carga(0.41, "COLOCANDO SEÑALIZACIÓN", "Instalando postes y equipamiento (%d)..." % arr_eq.size(), "PASO 5 / 12")
 		await get_tree().process_frame
 		if controlador_equipamiento.has_method("deserializar_equipamiento_progresivo"):
-			await controlador_equipamiento.deserializar_equipamiento_progresivo(arr_eq, 12)
+			await controlador_equipamiento.deserializar_equipamiento_progresivo(
+				arr_eq,
+				12,
+				func(actual: int, total: int):
+					var frac := float(actual) / float(maxi(total, 1))
+					_reportar_carga(0.41 + frac * 0.04, "COLOCANDO SEÑALIZACIÓN", "Instalando equipamiento %d / %d..." % [actual, total], "PASO 5 / 12")
+			)
 		else:
 			controlador_equipamiento.deserializar_equipamiento(arr_eq)
 		datos.erase("equipamiento_vias")
@@ -487,8 +493,8 @@ func _aplicar_estado_mapa_progresivo(datos: Dictionary, ruta_archivo: String) ->
 						"Instanciando %d / %d objetos..." % [actual, total],
 						"PASO 9 / 12"
 					),
-				16,
-				24
+				12,
+				8
 			)
 		else:
 			controlador_objetos.deserializar_objetos(lista_obj)

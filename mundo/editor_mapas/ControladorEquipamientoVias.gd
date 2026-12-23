@@ -3553,12 +3553,17 @@ func deserializar_equipamiento(datos: Array) -> void:
 	for entry in datos:
 		_deserializar_entrada_equipamiento(entry)
 
-func deserializar_equipamiento_progresivo(datos: Array, lote: int = 4) -> void:
+func deserializar_equipamiento_progresivo(datos: Array, presupuesto_ms: int = 12, on_progreso: Callable = Callable()) -> void:
 	if not _preparar_deserializacion_equipamiento(datos):
 		return
+	var total := datos.size()
 	var procesados := 0
+	var t_frame := Time.get_ticks_msec()
 	for entry in datos:
 		_deserializar_entrada_equipamiento(entry)
 		procesados += 1
-		if procesados % maxi(lote, 1) == 0 and is_inside_tree():
+		if on_progreso.is_valid():
+			on_progreso.call(procesados, total)
+		if is_inside_tree() and (Time.get_ticks_msec() - t_frame) >= maxi(presupuesto_ms, 8):
 			await get_tree().process_frame
+			t_frame = Time.get_ticks_msec()

@@ -1023,6 +1023,8 @@ func _actualizar_hud_multijugador() -> void:
 	if net and net.get("is_dedicated_vps") == true:
 		rol = "VPS 24/7"
 	var conectados = 1 + multiplayer.get_peers().size() if multiplayer.has_multiplayer_peer() else 1
+	if net and net.get("is_dedicated_vps") == true and "nombres_jugadores" in net and net.nombres_jugadores is Dictionary and not net.nombres_jugadores.is_empty():
+		conectados = net.nombres_jugadores.size()
 	conectados = clampi(conectados, 1, MAX_JUGADORES)
 	var room_code = str(net.current_room_code) if net and "current_room_code" in net and str(net.current_room_code) != "" else ""
 	if room_code != "":
@@ -1035,7 +1037,11 @@ func _actualizar_hud_multijugador() -> void:
 @rpc("any_peer", "call_local", "reliable")
 func notificar_conexion_jugador(peer_id: int, nombre: String = "") -> void:
 	var p_name = nombre if nombre != "" else _obtener_nombre_jugador(peer_id)
-	_mostrar_notificacion(p_name.to_upper() + " SE HA UNIDO A LA RUTA (%d/%d)" % [clampi(1 + multiplayer.get_peers().size(), 1, MAX_JUGADORES), MAX_JUGADORES])
+	var net = get_node_or_null("/root/Network")
+	var conectados := 1 + multiplayer.get_peers().size()
+	if net and net.get("is_dedicated_vps") == true and "nombres_jugadores" in net and net.nombres_jugadores is Dictionary and not net.nombres_jugadores.is_empty():
+		conectados = net.nombres_jugadores.size()
+	_mostrar_notificacion(p_name.to_upper() + " SE HA UNIDO A LA RUTA (%d/%d)" % [clampi(conectados, 1, MAX_JUGADORES), MAX_JUGADORES])
 	_actualizar_hud_multijugador()
 
 func _mostrar_notificacion(texto: String) -> void:
