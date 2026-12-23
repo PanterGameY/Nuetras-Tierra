@@ -1208,6 +1208,7 @@ func cerrar_conexion() -> void:
 	if _ws and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN and current_room_code != "":
 		_ws.send_text(JSON.stringify({"type": "leave_room"}))
 	_limpiar_solo_webrtc()
+	Engine.set_meta("nt_mp_modo_activo", false)
 	var pm = get_node_or_null("/root/PlayersManager")
 	if pm and pm.has_method("limpiar"):
 		pm.limpiar()

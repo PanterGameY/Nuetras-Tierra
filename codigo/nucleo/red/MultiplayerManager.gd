@@ -73,6 +73,8 @@ var _world_sync: MultiplayerSynchronizer = null
 
 var _hud_mp_canvas: CanvasLayer = null
 var _lbl_estado_sala: Label = null
+var _panel_espera_mp: PanelContainer = null
+var _lbl_espera_mp: Label = null
 var _timer_handshake_cliente: Timer = null
 var _intentos_handshake: int = 0
 var _relay_veh_accum: float = 0.0
@@ -154,8 +156,8 @@ func _physics_process(delta: float) -> void:
 	var veh := _buscar_entidad("Vehiculo_" + str(mi_id))
 	if not is_instance_valid(veh) or not veh.is_multiplayer_authority():
 		return
-	var lin_v := veh.linear_velocity if veh is RigidBody3D else Vector3.ZERO
-	var ang_v := veh.angular_velocity if veh is RigidBody3D else Vector3.ZERO
+	var lin_v: Vector3 = (veh as RigidBody3D).linear_velocity if veh is RigidBody3D else Vector3.ZERO
+	var ang_v: Vector3 = (veh as RigidBody3D).angular_velocity if veh is RigidBody3D else Vector3.ZERO
 	var activo_v := bool(veh.get("activo")) if "activo" in veh else false
 	var emerg_v := bool(veh.get("luces_emergencia")) if "luces_emergencia" in veh else false
 	var dir_i := bool(veh.get("direccional_izquierda")) if "direccional_izquierda" in veh else false
@@ -208,13 +210,19 @@ func _configurar_contenedores(raiz: Node) -> void:
 	if not _contenedor_jugadores:
 		_contenedor_jugadores = Node3D.new()
 		_contenedor_jugadores.name = "ContenedorJugadores"
-		raiz.add_child.call_deferred(_contenedor_jugadores)
+		if raiz.is_node_ready():
+			raiz.add_child(_contenedor_jugadores)
+		else:
+			raiz.add_child.call_deferred(_contenedor_jugadores)
 
 	_contenedor_vehiculos = raiz.get_node_or_null("ContenedorVehiculos") as Node3D
 	if not _contenedor_vehiculos:
 		_contenedor_vehiculos = Node3D.new()
 		_contenedor_vehiculos.name = "ContenedorVehiculos"
-		raiz.add_child.call_deferred(_contenedor_vehiculos)
+		if raiz.is_node_ready():
+			raiz.add_child(_contenedor_vehiculos)
+		else:
+			raiz.add_child.call_deferred(_contenedor_vehiculos)
 
 	_world_sync = raiz.get_node_or_null("WorldStateSynchronizer") as MultiplayerSynchronizer
 
@@ -355,18 +363,24 @@ func _enviar_peer_listo() -> void:
 func _on_timer_handshake_timeout() -> void:
 	var mi_id = multiplayer.get_unique_id()
 	if _buscar_entidad("Jugador_" + str(mi_id)) != null:
-		# Ya aparecimos en el juego, detener el timer
+		# Ya aparecimos en el juego, detener el timer y ocultar aviso de espera
 		if _timer_handshake_cliente:
 			_timer_handshake_cliente.stop()
+		_ocultar_panel_espera_mp()
 		return
 
 	_intentos_handshake += 1
+	if _intentos_handshake == 5:
+		_mostrar_panel_espera_mp("Esperando que el servidor envíe tu personaje y vehículo...\n(Si el VPS 24/7 aún no tiene el último parche de red o está reiniciando, puedes reintentar o volver al lobby.)")
+	elif is_instance_valid(_lbl_espera_mp) and _intentos_handshake > 5:
+		_lbl_espera_mp.text = "Esperando spawn del servidor (intento %d/25)...\nVerifica que el servidor VPS tenga MultiplayerManager.gd actualizado." % mini(_intentos_handshake, 25)
 	if _intentos_handshake <= 25:
 		print("[MultiplayerManager] Reintentando peer_listo hacia el Host (intento %d/25)..." % _intentos_handshake)
 		_enviar_peer_listo()
 	else:
 		if _timer_handshake_cliente:
 			_timer_handshake_cliente.stop()
+		_mostrar_panel_espera_mp("El servidor no respondió al spawn tras 25 intentos.\nPulsa 'Reintentar' si el VPS acaba de reiniciar, o 'Volver al Lobby'.")
 
 @rpc("authority", "call_remote", "reliable")
 func solicitar_listo_a_peer() -> void:
@@ -595,12 +609,13 @@ func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: Str
 		if not es_local:
 			_agregar_etiqueta_nombre_3d(player, nombre_mostrar, Vector3(0, 2.15, 0))
 
-		var parent_target: Node = _contenedor_jugadores if is_instance_valid(_contenedor_jugadores) else get_parent()
+		var parent_target: Node = _contenedor_jugadores if (is_instance_valid(_contenedor_jugadores) and _contenedor_jugadores.is_inside_tree()) else get_parent()
 		parent_target.add_child(player, true)
 
 		if es_local:
 			if _timer_handshake_cliente:
 				_timer_handshake_cliente.stop()
+			_ocultar_panel_espera_mp()
 			_activar_camara_y_terreno(player)
 			_estabilizar_entidad_en_suelo(player, pos_segura, 0.28)
 			_activar_camara_deferred.call_deferred(player)
@@ -660,7 +675,7 @@ func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: Str
 		if peer_id != multiplayer.get_unique_id():
 			_agregar_etiqueta_nombre_3d(vehicle, "🚛 " + nombre_mostrar, Vector3(0, 4.2, 0))
 
-		var parent_target: Node = _contenedor_vehiculos if is_instance_valid(_contenedor_vehiculos) else get_parent()
+		var parent_target: Node = _contenedor_vehiculos if (is_instance_valid(_contenedor_vehiculos) and _contenedor_vehiculos.is_inside_tree()) else get_parent()
 		parent_target.add_child(vehicle, true)
 		if es_veh_local and vehicle is RigidBody3D:
 			_estabilizar_entidad_en_suelo(vehicle, pos_veh_segura, 0.38)
@@ -730,6 +745,9 @@ func _activar_camara_y_terreno(player_node: Node) -> void:
 		cam.make_current()
 	var raiz := get_parent()
 	if is_instance_valid(raiz):
+		var cam_esp := raiz.get_node_or_null("CamaraEsperaMP")
+		if is_instance_valid(cam_esp):
+			cam_esp.queue_free()
 		var ctrl_terr := raiz.find_child("ControladorTerreno", true, false)
 		if ctrl_terr:
 			if "bloqueado_en_prueba" in ctrl_terr:
@@ -1101,6 +1119,103 @@ func _crear_hud_multijugador(raiz: Node) -> void:
 
 	# CRÍTICO: add_child.call_deferred para evitar 'Parent node is busy setting up children'
 	raiz.add_child.call_deferred(_hud_mp_canvas)
+
+func _mostrar_panel_espera_mp(texto: String) -> void:
+	if not is_instance_valid(_hud_mp_canvas):
+		return
+	if is_instance_valid(_panel_espera_mp):
+		if is_instance_valid(_lbl_espera_mp):
+			_lbl_espera_mp.text = texto
+		_panel_espera_mp.visible = true
+		return
+	var p := PanelContainer.new()
+	p.name = "PanelEsperaSpawnMP"
+	p.anchor_left = 0.5
+	p.anchor_right = 0.5
+	p.anchor_top = 0.5
+	p.anchor_bottom = 0.5
+	p.offset_left = -290.0
+	p.offset_right = 290.0
+	p.offset_top = -95.0
+	p.offset_bottom = 95.0
+	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	p.grow_vertical = Control.GROW_DIRECTION_BOTH
+
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.07, 0.08, 0.90)
+	sb.set_border_width_all(1)
+	sb.border_color = Color(0.88, 0.68, 0.28, 0.85)
+	sb.set_corner_radius_all(12)
+	sb.set_content_margin_all(18)
+	p.add_theme_stylebox_override("panel", sb)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 14)
+	p.add_child(vb)
+
+	var lbl := Label.new()
+	lbl.text = texto
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.add_theme_font_size_override("font_size", 18)
+	lbl.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf"):
+		lbl.add_theme_font_override("font", load("res://recursos/fonts/Moderniz.otf"))
+	vb.add_child(lbl)
+	_lbl_espera_mp = lbl
+
+	var hb := HBoxContainer.new()
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.add_theme_constant_override("separation", 12)
+	vb.add_child(hb)
+
+	var btn_retry := Button.new()
+	btn_retry.text = "Reintentar"
+	btn_retry.custom_minimum_size = Vector2(180, 46)
+	btn_retry.add_theme_font_size_override("font_size", 18)
+	var sb_r := StyleBoxFlat.new()
+	sb_r.bg_color = Color(0.88, 0.68, 0.28, 0.92)
+	sb_r.set_corner_radius_all(10)
+	btn_retry.add_theme_stylebox_override("normal", sb_r)
+	btn_retry.add_theme_color_override("font_color", Color(0.06, 0.07, 0.08))
+	btn_retry.pressed.connect(func() -> void:
+		_intentos_handshake = 0
+		if is_instance_valid(_lbl_espera_mp):
+			_lbl_espera_mp.text = "Reintentando conexión de spawn con el servidor..."
+		_enviar_peer_listo()
+		if is_instance_valid(_timer_handshake_cliente):
+			_timer_handshake_cliente.start()
+	)
+	hb.add_child(btn_retry)
+
+	var btn_salir := Button.new()
+	btn_salir.text = "Volver al Lobby"
+	btn_salir.custom_minimum_size = Vector2(200, 46)
+	btn_salir.add_theme_font_size_override("font_size", 18)
+	var sb_s := StyleBoxFlat.new()
+	sb_s.bg_color = Color(0.78, 0.28, 0.26, 0.95)
+	sb_s.set_corner_radius_all(10)
+	btn_salir.add_theme_stylebox_override("normal", sb_s)
+	btn_salir.add_theme_color_override("font_color", Color.WHITE)
+	btn_salir.pressed.connect(func() -> void:
+		var net := get_node_or_null("/root/Network")
+		if net and net.has_method("cerrar_conexion"):
+			net.cerrar_conexion()
+		Engine.set_meta("nt_mp_modo_activo", false)
+		var ruta_lobby := "res://interfaz/pantallas/multijugador/LobbyMultijugadorModerno.tscn"
+		if ResourceLoader.exists(ruta_lobby):
+			get_tree().change_scene_to_file(ruta_lobby)
+	)
+	hb.add_child(btn_salir)
+
+	_hud_mp_canvas.add_child(p)
+	_panel_espera_mp = p
+
+func _ocultar_panel_espera_mp() -> void:
+	if is_instance_valid(_panel_espera_mp):
+		_panel_espera_mp.queue_free()
+		_panel_espera_mp = null
+		_lbl_espera_mp = null
 
 func _actualizar_hud_multijugador() -> void:
 	if not is_instance_valid(_lbl_estado_sala) or not is_inside_tree() or not multiplayer:
