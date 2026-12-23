@@ -165,6 +165,45 @@ func _physics_process(delta: float) -> void:
 	var ang_d := float(veh.get("angulo_direccion_red")) if "angulo_direccion_red" in veh else 0.0
 	_rpc_relay_vehiculo.rpc_id(1, mi_id, veh.global_position, veh.global_rotation, lin_v, ang_v, activo_v, emerg_v, dir_i, dir_d, ang_d)
 
+func esta_peer_listo(peer_id: int) -> bool:
+	return _peers_spawneados.has(peer_id)
+
+func obtener_peers_listos(excluir_peer: int = -1) -> Array[int]:
+	var res: Array[int] = []
+	if not multiplayer or not multiplayer.has_multiplayer_peer():
+		return res
+	for p in multiplayer.get_peers():
+		var pid: int = int(p)
+		if pid != excluir_peer and _peers_spawneados.has(pid):
+			res.append(pid)
+	return res
+
+func _enviar_a_peers_listos_apariencia(peer_id: int, ap_json: String) -> void:
+	if not multiplayer or not multiplayer.has_multiplayer_peer():
+		sincronizar_apariencia_jugador_json(peer_id, ap_json)
+		return
+	var net := get_node_or_null("/root/Network")
+	if not multiplayer.is_server() and net and net.get("is_dedicated_vps") == true:
+		sincronizar_apariencia_jugador_json.rpc_id(1, peer_id, ap_json)
+		sincronizar_apariencia_jugador_json(peer_id, ap_json)
+		return
+	sincronizar_apariencia_jugador_json(peer_id, ap_json)
+	for p in obtener_peers_listos(multiplayer.get_unique_id()):
+		sincronizar_apariencia_jugador_json.rpc_id(p, peer_id, ap_json)
+
+func _enviar_a_peers_listos_personalizacion(peer_id: int, json_str: String) -> void:
+	if not multiplayer or not multiplayer.has_multiplayer_peer():
+		sincronizar_personalizacion_vehiculo_json(peer_id, json_str)
+		return
+	var net := get_node_or_null("/root/Network")
+	if not multiplayer.is_server() and net and net.get("is_dedicated_vps") == true:
+		sincronizar_personalizacion_vehiculo_json.rpc_id(1, peer_id, json_str)
+		sincronizar_personalizacion_vehiculo_json(peer_id, json_str)
+		return
+	sincronizar_personalizacion_vehiculo_json(peer_id, json_str)
+	for p in obtener_peers_listos(multiplayer.get_unique_id()):
+		sincronizar_personalizacion_vehiculo_json.rpc_id(p, peer_id, json_str)
+
 @rpc("any_peer", "unreliable_ordered")
 func _rpc_relay_vehiculo(peer_id: int, pos: Vector3, rot: Vector3, lin_v: Vector3, ang_v: Vector3, activo_v: bool, emerg_v: bool, dir_i: bool, dir_d: bool, ang_d: float) -> void:
 	if multiplayer.is_server():
@@ -172,9 +211,8 @@ func _rpc_relay_vehiculo(peer_id: int, pos: Vector3, rot: Vector3, lin_v: Vector
 		var id_real := remitente if remitente > 0 else peer_id
 		var net := get_node_or_null("/root/Network")
 		if net and net.get("is_dedicated_vps") == true:
-			for p in multiplayer.get_peers():
-				if p != id_real:
-					_rpc_relay_vehiculo.rpc_id(p, id_real, pos, rot, lin_v, ang_v, activo_v, emerg_v, dir_i, dir_d, ang_d)
+			for p in obtener_peers_listos(id_real):
+				_rpc_relay_vehiculo.rpc_id(p, id_real, pos, rot, lin_v, ang_v, activo_v, emerg_v, dir_i, dir_d, ang_d)
 		_aplicar_estado_vehiculo_remoto(id_real, pos, rot, lin_v, ang_v, activo_v, emerg_v, dir_i, dir_d, ang_d)
 		return
 	if peer_id == multiplayer.get_unique_id():
@@ -344,7 +382,7 @@ func _on_apariencia_local_cambiada(apariencia: Dictionary) -> void:
 		return
 	var mi_id := multiplayer.get_unique_id()
 	_apariencias_jugadores[mi_id] = apariencia.duplicate(true)
-	sincronizar_apariencia_jugador_json.rpc(mi_id, _serializar_json_comprimido(apariencia))
+	_enviar_a_peers_listos_apariencia(mi_id, _serializar_json_comprimido(apariencia))
 
 func _enviar_peer_listo() -> void:
 	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
@@ -496,12 +534,21 @@ func _asignar_y_spawnear_peer(peer_id: int) -> void:
 	_peers_spawneados[peer_id] = true
 
 	print("[MultiplayerManager] Spawneando peer %d (%s, %s) en slot %d..." % [peer_id, nombre, modelo_veh, slot])
-	spawn_entidad.rpc("vehicle", peer_id, coords.vehicle_pos, nombre, modelo_veh)
-	spawn_entidad.rpc("player", peer_id, coords.player_pos, nombre, "")
+	spawn_entidad("vehicle", peer_id, coords.vehicle_pos, nombre, modelo_veh)
+	spawn_entidad("player", peer_id, coords.player_pos, nombre, "")
+	for p in obtener_peers_listos(multiplayer.get_unique_id()):
+		spawn_entidad.rpc_id(p, "vehicle", peer_id, coords.vehicle_pos, nombre, modelo_veh)
+		spawn_entidad.rpc_id(p, "player", peer_id, coords.player_pos, nombre, "")
 	if _apariencias_jugadores.has(peer_id):
-		sincronizar_apariencia_jugador_json.rpc(peer_id, _serializar_json_comprimido(_apariencias_jugadores[peer_id]))
+		var ap_json_sp := _serializar_json_comprimido(_apariencias_jugadores[peer_id])
+		sincronizar_apariencia_jugador_json(peer_id, ap_json_sp)
+		for p in obtener_peers_listos(multiplayer.get_unique_id()):
+			sincronizar_apariencia_jugador_json.rpc_id(p, peer_id, ap_json_sp)
 	if _personalizacion_vehiculos.has(peer_id):
-		sincronizar_personalizacion_vehiculo_json.rpc(peer_id, _serializar_json_comprimido(_personalizacion_vehiculos[peer_id]))
+		var pv_json_sp := _serializar_json_comprimido(_personalizacion_vehiculos[peer_id])
+		sincronizar_personalizacion_vehiculo_json(peer_id, pv_json_sp)
+		for p in obtener_peers_listos(multiplayer.get_unique_id()):
+			sincronizar_personalizacion_vehiculo_json.rpc_id(p, peer_id, pv_json_sp)
 	_actualizar_hud_multijugador()
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -563,15 +610,19 @@ func peer_listo(nombre_cliente: String = "", modelo_vehiculo: String = "", apari
 			var td: Dictionary = _trailers_activos[ep]
 			spawn_trailer_red.rpc_id(peer_id, ep, str(td.get("ruta", "")), t_node.global_position, t_node.rotation.y)
 
-	# 3. Spawnear al nuevo cliente en todos los peers
+	# 3. Spawnear al nuevo cliente solo en los peers que ya están listos en partida
 	_asignar_y_spawnear_peer(peer_id)
-	notificar_conexion_jugador.rpc(peer_id, _obtener_nombre_jugador(peer_id))
+	var nom_notif := _obtener_nombre_jugador(peer_id)
+	notificar_conexion_jugador(peer_id, nom_notif)
+	for p in obtener_peers_listos(multiplayer.get_unique_id()):
+		notificar_conexion_jugador.rpc_id(p, peer_id, nom_notif)
 
 	# 4. Actualizar visibilidad de todos los sincronizadores
 	_actualizar_visibilidad_sincronizadores()
 
 @rpc("authority", "call_local", "reliable")
 func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: String = "", modelo_vehiculo: String = "") -> void:
+	_peers_spawneados[peer_id] = true
 	var nom_param := nombre_jugador.strip_edges()
 	var nombre_mostrar := nom_param if (nom_param != "" and nom_param != "Jugador") else _obtener_nombre_jugador(peer_id)
 
@@ -621,7 +672,7 @@ func spawn_entidad(type: String, peer_id: int, pos: Vector3, nombre_jugador: Str
 			_activar_camara_deferred.call_deferred(player)
 			var ap_json := _obtener_apariencia_local_json()
 			if ap_json != "" and multiplayer.has_multiplayer_peer():
-				sincronizar_apariencia_jugador_json.rpc(peer_id, ap_json)
+				_enviar_a_peers_listos_apariencia(peer_id, ap_json)
 		elif _apariencias_jugadores.has(peer_id) and player.has_method("aplicar_apariencia_remota"):
 			player.call_deferred("aplicar_apariencia_remota", _apariencias_jugadores[peer_id])
 
@@ -811,6 +862,7 @@ func _on_peer_connected(peer_id: int) -> void:
 	var es_dedicado = (net != null and net.get("is_dedicated_vps") == true)
 	if not es_dedicado:
 		solicitar_listo_a_peer.rpc_id(peer_id)
+	_actualizar_visibilidad_sincronizadores()
 	_actualizar_hud_multijugador()
 
 func _on_peer_disconnected(peer_id: int) -> void:
@@ -819,11 +871,14 @@ func _on_peer_disconnected(peer_id: int) -> void:
 	_slots_ocupados.erase(peer_id)
 	_peers_spawneados.erase(peer_id)
 	if estaba_en_partida:
-		despawn_entidades_peer.rpc(peer_id)
+		despawn_entidades_peer(peer_id)
+		for p in obtener_peers_listos(multiplayer.get_unique_id()):
+			despawn_entidades_peer.rpc_id(p, peer_id)
 	_actualizar_hud_multijugador()
 
 @rpc("authority", "call_local", "reliable")
 func despawn_entidades_peer(peer_id: int) -> void:
+	_peers_spawneados.erase(peer_id)
 	var player = _buscar_entidad("Jugador_" + str(peer_id))
 	if player:
 		player.queue_free()
@@ -859,7 +914,7 @@ func _enviar_personalizacion_guardada_deferred(peer_id: int) -> void:
 		return
 	var json_str := _serializar_json_comprimido(d)
 	if is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer():
-		sincronizar_personalizacion_vehiculo_json.rpc(peer_id, json_str)
+		_enviar_a_peers_listos_personalizacion(peer_id, json_str)
 	else:
 		sincronizar_personalizacion_vehiculo_json(peer_id, json_str)
 
@@ -899,9 +954,8 @@ func sincronizar_personalizacion_vehiculo_json(peer_id: int, personalizacion_jso
 		var rem := multiplayer.get_remote_sender_id()
 		var net := get_node_or_null("/root/Network")
 		if net and net.get("is_dedicated_vps") == true and rem > 0:
-			for p in multiplayer.get_peers():
-				if p != rem:
-					sincronizar_personalizacion_vehiculo_json.rpc_id(p, peer_id, personalizacion_json)
+			for p in obtener_peers_listos(rem):
+				sincronizar_personalizacion_vehiculo_json.rpc_id(p, peer_id, personalizacion_json)
 	var parsed = _deserializar_json_comprimido(personalizacion_json)
 	if not (parsed is Dictionary) or parsed.is_empty():
 		return
@@ -929,9 +983,8 @@ func sincronizar_apariencia_jugador_json(peer_id: int, apariencia_json: String) 
 		var rem := multiplayer.get_remote_sender_id()
 		var net := get_node_or_null("/root/Network")
 		if net and net.get("is_dedicated_vps") == true and rem > 0:
-			for p in multiplayer.get_peers():
-				if p != rem:
-					sincronizar_apariencia_jugador_json.rpc_id(p, peer_id, apariencia_json)
+			for p in obtener_peers_listos(rem):
+				sincronizar_apariencia_jugador_json.rpc_id(p, peer_id, apariencia_json)
 	var parsed = _deserializar_json_comprimido(apariencia_json)
 	if not (parsed is Dictionary) or parsed.is_empty():
 		return
@@ -961,7 +1014,9 @@ func solicitar_spawn_trailer(peer_id: int, ruta_trailer: String = "") -> void:
 	var atras := veh.global_transform.basis.z.normalized()
 	var pos := veh.global_position + atras * 9.5 + Vector3(0.0, 0.35, 0.0)
 	var rot_y := veh.rotation.y
-	spawn_trailer_red.rpc(id_real, ruta, pos, rot_y)
+	spawn_trailer_red(id_real, ruta, pos, rot_y)
+	for p in obtener_peers_listos(multiplayer.get_unique_id()):
+		spawn_trailer_red.rpc_id(p, id_real, ruta, pos, rot_y)
 
 @rpc("authority", "call_local", "reliable")
 func spawn_trailer_red(peer_id: int, ruta_trailer: String, pos: Vector3, rot_y: float) -> void:
@@ -998,6 +1053,7 @@ func _add_synchronizer(node: Node, authority: int, properties: Dictionary) -> vo
 	var sync = MultiplayerSynchronizer.new()
 	sync.name = "Sync"
 	sync.set_multiplayer_authority(authority)
+	sync.public_visibility = false
 	sync.replication_interval = 0.05 # 20 Hz fluido sin saturar CPU ni canal WebRTC
 	sync.delta_interval = 0.10
 	var replication_config = SceneReplicationConfig.new()
@@ -1008,6 +1064,17 @@ func _add_synchronizer(node: Node, authority: int, properties: Dictionary) -> vo
 		replication_config.property_set_spawn(prop, true)
 	sync.replication_config = replication_config
 	node.add_child(sync)
+	_aplicar_visibilidad_a_sync(sync)
+
+func _aplicar_visibilidad_a_sync(sync_node: MultiplayerSynchronizer) -> void:
+	if not is_instance_valid(sync_node) or not multiplayer or not multiplayer.has_multiplayer_peer():
+		return
+	var es_srv := multiplayer.is_server()
+	for p in multiplayer.get_peers():
+		var pid: int = int(p)
+		var visible_para_peer := _peers_spawneados.has(pid) or (not es_srv and pid == 1)
+		sync_node.set_visibility_for(pid, visible_para_peer)
+	sync_node.update_visibility()
 
 func _actualizar_visibilidad_sincronizadores() -> void:
 	for cont in [_contenedor_jugadores, _contenedor_vehiculos, get_parent()]:
@@ -1016,7 +1083,7 @@ func _actualizar_visibilidad_sincronizadores() -> void:
 		for child in cont.get_children():
 			var sync_node = child.get_node_or_null("Sync")
 			if sync_node and sync_node is MultiplayerSynchronizer:
-				sync_node.update_visibility()
+				_aplicar_visibilidad_a_sync(sync_node)
 
 func _agregar_etiqueta_nombre_3d(target: Node3D, texto: String, offset: Vector3) -> void:
 	var lbl = Label3D.new()

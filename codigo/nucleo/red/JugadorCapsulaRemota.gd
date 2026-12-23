@@ -98,9 +98,12 @@ func actualizar_transform_remoto(pos: Vector3, rot_y: float, vel: Vector3, anim:
 		var remitente := multiplayer.get_remote_sender_id()
 		var net := get_node_or_null("/root/Network")
 		if net and net.get("is_dedicated_vps") == true and remitente > 0:
-			for p in multiplayer.get_peers():
-				if p != remitente:
-					actualizar_transform_remoto.rpc_id(p, pos, rot_y, vel, anim, cond)
+			var escena := get_tree().current_scene if get_tree() else null
+			var mm := escena.get_node_or_null("MultiplayerManager") if escena else null
+			if mm and mm.has_method("obtener_peers_listos"):
+				var listos: Array = mm.call("obtener_peers_listos", remitente)
+				for p in listos:
+					actualizar_transform_remoto.rpc_id(int(p), pos, rot_y, vel, anim, cond)
 	if not is_multiplayer_authority():
 		_pos_objetivo = pos
 		_rot_y_objetivo = rot_y

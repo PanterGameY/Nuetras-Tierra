@@ -394,7 +394,16 @@ func _physics_process(delta: float) -> void:
 	_vel_previa = vel_vec
 	
 	if multiplayer and multiplayer.has_multiplayer_peer() and is_multiplayer_authority():
-		actualizar_transform_vehiculo.rpc(global_position, global_rotation, linear_velocity, angular_velocity)
+		var net_v := get_node_or_null("/root/Network")
+		if not multiplayer.is_server() and net_v and net_v.get("is_dedicated_vps") == true:
+			actualizar_transform_vehiculo.rpc_id(1, global_position, global_rotation, linear_velocity, angular_velocity)
+		else:
+			var escena_v := get_tree().current_scene if get_tree() else null
+			var mm_v := escena_v.get_node_or_null("MultiplayerManager") if escena_v else null
+			if mm_v and mm_v.has_method("obtener_peers_listos"):
+				var peers_v: Array = mm_v.call("obtener_peers_listos", multiplayer.get_unique_id())
+				for p in peers_v:
+					actualizar_transform_vehiculo.rpc_id(int(p), global_position, global_rotation, linear_velocity, angular_velocity)
 
 
 # ─── Input para luces de señalización (solo cuando el jugador conduce) ───

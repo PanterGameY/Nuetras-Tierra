@@ -944,7 +944,16 @@ func _physics_process(delta: float) -> void:
 			anim_red = "Saltar Corriendo" if Vector2(velocity.x, velocity.z).length() > 1.2 else "Saltar"
 		elif _agachado:
 			anim_red = "CaminarAgachado" if idir.length() > 0.1 else "Agacharse"
-		actualizar_transform_remoto.rpc(global_position, rotation.y, velocity, anim_red, _conduciendo)
+		var net_j := get_node_or_null("/root/Network")
+		if not multiplayer.is_server() and net_j and net_j.get("is_dedicated_vps") == true:
+			actualizar_transform_remoto.rpc_id(1, global_position, rotation.y, velocity, anim_red, _conduciendo)
+		else:
+			var escena_j := get_tree().current_scene if get_tree() else null
+			var mm_j := escena_j.get_node_or_null("MultiplayerManager") if escena_j else null
+			if mm_j and mm_j.has_method("obtener_peers_listos"):
+				var peers_listos: Array = mm_j.call("obtener_peers_listos", multiplayer.get_unique_id())
+				for p in peers_listos:
+					actualizar_transform_remoto.rpc_id(int(p), global_position, rotation.y, velocity, anim_red, _conduciendo)
 
 func _anim_loco(idir, run, suelo):
 	if _anim_lock:
