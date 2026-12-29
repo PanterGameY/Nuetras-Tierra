@@ -14,6 +14,7 @@ const WS_BUFFER_BYTES := 4 * 1024 * 1024 # 4 MB para snapshots de mapas grandes
 const SYNC_DEBOUNCE_SEC := 0.40
 const PRECIO_STOCK_ESMERALDAS := 100
 const MAX_JUGADORES_COLAB := 6
+const COLAB_CODES_SAVE_PATH := "user://editor_colab_codes.cfg"
 
 const C_BG_OVERLAY := Color(0.02, 0.03, 0.04, 0.72)
 const C_BG_PANEL := Color(0.06, 0.07, 0.08, 0.94)
@@ -83,6 +84,27 @@ func _ready() -> void:
 
 func configurar(editor_ref: Node3D) -> void:
 	_editor = editor_ref
+
+
+func _obtener_codigo_guardado(proyecto: String) -> String:
+	var key := proyecto.strip_edges().to_lower()
+	if key.is_empty():
+		return ""
+	var cfg := ConfigFile.new()
+	if cfg.load(COLAB_CODES_SAVE_PATH) == OK:
+		return str(cfg.get_value("codes", key, "")).strip_edges().to_upper()
+	return ""
+
+
+func _guardar_codigo_proyecto(proyecto: String, code: String) -> void:
+	var key := proyecto.strip_edges().to_lower()
+	var limpio := code.strip_edges().to_upper()
+	if key.is_empty() or limpio.is_empty():
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(COLAB_CODES_SAVE_PATH)
+	cfg.set_value("codes", key, limpio)
+	cfg.save(COLAB_CODES_SAVE_PATH)
 
 
 func esta_aplicando_remoto() -> bool:
@@ -293,6 +315,7 @@ func crear_sesion_online(proyecto: String = "") -> void:
 		"discord": perf["discord"],
 		"avatar_url": perf["avatar_url"],
 		"project_name": nom,
+		"preferred_code": _obtener_codigo_guardado(nom),
 		"snapshot": snap
 	})
 	_actualizar_estado_ui("CREANDO PROYECTO ONLINE...", C_AMBER_BRIGHT)
@@ -469,6 +492,7 @@ func _procesar_mensaje(raw: String) -> void:
 			codigo_sala = str(data.get("code", ""))
 			mi_peer_id = int(data.get("peer_id", 1))
 			nombre_proyecto = str(data.get("project_name", "Proyecto Online"))
+			_guardar_codigo_proyecto(nombre_proyecto, codigo_sala)
 			revision_actual = int(data.get("revision", 1))
 			peers_conectados = data.get("peers", []) if data.get("peers") is Array else []
 			estado_colab_cambiado.emit(true, codigo_sala, peers_conectados.size())
