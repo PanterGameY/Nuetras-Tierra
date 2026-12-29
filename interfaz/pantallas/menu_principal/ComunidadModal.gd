@@ -1677,6 +1677,10 @@ func _on_solicitud_en_vivo(_from_id: String, from_name: String) -> void:
 
 
 func _abrir_chat_modal(friend_id: String = "", friend_name: String = "") -> void:
+	var ms := get_node_or_null("/root/MenuSystem")
+	if ms and ms.has_method("abrir_chat"):
+		ms.abrir_chat(friend_id, friend_name)
+		return
 	if not is_instance_valid(_chat_modal):
 		_chat_modal = Control.new()
 		_chat_modal.name = "ChatModal"

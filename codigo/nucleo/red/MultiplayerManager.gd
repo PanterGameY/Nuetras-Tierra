@@ -86,6 +86,7 @@ var _relay_veh_accum: float = 0.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	add_to_group("multiplayer_manager")
 	var raiz = get_parent()
 	if not raiz:
 		return
@@ -1678,3 +1679,115 @@ func _mostrar_notificacion(texto: String) -> void:
 	tw.tween_interval(3.5)
 	tw.tween_property(panel, "modulate:a", 0.0, 0.8)
 	tw.finished.connect(func(): canvas.queue_free())
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CHAT DE SALA + BURBUJA DE TEXTO 3D SOBRE EL JUGADOR / VEHÍCULO
+# ─────────────────────────────────────────────────────────────────────────────
+
+func difundir_chat_sala(msg: Dictionary) -> void:
+	if is_inside_tree() and multiplayer and multiplayer.has_multiplayer_peer():
+		recibir_chat_sala_rpc.rpc(msg)
+	else:
+		var p_id := int(msg.get("from_peer_id", 0))
+		mostrar_burbuja_chat_3d(p_id, str(msg.get("from_name", "Jugador")), str(msg.get("text", "")))
+		var cm := get_node_or_null("/root/ChatManager")
+		if cm and cm.has_method("recibir_mensaje_sala_rpc"):
+			cm.recibir_mensaje_sala_rpc(msg)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func recibir_chat_sala_rpc(msg: Dictionary) -> void:
+	if not (msg is Dictionary):
+		return
+	var peer_id := int(msg.get("from_peer_id", 0))
+	var autor := str(msg.get("from_name", _obtener_nombre_jugador(peer_id)))
+	var texto := str(msg.get("text", "")).strip_edges()
+	if texto.is_empty():
+		return
+	if peer_id > 0:
+		mostrar_burbuja_chat_3d(peer_id, autor, texto)
+	var cm := get_node_or_null("/root/ChatManager")
+	if cm and cm.has_method("recibir_mensaje_sala_rpc"):
+		cm.recibir_mensaje_sala_rpc(msg)
+
+
+func mostrar_burbuja_chat_3d(peer_id: int, autor: String, texto: String) -> void:
+	if peer_id <= 0:
+		return
+	var limpio := texto.strip_edges()
+	if limpio.is_empty():
+		return
+	if limpio.length() > 90:
+		limpio = limpio.substr(0, 87) + "..."
+
+	var player := _buscar_entidad("Jugador_" + str(peer_id))
+	var vehicle := _buscar_entidad("Vehiculo_" + str(peer_id))
+	var conduciendo := false
+	if is_instance_valid(player):
+		var c_val = player.get("_conduciendo")
+		if c_val is bool and c_val:
+			conduciendo = true
+		elif not player.visible:
+			conduciendo = true
+
+	var target: Node3D = null
+	var otro: Node3D = null
+	var offset := Vector3(0, 2.75, 0)
+	if conduciendo and is_instance_valid(vehicle):
+		target = vehicle
+		otro = player
+		offset = Vector3(0, 4.95, 0)
+	elif is_instance_valid(player):
+		target = player
+		otro = vehicle
+		offset = Vector3(0, 2.75, 0)
+	elif is_instance_valid(vehicle):
+		target = vehicle
+		offset = Vector3(0, 4.95, 0)
+	else:
+		return
+
+	if is_instance_valid(otro):
+		var vieja_otra := otro.get_node_or_null("BurbujaChat3D")
+		if is_instance_valid(vieja_otra):
+			vieja_otra.queue_free()
+
+	var lbl := target.get_node_or_null("BurbujaChat3D") as Label3D
+	if not is_instance_valid(lbl):
+		lbl = Label3D.new()
+		lbl.name = "BurbujaChat3D"
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.no_depth_test = false
+		lbl.pixel_size = 0.0042
+		lbl.font_size = 28
+		lbl.outline_size = 9
+		lbl.outline_modulate = Color(0.04, 0.05, 0.07, 0.96)
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl.width = 420.0
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf"):
+			lbl.font = load("res://recursos/fonts/Moderniz.otf")
+		target.add_child(lbl)
+
+	lbl.position = offset
+	var nombre_corto := autor.strip_edges()
+	if nombre_corto.is_empty():
+		nombre_corto = _obtener_nombre_jugador(peer_id)
+	lbl.text = "%s:\n%s" % [nombre_corto.to_upper(), limpio]
+	lbl.modulate = Color(1.0, 0.96, 0.85, 0.0)
+
+	if lbl.has_meta("chat_tween"):
+		var old_tw = lbl.get_meta("chat_tween")
+		if old_tw is Tween and old_tw.is_valid():
+			old_tw.kill()
+
+	var tw := create_tween()
+	lbl.set_meta("chat_tween", tw)
+	tw.tween_property(lbl, "modulate:a", 1.0, 0.16).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(6.0)
+	tw.tween_property(lbl, "modulate:a", 0.0, 0.6).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	tw.finished.connect(func() -> void:
+		if is_instance_valid(lbl):
+			lbl.queue_free()
+	)

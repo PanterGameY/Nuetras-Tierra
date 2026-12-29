@@ -26,6 +26,7 @@ var _lbl_estado_red: Label = null
 var _lbl_canal_titulo: Label = null
 var _lbl_canal_sub: Label = null
 var _btn_global: Button = null
+var _btn_sala: Button = null
 var _amigos_online_vbox: VBoxContainer = null
 var _mensajes_vbox: VBoxContainer = null
 var _scroll_mensajes: ScrollContainer = null
@@ -33,7 +34,7 @@ var _input_mensaje: LineEdit = null
 var _btn_enviar: Button = null
 var _lbl_aviso: Label = null
 
-var _canal_actual: String = "global" # "global" o "privado"
+var _canal_actual: String = "global" # "global", "sala" o "privado"
 var _amigo_destino_id: String = ""
 var _amigo_destino_nombre: String = ""
 var _cerrando: bool = false
@@ -52,6 +53,10 @@ func _ready() -> void:
 		cm.estado_chat_cambiado.connect(_on_estado_chat_cambiado)
 		cm.historial_global_cargado.connect(_on_historial_global_cargado)
 		cm.mensaje_global_recibido.connect(_on_mensaje_global_recibido)
+		if cm.has_signal("historial_sala_cargado"):
+			cm.historial_sala_cargado.connect(_on_historial_sala_cargado)
+		if cm.has_signal("mensaje_sala_recibido"):
+			cm.mensaje_sala_recibido.connect(_on_mensaje_sala_recibido)
 		cm.mensaje_privado_recibido.connect(_on_mensaje_privado_recibido)
 		cm.presencia_ws_actualizada.connect(_on_presencia_actualizada)
 		cm.error_chat.connect(_on_error_chat)
@@ -84,11 +89,16 @@ func abrir() -> void:
 	if cm:
 		cm.conectar_chat(true)
 		cm.consultar_online()
+		if cm.has_method("sincronizar_sala"):
+			cm.sincronizar_sala()
+		if _canal_actual == "sala" and not cm.esta_en_sala():
+			_canal_actual = "global"
 	var sb := get_node_or_null("/root/SupabaseManager")
 	if sb and sb.has_method("obtener_amigos_y_solicitudes"):
 		sb.obtener_amigos_y_solicitudes()
 
 	_actualizar_estado_conexion()
+	_actualizar_boton_sala()
 	_renderizar_amigos_online()
 	_renderizar_mensajes()
 
@@ -249,10 +259,28 @@ func _construir_ui() -> void:
 		_canal_actual = "global"
 		_amigo_destino_id = ""
 		_amigo_destino_nombre = ""
+		_actualizar_boton_sala()
 		_renderizar_amigos_online()
 		_renderizar_mensajes()
 	)
 	side_vb.add_child(_btn_global)
+
+	_btn_sala = _crear_boton_cockpit("● SALA (NO ACTIVA)", C_ONLINE, 0, 56, 20)
+	_btn_sala.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_sala.pressed.connect(func() -> void:
+		var cm := get_node_or_null("/root/ChatManager")
+		if not cm or not cm.esta_en_sala():
+			return
+		_canal_actual = "sala"
+		_amigo_destino_id = ""
+		_amigo_destino_nombre = ""
+		if cm.has_method("marcar_sala_leida"):
+			cm.marcar_sala_leida()
+		_actualizar_boton_sala()
+		_renderizar_amigos_online()
+		_renderizar_mensajes()
+	)
+	side_vb.add_child(_btn_sala)
 
 	var lbl_amigos := Label.new()
 	lbl_amigos.text = "AMIGOS CONECTADOS"
@@ -369,6 +397,8 @@ func _enviar_actual() -> void:
 	var enviado := false
 	if _canal_actual == "global":
 		enviado = cm.enviar_global(txt)
+	elif _canal_actual == "sala":
+		enviado = cm.enviar_sala(txt)
 	else:
 		if _amigo_destino_id.is_empty():
 			return
@@ -438,6 +468,24 @@ func _renderizar_amigos_online() -> void:
 		_amigos_online_vbox.add_child(lbl)
 
 
+func _actualizar_boton_sala() -> void:
+	if not _btn_sala:
+		return
+	var cm := get_node_or_null("/root/ChatManager")
+	var en_sala: bool = cm != null and cm.has_method("esta_en_sala") and cm.esta_en_sala()
+	if not en_sala:
+		_btn_sala.text = "○ SALA (NO ACTIVA)"
+		_btn_sala.disabled = true
+		return
+	_btn_sala.disabled = false
+	var code: String = cm.obtener_codigo_sala() if cm.has_method("obtener_codigo_sala") else ""
+	var nl: int = int(cm.no_leidos_sala) if ("no_leidos_sala" in cm) else 0
+	var etiqueta := "● SALA %s" % code if not code.is_empty() else "● CHAT DE SALA"
+	if nl > 0 and _canal_actual != "sala":
+		etiqueta += " (%d)" % nl
+	_btn_sala.text = etiqueta
+
+
 func _renderizar_mensajes() -> void:
 	if not _mensajes_vbox:
 		return
@@ -454,6 +502,17 @@ func _renderizar_mensajes() -> void:
 		_input_mensaje.editable = true
 		_btn_enviar.disabled = false
 		for m in cm.mensajes_globales:
+			_agregar_burbuja(m)
+	elif _canal_actual == "sala":
+		var code: String = cm.obtener_codigo_sala() if cm.has_method("obtener_codigo_sala") else ""
+		_lbl_canal_titulo.text = "SALA · %s" % code if not code.is_empty() else "CHAT DE SALA"
+		_lbl_canal_sub.text = "Visible encima del jugador en la sala"
+		var activa: bool = cm.esta_en_sala()
+		_input_mensaje.editable = activa
+		_btn_enviar.disabled = not activa
+		if cm.has_method("marcar_sala_leida"):
+			cm.marcar_sala_leida()
+		for m in cm.mensajes_sala:
 			_agregar_burbuja(m)
 	else:
 		_lbl_canal_titulo.text = "PRIVADO · %s" % _amigo_destino_nombre.to_upper()
@@ -527,9 +586,13 @@ func _bajar_scroll() -> void:
 		_scroll_mensajes.scroll_vertical = int(_scroll_mensajes.get_v_scroll_bar().max_value)
 
 
-func _on_estado_chat_cambiado(_conectado: bool) -> void:
+func _on_estado_chat_cambiado(conectado: bool) -> void:
 	if visible:
 		_actualizar_estado_conexion()
+		if conectado and _lbl_aviso:
+			_lbl_aviso.visible = false
+		if conectado:
+			_renderizar_amigos_online()
 
 
 func _on_historial_global_cargado(_mensajes: Array) -> void:
@@ -541,6 +604,26 @@ func _on_mensaje_global_recibido(msg: Dictionary) -> void:
 	if visible and _canal_actual == "global":
 		_agregar_burbuja(msg)
 		_bajar_scroll()
+
+
+func _on_historial_sala_cargado(_mensajes: Array) -> void:
+	if visible:
+		_actualizar_boton_sala()
+		if _canal_actual == "sala":
+			_renderizar_mensajes()
+
+
+func _on_mensaje_sala_recibido(msg: Dictionary) -> void:
+	if not visible:
+		return
+	if _canal_actual == "sala":
+		var cm := get_node_or_null("/root/ChatManager")
+		if cm and cm.has_method("marcar_sala_leida"):
+			cm.marcar_sala_leida()
+		_agregar_burbuja(msg)
+		_bajar_scroll()
+	else:
+		_actualizar_boton_sala()
 
 
 func _on_mensaje_privado_recibido(peer_id: String, msg: Dictionary) -> void:
