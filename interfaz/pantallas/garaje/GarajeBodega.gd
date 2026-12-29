@@ -14,6 +14,9 @@ const RUTA_MAIN_MENU := "res://interfaz/pantallas/menu_principal/MainMenuModerno
 const CATALOGO_VEHICULOS := {
 	"T800_A": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
 	"T800_Alargada": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
+	"T800_Grua": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua.tscn",
+	"T800Grua": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua.tscn",
+	"Ken T800 Grua": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua.tscn",
 	"Mespark": "res://modelos3d/vehiculos/automoviles/Mespark/mespark.tscn",
 	"Duster": "res://modelos3d/vehiculos/automoviles/Duster/duster.tscn",
 	"ToyotaHiace": "res://modelos3d/vehiculos/automoviles/toyota-hiace/hiage.tscn",
@@ -24,14 +27,16 @@ const CATALOGO_VEHICULOS := {
 	"T680": "res://modelos3d/vehiculos/tractomulas/cabezotes/T680/T680.tscn",
 	"Kodiak": "res://modelos3d/vehiculos/tractomulas/cabezotes/KODIAK/kodiak.tscn",
 	"NPR": "res://modelos3d/vehiculos/NPR/npr.tscn",
-	"Sprinter": "res://modelos3d/vehiculos/automoviles/sprinter/sprinter_repartidor.tscn",
-	"Marcopolo": "res://modelos3d/vehiculos/Buses/MarcopoloG8-1200/MarcopoloG8-1200.tscn"
+	"Sprinter": "res://modelos3d/vehiculos/automoviles/sprinter/sprinter_repartidor.tscn"
 }
 
 # Distancias y alturas óptimas de cámara por tipo de vehículo
 const AJUSTES_CAMARA := {
 	"T800_A": {"dist": 9.2, "altura": 1.6},
 	"T800_Alargada": {"dist": 9.2, "altura": 1.6},
+	"T800_Grua": {"dist": 10.6, "altura": 1.85},
+	"T800Grua": {"dist": 10.6, "altura": 1.85},
+	"Ken T800 Grua": {"dist": 10.6, "altura": 1.85},
 	"Mespark": {"dist": 5.2, "altura": 0.95},
 	"Duster": {"dist": 6.2, "altura": 1.15},
 	"ToyotaHiace": {"dist": 6.8, "altura": 1.3},

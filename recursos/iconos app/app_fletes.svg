@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 208 208" width="256" height="256">
+  <defs>
+    <linearGradient id="bgFreight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#19335c"/>
+      <stop offset="100%" stop-color="#0d172a"/>
+    </linearGradient>
+    <linearGradient id="amberFreight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f7c85c"/>
+      <stop offset="100%" stop-color="#d4891e"/>
+    </linearGradient>
+  </defs>
+  <rect x="28" y="28" width="200" height="200" rx="44" fill="url(#bgFreight)" stroke="rgba(130,180,255,0.28)" stroke-width="3"/>
+  <!-- Speed lines -->
+  <path d="M46 102 L72 102 M42 122 L64 122" stroke="#5ea8ff" stroke-width="4" stroke-linecap="round" opacity="0.6"/>
+  <!-- Trailer body -->
+  <rect x="54" y="88" width="104" height="66" rx="10" fill="#e6ecf5" stroke="#b9c6db" stroke-width="2"/>
+  <rect x="64" y="102" width="84" height="12" rx="6" fill="url(#amberFreight)"/>
+  <!-- Truck Cab -->
+  <path d="M162 104 L188 104 C194 104 198 108 201 114 L210 132 L210 154 L162 154 Z" fill="url(#amberFreight)"/>
+  <path d="M168 112 L187 112 L196 128 L168 128 Z" fill="#132645"/>
+  <!-- Chassis line -->
+  <rect x="52" y="152" width="160" height="9" rx="4" fill="#3a4a63"/>
+  <!-- Wheels -->
+  <circle cx="84" cy="166" r="16" fill="#0d121a" stroke="#dce4f0" stroke-width="5"/>
+  <circle cx="84" cy="166" r="5" fill="#e0ad47"/>
+  <circle cx="118" cy="166" r="16" fill="#0d121a" stroke="#dce4f0" stroke-width="5"/>
+  <circle cx="118" cy="166" r="5" fill="#e0ad47"/>
+  <circle cx="186" cy="166" r="16" fill="#0d121a" stroke="#dce4f0" stroke-width="5"/>
+  <circle cx="186" cy="166" r="5" fill="#e0ad47"/>
+  <!-- Road base -->
+  <line x1="48" y1="190" x2="208" y2="190" stroke="rgba(224,173,71,0.35)" stroke-width="4" stroke-linecap="round"/>
+</svg>

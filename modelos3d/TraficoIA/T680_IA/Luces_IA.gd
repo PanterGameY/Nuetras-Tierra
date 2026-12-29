@@ -39,6 +39,9 @@ var _nodos_der: Array[MeshInstance3D] = []
 var _nodos_stop: Array[MeshInstance3D] = []
 var _blink_acc: float = 0.0
 var _blink_estado: bool = false
+var _last_izq: bool = false
+var _last_der: bool = false
+var _last_stop: bool = false
 
 # ── ciclo de vida ─────────────────────────────────────────────
 func _ready() -> void:
@@ -86,10 +89,18 @@ func _process(delta: float) -> void:
 		_blink_acc = 0.0
 		_blink_estado = false
 
-	# ── Aplicar visibilidad ──────────────────────────────────
-	_set_visible(_nodos_izq, dir_izq and _blink_estado)
-	_set_visible(_nodos_der, dir_der and _blink_estado)
-	_set_visible(_nodos_stop, stop_on)
+	# ── Aplicar visibilidad solo cuando cambia el estado ─────
+	var vis_izq: bool = dir_izq and _blink_estado
+	var vis_der: bool = dir_der and _blink_estado
+	if vis_izq != _last_izq:
+		_last_izq = vis_izq
+		_set_visible(_nodos_izq, vis_izq)
+	if vis_der != _last_der:
+		_last_der = vis_der
+		_set_visible(_nodos_der, vis_der)
+	if stop_on != _last_stop:
+		_last_stop = stop_on
+		_set_visible(_nodos_stop, stop_on)
 
 # ── helpers ───────────────────────────────────────────────────
 func _resolver_meshes(paths: Array[NodePath], result: Array[MeshInstance3D]) -> void:

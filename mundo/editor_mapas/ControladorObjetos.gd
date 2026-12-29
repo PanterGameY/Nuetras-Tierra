@@ -818,10 +818,14 @@ func limpiar_preview_pendiente() -> void:
 		_grupo_botones_preview_3d.visible = false
 
 func actualizar_posiciones_botones_3d(cam: Camera3D) -> void:
+	var ver_prev := is_instance_valid(_grupo_botones_preview_3d) and _grupo_botones_preview_3d.visible
+	var ver_sel := is_instance_valid(_grupo_botones_seleccion_3d) and _grupo_botones_seleccion_3d.visible
+	if not ver_prev and not ver_sel:
+		return
 	if not is_instance_valid(cam):
 		return
 	var right_vec := cam.global_transform.basis.x.normalized()
-	if is_instance_valid(_grupo_botones_preview_3d) and _grupo_botones_preview_3d.visible:
+	if ver_prev:
 		var centro_p := _grupo_botones_preview_3d.global_position
 		var dist_p := cam.global_position.distance_to(centro_p)
 		var hacia_cam_p := (cam.global_position - centro_p).normalized() * minf(dist_p * 0.08, 3.5)
@@ -1786,6 +1790,79 @@ func deserializar_objetos_progresivo(lista: Array, on_progreso: Callable = Calla
 	lista_objetos_actualizada.emit(_objetos_en_escena.size())
 
 
+## Carga en 2 fases para entrar casi al instante en mapas grandes:
+## Fase 1 (bloqueante en pantalla de carga): instancia solo objetos dentro de `radio_cercano_m` del spawn (lotes rápidos de 85ms).
+## Fase 2 (segundo plano sin congelar): streamea los objetos lejanos a 6ms/frame mientras el jugador ya conduce.
+func deserializar_objetos_2fases(lista: Array, centro_prioridad: Vector3, radio_cercano_m: float = 260.0, on_progreso: Callable = Callable()) -> void:
+	_token_carga_objetos += 1
+	var mi_token: int = _token_carga_objetos
+	limpiar_todos_los_objetos()
+	var total: int = lista.size()
+	if total == 0:
+		lista_objetos_actualizada.emit(0)
+		return
+
+	var radio_sq := radio_cercano_m * radio_cercano_m
+	var cercanos: Array = []
+	var lejanos: Array = []
+	var usar_centro := centro_prioridad.is_finite()
+	for d in lista:
+		if not (d is Dictionary):
+			continue
+		if not usar_centro:
+			cercanos.append(d)
+			continue
+		var pa = d.get("posicion", [0, 0, 0])
+		var va := Vector3(float(pa[0]), float(pa[1]), float(pa[2])) if (pa is Array and pa.size() >= 3) else Vector3.ZERO
+		if va.distance_squared_to(centro_prioridad) <= radio_sq:
+			cercanos.append(d)
+		else:
+			lejanos.append({"d": d, "dsq": va.distance_squared_to(centro_prioridad)})
+
+	# Fase 1: Instanciar zona cercana con presupuesto amplio (85ms) para entrar rápido
+	var total_f1 := cercanos.size()
+	var proc := 0
+	var t_ini := Time.get_ticks_msec()
+	for d in cercanos:
+		if mi_token != _token_carga_objetos:
+			return
+		agregar_objeto_desde_dict(d)
+		proc += 1
+		if (Time.get_ticks_msec() - t_ini) >= 85:
+			if on_progreso.is_valid():
+				on_progreso.call(proc, maxi(total_f1, 1))
+			await get_tree().process_frame
+			t_ini = Time.get_ticks_msec()
+
+	if mi_token != _token_carga_objetos:
+		return
+	if on_progreso.is_valid():
+		on_progreso.call(maxi(total_f1, 1), maxi(total_f1, 1))
+	lista_objetos_actualizada.emit(_objetos_en_escena.size())
+
+	# Fase 2: Streaming en segundo plano de objetos lejanos (ordenados de más cerca a más lejos)
+	if not lejanos.is_empty():
+		lejanos.sort_custom(func(a, b) -> bool: return float(a["dsq"]) < float(b["dsq"]))
+		call_deferred("_stream_objetos_fondo", lejanos, mi_token)
+
+
+func _stream_objetos_fondo(lejanos: Array, mi_token: int) -> void:
+	var idx := 0
+	var total := lejanos.size()
+	while idx < total:
+		if not is_inside_tree() or mi_token != _token_carga_objetos:
+			return
+		var t_frame := Time.get_ticks_msec()
+		var hechos := 0
+		while idx < total and hechos < 4 and (Time.get_ticks_msec() - t_frame) < 6:
+			agregar_objeto_desde_dict(lejanos[idx]["d"])
+			idx += 1
+			hechos += 1
+		await get_tree().process_frame
+	if is_inside_tree() and mi_token == _token_carga_objetos:
+		lista_objetos_actualizada.emit(_objetos_en_escena.size())
+
+
 # ── SISTEMA DE DISPERSIÓN DE VEGETACIÓN EN MASA (MULTIMESH) ──────────
 
 func alternar_modo_dispersion(activo: bool) -> void:
@@ -2274,11 +2351,11 @@ func deserializar_vegetacion_multimesh_progresivo(datos: Dictionary, on_progreso
 	var total: int = claves.size()
 	if total == 0:
 		return
+	var t_inicio: int = Time.get_ticks_msec()
 	for i in range(total):
 		var id_mod = claves[i]
 		var ser_arr = datos[id_mod]
 		var transforms: Array = []
-		var t_inicio: int = Time.get_ticks_msec()
 		if ser_arr is Array:
 			for item in ser_arr:
 				var pos := Vector3(item[0], item[1], item[2])
@@ -2289,7 +2366,7 @@ func deserializar_vegetacion_multimesh_progresivo(datos: Dictionary, on_progreso
 				t = t.rotated(Vector3.UP, rot_y)
 				t.origin = pos
 				transforms.append(t)
-				if transforms.size() % 150 == 0 and (Time.get_ticks_msec() - t_inicio) >= 12:
+				if transforms.size() % 200 == 0 and (Time.get_ticks_msec() - t_inicio) >= 18:
 					await get_tree().process_frame
 					t_inicio = Time.get_ticks_msec()
 		_transforms_por_modelo[id_mod] = transforms
@@ -2297,4 +2374,6 @@ func deserializar_vegetacion_multimesh_progresivo(datos: Dictionary, on_progreso
 		_actualizar_buffer_multimesh(id_mod)
 		if on_progreso.is_valid():
 			on_progreso.call(i + 1, total)
-		await get_tree().process_frame
+		if (Time.get_ticks_msec() - t_inicio) >= 18:
+			await get_tree().process_frame
+			t_inicio = Time.get_ticks_msec()

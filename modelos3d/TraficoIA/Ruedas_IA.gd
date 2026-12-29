@@ -89,6 +89,8 @@ var _susp_roll_target: float = 0.0
 var _susp_avg_comp: float = 0.0
 var _phys_vel_prev: float = 0.0   # velocidad longitudinal del frame físico anterior (para aceleración)
 var _steer_fallback_node: Node3D = null
+var _cached_cam: Camera3D = null
+var _cam_check_frame: int = -1
 
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -267,9 +269,12 @@ func _process(delta: float) -> void:
 	if not is_instance_valid(coche):
 		return
 
-	# Optimización de rendimiento LOD: si la cámara está a más de 95m, omitir giro fino y balanceo
-	var cam := get_viewport().get_camera_3d() if get_viewport() else null
-	if cam != null and global_position.distance_squared_to(cam.global_position) > 9025.0:
+	# Optimización de rendimiento LOD: cachear cámara y omitir giro fino/balanceo > 95m
+	var frame_r := Engine.get_process_frames()
+	if not is_instance_valid(_cached_cam) or (frame_r - _cam_check_frame) >= 30:
+		_cam_check_frame = frame_r
+		_cached_cam = get_viewport().get_camera_3d() if get_viewport() else null
+	if _cached_cam != null and global_position.distance_squared_to(_cached_cam.global_position) > 9025.0:
 		return
 
 	# ── Cálculo del ángulo de dirección desde TraficoAI ─────────────────────
@@ -297,12 +302,14 @@ func _process(delta: float) -> void:
 		# Si no hay rayos físicos (tráfico cinemático o auto_agregar_llanta = false),
 		# calcular pitch y roll analíticos directamente de la cinemática
 		if _rayos.is_empty() or coche.freeze:
-			# Frenada: nose-down (+X), Aceleración: nose-up (-X)
+			# En Godot (-Z adelante, regla de la mano derecha):
+			# Frenada (accel < 0) -> trompa ABAJO = ángulo NEGATIVO en X del vehículo
+			# Aceleración (accel > 0) -> trompa ARRIBA = ángulo POSITIVO en X del vehículo
 			var target_pitch: float = 0.0
 			if accel < 0.0:
-				target_pitch = clampf(-accel / max(cabeceo_accel_ref, 0.5) * deg_to_rad(cabeceo_frenada_deg), -deg_to_rad(cabeceo_frenada_deg), deg_to_rad(cabeceo_frenada_deg))
+				target_pitch = clampf(accel / max(cabeceo_accel_ref, 0.5) * deg_to_rad(cabeceo_frenada_deg), -deg_to_rad(cabeceo_frenada_deg), deg_to_rad(cabeceo_aceleracion_deg))
 			else:
-				target_pitch = clampf(-accel / max(cabeceo_accel_ref, 0.5) * deg_to_rad(cabeceo_aceleracion_deg), -deg_to_rad(cabeceo_frenada_deg), deg_to_rad(cabeceo_aceleracion_deg))
+				target_pitch = clampf(accel / max(cabeceo_accel_ref, 0.5) * deg_to_rad(cabeceo_aceleracion_deg), -deg_to_rad(cabeceo_frenada_deg), deg_to_rad(cabeceo_aceleracion_deg))
 
 			# Curva: inclinación sutil y realista para camión (máx 1.5°) sin volcar visualmente la cabina
 			var max_roll_rad := deg_to_rad(minf(balanceo_max_deg, 1.5))
@@ -319,9 +326,17 @@ func _process(delta: float) -> void:
 		_balanceo_actual = lerpf(_balanceo_actual, _susp_roll_target,
 				clampf(balanceo_suavizado * delta, 0.0, 1.0))
 
-		# ─ Componer pitch + roll en espacio del chasis para respetar la orientación base del modelo ──────
-		var basis_pitch := Basis(Vector3(1, 0, 0), _cabeceo_actual)
-		var basis_roll_viz := Basis(Vector3(0, 0, 1), _balanceo_actual)
+		# Transformar ejes pitch (X del coche) y roll (Z del coche) al espacio del padre del nodo visual
+		# para que TODOS los modelos (incluyendo Furgon1/Transit rotados) agachen la trompa al frenar
+		var vis_parent := _nodo_visual.get_parent() as Node3D
+		var pitch_axis: Vector3 = Vector3.RIGHT
+		var roll_axis: Vector3 = Vector3.BACK
+		if is_instance_valid(vis_parent) and vis_parent != coche:
+			var inv_p := vis_parent.global_transform.basis.inverse()
+			pitch_axis = (inv_p * coche.global_transform.basis.x).normalized()
+			roll_axis = (inv_p * coche.global_transform.basis.z).normalized()
+		var basis_pitch := Basis(pitch_axis, _cabeceo_actual)
+		var basis_roll_viz := Basis(roll_axis, _balanceo_actual)
 		var offset_local: Vector3 = Vector3(0.0, -_susp_avg_comp, 0.0) if not coche.freeze else Vector3.ZERO
 		_apply_basis_preserve_scale(_nodo_visual, Basis.IDENTITY, offset_local, basis_roll_viz * basis_pitch)
 
@@ -495,9 +510,9 @@ func _physics_process(delta: float) -> void:
 	var vel_now_phys: float = coche.linear_velocity.dot(fwd_phys)
 	var phys_accel: float = (vel_now_phys - _phys_vel_prev) / max(_delta, 0.001)
 	_phys_vel_prev = vel_now_phys
-	# Frenada: nose-down (ángulo positivo en X), aceleración: nose-up (ángulo negativo en X)
+	# Frenada (phys_accel < 0): trompa abajo (negativo en X); aceleración (phys_accel > 0): trompa arriba (positivo en X)
 	var accel_pitch: float = clamp(
-		-phys_accel * deg_to_rad(cabeceo_frenada_deg) / max(cabeceo_accel_ref, 0.01),
+		phys_accel * deg_to_rad(cabeceo_frenada_deg) / max(cabeceo_accel_ref, 0.01),
 		-deg_to_rad(cabeceo_frenada_deg), deg_to_rad(cabeceo_aceleracion_deg))
 	# Mezclar: parte de suspensión + parte de aceleración directa
 	_susp_pitch_target = lerp(pitch_target, accel_pitch, cabeceo_accel_blend)

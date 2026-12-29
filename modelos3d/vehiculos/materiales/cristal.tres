@@ -1,24 +1,32 @@
 [gd_resource type="ShaderMaterial" format=3 uid="uid://b8m5lanqx4wyr"]
 
 [ext_resource type="Shader" uid="uid://dpx7m3nqv6wts" path="res://modelos3d/vehiculos/materiales/cristal.gdshader" id="1_cristal_shader"]
+[ext_resource type="Texture2D" uid="uid://0ufq3cunspp6" path="res://materiales/Vehiculos/reflejo_entorno_360.png" id="2_env"]
 
 [resource]
 render_priority = 0
 shader = ExtResource("1_cristal_shader")
-shader_parameter/glass_color = Color(0.03793353, 0.044978324, 0.046875, 0.2)
-shader_parameter/transparency = 0.6910000328225
-shader_parameter/roughness = 0.04
-shader_parameter/specular_strength = 0.95
+shader_parameter/glass_color = Color(0.02, 0.035, 0.048, 1)
+shader_parameter/transparency = 0.78
+shader_parameter/roughness = 0.02
+shader_parameter/specular_strength = 0.98
 shader_parameter/metallic = 0.0
-shader_parameter/fresnel_power = 4.5
-shader_parameter/fresnel_intensity = 0.75
-shader_parameter/fresnel_tint = Color(0.5, 0.62, 0.65, 1)
-shader_parameter/surface_variation = 0.018
+shader_parameter/activar_reflejo_entorno = true
+shader_parameter/env_map = ExtResource("2_env")
+shader_parameter/intensidad_reflejo = 0.8
+shader_parameter/reflejo_frontal_min = 0.12
+shader_parameter/brillo_sol = 0.75
+shader_parameter/bake_sun_world = Vector3(0.25, 0.72, -0.65)
+shader_parameter/bake_sol_intensidad = 0.9
+shader_parameter/fresnel_power = 4.2
+shader_parameter/fresnel_intensity = 0.85
+shader_parameter/fresnel_tint = Color(0.55, 0.72, 0.78, 1)
+shader_parameter/surface_variation = 0.008
 shader_parameter/tinted_glass = false
-shader_parameter/tint_color = Color(0.18, 0.22, 0.25, 1)
-shader_parameter/tint_strength = 0.22400001064
+shader_parameter/tint_color = Color(0.08, 0.11, 0.13, 1)
+shader_parameter/tint_strength = 0.25
 shader_parameter/use_dirt_texture = false
-shader_parameter/dirt_intensity = 0.0310000014725
+shader_parameter/dirt_intensity = 0.02
 shader_parameter/dirt_color = Color(0.38, 0.32, 0.26, 1)
 shader_parameter/use_normal_map = false
-shader_parameter/normal_strength = 0.3590000170525
+shader_parameter/normal_strength = 0.35

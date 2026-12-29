@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 208 208" width="256" height="256">
+  <defs>
+    <linearGradient id="bgMiss" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#42211d"/>
+      <stop offset="100%" stop-color="#1c0f0e"/>
+    </linearGradient>
+    <linearGradient id="ringMiss" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f7c85c"/>
+      <stop offset="100%" stop-color="#d44d3b"/>
+    </linearGradient>
+  </defs>
+  <rect x="28" y="28" width="200" height="200" rx="44" fill="url(#bgMiss)" stroke="rgba(247,160,110,0.30)" stroke-width="3"/>
+  <!-- Target rings -->
+  <circle cx="128" cy="128" r="70" fill="none" stroke="url(#ringMiss)" stroke-width="14"/>
+  <circle cx="128" cy="128" r="42" fill="none" stroke="#f2f4f8" stroke-width="11" opacity="0.92"/>
+  <circle cx="128" cy="128" r="18" fill="url(#ringMiss)"/>
+  <!-- Dart / Arrow -->
+  <path d="M186 70 L132 124" stroke="#ffffff" stroke-width="8" stroke-linecap="round"/>
+  <polygon points="184,54 198,68 182,74 176,68" fill="#ffd97d"/>
+  <polygon points="196,66 208,78 190,82 184,76" fill="#e86a4f"/>
+  <circle cx="128" cy="128" r="6" fill="#ffffff"/>
+</svg>

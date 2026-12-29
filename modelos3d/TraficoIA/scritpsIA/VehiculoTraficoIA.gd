@@ -112,6 +112,26 @@ var _cruce_camino_destino: Path3D = null
 var _cruce_offset_destino: float = 0.0
 var _camino_siguiente_planificado: Path3D = null
 
+# ── Caché compartido de materiales y grupos (evita .duplicate() y scans por frame) ──
+static var _cache_mat_color: Dictionary = {}
+static var _cache_mat_stop: StandardMaterial3D = null
+static var _cache_mat_dir: StandardMaterial3D = null
+static var _cache_mat_sombra: ShaderMaterial = null
+static var _cache_quad_sombra: PlaneMesh = null
+static var _cache_es_cerrado: Dictionary = {}
+static var _remolques_cache_frame: int = -1
+static var _remolques_cache: Array[Node3D] = []
+static var _cached_sm: Node = null
+static var _sombras_on_cache: bool = true
+static var _sombras_check_frame: int = -1
+var _sombra_contacto: MeshInstance3D = null
+var _sombra_y_suelo: float = 0.0
+var _sombra_normal: Vector3 = Vector3.UP
+var _sombra_tiene_suelo: bool = false
+var _vel_curva_cache: float = INF
+var _vel_curva_frame: int = -1
+var _suelo_ray_frame: int = -1
+
 # ── Luces y parpadeo universal ────────────────────────────────────────────────
 var _luces_universales: Node3D = null
 var _luces_stop_mesh: Array[MeshInstance3D] = []
@@ -169,6 +189,7 @@ func _ready() -> void:
 	_setup_ruedas()
 	_setup_luces_universales()
 	_setup_audio_claxon()
+	_aplicar_visibilidad_distancia()
 	aplicar_apariencia_aleatoria()
 
 	# Cooldown inicial aleatorio para que los vehículos no cambien todos al mismo tiempo
@@ -210,26 +231,203 @@ func _asignar_material_carroceria(mat: Material) -> void:
 		mesh_carroceria.material_override = mat
 
 
+func _aplicar_visibilidad_distancia() -> void:
+	var usar_sombra_falsa := ResourceLoader.exists("res://shaders/vehiculos/sombra_suelo_universal.gdshader")
+	for child in find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if not mi or mi == _sombra_contacto:
+			continue
+		# Mantener siempre visible la malla mientras el vehículo exista en el pool de 400m
+		# (el pool se encarga del reciclaje real fuera de cámara y > 400m)
+		mi.visibility_range_end = 0.0
+		# Desactivar ShadowMap pixelado/costoso en tráfico IA cuando usamos sombra de contacto automotriz
+		if usar_sombra_falsa:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if usar_sombra_falsa:
+		_crear_sombra_contacto()
+
+
+func _crear_sombra_contacto() -> void:
+	if is_instance_valid(_sombra_contacto):
+		return
+	if _cache_mat_sombra == null:
+		var sh := load("res://shaders/vehiculos/sombra_suelo_universal.gdshader") as Shader
+		if sh == null:
+			return
+		_cache_mat_sombra = ShaderMaterial.new()
+		_cache_mat_sombra.shader = sh
+		_cache_mat_sombra.render_priority = 1
+		_cache_mat_sombra.set_shader_parameter("opacidad_maxima", 0.30)
+		_cache_mat_sombra.set_shader_parameter("suavidad_borde", 0.14)
+		_cache_mat_sombra.set_shader_parameter("radio_esquina", 0.18)
+		_cache_mat_sombra.set_shader_parameter("desplazamiento_sol", 0.06)
+	if _cache_quad_sombra == null:
+		_cache_quad_sombra = PlaneMesh.new()
+		_cache_quad_sombra.size = Vector2(1.0, 1.0)
+
+	# Dimensionar sombra ceñida al vehículo (sin invadir carril vecino ni acera)
+	var ancho := 1.95
+	var largo := longitud_vehiculo
+	var col_shape := get_node_or_null("CollisionShape3D") as CollisionShape3D
+	if col_shape and col_shape.shape is BoxShape3D:
+		var sz := (col_shape.shape as BoxShape3D).size
+		ancho = maxf(sz.x * 0.96, 1.85)
+		largo = maxf(maxf(sz.z, longitud_vehiculo) * 0.90, 3.4)
+
+	_sombra_contacto = MeshInstance3D.new()
+	_sombra_contacto.name = "SombraContactoIA"
+	_sombra_contacto.mesh = _cache_quad_sombra
+	_sombra_contacto.material_override = _cache_mat_sombra
+	_sombra_contacto.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_sombra_contacto.visibility_range_end = 180.0
+	_sombra_contacto.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	_sombra_contacto.scale = Vector3(ancho, 1.0, largo)
+	_sombra_contacto.position = Vector3(0.0, -offset_y + 0.04, 0.0)
+	_sombra_contacto.set_instance_shader_parameter("inst_bake_sun_local", Vector3(0.28, 0.80, -0.52).normalized())
+	_sombra_contacto.set_instance_shader_parameter("inst_sol_intensidad", 0.90)
+	_sombra_contacto.set_instance_shader_parameter("inst_factor_altura", 1.0)
+	add_child(_sombra_contacto)
+
+	var sm := _obtener_settings_manager()
+	if sm and "current_sombras" in sm:
+		_sombra_contacto.visible = (int(sm.get("current_sombras")) > 0)
+
+
+static func _obtener_settings_manager() -> Node:
+	if is_instance_valid(_cached_sm):
+		return _cached_sm
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree and tree.root:
+		_cached_sm = tree.root.get_node_or_null("SettingsManager")
+	return _cached_sm
+
+
+static func _camino_es_cerrado(camino: Path3D, longitud: float, tol: float = 3.0) -> bool:
+	var cid := camino.get_instance_id()
+	if _cache_es_cerrado.has(cid):
+		return bool(_cache_es_cerrado[cid])
+	var cerrado := camino.curve.sample_baked(0.0).distance_squared_to(camino.curve.sample_baked(longitud)) < (tol * tol)
+	_cache_es_cerrado[cid] = cerrado
+	return cerrado
+
+
+func _actualizar_sombra_contacto() -> void:
+	if not is_instance_valid(_sombra_contacto):
+		return
+	var frame_f := Engine.get_physics_frames()
+	if _sombras_check_frame < 0 or (frame_f - _sombras_check_frame) >= 30:
+		_sombras_check_frame = frame_f
+		var sm := _obtener_settings_manager()
+		_sombras_on_cache = (sm == null or not ("current_sombras" in sm) or int(sm.get("current_sombras")) > 0)
+	if not _sombras_on_cache:
+		_sombra_contacto.visible = false
+		return
+	_sombra_contacto.visible = (_lod_level < 2)
+	if not _sombra_contacto.visible:
+		return
+	if _sombra_tiene_suelo:
+		var fwd := -global_transform.basis.z
+		fwd = (fwd - _sombra_normal * fwd.dot(_sombra_normal))
+		if fwd.length_squared() < 0.001:
+			fwd = Vector3.FORWARD
+		fwd = fwd.normalized()
+		var right := fwd.cross(_sombra_normal).normalized()
+		var pos_s := Vector3(global_position.x, _sombra_y_suelo + 0.035, global_position.z)
+		var sc := _sombra_contacto.scale
+		_sombra_contacto.global_transform = Transform3D(Basis(right * sc.x, _sombra_normal * sc.y, -fwd * sc.z), pos_s)
+	else:
+		_sombra_contacto.position = Vector3(0.0, -offset_y + 0.04, 0.0)
+
+
 func _asignar_color_carroceria(col: Color) -> void:
 	var mesh_carroceria := _obtener_mesh_carroceria()
 	if mesh_carroceria == null:
 		return
 
-	# Si ya tiene un material_override (como Cascadia y T680 con Carroceria_IA)
+	var mname := mesh_carroceria.name.to_lower()
+
+	# Transit_IA tiene UVs del atlas desalineados (rueda sobre la puerta trasera):
+	# usar pintura automotriz limpia sin la textura rota
+	if "ford_transit_connect" in mname:
+		var key_tr := "transit_solid_%s" % col.to_html(false)
+		if _cache_mat_color.has(key_tr):
+			mesh_carroceria.material_override = _cache_mat_color[key_tr]
+			return
+		var mat_tr := StandardMaterial3D.new()
+		mat_tr.albedo_color = col
+		mat_tr.metallic = 0.42
+		mat_tr.roughness = 0.25
+		mat_tr.clearcoat_enabled = true
+		mat_tr.clearcoat = 0.70
+		mat_tr.clearcoat_roughness = 0.16
+		mat_tr.cull_mode = BaseMaterial3D.CULL_BACK
+		_cache_mat_color[key_tr] = mat_tr
+		mesh_carroceria.material_override = mat_tr
+		return
+
+	# Furgon1 (Renault Maxity) tiene ventanas, luces y caja en el mismo atlas blanco:
+	# solo aplicar tintes claros comerciales para no manchar ventanas ni faros
+	if "maxity" in mname:
+		var orig_mat_mx = mesh_carroceria.mesh.surface_get_material(0) if mesh_carroceria.mesh else null
+		var col_mx := Color.WHITE.lerp(col, 0.16)
+		var key_mx := "maxity_%s" % col_mx.to_html(false)
+		if _cache_mat_color.has(key_mx):
+			mesh_carroceria.material_override = _cache_mat_color[key_mx]
+			return
+		var mat_mx := StandardMaterial3D.new()
+		if orig_mat_mx and orig_mat_mx is StandardMaterial3D:
+			if orig_mat_mx.albedo_texture != null:
+				mat_mx.albedo_texture = orig_mat_mx.albedo_texture
+			if orig_mat_mx.metallic_texture != null:
+				mat_mx.metallic_texture = orig_mat_mx.metallic_texture
+				mat_mx.metallic_texture_channel = orig_mat_mx.metallic_texture_channel
+			if orig_mat_mx.roughness_texture != null:
+				mat_mx.roughness_texture = orig_mat_mx.roughness_texture
+				mat_mx.roughness_texture_channel = orig_mat_mx.roughness_texture_channel
+		mat_mx.albedo_color = col_mx
+		mat_mx.metallic = 0.18
+		mat_mx.roughness = 0.34
+		mat_mx.clearcoat_enabled = true
+		mat_mx.clearcoat = 0.35
+		mat_mx.cull_mode = BaseMaterial3D.CULL_BACK
+		_cache_mat_color[key_mx] = mat_mx
+		mesh_carroceria.material_override = mat_mx
+		return
+
+	# Cascadia y T680 con Carroceria_IA: reutilizar caché compartido por color
 	if mesh_carroceria.material_override != null and mesh_carroceria.material_override is StandardMaterial3D:
-		var mat_duplicado: StandardMaterial3D = (mesh_carroceria.material_override as StandardMaterial3D).duplicate()
+		var base_mat := mesh_carroceria.material_override as StandardMaterial3D
+		var key := "ovr_%s_%s" % [base_mat.resource_path, col.to_html(false)]
+		if _cache_mat_color.has(key):
+			mesh_carroceria.material_override = _cache_mat_color[key]
+			return
+		var mat_duplicado: StandardMaterial3D = base_mat.duplicate()
 		mat_duplicado.albedo_color = col
+		mat_duplicado.cull_mode = BaseMaterial3D.CULL_BACK
+		_cache_mat_color[key] = mat_duplicado
 		mesh_carroceria.material_override = mat_duplicado
 	else:
-		# Para Transit y Furgon1: crear StandardMaterial3D preservando la textura albedo original
 		var orig_mat = mesh_carroceria.mesh.surface_get_material(0) if mesh_carroceria.mesh else null
-		var nuevo_mat := StandardMaterial3D.new()
+		var tex_path: String = ""
 		if orig_mat and orig_mat is StandardMaterial3D and orig_mat.albedo_texture != null:
-			nuevo_mat.albedo_texture = orig_mat.albedo_texture
-		nuevo_mat.albedo_color = col
+			tex_path = orig_mat.albedo_texture.resource_path
+		var col_suave := col.lerp(Color.WHITE, 0.45) if tex_path != "" else col
+		var key_tex := "tex_%s_%s" % [tex_path, col_suave.to_html(false)]
+		if _cache_mat_color.has(key_tex):
+			mesh_carroceria.material_override = _cache_mat_color[key_tex]
+			return
+		var nuevo_mat := StandardMaterial3D.new()
+		if orig_mat and orig_mat is StandardMaterial3D:
+			if orig_mat.albedo_texture != null:
+				nuevo_mat.albedo_texture = orig_mat.albedo_texture
+		nuevo_mat.albedo_color = col_suave
 		nuevo_mat.metallic = 0.35
-		nuevo_mat.roughness = 0.30
-		nuevo_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		nuevo_mat.roughness = 0.28
+		nuevo_mat.clearcoat_enabled = true
+		nuevo_mat.clearcoat = 0.55
+		nuevo_mat.clearcoat_roughness = 0.20
+		nuevo_mat.cull_mode = BaseMaterial3D.CULL_BACK
+		_cache_mat_color[key_tex] = nuevo_mat
 		mesh_carroceria.material_override = nuevo_mat
 
 
@@ -275,20 +473,15 @@ func _setup_sensores() -> void:
 	if rc_largo != null:
 		rc_largo.enabled = false
 
-	# 3. Sensores frontales cubriendo todo el ancho y desde el cuarto delantero del chasis para eliminar puntos ciegos pegados al parachoques
+	# 3. 3 sensores frontales optimizados (Centro, Izq, Der) cubriendo todo el ancho del carril
+	#    Reduce raycasts de física en 67% vs. 9 rayos sin perder cobertura lateral
 	_retroceso_ray = minf(longitud_vehiculo * 0.25, 1.8)
 	var z_inicio: float = -longitud_vehiculo * 0.50 + _retroceso_ray
 	var alcance_ray: float = distancia_raycast_largo + _retroceso_ray
 	var config_sensores: Array[Dictionary] = [
-		{"name": "RayFrontalCentro", "pos": Vector3(0.0, 0.70, z_inicio), "tgt": Vector3(0.0, 0.0, -alcance_ray)},
-		{"name": "RayFrontalAlto", "pos": Vector3(0.0, 1.65, z_inicio), "tgt": Vector3(0.0, 0.0, -alcance_ray)},
-		{"name": "RayFrontalMedIzq", "pos": Vector3(-0.48, 0.70, z_inicio), "tgt": Vector3(0.0, 0.0, -alcance_ray)},
-		{"name": "RayFrontalMedDer", "pos": Vector3(0.48, 0.70, z_inicio), "tgt": Vector3(0.0, 0.0, -alcance_ray)},
-		{"name": "RayFrontalAltoIzq", "pos": Vector3(-0.88, 1.60, z_inicio), "tgt": Vector3(-0.08, 0.0, -alcance_ray)},
-		{"name": "RayFrontalAltoDer", "pos": Vector3(0.88, 1.60, z_inicio), "tgt": Vector3(0.08, 0.0, -alcance_ray)},
-		{"name": "RayFrontalBajo", "pos": Vector3(0.0, 0.50, z_inicio), "tgt": Vector3(0.0, 0.0, -alcance_ray)},
-		{"name": "RayFrontalIzq", "pos": Vector3(-0.98, 0.70, z_inicio), "tgt": Vector3(-0.10, 0.0, -alcance_ray)},
-		{"name": "RayFrontalDer", "pos": Vector3(0.98, 0.70, z_inicio), "tgt": Vector3(0.10, 0.0, -alcance_ray)},
+		{"name": "RayFrontalCentro", "pos": Vector3(0.0, 0.85, z_inicio), "tgt": Vector3(0.0, 0.0, -alcance_ray)},
+		{"name": "RayFrontalIzq", "pos": Vector3(-0.92, 0.85, z_inicio), "tgt": Vector3(-0.10, 0.0, -alcance_ray)},
+		{"name": "RayFrontalDer", "pos": Vector3(0.92, 0.85, z_inicio), "tgt": Vector3(0.10, 0.0, -alcance_ray)},
 	]
 
 	for cfg in config_sensores:
@@ -358,19 +551,24 @@ func _setup_luces_universales() -> void:
 	_luces_universales.name = "LucesUniversalesIA"
 	add_child(_luces_universales)
 
-	var mat_stop := StandardMaterial3D.new()
-	mat_stop.albedo_color = Color(1.0, 0.05, 0.05)
-	mat_stop.emission_enabled = true
-	mat_stop.emission = Color(1.0, 0.05, 0.05)
-	mat_stop.emission_energy_multiplier = 4.0
-	mat_stop.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if _cache_mat_stop == null:
+		_cache_mat_stop = StandardMaterial3D.new()
+		_cache_mat_stop.albedo_color = Color(1.0, 0.05, 0.05)
+		_cache_mat_stop.emission_enabled = true
+		_cache_mat_stop.emission = Color(1.0, 0.05, 0.05)
+		_cache_mat_stop.emission_energy_multiplier = 4.0
+		_cache_mat_stop.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
-	var mat_dir := StandardMaterial3D.new()
-	mat_dir.albedo_color = Color(1.0, 0.55, 0.0)
-	mat_dir.emission_enabled = true
-	mat_dir.emission = Color(1.0, 0.55, 0.0)
-	mat_dir.emission_energy_multiplier = 4.5
-	mat_dir.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if _cache_mat_dir == null:
+		_cache_mat_dir = StandardMaterial3D.new()
+		_cache_mat_dir.albedo_color = Color(1.0, 0.55, 0.0)
+		_cache_mat_dir.emission_enabled = true
+		_cache_mat_dir.emission = Color(1.0, 0.55, 0.0)
+		_cache_mat_dir.emission_energy_multiplier = 4.5
+		_cache_mat_dir.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	var mat_stop := _cache_mat_stop
+	var mat_dir := _cache_mat_dir
 
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.25, 0.20)
@@ -594,10 +792,14 @@ func _on_impacto_colision(body: Node) -> void:
 	if body == self or body is StaticBody3D or body is CSGShape3D or body is GridMap:
 		return
 	var es_jugador_o_vehiculo := _es_jugador_o_camion_jugador(body)
-	# Entre vehículos IA a baja velocidad o cruzando intersección evitar bloqueos permanentes;
-	# con el jugador o su vehículo frenar SIEMPRE para no atravesarlos
-	if not es_jugador_o_vehiculo and (_cruzando_interseccion or velocidad_actual < 5.0):
+	# Si ya está detenido completamente junto a otro IA en cola, no reiniciar el temporizador de choque
+	if not es_jugador_o_vehiculo and velocidad_actual < 0.35:
 		return
+	# Ignorar roces laterales con tráfico IA en sentido contrario en curvas estrechas
+	if not es_jugador_o_vehiculo and body is Node3D:
+		var loc_b := to_local((body as Node3D).global_position)
+		if loc_b.z >= -longitud_vehiculo * 0.15:
+			return
 	if es_jugador_o_vehiculo or body is RigidBody3D or body.is_in_group("trafico"):
 		_registrar_choque(body)
 
@@ -613,13 +815,13 @@ func _registrar_choque(body: Node) -> void:
 	luces_stop = true
 	luces_direccional_izq = true
 	luces_direccional_der = true
-	_cabeceo_fallback = deg_to_rad(-4.0)
+	_cabeceo_fallback = deg_to_rad(3.5)
 	_tocar_claxon()
 
-	# Sacudida visual de impacto si tiene carrocería fallback
+	# Sacudida visual de impacto (frenazo brusco: trompa hacia abajo = +X en fallback / -X en eje coche)
 	if is_instance_valid(_nodo_visual_fallback):
-		_nodo_visual_fallback.rotation.x = deg_to_rad(-3.5)
-		_nodo_visual_fallback.rotation.z = deg_to_rad(randf_range(-2.5, 2.5))
+		_nodo_visual_fallback.rotation.x = deg_to_rad(3.0)
+		_nodo_visual_fallback.rotation.z = deg_to_rad(randf_range(-2.0, 2.0))
 
 	# Si colisionamos con el jugador (CharacterBody3D):
 	# Evitar que la física de depenetración lo catapulte a velocidades absurdas.
@@ -679,14 +881,14 @@ func _physics_process(delta: float) -> void:
 		_tiempo_choque -= delta
 		if _tiempo_choque <= 0.0:
 			var sensor_dist := _obtener_menor_distancia_sensores()
-			if sensor_dist > 5.5 and distancia_lider > 6.0:
+			if sensor_dist > 4.5:
 				_en_choque = false
 				luces_stop = false
 				luces_direccional_izq = false
 				luces_direccional_der = false
 				_cooldown_cambio_carril = randf_range(8.0, 16.0)
 			else:
-				_tiempo_choque = 1.8
+				_tiempo_choque = 1.2
 		_actualizar_luces(delta)
 		return
 
@@ -695,7 +897,8 @@ func _physics_process(delta: float) -> void:
 
 	# 2. Cálculo de velocidad objetivo y frenado progresivo
 	var saliendo_al_carril := (_estado_carril == EstadoCarril.CAMBIANDO and not _bloqueado_directo_por_jugador())
-	var en_carril_adelanto := (absf(_desfase_lateral_actual) > 1.7) or (saliendo_al_carril and _tiempo_en_estado_carril >= _duracion_cambio_carril * 0.45)
+	# Solo ignorar al líder previo cuando el vehículo ya salió físicamente del carril (> 2.2m)
+	var en_carril_adelanto := (absf(_desfase_lateral_actual) > 2.2)
 	var dist_lider_backup := distancia_lider
 	if en_carril_adelanto:
 		distancia_lider = INF
@@ -758,12 +961,31 @@ func _physics_process(delta: float) -> void:
 		_tiempo_detenido = maxf(_tiempo_detenido - delta * 2.5, 0.0)
 		_cooldown_reintento_arranque = 0.0
 
+	if velocidad_actual < 0.35 and distancia_al_jugador < 80.0 and _tiempo_detenido > 3.0 and (Engine.get_physics_frames() + get_instance_id()) % 180 == 0:
+		var cam_dbg := path_follow.get_parent() as Path3D if (path_follow != null and is_instance_valid(path_follow)) else null
+		var col_dbg := str(_ultimo_col_ray.name) if (_ultimo_col_ray is Node and is_instance_valid(_ultimo_col_ray)) else str(_ultimo_col_ray)
+		print("[IA_STOP] %s cam=%s prog=%.1f/%.1f vobj=%.1f dl=%.1f ray=%.1f col=%s sem=%s chq=%s" % [
+			name,
+			str(cam_dbg.name) if cam_dbg else "null",
+			path_follow.progress if (path_follow != null and is_instance_valid(path_follow)) else -1.0,
+			cam_dbg.curve.get_baked_length() if (cam_dbg and cam_dbg.curve) else -1.0,
+			velocidad_objetivo,
+			distancia_lider,
+			menor_ray,
+			col_dbg,
+			str(frenar_por_semaforo),
+			str(_en_choque)
+		])
+
 	_procesar_claxon_desesperado(delta)
 
-	# 2.6 Sistema Anti-Stuck tipo ATS/ETS2: nunca reciclar si espera al jugador o está visible cerca (< 75 m)
+	# 2.6 Sistema Anti-Stuck: nunca reciclar dentro del anillo persistente (400m) ni visible en pantalla
 	if velocidad_actual < 0.35 and not frenar_por_semaforo and not _en_choque:
 		var bloqueado_por_jugador := _es_jugador_o_camion_jugador(_ultimo_col_ray)
-		var visible_para_jugador := (distancia_al_jugador < 75.0)
+		var radio_persistente: float = float(network_manager.get("despawn_radius")) if (network_manager != null and "despawn_radius" in network_manager) else 400.0
+		var cam_v := get_viewport().get_camera_3d() if get_viewport() else null
+		var en_camara := (cam_v != null and is_instance_valid(cam_v) and cam_v.is_position_in_frustum(global_position + Vector3.UP))
+		var visible_para_jugador := (distancia_al_jugador <= radio_persistente) or en_camara
 		if _tiempo_detenido > 6.5 and not bloqueado_por_jugador and not visible_para_jugador:
 			_tiempo_detenido = 0.0
 			_cooldown_reintento_arranque = 0.0
@@ -824,6 +1046,7 @@ func _physics_process(delta: float) -> void:
 	# 3. Adherencia al suelo: en LOD 0 y 1, adaptado; en LOD 2 omitido
 	if _lod_level < 2:
 		_actualizar_contacto_suelo(delta)
+	_actualizar_sombra_contacto()
 
 	# 4. Dinámicas visuales de suspensión y ruedas (solo en cercanía LOD 0 y 1)
 	if _lod_level == 0 and not _tiene_ruedas_ia:
@@ -1014,10 +1237,17 @@ func _actualizar_contacto_suelo(delta: float) -> void:
 	if _sensor_suelo == null or not is_instance_valid(_sensor_suelo):
 		return
 
-	# Optimización LOD: Si estamos a distancia lejana (LOD 2, >85m),
-	# el asfalto sigue la curva horneada; en LOD 0 y LOD 1 se mantiene adaptado suavemente
+	# Optimización LOD: Si estamos a distancia lejana (LOD 2, >85m), omitir raycast de suelo
 	if _lod_level >= 2 and delta < 1.0:
 		return
+
+	# Escalonar raycast de suelo por ID de instancia (LOD 0: cada 2 frames, LOD 1: cada 5 frames)
+	var frame_s := Engine.get_physics_frames()
+	if delta < 1.0:
+		var paso_s := 2 if _lod_level == 0 else 5
+		if _suelo_ray_frame >= 0 and (frame_s + get_instance_id()) % paso_s != 0:
+			return
+	_suelo_ray_frame = frame_s
 
 	_sensor_suelo.force_raycast_update()
 	if _sensor_suelo.is_colliding():
@@ -1026,6 +1256,9 @@ func _actualizar_contacto_suelo(delta: float) -> void:
 		if col is VehiculoTraficoIA or (col is Node and (col.is_in_group("trafico") or col.is_in_group("Vehiculo"))):
 			return
 		var col_pt := _sensor_suelo.get_collision_point()
+		_sombra_y_suelo = col_pt.y
+		_sombra_normal = _sensor_suelo.get_collision_normal()
+		_sombra_tiene_suelo = true
 		var y_suelo_deseado := col_pt.y + offset_y
 
 		if path_follow != null and is_instance_valid(path_follow):
@@ -1037,6 +1270,7 @@ func _actualizar_contacto_suelo(delta: float) -> void:
 			var factor := 1.0 if delta >= 1.0 else clampf(14.0 * delta, 0.0, 1.0)
 			global_position.y = lerpf(global_position.y, y_suelo_deseado, factor)
 	else:
+		_sombra_tiene_suelo = false
 		if path_follow != null and is_instance_valid(path_follow):
 			var factor := 1.0 if delta >= 1.0 else clampf(8.0 * delta, 0.0, 1.0)
 			position.y = lerpf(position.y, offset_y, factor)
@@ -1104,7 +1338,18 @@ func _procesar_cruce_interseccion(avance: float, delta: float) -> void:
 	var dir_n := dir / dist_restante if dist_restante > 0.001 else _cruce_dir_destino
 
 	var rebaso_destino := (_tiempo_en_cruce > 0.25 and dist_restante < 6.5 and _cruce_dir_destino.length_squared() > 0.001 and dir_n.dot(_cruce_dir_destino) < 0.0)
-	if dist_restante <= maxf(avance + 0.5, 2.2) or rebaso_destino or _tiempo_en_cruce > 4.5:
+	if dist_restante <= maxf(avance + 0.5, 2.2) or rebaso_destino or _tiempo_en_cruce > 2.5:
+		var radio_libre_cruce := maxf(longitud_vehiculo * 0.8 + 2.0, 7.5)
+		var ocupado: bool = (
+			network_manager != null
+			and network_manager.has_method("_punto_destino_libre_de_vehiculos")
+			and not bool(network_manager._punto_destino_libre_de_vehiculos(_cruce_destino_pos, radio_libre_cruce, self))
+		)
+		if ocupado and _tiempo_en_cruce <= 3.8:
+			# Esperar a que el vehículo que ocupa el empalme despeje en vez de teletransportarse encima
+			velocidad_actual = move_toward(velocidad_actual, 0.0, frenado * 2.5 * delta)
+			luces_stop = true
+			return
 		_cruzando_interseccion = false
 		var dest := _cruce_camino_destino
 		var off := _cruce_offset_destino
@@ -1278,7 +1523,7 @@ func _actualizar_direccion_y_fisica_path(delta: float) -> void:
 			# 1. Cinemática continua de giro sobre eje trasero con anticipación entre empalmes (estilo Highways & Co.)
 			var L := clampf(distancia_ejes, 2.4, 5.5)
 			var prog := path_follow.progress
-			var es_cerrado := camino.curve.sample_baked(0.0).distance_to(camino.curve.sample_baked(longitud)) < 3.0
+			var es_cerrado := _camino_es_cerrado(camino, longitud, 3.0)
 			var prog_rear := prog - (L * 0.45 * float(sentido))
 			var prog_front := prog + (L * 0.55 * float(sentido))
 
@@ -1353,17 +1598,18 @@ func _obtener_menor_distancia_sensores() -> float:
 	if _ultimo_frame_ray == frame_actual:
 		return _distancia_ray_cache
 
-	# En LOD 1 (35m - 85m), actualizar solo cada 3er frame para alto rendimiento
-	if _lod_level == 1 and (frame_actual + get_instance_id()) % 3 != 0:
+	# Escalonar actualización de raycasts: LOD 0 cada 2 frames, LOD 1 cada 4 frames (1 rayo central)
+	var paso_ray := 2 if _lod_level == 0 else 4
+	if _ultimo_frame_ray >= 0 and (frame_actual + get_instance_id()) % paso_ray != 0:
 		return _distancia_ray_cache
 
 	_ultimo_frame_ray = frame_actual
 	_ultimo_col_ray = null
 	var menor := INF
 
-	# En LOD 0 usar siempre los 6 sensores frontales (incluidas curvas y rotondas) orientados hacia el giro real
+	# En LOD 0 usar los 3 sensores frontales; en LOD 1 solo el rayo central
 	var en_curva := absf(angulo_ruedas) > deg_to_rad(4.0)
-	var cant_rayos: int = 3 if _lod_level == 1 else _sensores_frontales.size()
+	var cant_rayos: int = 1 if _lod_level == 1 else _sensores_frontales.size()
 	var fwd_propio := -global_transform.basis.z
 	fwd_propio.y = 0.0
 	if fwd_propio.length_squared() > 0.001:
@@ -1386,6 +1632,10 @@ func _obtener_menor_distancia_sensores() -> float:
 					# En rotonda: quien ya va dentro tiene prelación y no frena por vehículos esperando en vías de entrada
 					if col is VehiculoTraficoIA and col is Node3D:
 						var col_veh := col as VehiculoTraficoIA
+						# Desbloqueo anti-superposición: si dos vehículos IA quedaron montados (< 5.5m),
+						# el de mayor ID ignora al otro en su raycast para separarse y despejar el cruce
+						if global_position.distance_squared_to(col_veh.global_position) < 30.25 and get_instance_id() > col_veh.get_instance_id():
+							continue
 						if path_follow != null and network_manager != null and network_manager.has_method("_es_rotonda"):
 							var mi_cam := path_follow.get_parent() as Path3D
 							if mi_cam != null and network_manager._es_rotonda(mi_cam) and not _cruzando_interseccion:
@@ -1399,6 +1649,12 @@ func _obtener_menor_distancia_sensores() -> float:
 						fwd_otro.y = 0.0
 						if fwd_otro.length_squared() > 0.001:
 							var alinea := fwd_propio.dot(fwd_otro.normalized())
+							# Ignorar tráfico en sentido contrario que pasa por el carril opuesto (sobre todo en curvas)
+							var loc_x_otro := absf(to_local(col_node.global_position).x)
+							if alinea < -0.30 and (loc_x_otro > 1.15 or d > 4.5):
+								continue
+							if alinea < -0.25 and loc_x_otro > 1.4:
+								continue
 							if en_curva and alinea < 0.10 and d > 8.0:
 								continue
 					if d < menor:
@@ -1456,11 +1712,15 @@ func _obtener_info_jugador_directa() -> Dictionary:
 							mejor_obj = vc
 
 	if get_tree() != null:
-		for tr_node in get_tree().get_nodes_in_group("remolque"):
-			if not (tr_node is Node3D) or not is_instance_valid(tr_node):
-				continue
-			var tr := tr_node as Node3D
-			if not tr.is_inside_tree() or tr.global_position.distance_squared_to(global_position) > 1444.0:
+		# Cachear lista de remolques cada 15 frames físicos para evitar consultas de grupo en cada vehículo/frame
+		if _remolques_cache_frame < 0 or (frame_actual - _remolques_cache_frame) >= 15:
+			_remolques_cache_frame = frame_actual
+			_remolques_cache.clear()
+			for n in get_tree().get_nodes_in_group("remolque"):
+				if n is Node3D and is_instance_valid(n):
+					_remolques_cache.append(n as Node3D)
+		for tr in _remolques_cache:
+			if not is_instance_valid(tr) or not tr.is_inside_tree() or tr.global_position.distance_squared_to(global_position) > 1444.0:
 				continue
 			for z_t in [-6.0, -3.5, -1.0, 1.5, 4.0, 6.2]:
 				for x_t in [-1.15, 1.15]:
@@ -1545,7 +1805,12 @@ func _calcular_velocidad_curva_anticipada(vel_base: float) -> float:
 	if longitud < 2.0:
 		return vel_base
 
-	var es_cerrado := camino.curve.sample_baked(0.0).distance_to(camino.curve.sample_baked(longitud)) < 3.0
+	var frame_c := Engine.get_physics_frames()
+	if _vel_curva_frame >= 0 and (frame_c - _vel_curva_frame) < 4 and (frame_c + get_instance_id()) % 4 != 0:
+		return minf(_vel_curva_cache, vel_base)
+	_vel_curva_frame = frame_c
+
+	var es_cerrado := _camino_es_cerrado(camino, longitud, 3.0)
 	var prog := path_follow.progress
 	var s_dir := float(sentido)
 
@@ -1571,10 +1836,12 @@ func _calcular_velocidad_curva_anticipada(vel_base: float) -> float:
 				max_kappa = kappa
 
 	if max_kappa < 0.012:
+		_vel_curva_cache = INF
 		return vel_base
 	# Aceleración lateral confortable: camiones pesados más cautos en curva cerrada que turismos
 	var a_lat := 3.1 if longitud_vehiculo > 9.0 else 4.5
 	var v_curva := sqrt(a_lat / max_kappa)
+	_vel_curva_cache = maxf(v_curva, 5.2)
 	return clampf(v_curva, 5.2, vel_base)
 
 
@@ -1606,12 +1873,14 @@ func _actualizar_suspension_fallback(delta: float) -> void:
 	var accel := (velocidad_actual - _vel_anterior_fallback) / maxf(delta, 0.001)
 	_vel_anterior_fallback = velocidad_actual
 
-	# Cabeceo por freno/aceleración (nose-down al frenar, squat al acelerar)
+	# Cabeceo por freno/aceleración en Godot (-Z adelante):
+	# Frenada (accel < 0) -> trompa abajo (negativo en eje X del vehículo)
+	# Aceleración (accel > 0) -> trompa arriba (positivo en eje X del vehículo)
 	var target_pitch: float = 0.0
 	if accel < 0.0:
-		target_pitch = clampf(-accel / 3.0 * deg_to_rad(4.5), -deg_to_rad(4.5), deg_to_rad(4.5))
+		target_pitch = clampf(accel / 3.0 * deg_to_rad(4.0), -deg_to_rad(4.0), deg_to_rad(4.0))
 	else:
-		target_pitch = clampf(-accel / 3.0 * deg_to_rad(3.0), -deg_to_rad(4.5), deg_to_rad(3.0))
+		target_pitch = clampf(accel / 3.0 * deg_to_rad(2.5), -deg_to_rad(4.0), deg_to_rad(2.5))
 
 	# Balanceo por viraje centrífugo
 	var lat_acc := (velocidad_actual * velocidad_actual * sin(angulo_ruedas)) / 4.0

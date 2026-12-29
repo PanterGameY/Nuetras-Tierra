@@ -135,6 +135,24 @@ const LISTA_VEHICULOS := [
 		"descripcion": "La camioneta todoterreno por excelencia de las carreteras colombianas. Potencia implacable, parrilla cromada y tracción total para dominar tanto el asfalto como las trochas más exigentes.",
 		"icono_num": "05",
 		"preview_img": "res://recursos/imagenes/vehiculos_preview/pardo.png"
+	},
+	{
+		"id": "T800_Grua",
+		"nombre": "Ken T800 Grua",
+		"nombre_corto": "T800 Grua",
+		"categoria": "CAMION GRUA PESADA",
+		"marca": "Ken",
+		"tipo_vehiculo": "CAMION_RIGIDO",
+		"precio": 6200000,
+		"tipo": "Grua de Rescate 6x4",
+		"motor": "Cummins ISX 500 HP",
+		"traccion": "6x4 Doble Troque",
+		"velocidad": "105 km/h",
+		"peso": "11,200 kg",
+		"capacidad": "Remolque Pesado + Pluma",
+		"descripcion": "Variante de rescate pesado sobre chasis alargado Ken T800. Equipada con pluma telescopica multi-etapa, doble winche, hidraulicos de alta presion, underlift trasero y compatibilidad total para remolcar vehiculos en solitario y multijugador.",
+		"icono_num": "06",
+		"preview_img": "res://recursos/imagenes/vehiculos_preview/t800_grua.png"
 	}
 ]
 
@@ -244,6 +262,8 @@ func _normalizar_id(id: String) -> String:
 		return "T800_A"
 	if id == "Hiage":
 		return "ToyotaHiace"
+	if id == "T800Grua" or id == "Ken T800 Grua":
+		return "T800_Grua"
 	return id
 
 

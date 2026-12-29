@@ -1,0 +1,27 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://shaders/vehiculos/grua_atlas_carroceria.gdshader" id="1_sh"]
+[ext_resource type="Texture2D" path="res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua_grua_atlas_albedo.png" id="2_alb"]
+[ext_resource type="Texture2D" path="res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua_grua_atlas_normal.png" id="3_nrm"]
+[ext_resource type="Texture2D" path="res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua_grua_atlas_metallic-grua_atlas_roughness.png" id="4_mr"]
+[ext_resource type="Texture2D" path="res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua_grua_atlas_emission.png" id="5_emi"]
+[ext_resource type="Texture2D" uid="uid://0ufq3cunspp6" path="res://materiales/Vehiculos/reflejo_entorno_360.png" id="6_env"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_sh")
+shader_parameter/tex_albedo = ExtResource("2_alb")
+shader_parameter/tex_normal = ExtResource("3_nrm")
+shader_parameter/tex_metallic_roughness = ExtResource("4_mr")
+shader_parameter/tex_emission = ExtResource("5_emi")
+shader_parameter/base_color = Color(1, 0.94655716, 0, 1)
+shader_parameter/paint_metallic = 0.39
+shader_parameter/paint_roughness = 0.15
+shader_parameter/paint_specular = 0.72
+shader_parameter/clearcoat = 1.0
+shader_parameter/clearcoat_roughness_val = 0.03
+shader_parameter/normal_scale = 1.0
+shader_parameter/emission_energy = 1.0
+shader_parameter/activar_reflejo_entorno = true
+shader_parameter/env_map = ExtResource("6_env")
+shader_parameter/intensidad_reflejo = 0.34

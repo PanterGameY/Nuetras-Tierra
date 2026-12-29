@@ -3,6 +3,9 @@
 # Auto-Hold en pendiente, consumo de combustible y sincronización acústica con Sonido_dual.
 extends Node3D
 
+signal cambio_marcha_iniciado(marcha_anterior: int, marcha_nueva: int, duracion: float)
+signal cambio_marcha_completado(marcha_actual: int)
+
 @export_group("Configuración Opcional")
 @export var config: Resource = null
 
@@ -22,9 +25,13 @@ extends Node3D
 @export var torque_retardador: float = 16500.0
 
 @export_group("Transmisión y Embrague")
-@export var tiempo_cambio: float = 0.52
+@export var tiempo_cambio: float = 0.62
 @export var fuerza_durante_cambio: float = 0.72
-@export var acople_arranque_min: float = 0.42
+@export var acople_arranque_min: float = 0.14
+## Tiempo (segundos) de acople progresivo del embrague y carga de turbo desde parado
+@export var tiempo_esfuerzo_arranque: float = 1.65
+## Progresión de aceleración en vacío (menor = tarda más en ganar velocidad sin afectar la velocidad máxima ni la fuerza en subida/carga)
+@export_range(0.35, 1.0, 0.02) var multiplicador_progresion_aceleracion: float = 0.52
 @export var auto_hold_pendiente: bool = true
 
 @export_group("Sistema de Daños")
@@ -121,6 +128,8 @@ var _shift_timer: float = 0.0
 var _shift_target_gear: int = 0
 var _time_in_gear: float = 0.0
 var _factor_embrague: float = 1.0
+var _esfuerzo_arranque_t: float = 0.0
+var _bocanada_arranque_lista: bool = true
 var _motor_estaba_encendido: bool = false
 
 # --- Compatibilidad con Sistemas de Falla / Diagnóstico ---
@@ -135,6 +144,7 @@ var estado_mecanico: float = 98.0
 var falla_motor_activa: bool = false
 var tipo_falla: String = ""
 var _alerta_sin_combustible_emitida: bool = false
+var _cooldown_alerta_mangueras: float = 0.0
 
 # --- Mapeo de Transmisión de 10 Marchas Diésel Pesadas ---
 const MULT_MARCHAS: Array[float] = [
@@ -436,8 +446,8 @@ func _physics_process(delta: float) -> void:
 	if is_instance_valid(_humo_dano):
 		_humo_dano.emitting = motor_danado and encendido
 
-	# Respuesta progresiva del acelerador diésel
-	var ritmo_subida = 2.8
+	# Respuesta progresiva del acelerador y carga del turbo diésel
+	var ritmo_subida = 1.65
 	var ritmo_bajada = 4.2
 	if not encendido or pedal_raw <= 0.02:
 		gas_suavizado = move_toward(gas_suavizado, 0.0, delta * 8.0)
@@ -511,16 +521,31 @@ func _physics_process(delta: float) -> void:
 		elif en_reversa and speed_ms > 0.15 and speed_ms < 0.85 and gas_suavizado < 0.15:
 			auto_hold_activo = true
 
-	if encendido and not en_neutro and not freno_mano:
+	if _cooldown_alerta_mangueras > 0.0:
+		_cooldown_alerta_mangueras = maxf(0.0, _cooldown_alerta_mangueras - delta)
+
+	var bloqueado_mangueras: bool = is_instance_valid(coche) and coche.has_method("tiene_trailer_sin_mangueras") and bool(coche.call("tiene_trailer_sin_mangueras"))
+	if bloqueado_mangueras and encendido and not en_neutro and not freno_mano:
+		if pedal_raw > 0.08 and _cooldown_alerta_mangueras <= 0.0:
+			_cooldown_alerta_mangueras = 3.5
+			var cel_m = get_tree().get_first_node_in_group("celular_ui")
+			if not cel_m and has_node("/root/CelularUI"):
+				cel_m = get_node("/root/CelularUI")
+			if cel_m and cel_m.has_method("notificar"):
+				cel_m.call("notificar", "⚠️ Conecta las mangueras de aire al tráiler antes de arrancar.", "alerta")
+	elif not bloqueado_mangueras:
+		_cooldown_alerta_mangueras = 0.0
+
+	if encendido and not en_neutro and not freno_mano and not bloqueado_mangueras:
 		var peso_rem: float = 0.0
 		if coche.has_method("obtener_peso_remolque"):
 			peso_rem = coche.obtener_peso_remolque()
 
-		# Compensación progresiva por carga de remolque y pendiente
+		# Compensación progresiva por carga de remolque y pendiente (mantiene empuje en marchas altas para superar 100 km/h con carga)
 		var factor_carga: float = 1.0
 		if peso_rem > 1000.0:
-			var boost_marcha = lerpf(0.65, 0.18, float(_current_gear) / 9.0)
-			factor_carga = 1.0 + clampf(peso_rem / 38000.0, 0.0, 1.6) * boost_marcha
+			var boost_marcha = lerpf(0.75, 0.42, float(_current_gear) / 9.0)
+			factor_carga = 1.0 + clampf(peso_rem / 32000.0, 0.0, 1.8) * boost_marcha
 
 		var dir_adelante = -car_basis.z
 		var inclinacion_subida: float = clampf(dir_adelante.dot(Vector3.UP), 0.0, 0.45)
@@ -528,10 +553,30 @@ func _physics_process(delta: float) -> void:
 
 		var factor_par_rpm: float = _calcular_curva_par_diesel(rpm_motor)
 
+		# Sensación realista de esfuerzo al arranque (acople progresivo de embrague + carga de turbo):
+		# Entrega progresiva desde parado sin reducir NUNCA la fuerza máxima ni la velocidad punta.
+		if speed_abs_kmh < 2.0 and pedal_raw <= 0.04:
+			_esfuerzo_arranque_t = 0.0
+			_bocanada_arranque_lista = true
+		elif pedal_raw > 0.04:
+			var dur_arr: float = maxf(tiempo_esfuerzo_arranque, 0.25)
+			# En pendientes fuertes el embrague acopla un poco más rápido para no perder tracción
+			var mult_pend_arr: float = 1.0 + inclinacion_subida * 1.4
+			_esfuerzo_arranque_t = clampf(_esfuerzo_arranque_t + (delta / dur_arr) * mult_pend_arr, 0.0, 1.0)
+			if _bocanada_arranque_lista and speed_abs_kmh < 4.0 and pedal_raw > 0.35:
+				_bocanada_arranque_lista = false
+				if is_instance_valid(_humo_aceleracion) and _humo_aceleracion.has_method("disparar_bocanada"):
+					_humo_aceleracion.disparar_bocanada(0.85)
+		else:
+			_esfuerzo_arranque_t = move_toward(_esfuerzo_arranque_t, 1.0 if speed_abs_kmh > 10.0 else 0.0, delta * 1.6)
+
 		var acople_arranque: float = 1.0
-		if speed_abs_kmh < 10.0:
-			var t_arr = clampf(speed_abs_kmh / 10.0, 0.0, 1.0)
-			acople_arranque = lerpf(acople_arranque_min, 1.0, t_arr)
+		if speed_abs_kmh < 14.0 or _esfuerzo_arranque_t < 0.99:
+			var t_vel: float = clampf(speed_abs_kmh / 14.0, 0.0, 1.0)
+			var t_comb: float = clampf(maxf(_esfuerzo_arranque_t, t_vel), 0.0, 1.0)
+			# Curva suave (smoothstep) para despegue pesado y progresivo antes de entregar el 100% de la fuerza
+			var curva_arr: float = t_comb * t_comb * (3.0 - 2.0 * t_comb)
+			acople_arranque = lerpf(acople_arranque_min, 1.0, curva_arr)
 
 		if pedal_raw > 0.02:
 			if en_reversa:
@@ -540,7 +585,12 @@ func _physics_process(delta: float) -> void:
 				fuerza_ruedas = -fuerza_aceleracion_pesado * mult_rev * gas_suavizado * factor_par_rpm * factor_carga * factor_vel_rev * acople_arranque
 			elif en_drive:
 				var mult_marcha: float = MULT_MARCHAS[_current_gear]
-				var fuerza_base: float = fuerza_aceleracion_pesado * gas_suavizado * mult_marcha * factor_par_rpm * factor_carga * factor_pendiente
+				# Aceleración progresiva en marchas bajas/medias para que demore de forma realista en ganar velocidad;
+				# en marchas altas o con carga/subida entrega el 100% para no limitar jamás la velocidad final.
+				var factor_vel_alta: float = clampf((speed_fwd_kmh - 45.0) / 45.0, 0.0, 1.0)
+				var demanda_esfuerzo: float = clampf(inclinacion_subida * 4.0 + clampf(peso_rem / 18000.0, 0.0, 1.0) + factor_vel_alta, 0.0, 1.0)
+				var factor_progresion: float = lerpf(multiplicador_progresion_aceleracion, 1.0, demanda_esfuerzo)
+				var fuerza_base: float = fuerza_aceleracion_pesado * gas_suavizado * mult_marcha * factor_par_rpm * factor_carga * factor_pendiente * factor_progresion
 
 				if _current_gear == 9 and speed_fwd_kmh > velocidad_maxima_kmh - 8.0:
 					var factor_tope = clampf((velocidad_maxima_kmh - speed_fwd_kmh) / 8.0, 0.0, 1.0)
@@ -583,7 +633,12 @@ func _physics_process(delta: float) -> void:
 			var progreso = clampf((speed_fwd_kmh - vel_min) / maxf(vel_max - vel_min, 1.0), 0.0, 1.0)
 			var rpm_base_marcha = rpm_idle if (_current_gear == 0 and speed_fwd_kmh < 2.0) else 1080.0
 			var rpm_marcha = lerpf(rpm_base_marcha, 2050.0, progreso)
-			rpm_obj = rpm_marcha + (gas_suavizado * 160.0)
+			# Patinaje realista del embrague diésel al arrancar: las RPM suben con esfuerzo antes de ganar velocidad
+			var surge_arranque: float = 0.0
+			if _current_gear == 0 and speed_fwd_kmh < 11.0 and gas_suavizado > 0.15:
+				var factor_patinaje: float = (1.0 - clampf(speed_fwd_kmh / 11.0, 0.0, 1.0)) * gas_suavizado
+				surge_arranque = factor_patinaje * 420.0
+			rpm_obj = rpm_marcha + (gas_suavizado * 160.0) + surge_arranque
 
 		rpm_obj = clampf(rpm_obj, rpm_idle, rpm_limite_pesado)
 		rpm_motor = lerpf(rpm_motor, rpm_obj, clampf(delta * 9.5, 0.0, 1.0))
@@ -631,10 +686,12 @@ func _evaluar_bajar_marcha(speed_fwd_kmh: float) -> void:
 			return
 
 func _iniciar_cambio(nueva_marcha: int) -> void:
+	var anterior: int = _current_gear
 	_shift_target_gear = nueva_marcha
 	_shifting = true
 	_shift_timer = tiempo_cambio
 	_time_in_gear = 0.0
+	cambio_marcha_iniciado.emit(anterior, nueva_marcha, tiempo_cambio)
 
 	if is_instance_valid(sonidos_nodo):
 		if sonidos_nodo.has_method("set_shifting"):
@@ -646,6 +703,7 @@ func _completar_cambio() -> void:
 	_shifting = false
 	_shift_timer = 0.0
 	_current_gear = _shift_target_gear
+	cambio_marcha_completado.emit(_current_gear)
 
 	var rpm_norm = clampf((rpm_motor - rpm_idle) / maxf(rpm_limite_pesado - rpm_idle, 1.0), 0.0, 1.0)
 
@@ -664,6 +722,9 @@ func _completar_cambio() -> void:
 
 	if is_instance_valid(_humo_aceleracion) and _humo_aceleracion.has_method("disparar_bocanada"):
 		_humo_aceleracion.disparar_bocanada(0.7)
+
+func esta_cambiando_marcha() -> bool:
+	return _shifting
 
 func danar_motor() -> void:
 	motor_danado = true

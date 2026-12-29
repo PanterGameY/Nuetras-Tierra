@@ -465,6 +465,7 @@ var _preview_mat_nombre: Label = null
 var _preview_mat_tipo: Label = null
 var _preview_mat_desc: Label = null
 var _especie_vegetacion_activa: String = "arbol_sabanero"
+var _subcat_arbol_activa: String = "todos"
 var _preview_veg_tex: TextureRect = null
 var _preview_veg_nombre: Label = null
 var _preview_veg_desc: Label = null
@@ -533,34 +534,35 @@ func _process(_delta: float) -> void:
 			else:
 				_widget_brujula.queue_redraw()
 
+static var _cache_iconos_svg: Dictionary = {}
+
 # ── HELPER DE CARGA DE ICONOS SVG ────────────────────────────────────
 func _cargar_icono_svg(nombre: String) -> Texture2D:
+	if _cache_iconos_svg.has(nombre):
+		return _cache_iconos_svg[nombre] as Texture2D
+	var resultado: Texture2D = null
 	var ruta_png_sub := "res://recursos/iconos/editor_subtools/" + nombre + ".png"
 	if ResourceLoader.exists(ruta_png_sub):
-		var tex_s := load(ruta_png_sub) as Texture2D
-		if tex_s:
-			return tex_s
-	var ruta_png_cat := "res://recursos/iconos/editor_categorias/" + nombre + ".png"
-	if ResourceLoader.exists(ruta_png_cat):
-		var tex_c := load(ruta_png_cat) as Texture2D
-		if tex_c:
-			return tex_c
+		resultado = load(ruta_png_sub) as Texture2D
+	if resultado == null:
+		var ruta_png_cat := "res://recursos/iconos/editor_categorias/" + nombre + ".png"
+		if ResourceLoader.exists(ruta_png_cat):
+			resultado = load(ruta_png_cat) as Texture2D
 	var ruta := "res://recursos/iconos_editor/" + nombre + ".svg"
-	if ResourceLoader.exists(ruta):
-		var tex := load(ruta) as Texture2D
-		if tex:
-			return tex
-	if FileAccess.file_exists(ruta):
+	if resultado == null and ResourceLoader.exists(ruta):
+		resultado = load(ruta) as Texture2D
+	if resultado == null and FileAccess.file_exists(ruta):
 		var img := Image.new()
 		if img.load_svg_from_file(ruta) == OK:
-			return ImageTexture.create_from_image(img)
-	if FileAccess.file_exists(ruta):
+			resultado = ImageTexture.create_from_image(img)
+	if resultado == null and FileAccess.file_exists(ruta):
 		var svg_str := FileAccess.get_file_as_string(ruta)
 		if not svg_str.is_empty():
 			var img := Image.new()
 			if img.load_svg_from_string(svg_str, 2.0) == OK:
-				return ImageTexture.create_from_image(img)
-	return null
+				resultado = ImageTexture.create_from_image(img)
+	_cache_iconos_svg[nombre] = resultado
+	return resultado
 
 # ── CONSTRUCCIÓN COMPLETA DE LA INTERFAZ ─────────────────────────────
 func _construir_interfaz_completa() -> void:
@@ -4093,12 +4095,33 @@ func _construir_vista_ciudad() -> void:
 # H. Vegetación
 func _obtener_especies_vegetacion() -> Array[Dictionary]:
 	return [
-		{"id": "arbol_sabanero", "nombre": "Arbol Sabanero", "corto": "Sabanero", "tex": "res://recursos/iconos_editor/arboles/arbol_sabanero.png", "desc": "Copa amplia de sabana (8 x 11.5m)"},
-		{"id": "arbol_roble_3d", "nombre": "Roble 3D", "corto": "Roble", "tex": "res://recursos/iconos_editor/arboles/arbol_roble_3d.png", "desc": "Tronco robusto andino (8 x 12m)"},
-		{"id": "arbol_palmera", "nombre": "Palmera", "corto": "Palmera", "tex": "res://recursos/iconos_editor/arboles/arbol_palmera.png", "desc": "Palma alta tropical (5 x 14m)"},
-		{"id": "arbol_alto_silvestre", "nombre": "Silvestre Alto", "corto": "Silvestre", "tex": "res://recursos/iconos_editor/arboles/arbol_alto_silvestre.png", "desc": "Arbol alto de ladera (7 x 13m)"},
-		{"id": "arbol_frondoso", "nombre": "Arbol Frondoso", "corto": "Frondoso", "tex": "res://recursos/iconos_editor/arboles/arbol_frondoso.png", "desc": "Follaje denso verde (9 x 10.5m)"},
-		{"id": "arboleda_grupo", "nombre": "Arboleda", "corto": "Arboleda", "tex": "res://recursos/iconos_editor/arboles/arboleda_grupo.png", "desc": "Grupo natural de arboles"}
+		{"id": "arbol_sabanero", "nombre": "Arbol Sabanero", "corto": "Sabanero", "cat": "robles", "tex": "res://recursos/iconos_editor/arboles/arbol_sabanero.png", "desc": "Copa amplia de sabana (8 x 11.5m)"},
+		{"id": "arbol_roble_3d", "nombre": "Roble 3D", "corto": "Roble 3D", "cat": "robles", "tex": "res://recursos/iconos_editor/arboles/arbol_roble_3d.png", "desc": "Tronco robusto andino (8 x 12m)"},
+		{"id": "arbol_palmera", "nombre": "Palmera 3D", "corto": "Palmera 3D", "cat": "palmeras", "tex": "res://recursos/iconos_editor/arboles/arbol_palmera.png", "desc": "Palma alta tropical (5 x 14m)"},
+		{"id": "arbol_alto_silvestre", "nombre": "Silvestre Alto", "corto": "Silvestre", "cat": "robles", "tex": "res://recursos/iconos_editor/arboles/arbol_alto_silvestre.png", "desc": "Arbol alto de ladera (7 x 13m)"},
+		{"id": "arbol_frondoso", "nombre": "Arbol Frondoso", "corto": "Frondoso", "cat": "robles", "tex": "res://recursos/iconos_editor/arboles/arbol_frondoso.png", "desc": "Follaje denso verde (9 x 10.5m)"},
+		{"id": "arboleda_grupo", "nombre": "Arboleda", "corto": "Arboleda", "cat": "robles", "tex": "res://recursos/iconos_editor/arboles/arboleda_grupo.png", "desc": "Grupo natural de arboles"},
+		# Atlas optimizado (1 sola textura 4x4, tronco centrado)
+		{"id": "palma_coco", "nombre": "Palma de Coco", "corto": "Coco", "cat": "palmeras", "tex": "res://recursos/iconos_editor/arboles/palma_coco.png", "desc": "Palma tropical costera (6.5 x 13m)"},
+		{"id": "palma_cera", "nombre": "Palma de Cera", "corto": "Cera", "cat": "palmeras", "tex": "res://recursos/iconos_editor/arboles/palma_cera.png", "desc": "Palma nacional muy alta (5.5 x 19m)"},
+		{"id": "palma_real", "nombre": "Palma Real", "corto": "Real", "cat": "palmeras", "tex": "res://recursos/iconos_editor/arboles/palma_real.png", "desc": "Palma esbelta de avenida (6.5 x 15m)"},
+		{"id": "palma_enana", "nombre": "Palma Enana", "corto": "Enana", "cat": "palmeras", "tex": "res://recursos/iconos_editor/arboles/palma_enana.png", "desc": "Palma compacta frondosa (4.5 x 5.5m)"},
+		{"id": "pino_patula", "nombre": "Pino Pátula", "corto": "Pátula", "cat": "pinos", "tex": "res://recursos/iconos_editor/arboles/pino_patula.png", "desc": "Conífera de montaña (6.5 x 14m)"},
+		{"id": "cipres_andino", "nombre": "Ciprés Andino", "corto": "Ciprés", "cat": "pinos", "tex": "res://recursos/iconos_editor/arboles/cipres_andino.png", "desc": "Ciprés estrecho vertical (4.2 x 13.5m)"},
+		{"id": "pino_gigante", "nombre": "Pino Gigante", "corto": "Gigante", "cat": "pinos", "tex": "res://recursos/iconos_editor/arboles/pino_gigante.png", "desc": "Árbol gigante de bosque (10.5 x 21m)"},
+		{"id": "pino_joven", "nombre": "Pino Joven", "corto": "P. Joven", "cat": "pinos", "tex": "res://recursos/iconos_editor/arboles/pino_joven.png", "desc": "Pino joven compacto (4.8 x 7.5m)"},
+		{"id": "roble_andino", "nombre": "Roble Andino", "corto": "Roble", "cat": "robles", "tex": "res://recursos/iconos_editor/arboles/roble_andino.png", "desc": "Copa frondosa robusta (9.5 x 13m)"},
+		{"id": "eucalipto_plateado", "nombre": "Eucalipto Plateado", "corto": "Eucalipto", "cat": "robles", "tex": "res://recursos/iconos_editor/arboles/eucalipto_plateado.png", "desc": "Follaje verde-azulado alto (7.5 x 17m)"},
+		{"id": "ceiba_gigante", "nombre": "Ceiba Gigante", "corto": "Ceiba", "cat": "robles", "tex": "res://recursos/iconos_editor/arboles/ceiba_gigante.png", "desc": "Copa inmensa monumental (15 x 18m)"},
+		{"id": "guayacan_amarillo", "nombre": "Guayacán Amarillo", "corto": "G. Amar.", "cat": "color", "tex": "res://recursos/iconos_editor/arboles/guayacan_amarillo.png", "desc": "Floración amarilla vibrante (9 x 12m)"},
+		{"id": "guayacan_rosado", "nombre": "Guayacán Rosado", "corto": "G. Rosado", "cat": "color", "tex": "res://recursos/iconos_editor/arboles/guayacan_rosado.png", "desc": "Floración rosada primaveral (9 x 12m)"},
+		{"id": "jacaranda_morado", "nombre": "Jacarandá Morado", "corto": "Jacarandá", "cat": "color", "tex": "res://recursos/iconos_editor/arboles/jacaranda_morado.png", "desc": "Copa violeta-lila tropical (9 x 12.5m)"},
+		{"id": "acacia_blanca", "nombre": "Acacia Blanca", "corto": "Acacia", "cat": "color", "tex": "res://recursos/iconos_editor/arboles/acacia_blanca.png", "desc": "Floración blanca crema (8.5 x 12m)"},
+		{"id": "otonal_cobrizo", "nombre": "Árbol Otoñal", "corto": "Otoñal", "cat": "color", "tex": "res://recursos/iconos_editor/arboles/otonal_cobrizo.png", "desc": "Hojas naranja-cobrizo (8.5 x 11.5m)"},
+		{"id": "arbusto_verde", "nombre": "Arbusto Verde", "corto": "Arbusto", "cat": "secos", "tex": "res://recursos/iconos_editor/arboles/arbusto_verde.png", "desc": "Arbusto verde frondoso (4.2 x 3.8m)"},
+		{"id": "arbusto_florido", "nombre": "Arbusto Florido", "corto": "A. Florido", "cat": "secos", "tex": "res://recursos/iconos_editor/arboles/arbusto_florido.png", "desc": "Planta baja con flores (4.5 x 4.2m)"},
+		{"id": "arbol_seco", "nombre": "Árbol Seco", "corto": "Seco", "cat": "secos", "tex": "res://recursos/iconos_editor/arboles/arbol_seco.png", "desc": "Copa árida ocre-marrón (6.5 x 10m)"},
+		{"id": "arbol_ramas", "nombre": "Árbol Solo Ramas", "corto": "Ramas", "cat": "secos", "tex": "res://recursos/iconos_editor/arboles/arbol_ramas.png", "desc": "Silueta seca sin hojas (6.5 x 10.5m)"},
 	]
 
 func _actualizar_preview_especie_vegetacion() -> void:
@@ -4136,6 +4159,49 @@ func _construir_vista_vegetacion() -> void:
 	vbox_veg.add_theme_constant_override("separation", 12)
 	_box_prop_contenido.add_child(vbox_veg)
 
+	# ── FILA 0: BOTONES DE CATEGORÍA DE ÁRBOLES (Palmeras, Pinos, Robles, Flores, Secos)
+	var scroll_cat_arb := ScrollContainer.new()
+	scroll_cat_arb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll_cat_arb.custom_minimum_size = Vector2(0, 48)
+	scroll_cat_arb.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	scroll_cat_arb.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox_veg.add_child(scroll_cat_arb)
+
+	var hbox_cat_arb := HBoxContainer.new()
+	hbox_cat_arb.add_theme_constant_override("separation", 8)
+	scroll_cat_arb.add_child(hbox_cat_arb)
+
+	var cats_arboles := [
+		{"id": "todos", "nom": "TODOS"},
+		{"id": "palmeras", "nom": "PALMERAS"},
+		{"id": "pinos", "nom": "PINOS"},
+		{"id": "robles", "nom": "ROBLES / EUC."},
+		{"id": "color", "nom": "FLORES Y COLOR"},
+		{"id": "secos", "nom": "PEQ. / SECOS"},
+	]
+	for ca in cats_arboles:
+		var cid: String = str(ca["id"])
+		var btn_ca := Button.new()
+		btn_ca.text = str(ca["nom"])
+		btn_ca.focus_mode = Control.FOCUS_NONE
+		btn_ca.custom_minimum_size = Vector2(126, 42)
+		btn_ca.add_theme_font_size_override("font_size", 15)
+		var activo_ca: bool = (_subcat_arbol_activa == cid)
+		_estilar_boton(
+			btn_ca,
+			Color(0.24, 0.18, 0.08, 0.96) if activo_ca else Color(0.08, 0.09, 0.11, 0.85),
+			Color(0.88, 0.68, 0.28, 0.95) if activo_ca else Color(0.78, 0.81, 0.85, 0.22),
+			10.0
+		)
+		btn_ca.pressed.connect(func():
+			_subcat_arbol_activa = cid
+			_arboles_scroll_x = 0
+			for ch_v in _box_prop_contenido.get_children():
+				ch_v.queue_free()
+			call_deferred("_construir_vista_vegetacion")
+		)
+		hbox_cat_arb.add_child(btn_ca)
+
 	# ── FILA 1 (ARRIBA): CARRUSEL HORIZONTAL SIN BARRA DE SCROLL (SOLO IMÁGENES)
 	var scroll_carr := ScrollContainer.new()
 	scroll_carr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4152,6 +4218,8 @@ func _construir_vista_vegetacion() -> void:
 		scroll_carr.set_deferred("scroll_horizontal", _arboles_scroll_x)
 
 	for sp in _obtener_especies_vegetacion():
+		if _subcat_arbol_activa != "todos" and str(sp.get("cat", "")) != _subcat_arbol_activa:
+			continue
 		var sp_id: String = sp["id"]
 		var es_sel: bool = (sp_id == _especie_vegetacion_activa)
 

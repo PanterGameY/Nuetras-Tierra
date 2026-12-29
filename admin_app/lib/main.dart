@@ -238,6 +238,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
       _pollTimer?.cancel();
       int attempts = 0;
+      int transientErrors = 0;
       _pollTimer = Timer.periodic(const Duration(milliseconds: 1500), (timer) async {
         attempts++;
         if (attempts > 80) {
@@ -247,6 +248,7 @@ class _LoginScreenState extends State<LoginScreen> {
         }
         try {
           final poll = await widget.api.pollDiscordLogin(state);
+          transientErrors = 0;
           if (poll['pending'] == false && poll['user'] != null) {
             timer.cancel();
             await widget.api.saveSession(_remember);
@@ -256,8 +258,15 @@ class _LoginScreenState extends State<LoginScreen> {
             }
           }
         } catch (e) {
+          final msg = e.toString().replaceFirst('Exception: ', '');
+          // Android puede pausar brevemente la red al pasar al navegador para autorizar Discord
+          final esTransitorio = msg.contains('TimeoutException') || msg.contains('SocketException') || msg.contains('ClientException');
+          if (esTransitorio && transientErrors < 5) {
+            transientErrors++;
+            return;
+          }
           timer.cancel();
-          if (mounted) setState(() { _loading = false; _error = e.toString().replaceFirst('Exception: ', ''); });
+          if (mounted) setState(() { _loading = false; _error = msg; });
         }
       });
     } catch (e) {
@@ -408,6 +417,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
       ('comunidad', Icons.gavel_outlined, 'Baneos', BansTab(api: widget.api)),
       ('liveops', Icons.card_giftcard_outlined, 'LiveOps & Eventos', LiveOpsTab(api: widget.api)),
       ('liveops', Icons.notifications_active_outlined, 'Notificaciones', NotificationsTab(api: widget.api)),
+      ('liveops', Icons.auto_awesome_outlined, 'Novedades & IA', UpdatesAiTab(api: widget.api)),
       ('infra', Icons.dns_outlined, 'VPS & Seguridad', InfraTab(api: widget.api)),
       ('webadmin', Icons.public_outlined, 'Web & Galería', WebMediaTab(api: widget.api)),
       ('staff', Icons.admin_panel_settings_outlined, 'Staff & Roles', StaffTab(api: widget.api)),
@@ -421,9 +431,22 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
       appBar: wide
           ? null
           : AppBar(
-              backgroundColor: kCardGlass,
+              backgroundColor: const Color(0xEB0E1219),
               elevation: 0,
-              title: Text(visibleTabs[safeIdx].$3, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: kAmber)),
+              iconTheme: const IconThemeData(color: kAmber),
+              title: Row(
+                children: [
+                  Icon(visibleTabs[safeIdx].$2, color: kAmber, size: 19),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      visibleTabs[safeIdx].$3,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                    ),
+                  ),
+                ],
+              ),
               actions: [
                 IconButton(
                   tooltip: 'Cerrar sesión',
@@ -431,6 +454,97 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                   onPressed: widget.onLogout,
                 ),
               ],
+            ),
+      drawer: wide
+          ? null
+          : Drawer(
+              backgroundColor: const Color(0xF50B0E14),
+              child: SafeArea(
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 38,
+                            height: 38,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(colors: [kAmber, Color(0xFFF3C969)]),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Text('NT', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 16)),
+                          ),
+                          const SizedBox(width: 10),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('NUESTRA TIERRA', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Colors.white)),
+                                Text('PANEL ADMIN 2.0', style: TextStyle(fontSize: 10, color: kAmber, fontWeight: FontWeight.w700, letterSpacing: 1)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1, color: kFrostBorder),
+                    Expanded(
+                      child: ListView.builder(
+                        padding: const EdgeInsets.all(10),
+                        itemCount: visibleTabs.length,
+                        itemBuilder: (ctx, i) {
+                          final item = visibleTabs[i];
+                          final active = i == safeIdx;
+                          return ListTile(
+                            dense: true,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            selected: active,
+                            selectedTileColor: kAmber.withAlpha(32),
+                            leading: Icon(item.$2, size: 20, color: active ? kAmber : Colors.white60),
+                            title: Text(
+                              item.$3,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                                color: active ? Colors.white : Colors.white70,
+                              ),
+                            ),
+                            onTap: () {
+                              setState(() => _tab = i);
+                              Navigator.of(ctx).pop();
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: GlassCard(
+                        padding: const EdgeInsets.all(12),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('${widget.user['name'] ?? 'Staff'}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                  Text('${widget.user['rank']?['name'] ?? widget.user['rank_id'] ?? 'Staff'}', style: const TextStyle(fontSize: 11, color: kAmber)),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.logout, color: kCrimson),
+                              onPressed: widget.onLogout,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
       body: AmbientCockpitBg(
         child: Row(
@@ -588,6 +702,51 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                         ],
                       ),
                     ),
+                  if (!wide)
+                    Container(
+                      height: 48,
+                      decoration: const BoxDecoration(
+                        color: Color(0xCC0D1016),
+                        border: Border(bottom: BorderSide(color: kFrostBorder)),
+                      ),
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                        itemCount: visibleTabs.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (_, i) {
+                          final item = visibleTabs[i];
+                          final active = i == safeIdx;
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: () => setState(() => _tab = i),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(20),
+                                color: active ? kAmber.withAlpha(38) : const Color(0xFF151922),
+                                border: Border.all(color: active ? kAmber : kFrostBorder),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(item.$2, size: 15, color: active ? kAmber : Colors.white60),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    item.$3,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: active ? FontWeight.bold : FontWeight.w500,
+                                      color: active ? kAmber : Colors.white70,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
                   Expanded(
                     child: AnimatedSwitcher(
                       duration: const Duration(milliseconds: 220),
@@ -600,17 +759,6 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
           ],
         ),
       ),
-      bottomNavigationBar: wide
-          ? null
-          : NavigationBar(
-              backgroundColor: kPanelDark,
-              indicatorColor: kAmber.withAlpha(45),
-              selectedIndex: safeIdx,
-              onDestinationSelected: (i) => setState(() => _tab = i),
-              destinations: visibleTabs
-                  .map((e) => NavigationDestination(icon: Icon(e.$2), label: e.$3.split(' ').first))
-                  .toList(),
-            ),
     );
   }
 }
@@ -1063,21 +1211,85 @@ class _TicketsTabState extends State<TicketsTab> {
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
-                        children: _quickReplies.where((qr) {
-                          if (_replyDraft.isEmpty) return true;
-                          final q = _replyDraft.toLowerCase();
-                          return qr.$1.toLowerCase().contains(q) || qr.$2.toLowerCase().contains(q);
-                        }).map((qr) => Padding(
-                          padding: const EdgeInsets.only(right: 6, bottom: 8),
-                          child: ActionChip(
-                            label: Text(qr.$1, style: const TextStyle(fontSize: 11)),
-                            onPressed: () {
-                              _replyCtrl.text = qr.$2;
-                              _replyCtrl.selection = TextSelection.fromPosition(TextPosition(offset: qr.$2.length));
-                              setState(() => _replyDraft = qr.$2);
-                            },
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6, bottom: 8),
+                            child: ActionChip(
+                              avatar: const Icon(Icons.auto_awesome, size: 15, color: Color(0xFF00D2FF)),
+                              label: const Text('Sugerir IA', style: TextStyle(fontSize: 11, color: Color(0xFF00D2FF), fontWeight: FontWeight.bold)),
+                              onPressed: () async {
+                                final t = _selected!;
+                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Generando sugerencia con IA...')));
+                                try {
+                                  final res = await widget.api.aiAssist(
+                                    mode: 'ticket_reply',
+                                    input: _replyCtrl.text.trim(),
+                                    context: {
+                                      'subject': t['subject'] ?? '',
+                                      'category': t['category'] ?? '',
+                                      'player': t['player_name'] ?? '',
+                                      'messages': _selectedMsgs,
+                                    },
+                                  );
+                                  final txt = (res['text'] ?? '').toString();
+                                  if (txt.isNotEmpty && mounted) {
+                                    _replyCtrl.text = txt;
+                                    _replyCtrl.selection = TextSelection.fromPosition(TextPosition(offset: txt.length));
+                                    setState(() => _replyDraft = txt);
+                                  }
+                                } catch (e) {
+                                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error IA: $e')));
+                                }
+                              },
+                            ),
                           ),
-                        )).toList(),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6, bottom: 8),
+                            child: ActionChip(
+                              avatar: const Icon(Icons.summarize_outlined, size: 15, color: Color(0xFFE0AD47)),
+                              label: const Text('Resumir IA', style: TextStyle(fontSize: 11, color: Color(0xFFE0AD47), fontWeight: FontWeight.bold)),
+                              onPressed: () async {
+                                final t = _selected!;
+                                try {
+                                  final res = await widget.api.aiAssist(
+                                    mode: 'ticket_summary',
+                                    input: '',
+                                    context: {
+                                      'subject': t['subject'] ?? '',
+                                      'messages': _selectedMsgs,
+                                    },
+                                  );
+                                  if (!mounted) return;
+                                  showDialog(
+                                    context: context,
+                                    builder: (ctx) => AlertDialog(
+                                      title: const Text('Resumen IA del Ticket'),
+                                      content: Text((res['text'] ?? 'Sin resumen').toString()),
+                                      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cerrar'))],
+                                    ),
+                                  );
+                                } catch (e) {
+                                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error IA: $e')));
+                                }
+                              },
+                            ),
+                          ),
+                          ..._quickReplies.where((qr) {
+                            if (_replyDraft.isEmpty) return true;
+                            final q = _replyDraft.toLowerCase();
+                            return qr.$1.toLowerCase().contains(q) || qr.$2.toLowerCase().contains(q);
+                          }).map((qr) => Padding(
+                            padding: const EdgeInsets.only(right: 6, bottom: 8),
+                            child: ActionChip(
+                              label: Text(qr.$1, style: const TextStyle(fontSize: 11)),
+                              onPressed: () {
+                                _replyCtrl.text = qr.$2;
+                                _replyCtrl.selection = TextSelection.fromPosition(TextPosition(offset: qr.$2.length));
+                                setState(() => _replyDraft = qr.$2);
+                              },
+                            ),
+                          )),
+                        ],
                       ),
                     ),
                     Row(
@@ -1823,7 +2035,24 @@ class _ServerTabState extends State<ServerTab> {
                 TextField(
                   controller: msgCtrl,
                   maxLines: 2,
-                  decoration: InputDecoration(labelText: type == 'warn' ? 'Mensaje en pantalla' : 'Motivo'),
+                  decoration: InputDecoration(
+                    labelText: type == 'warn' ? 'Mensaje en pantalla' : 'Motivo',
+                    suffixIcon: IconButton(
+                      tooltip: 'Mejorar redacción con IA',
+                      icon: const Icon(Icons.auto_awesome, color: Color(0xFF00D2FF)),
+                      onPressed: () async {
+                        try {
+                          final res = await widget.api.aiAssist(
+                            mode: 'moderation_reason',
+                            input: msgCtrl.text.trim(),
+                            context: {'type': type},
+                          );
+                          final txt = (res['text'] ?? '').toString();
+                          if (txt.isNotEmpty) msgCtrl.text = txt;
+                        } catch (_) {}
+                      },
+                    ),
+                  ),
                 ),
                 if (type == 'ban') ...[
                   const SizedBox(height: 12),

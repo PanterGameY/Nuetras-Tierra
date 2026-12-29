@@ -336,30 +336,45 @@ func _cargar_y_arrancar() -> void:
 	else:
 		_pantalla_carga = PantallaCargaMapaScript.obtener_o_crear(get_tree(), _nombre_mapa_actual)
 
+	var t_total_ini: int = Time.get_ticks_msec()
 	_reportar_carga(0.20, "LEYENDO ARCHIVO DEL MAPA", _nombre_mapa_actual, "PASO 1 / 12")
 	await get_tree().process_frame
 
-	var red_cache := get_node_or_null("/root/Network")
+	var t_datos_ini: int = Time.get_ticks_msec()
+	var du_cache := get_node_or_null("/root/DatosUsuario")
 	var datos_precargados: Dictionary = {}
-	if red_cache and red_cache.has_method("obtener_ntmap_precargado"):
-		datos_precargados = red_cache.call("obtener_ntmap_precargado", ruta)
+	if du_cache and "mapa_coordenadas_cache" in du_cache and du_cache.mapa_coordenadas_cache.has(ruta):
+		var entry = du_cache.mapa_coordenadas_cache[ruta]
+		if entry is Dictionary:
+			datos_precargados = entry
+
+	if datos_precargados.is_empty():
+		var red_cache := get_node_or_null("/root/Network")
+		if red_cache and red_cache.has_method("obtener_ntmap_precargado"):
+			datos_precargados = red_cache.call("obtener_ntmap_precargado", ruta)
+			if not datos_precargados.is_empty() and du_cache and "mapa_coordenadas_cache" in du_cache:
+				du_cache.mapa_coordenadas_cache[ruta] = datos_precargados
 
 	if not datos_precargados.is_empty():
-		_reportar_carga(0.24, "MAPA PRECARGADO", "Aplicando estructura del mapa...", "PASO 2 / 12")
-		await get_tree().process_frame
-		var datos_dict: Dictionary = datos_precargados.duplicate(true)
+		print("[PERF CargadorMapas] ntmap_cache=%dms" % (Time.get_ticks_msec() - t_datos_ini))
+		_reportar_carga(0.24, "COORDENADAS EN MEMORIA", "Construyendo mundo desde caché de ubicaciones...", "PASO 2 / 12")
+		var datos_dict: Dictionary = datos_precargados.duplicate(false)
 		await _aplicar_estado_mapa_progresivo(datos_dict, ruta)
 		datos_dict.clear()
 	else:
 		var texto := _leer_texto_ntmap(ruta)
 		if not texto.is_empty():
-			_reportar_carga(0.24, "INTERPRETANDO DATOS DEL MAPA", "Analizando estructura .ntmap...", "PASO 2 / 12")
+			_reportar_carga(0.24, "INTERPRETANDO DATOS DEL MAPA", "Analizando coordenadas .ntmap...", "PASO 2 / 12")
 			await get_tree().process_frame
 			var json := JSON.new()
 			var parse_err := json.parse(texto)
 			texto = "" # Liberar texto crudo lo antes posible para reducir picos de RAM
 			if parse_err == OK and json.data is Dictionary:
-				var datos_dict: Dictionary = json.data
+				var datos_base: Dictionary = json.data
+				if du_cache and "mapa_coordenadas_cache" in du_cache:
+					du_cache.mapa_coordenadas_cache[ruta] = datos_base
+				print("[PERF CargadorMapas] ntmap_parse=%dms" % (Time.get_ticks_msec() - t_datos_ini))
+				var datos_dict: Dictionary = datos_base.duplicate(false)
 				await _aplicar_estado_mapa_progresivo(datos_dict, ruta)
 				datos_dict.clear()
 			else:
@@ -367,14 +382,11 @@ func _cargar_y_arrancar() -> void:
 		else:
 			push_warning("[CargadorMapas] No se pudo leer el mapa: " + ruta)
 
-	await get_tree().process_frame
-	print("[CargadorMapas] Iniciando juego progresivo (mp=%s)..." % str(_en_modo_multijugador))
+	var t_mp_ini: int = Time.get_ticks_msec()
 	_validar_spawn_antes_de_jugar()
-	await get_tree().process_frame
 	await _iniciar_juego_progresivo()
+	print("[PERF CargadorMapas] modo_prueba=%dms | TOTAL=%dms" % [Time.get_ticks_msec() - t_mp_ini, Time.get_ticks_msec() - t_total_ini])
 
-	# Dejar que los frames de estabilización se pinten bajo la pantalla de carga
-	await get_tree().process_frame
 	await get_tree().process_frame
 
 	_cargando = false
@@ -393,8 +405,8 @@ func _aplicar_estado_mapa_progresivo(datos: Dictionary, ruta_archivo: String) ->
 			_pantalla_carga.establecer_nombre_mapa(_nombre_mapa_actual)
 
 	# 1. Terreno base y regiones
+	var t_etapa: int = Time.get_ticks_msec()
 	_reportar_carga(0.28, "CARGANDO TERRENO", "Leyendo regiones de elevación...", "PASO 3 / 12")
-	await get_tree().process_frame
 	var cargo_terreno := false
 	if controlador_terreno:
 		var dir_datos := str(datos.get("terreno_dir", "")).strip_edges()
@@ -411,125 +423,150 @@ func _aplicar_estado_mapa_progresivo(datos: Dictionary, ruta_archivo: String) ->
 		if datos.has("terreno_regiones") and datos["terreno_regiones"] is Array:
 			controlador_terreno.asegurar_regiones_online(datos["terreno_regiones"])
 			datos.erase("terreno_regiones")
+	print("[PERF CargadorMapas] terreno=%dms" % (Time.get_ticks_msec() - t_etapa))
 	await get_tree().process_frame
 
 	# 2. Carreteras
+	t_etapa = Time.get_ticks_msec()
 	if datos.has("carreteras") and datos["carreteras"] is Array:
 		var arr_carr: Array = datos["carreteras"]
-		_reportar_carga(0.35, "CONSTRUYENDO CARRETERAS", "Generando red vial...", "PASO 4 / 12")
-		await get_tree().process_frame
-		controlador_carreteras.deserializar_carreteras(arr_carr)
+		if not arr_carr.is_empty():
+			_reportar_carga(0.35, "CONSTRUYENDO CARRETERAS", "Generando red vial...", "PASO 4 / 12")
+			controlador_carreteras.deserializar_carreteras(arr_carr)
+			await get_tree().process_frame
 		datos.erase("carreteras")
-		await get_tree().process_frame
+	print("[PERF CargadorMapas] carreteras=%dms" % (Time.get_ticks_msec() - t_etapa))
 
 	# 3. Equipamiento vial
+	t_etapa = Time.get_ticks_msec()
 	if datos.has("equipamiento_vias") and datos["equipamiento_vias"] is Array and controlador_equipamiento:
 		var arr_eq: Array = datos["equipamiento_vias"]
-		print("[CargadorMapas] Paso 5: equipamiento (%d)" % arr_eq.size())
-		_reportar_carga(0.41, "COLOCANDO SEÑALIZACIÓN", "Instalando postes y equipamiento (%d)..." % arr_eq.size(), "PASO 5 / 12")
-		await get_tree().process_frame
-		if controlador_equipamiento.has_method("deserializar_equipamiento_progresivo"):
-			await controlador_equipamiento.deserializar_equipamiento_progresivo(
-				arr_eq,
-				12,
-				func(actual: int, total: int):
-					var frac := float(actual) / float(maxi(total, 1))
-					_reportar_carga(0.41 + frac * 0.04, "COLOCANDO SEÑALIZACIÓN", "Instalando equipamiento %d / %d..." % [actual, total], "PASO 5 / 12")
-			)
-		else:
-			controlador_equipamiento.deserializar_equipamiento(arr_eq)
+		if not arr_eq.is_empty():
+			_reportar_carga(0.41, "COLOCANDO SEÑALIZACIÓN", "Instalando postes y equipamiento (%d)..." % arr_eq.size(), "PASO 5 / 12")
+			if controlador_equipamiento.has_method("deserializar_equipamiento_progresivo"):
+				await controlador_equipamiento.deserializar_equipamiento_progresivo(
+					arr_eq,
+					75,
+					func(actual: int, total: int):
+						var frac := float(actual) / float(maxi(total, 1))
+						_reportar_carga(0.41 + frac * 0.04, "COLOCANDO SEÑALIZACIÓN", "Instalando equipamiento %d / %d..." % [actual, total], "PASO 5 / 12")
+				)
+			else:
+				controlador_equipamiento.deserializar_equipamiento(arr_eq)
 		datos.erase("equipamiento_vias")
-		await get_tree().process_frame
+	print("[PERF CargadorMapas] equipamiento=%dms" % (Time.get_ticks_msec() - t_etapa))
 
 	# 4. Muros y barreras
+	t_etapa = Time.get_ticks_msec()
 	if datos.has("muros") and datos["muros"] is Array and controlador_muros:
 		var arr_m: Array = datos["muros"]
-		_reportar_carga(0.45, "CONSTRUYENDO MUROS", "Aplicando estructuras (%d)..." % arr_m.size(), "PASO 6 / 12")
-		await get_tree().process_frame
-		controlador_muros.deserializar_muros(arr_m)
+		if not arr_m.is_empty():
+			_reportar_carga(0.45, "CONSTRUYENDO MUROS", "Aplicando estructuras (%d)..." % arr_m.size(), "PASO 6 / 12")
+			controlador_muros.deserializar_muros(arr_m)
 		datos.erase("muros")
-		await get_tree().process_frame
 
 	# 5. Estacionamientos, zonas de concreto y gasolineras
 	if datos.has("estacionamientos") and datos["estacionamientos"] is Array and controlador_estacionamientos:
 		var arr_est: Array = datos["estacionamientos"]
-		_reportar_carga(0.49, "PREPARANDO PARQUEADEROS", "Cargando áreas de estacionamiento (%d)..." % arr_est.size(), "PASO 7 / 12")
-		await get_tree().process_frame
-		controlador_estacionamientos.deserializar_estacionamientos(arr_est)
+		if not arr_est.is_empty():
+			_reportar_carga(0.49, "PREPARANDO PARQUEADEROS", "Cargando áreas de estacionamiento (%d)..." % arr_est.size(), "PASO 7 / 12")
+			controlador_estacionamientos.deserializar_estacionamientos(arr_est)
 		datos.erase("estacionamientos")
-		await get_tree().process_frame
 
 	if datos.has("zonas_concreto") and datos["zonas_concreto"] is Array and controlador_concreto:
-		controlador_concreto.deserializar_zonas(datos["zonas_concreto"])
+		var arr_zc: Array = datos["zonas_concreto"]
+		if not arr_zc.is_empty():
+			controlador_concreto.deserializar_zonas(arr_zc)
 		datos.erase("zonas_concreto")
-		await get_tree().process_frame
 
 	if datos.has("gasolineras") and datos["gasolineras"] is Array and controlador_gasolineras:
-		controlador_gasolineras.deserializar_gasolineras(datos["gasolineras"])
+		var arr_gas: Array = datos["gasolineras"]
+		if not arr_gas.is_empty():
+			controlador_gasolineras.deserializar_gasolineras(arr_gas)
 		datos.erase("gasolineras")
-		await get_tree().process_frame
 
 	if datos.has("zonas_cs2") and datos["zonas_cs2"] is Array and controlador_zonificacion:
-		_reportar_carga(0.54, "CARGANDO ZONIFICACIÓN", "Preparando lotes y zonas...", "PASO 8 / 12")
-		await get_tree().process_frame
-		controlador_zonificacion.deserializar_zonas(datos["zonas_cs2"])
+		var arr_zcs: Array = datos["zonas_cs2"]
+		if not arr_zcs.is_empty():
+			_reportar_carga(0.54, "CARGANDO ZONIFICACIÓN", "Preparando lotes y zonas...", "PASO 8 / 12")
+			controlador_zonificacion.deserializar_zonas(arr_zcs)
 		datos.erase("zonas_cs2")
-		await get_tree().process_frame
+	print("[PERF CargadorMapas] muros_y_zonas=%dms" % (Time.get_ticks_msec() - t_etapa))
 
-	# 6. Objetos 3D por lotes (el paso más pesado en memoria y CPU)
+	# 6. Objetos 3D en 2 fases (Fase 1: cercanos al spawn <260m para entrar rápido; Fase 2: streaming en fondo)
+	t_etapa = Time.get_ticks_msec()
 	if datos.has("objetos") and datos["objetos"] is Array:
 		var lista_obj: Array = datos["objetos"]
-		print("[CargadorMapas] Paso 9: objetos (%d)" % lista_obj.size())
-		_reportar_carga(0.56, "CARGANDO OBJETOS DEL MAPA", "Preparando %d objetos..." % lista_obj.size(), "PASO 9 / 12")
-		await get_tree().process_frame
-		if controlador_objetos.has_method("deserializar_objetos_progresivo"):
-			await controlador_objetos.deserializar_objetos_progresivo(
-				lista_obj,
-				func(actual: int, total: int):
-					var frac := float(actual) / float(maxi(total, 1))
-					_reportar_carga(
-						0.56 + frac * 0.18,
-						"CARGANDO OBJETOS DEL MAPA",
-						"Instanciando %d / %d objetos..." % [actual, total],
-						"PASO 9 / 12"
-					),
-				12,
-				8
-			)
-		else:
-			controlador_objetos.deserializar_objetos(lista_obj)
+		if not lista_obj.is_empty():
+			var centro_spawn := Vector3.ZERO
+			if datos.has("spawn") and datos["spawn"] is Dictionary:
+				var sp_d: Dictionary = datos["spawn"]
+				var sp_pos = sp_d.get("posicion", sp_d.get("pos", null))
+				if sp_pos is Array and sp_pos.size() >= 3:
+					centro_spawn = Vector3(float(sp_pos[0]), float(sp_pos[1]), float(sp_pos[2]))
+			_reportar_carga(0.56, "CARGANDO ZONA CERCANA", "Priorizando objetos cercanos al punto de inicio...", "PASO 9 / 12")
+			await get_tree().process_frame
+			if controlador_objetos.has_method("deserializar_objetos_2fases"):
+				await controlador_objetos.deserializar_objetos_2fases(
+					lista_obj,
+					centro_spawn,
+					260.0,
+					func(actual: int, total: int):
+						var frac := float(actual) / float(maxi(total, 1))
+						_reportar_carga(
+							0.56 + frac * 0.18,
+							"CARGANDO ZONA CERCANA",
+							"Instanciando entorno inmediato %d / %d..." % [actual, total],
+							"PASO 9 / 12"
+						)
+				)
+			elif controlador_objetos.has_method("deserializar_objetos_progresivo"):
+				await controlador_objetos.deserializar_objetos_progresivo(
+					lista_obj,
+					func(actual: int, total: int):
+						var frac := float(actual) / float(maxi(total, 1))
+						_reportar_carga(
+							0.56 + frac * 0.18,
+							"CARGANDO OBJETOS DEL MAPA",
+							"Instanciando %d / %d objetos..." % [actual, total],
+							"PASO 9 / 12"
+						),
+					85,
+					128
+				)
+			else:
+				controlador_objetos.deserializar_objetos(lista_obj)
 		datos.erase("objetos")
-		await get_tree().process_frame
+	print("[PERF CargadorMapas] objetos_fase1=%dms" % (Time.get_ticks_msec() - t_etapa))
 
 	# 7. Vegetación MultiMesh por tipo de modelo
+	t_etapa = Time.get_ticks_msec()
 	if datos.has("vegetacion_multimesh") and datos["vegetacion_multimesh"] is Dictionary:
 		var veg_dict: Dictionary = datos["vegetacion_multimesh"]
-		_reportar_carga(0.75, "SEMBRANDO VEGETACIÓN", "Preparando capas de follaje...", "PASO 10 / 12")
-		await get_tree().process_frame
-		if controlador_objetos.has_method("deserializar_vegetacion_multimesh_progresivo"):
-			await controlador_objetos.deserializar_vegetacion_multimesh_progresivo(
-				veg_dict,
-				func(actual: int, total: int):
-					var frac := float(actual) / float(maxi(total, 1))
-					_reportar_carga(
-						0.75 + frac * 0.08,
-						"SEMBRANDO VEGETACIÓN",
-						"Procesando capa %d / %d..." % [actual, total],
-						"PASO 10 / 12"
-					)
-			)
-		else:
-			controlador_objetos.deserializar_vegetacion_multimesh(veg_dict)
+		if not veg_dict.is_empty():
+			_reportar_carga(0.75, "SEMBRANDO VEGETACIÓN", "Preparando capas de follaje...", "PASO 10 / 12")
+			if controlador_objetos.has_method("deserializar_vegetacion_multimesh_progresivo"):
+				await controlador_objetos.deserializar_vegetacion_multimesh_progresivo(
+					veg_dict,
+					func(actual: int, total: int):
+						var frac := float(actual) / float(maxi(total, 1))
+						_reportar_carga(
+							0.75 + frac * 0.08,
+							"SEMBRANDO VEGETACIÓN",
+							"Procesando capa %d / %d..." % [actual, total],
+							"PASO 10 / 12"
+						)
+				)
+			else:
+				controlador_objetos.deserializar_vegetacion_multimesh(veg_dict)
 		datos.erase("vegetacion_multimesh")
-		await get_tree().process_frame
+	print("[PERF CargadorMapas] vegetacion=%dms" % (Time.get_ticks_msec() - t_etapa))
 
 	# 8. Agua, spawn, alturas de respaldo y hora del día
 	_reportar_carga(0.84, "CONFIGURANDO ENTORNO", "Aplicando cuerpos de agua e iluminación...", "PASO 11 / 12")
-	await get_tree().process_frame
 	if datos.has("cuerpos_agua") and datos["cuerpos_agua"] is Array and controlador_agua:
 		controlador_agua.deserializar_aguas(datos["cuerpos_agua"])
 		datos.erase("cuerpos_agua")
-		await get_tree().process_frame
 	if datos.has("spawn") and datos["spawn"] is Dictionary and controlador_spawn:
 		controlador_spawn.deserializar_spawn(datos["spawn"])
 		datos.erase("spawn")
@@ -761,6 +798,11 @@ func _iniciar_juego_progresivo() -> void:
 	if controlador_terreno and "terrain" in controlador_terreno and is_instance_valid(controlador_terreno.terrain):
 		controlador_terreno.terrain.free_editor_textures = true
 	if modo_prueba:
+		if modo_prueba.has_method("configurar_persistencia_mapa"):
+			var db_mapas := get_node_or_null("/root/BaseDatosMapas")
+			if db_mapas and db_mapas.has_method("obtener_clave_mapa"):
+				var clave_mapa: String = db_mapas.call("obtener_clave_mapa", _ruta_mapa_actual, _nombre_mapa_actual)
+				modo_prueba.call("configurar_persistencia_mapa", clave_mapa, _ruta_mapa_actual, _nombre_mapa_actual)
 		if modo_prueba.has_method("iniciar_prueba_progresiva"):
 			await modo_prueba.iniciar_prueba_progresiva(
 				self,

@@ -60,6 +60,8 @@ var freno_aire_suavizado: float = 0.0
 # Variables visuales
 var vel_rodado_visual: float = 0.0
 var angulo_rodado_visual: float = 0.0
+var _radio_visual_real: float = 0.0
+var _rueda_visual_cache_id: int = 0
 var polvo_emisor: CPUParticles3D = null
 var audio_chillido: AudioStreamPlayer3D = null
 var derrapando: bool = false
@@ -101,7 +103,6 @@ func _physics_process(delta: float) -> void:
 		return
 
 	if coche.has_method("es_autoridad_local") and not coche.es_autoridad_local():
-		force_raycast_update()
 		if rueda_visual:
 			var ty: float = -largo_reposo
 			if is_colliding():
@@ -115,8 +116,6 @@ func _physics_process(delta: float) -> void:
 		vel_rodado_visual = -v_loc.z
 		_actualizar_visual(delta)
 		return
-
-	force_raycast_update()
 
 	var iv = _get_iv()
 
@@ -314,20 +313,24 @@ func _aplicar_fuerzas_contacto(col_point: Vector3, col_normal: Vector3, f_normal
 		var limite_tracc = agarre_longitudinal * grip_multiplier * f_normal * mult_pacha * mult_dif * factor_sat_carga
 		fuerza_traccion = clampf(fuerza_motor_rueda, -limite_tracc, limite_tracc)
 
-	# 2. FRENO DE AIRE + FRENO DE ESTACIONAMIENTO + AUTO-HOLD EN PENDIENTE
+	# 2. FRENO DE AIRE CON REPARTO REALISTA DE CAMIÓN (MAYOR POTENCIA EN TÁNDEM TRASERO, FRENO DE MANO SOLO TRASERO)
 	var freno_total = 0.0
 	var f_input = 0.0
-	if coche.activo:
+	var mult_reparto_freno: float = 0.42 if es_directriz else 1.38
+	if coche.get_meta("en_remolque_grua", false):
+		freno_total = 0.0
+	elif coche.activo:
 		if iv:
 			f_input = float(iv.get("freno")) if iv.get("freno") != null else 0.0
-			freno_aire_suavizado = move_toward(freno_aire_suavizado, f_input, delta * 3.8)
-			freno_total = freno_aire_suavizado * 20000.0 + fuerza_freno
-			if iv.get("freno_mano") == true or fuerza_freno_mano > 0.0:
-				freno_total += 38000.0
-			elif auto_hold_motor:
-				freno_total += 28000.0
+			freno_aire_suavizado = move_toward(freno_aire_suavizado, f_input, delta * 4.5)
+			freno_total = (freno_aire_suavizado * 20000.0 + fuerza_freno) * mult_reparto_freno
+			if not es_directriz:
+				if iv.get("freno_mano") == true or fuerza_freno_mano > 0.0:
+					freno_total += 42000.0
+				elif auto_hold_motor:
+					freno_total += 32000.0
 	else:
-		freno_total = 38000.0
+		freno_total = 0.0 if es_directriz else 42000.0
 
 	if freno_total > 0.1 and absf(vel_forward) > 0.06:
 		var limite_freno = agarre_longitudinal * grip_multiplier * f_normal * mult_pacha * 1.6 * factor_sat_carga
@@ -335,9 +338,10 @@ func _aplicar_fuerzas_contacto(col_point: Vector3, col_normal: Vector3, f_normal
 		fuerza_traccion -= signf(vel_forward) * f_aplic
 
 	if absf(vel_forward) > 0.02:
-		# Resistencia de rodadura física proporcional a la deformación del neumático bajo carga (RoR)
-		var f_rod_carga = (resistencia_rodadura * 1.5) + (f_normal * 0.012)
-		var f_rod = -signf(vel_forward) * minf(absf(vel_forward) * f_rod_carga, agarre_longitudinal * grip_multiplier * f_normal)
+		# Resistencia de rodadura física realista: deformación del neumático proporcional a carga (constante con velocidad)
+		# + arrastre viscoso suave de rodamientos (evita un muro artificial al llevar remolques pesados a >60 km/h)
+		var f_rod_mag: float = (f_normal * 0.011) + (absf(vel_forward) * resistencia_rodadura * 1.4)
+		var f_rod = -signf(vel_forward) * minf(f_rod_mag, agarre_longitudinal * grip_multiplier * f_normal)
 		fuerza_traccion += f_rod
 
 	var sin_gas = absf(fuerza_motor_rueda) < 0.5 and (freno_total > 0.1 or absf(vel_forward) < umbral_vel_reposo)
@@ -415,19 +419,65 @@ func _aplicar_fuerzas_contacto(col_point: Vector3, col_normal: Vector3, f_normal
 		if not chillando and audio_chillido.volume_db <= -38.0:
 			audio_chillido.stop()
 
+func _obtener_radio_visual_real() -> float:
+	if not is_instance_valid(rueda_visual):
+		return maxf(radio_rueda, 0.05)
+	var vid: int = rueda_visual.get_instance_id()
+	if _radio_visual_real > 0.05 and _rueda_visual_cache_id == vid:
+		return _radio_visual_real
+	_rueda_visual_cache_id = vid
+	var max_r: float = 0.0
+	var pila: Array[Node] = [rueda_visual]
+	while not pila.is_empty():
+		var n: Node = pila.pop_back()
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh:
+			var mi := n as MeshInstance3D
+			var aabb: AABB = mi.mesh.get_aabb()
+			var sc: Vector3 = mi.global_transform.basis.get_scale()
+			var r_y: float = aabb.size.y * absf(sc.y) * 0.5
+			var r_z: float = aabb.size.z * absf(sc.z) * 0.5
+			max_r = maxf(max_r, maxf(r_y, r_z))
+		for ch in n.get_children():
+			pila.append(ch)
+	_radio_visual_real = max_r if max_r > 0.12 else maxf(radio_rueda, 0.05)
+	return _radio_visual_real
+
 func _actualizar_visual(delta: float) -> void:
 	if not rueda_visual:
 		return
 	var q_direccion = Quaternion(Vector3.UP, _angulo_actual) if es_directriz else Quaternion.IDENTITY
-	var vel_local = coche.global_transform.basis.inverse() * coche.linear_velocity
-	var speed_ms = -vel_local.z
-	vel_rodado_visual = lerp(vel_rodado_visual, speed_ms, clamp(delta * 8.0, 0.0, 1.0))
-	
+
+	# Velocidad real en el punto de contacto de ESTA rueda (incluye giro del camión en curvas)
+	var radio_contacto: Vector3 = global_position - coche.global_position
+	var vel_punto: Vector3 = coche.linear_velocity + coche.angular_velocity.cross(radio_contacto)
+	var dir_rodado_global: Vector3 = (-coche.global_transform.basis.z).rotated(coche.global_transform.basis.y, _angulo_actual if es_directriz else 0.0).normalized()
+	var speed_ms: float = vel_punto.dot(dir_rodado_global)
+
+	# Leer estado de frenos para evitar que la rueda siga girando al frenar o detenerse
+	var iv = _get_iv()
+	var freno_in: float = float(iv.get("freno")) if (iv and coche.activo and iv.get("freno") != null) else 0.0
+	var fmano_in: bool = bool(iv.get("freno_mano")) if (iv and coche.activo and iv.get("freno_mano") != null) else false
+	var bloqueada_fmano: bool = (not es_directriz) and (fmano_in or fuerza_freno_mano > 100.0)
+	var frenando_fuerte: bool = (freno_in > 0.15 or fuerza_freno > 100.0)
+
+	if bloqueada_fmano or absf(speed_ms) < 0.04:
+		# Detención inmediata 1:1 con el suelo o freno de mano bloqueado (cero vueltas extra al parar)
+		vel_rodado_visual = 0.0
+	elif is_colliding():
+		# En contacto con el suelo: velocidad exacta del asfalto (sin inercia artificial de lerp)
+		var factor_freno: float = clampf(1.0 - maxf(freno_in - 0.65, 0.0) * 1.1, 0.55, 1.0) if frenando_fuerte else 1.0
+		vel_rodado_visual = speed_ms * factor_freno
+	else:
+		# En el aire: desaceleración suave por inercia propia de la rueda (o bloqueo rápido si frena)
+		var decaimiento: float = 18.0 if frenando_fuerte else 2.5
+		vel_rodado_visual = move_toward(vel_rodado_visual, 0.0, decaimiento * delta)
+
+	var radio_real: float = _obtener_radio_visual_real()
 	var factor_rot = -1.0 if position.x > 0.0 else 1.0
 	var mult_inv = -1.0 if rotar_invertido else 1.0
-	angulo_rodado_visual += vel_rodado_visual * factor_rot * mult_inv * delta / max(radio_rueda, 0.05)
+	angulo_rodado_visual += vel_rodado_visual * factor_rot * mult_inv * delta / maxf(radio_real, 0.05)
 	angulo_rodado_visual = wrapf(angulo_rodado_visual, -PI, PI)
-	
+
 	var q_rodado = Quaternion(Vector3.RIGHT, angulo_rodado_visual)
 	rueda_visual.quaternion = q_direccion * rotacion_visual_base * q_rodado
 

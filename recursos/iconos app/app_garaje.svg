@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 208 208" width="256" height="256">
+  <defs>
+    <linearGradient id="bgGar" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3b2615"/>
+      <stop offset="100%" stop-color="#17110d"/>
+    </linearGradient>
+    <linearGradient id="steelGar" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f0f4f8"/>
+      <stop offset="100%" stop-color="#9aa6b8"/>
+    </linearGradient>
+    <linearGradient id="accGar" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffaa4c"/>
+      <stop offset="100%" stop-color="#d96b1c"/>
+    </linearGradient>
+  </defs>
+  <rect x="28" y="28" width="200" height="200" rx="44" fill="url(#bgGar)" stroke="rgba(255,175,90,0.28)" stroke-width="3"/>
+  <!-- Crossed screwdriver shaft -->
+  <path d="M74 182 L176 80" stroke="url(#accGar)" stroke-width="18" stroke-linecap="round"/>
+  <path d="M168 88 L192 64 L198 70 L174 94 Z" fill="#dce3ed"/>
+  <!-- Wrench handle -->
+  <path d="M84 84 L178 178" stroke="url(#steelGar)" stroke-width="22" stroke-linecap="round"/>
+  <!-- Wrench head top-left -->
+  <circle cx="84" cy="84" r="27" fill="url(#steelGar)"/>
+  <path d="M64 64 L88 88 L74 102 L50 78 Z" fill="#221810"/>
+  <!-- Wrench ring bottom-right -->
+  <circle cx="178" cy="178" r="20" fill="url(#steelGar)"/>
+  <circle cx="178" cy="178" r="9" fill="#1b140f"/>
+</svg>

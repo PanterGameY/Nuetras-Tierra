@@ -162,8 +162,11 @@ var celular: CanvasLayer = null
 var inventario: CanvasLayer = null
 var item_en_mano_ctrl: ControladorItemEnMano = null
 var tienda_ui: TiendaUI = null
+const ControladorManosConduccionScript = preload("res://codigo/entidades/jugador/ControladorManosConduccion.gd")
+
 var mano_izq_ik: SkeletonIK3D = null
 var mano_der_ik: SkeletonIK3D = null
+var controlador_manos_conduccion: Node = null
 var caja_agarrada: Node3D = null
 var _mano_izq_base_rot: Vector3 = Vector3.ZERO
 var _mano_der_base_rot: Vector3 = Vector3.ZERO
@@ -242,6 +245,12 @@ func _ready():
 			mano_der_ik.tip_bone = der_tip
 			mano_der_ik.override_tip_basis = false # Desactivado para rotar la muñeca manualmente sin bugs
 			_skeleton.add_child(mano_der_ik)
+
+		controlador_manos_conduccion = ControladorManosConduccionScript.new()
+		controlador_manos_conduccion.name = "ControladorManosConduccion"
+		controlador_manos_conduccion.process_priority = 10
+		_skeleton.add_child(controlador_manos_conduccion)
+		controlador_manos_conduccion.configurar(self, _modelo, _skeleton, mano_izq_ik, mano_der_ik)
 	
 	anim_player = _buscar_nodo_tipo(self, "AnimationPlayer")
 	if anim_player:
@@ -660,6 +669,12 @@ func _input(e):
 		_set_agachado(not _agachado)
 	if _accion_event(e, ["first_person"]): # first_person (tecla O)
 		pass # 3ra persona a pie desactivada
+
+func _process(_delta: float) -> void:
+	if _conduciendo and is_instance_valid(_vehiculo_actual):
+		if not multiplayer.has_multiplayer_peer() or is_multiplayer_authority():
+			if not (is_instance_valid(controlador_manos_conduccion) and bool(controlador_manos_conduccion.esta_activo())):
+				_manterner_en_vehiculo(_vehiculo_actual)
 
 func _physics_process(delta: float) -> void:
 	if multiplayer.has_multiplayer_peer() and not is_multiplayer_authority():
@@ -1301,20 +1316,29 @@ func _completar_subida_vehiculo(v: Node3D) -> void:
 
 	ocultar_interfaz_pie()
 
+	_manterner_en_vehiculo(v)
+	_reproducir_anim(ANIM_CONDUCIR, 0.12)
+
+	var manos_activas := false
+	if is_instance_valid(controlador_manos_conduccion):
+		manos_activas = controlador_manos_conduccion.activar_para_vehiculo(v, _volante_cache)
+
 	if _modelo:
-		if ocultar_modelo_conduciendo:
+		if manos_activas:
+			_modelo.show()
+		elif ocultar_modelo_conduciendo:
 			_modelo.hide()
 		else:
 			_modelo.show()
 	if _cabeza:
-		_cabeza.visible = not ocultar_modelo_conduciendo
-	_manterner_en_vehiculo(v)
-	_reproducir_anim(ANIM_CONDUCIR, 0.12)
+		_cabeza.visible = (not ocultar_modelo_conduciendo) if not manos_activas else false
 	if v.has_method("subir_jugador"): v.subir_jugador(self)
 
 func _salir_del_vehiculo():
 	if not _vehiculo_actual: return
 	var v = _vehiculo_actual
+	if is_instance_valid(controlador_manos_conduccion):
+		controlador_manos_conduccion.desactivar()
 	_conduciendo = false
 	_vehiculo_actual = null
 	_asiento_cache = null
@@ -1344,6 +1368,8 @@ func salir_del_vehiculo():
 
 ## Llamado por GestorVehiculos al descender del vehiculo para restaurar la camara 1P limpia
 func restaurar_camara_salida_vehiculo() -> void:
+	if is_instance_valid(controlador_manos_conduccion):
+		controlador_manos_conduccion.desactivar()
 	if is_instance_valid(_vehiculo_actual) and _vehiculo_actual is PhysicsBody3D:
 		remove_collision_exception_with(_vehiculo_actual)
 	if _collision_shape:
@@ -1643,8 +1669,11 @@ func _on_animation_finished(n):
 		_reproducir_anim(ANIM_IDLE, 0.15)
 
 func _manterner_en_vehiculo(v):
-	if ocultar_modelo_conduciendo and _modelo and _modelo.visible:
+	var manos_activas: bool = is_instance_valid(controlador_manos_conduccion) and bool(controlador_manos_conduccion.esta_activo())
+	if not manos_activas and ocultar_modelo_conduciendo and _modelo and _modelo.visible:
 		_modelo.hide()
+	elif manos_activas and _modelo and not _modelo.visible:
+		_modelo.show()
 	if is_instance_valid(_asiento_cache):
 		global_transform = _asiento_cache.global_transform
 		translate_object_local(asiento_offset_pos)

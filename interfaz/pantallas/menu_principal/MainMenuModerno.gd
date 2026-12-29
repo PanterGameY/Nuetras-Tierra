@@ -142,8 +142,11 @@ func _ready() -> void:
 	_iniciar_anuncio_menu()
 	_cargar_vehiculo_seleccionado_en_fondo()
 	var sb := get_node_or_null("/root/SupabaseManager")
-	if sb and sb.has_signal("perfil_cargado") and not sb.perfil_cargado.is_connected(_on_perfil_nube_cargado):
-		sb.perfil_cargado.connect(_on_perfil_nube_cargado)
+	if sb:
+		if sb.has_signal("perfil_cargado") and not sb.perfil_cargado.is_connected(_on_perfil_nube_cargado):
+			sb.perfil_cargado.connect(_on_perfil_nube_cargado)
+		if sb.has_method("esta_autenticado") and sb.esta_autenticado() and ("perfil_sincronizado" in sb) and not sb.perfil_sincronizado and sb.has_method("obtener_perfil"):
+			sb.obtener_perfil()
 	_iniciar_presencia_ligera()
 	_verificar_onboarding_inicial()
 
@@ -239,11 +242,15 @@ func _obtener_version_exportacion() -> String:
 
 
 func _on_perfil_nube_cargado(_perfil: Dictionary) -> void:
+	_actualizar_datos_usuario()
 	_cargar_vehiculo_seleccionado_en_fondo()
 
 const CATALOGO_VEHICULOS_MENU := {
 	"T800_A": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
 	"T800_Alargada": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
+	"T800_Grua": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua.tscn",
+	"T800Grua": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua.tscn",
+	"Ken T800 Grua": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua.tscn",
 	"Mespark": "res://modelos3d/vehiculos/automoviles/Mespark/mespark.tscn",
 	"Duster": "res://modelos3d/vehiculos/automoviles/Duster/duster.tscn",
 	"ToyotaHiace": "res://modelos3d/vehiculos/automoviles/toyota-hiace/hiage.tscn",
@@ -254,8 +261,7 @@ const CATALOGO_VEHICULOS_MENU := {
 	"T680": "res://modelos3d/vehiculos/tractomulas/cabezotes/T680/T680.tscn",
 	"Kodiak": "res://modelos3d/vehiculos/tractomulas/cabezotes/KODIAK/kodiak.tscn",
 	"NPR": "res://modelos3d/vehiculos/NPR/npr.tscn",
-	"Sprinter": "res://modelos3d/vehiculos/automoviles/sprinter/sprinter_repartidor.tscn",
-	"Marcopolo": "res://modelos3d/vehiculos/Buses/MarcopoloG8-1200/MarcopoloG8-1200.tscn"
+	"Sprinter": "res://modelos3d/vehiculos/automoviles/sprinter/sprinter_repartidor.tscn"
 }
 
 func _cargar_vehiculo_seleccionado_en_fondo() -> void:
@@ -296,6 +302,7 @@ func _cargar_vehiculo_seleccionado_en_fondo() -> void:
 
 	if not vehiculo_actual_nodo:
 		var ruta: String = CATALOGO_VEHICULOS_MENU.get(id_vehiculo, CATALOGO_VEHICULOS_MENU["T800_A"])
+		print("[MainMenuModerno] Cargando vehiculo fondo: ", id_vehiculo, " ruta=", ruta)
 		if ResourceLoader.exists(ruta):
 			var ps := load(ruta) as PackedScene
 			if ps:
@@ -304,6 +311,7 @@ func _cargar_vehiculo_seleccionado_en_fondo() -> void:
 					vehiculo_actual_nodo.name = "VehiculoMenuSeleccionado"
 					bodega.add_child(vehiculo_actual_nodo)
 					vehiculo_actual_nodo.transform = spawn_xform
+					print("[MainMenuModerno] Vehiculo fondo instanciado OK: ", id_vehiculo)
 
 	if not vehiculo_actual_nodo:
 		return
@@ -768,6 +776,9 @@ func _actualizar_perfil() -> void:
 		experiencia = int(DatosUsuario.experiencia)
 		identificador = str(DatosUsuario.id_usuario).strip_edges()
 		textura = DatosUsuario.avatar_texture
+		print("[MainMenuModerno] _actualizar_perfil -> nombre=", nombre, " du.nombre_usuario=", DatosUsuario.nombre_usuario, " nivel=", nivel, " id=", identificador, " avatar=", textura != null)
+	else:
+		print("[MainMenuModerno] _actualizar_perfil -> DatosUsuario es null, nombre=", nombre)
 
 	if label_nombre:
 		label_nombre.text = nombre

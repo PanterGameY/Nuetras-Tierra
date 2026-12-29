@@ -77,11 +77,19 @@ uniform bool activar_raytrace_falso = false;
 uniform sampler2D raytrace_bake_tex : filter_linear_mipmap, repeat_disable;
 uniform vec3 bake_dir_weights = vec3(0.34, 0.33, 0.33);
 uniform vec3 bake_sun_local = vec3(0.0, 0.72, -0.70);
-uniform float bake_shadow_strength : hint_range(0.0, 1.0) = 0.78;
-uniform float bake_ao_strength : hint_range(0.0, 1.0) = 0.85;
-uniform float bake_gi_strength : hint_range(0.0, 1.0) = 0.28;
+uniform float bake_shadow_strength : hint_range(0.0, 1.0) = 0.88;
+uniform float bake_ao_strength : hint_range(0.0, 1.0) = 0.94;
+uniform float bake_gi_strength : hint_range(0.0, 1.0) = 0.24;
 uniform vec3 bake_sky_color : source_color = vec3(0.55, 0.72, 0.95);
+uniform vec3 bake_horizon_color : source_color = vec3(0.86, 0.90, 0.96);
 uniform vec3 bake_ground_color : source_color = vec3(0.18, 0.15, 0.12);
+uniform vec3 bake_sun_color : source_color = vec3(1.0, 0.95, 0.86);
+uniform vec3 bake_sun_world = vec3(0.25, 0.72, -0.65);
+uniform float bake_sol_intensidad : hint_range(0.0, 1.0) = 0.85;
+
+// Solo 2 instance uniforms ligeros con índice fijo (coincide con vehiculo_pbr_horneado.gdshader)
+instance uniform vec3 inst_bake_dir_weights : instance_index(4) = vec3(0.0, 0.0, 0.0);
+instance uniform vec2 inst_veh_y_range : instance_index(5) = vec2(-9999.0, 2.5);
 
 varying float v_height;
 varying vec3 v_world_pos;
@@ -270,25 +278,58 @@ void fragment() {
 	CLEARCOAT = clearcoat * (1.0 - mud_mask) * (1.0 - dust_mask * 0.8);
 	CLEARCOAT_ROUGHNESS = mix(clearcoat_roughness_val, 0.5, dust_mask);
 
-	// 8. Sombreado tipo raytracing falso (sombras multi-ángulo + AO + GI hemisférica)
+	// 8. Sombreado tipo raytracing falso + Iluminación Avanzada Falsa ("Ultra")
+	vec3 w_dir = (dot(inst_bake_dir_weights, vec3(1.0)) > 0.01) ? inst_bake_dir_weights : bake_dir_weights;
+	vec3 sky_col = bake_sky_color;
+	vec3 hor_col = bake_horizon_color;
+	vec3 gnd_col = bake_ground_color;
+	vec3 sun_col = bake_sun_color;
+	vec3 sun_w = normalize(bake_sun_world);
+	float sol_int = clamp(bake_sol_intensidad, 0.08, 1.0);
+
+	vec3 norm_w_lit = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	vec3 view_w_lit = normalize((INV_VIEW_MATRIX * vec4(n_view, 0.0)).xyz);
+	float hemi = clamp(norm_w_lit.y * 0.5 + 0.5, 0.0, 1.0);
+	vec3 gi_col = mix(gnd_col, hor_col, smoothstep(0.0, 0.52, hemi));
+	gi_col = mix(gi_col, sky_col, smoothstep(0.45, 1.0, hemi));
+
+	// Altura real en espacio del vehículo (evita costuras en puertas con pivote propio)
+	float h_norm = 0.5;
+	if (inst_veh_y_range.x > -9000.0) {
+		h_norm = clamp((v_world_pos.y - inst_veh_y_range.x) / max(inst_veh_y_range.y, 0.5), 0.0, 1.0);
+	}
+
+	float total_occ = 1.0;
+	float ao_factor = 1.0;
+
 	if (activar_raytrace_falso) {
 		vec4 bake = texture(raytrace_bake_tex, UV2);
-		float dir_shadow = dot(bake.rgb, bake_dir_weights);
-		float ao_bake = bake.a;
+		float dir_shadow = clamp(dot(bake.rgb, w_dir), 0.0, 1.0);
+		float ao_bake = pow(clamp(bake.a, 0.0, 1.0), 1.15);
 
-		float shadow_factor = mix(1.0, dir_shadow, bake_shadow_strength);
-		float ao_factor = mix(1.0, ao_bake, bake_ao_strength);
-		float total_occ = shadow_factor * ao_factor;
-
-		vec3 norm_w = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
-		float hemi = clamp(norm_w.y * 0.5 + 0.5, 0.0, 1.0);
-		vec3 gi_col = mix(bake_ground_color, bake_sky_color, hemi);
-
-		ALBEDO = ALBEDO * mix(0.14, 1.0, total_occ) + wet_darkened * gi_col * bake_gi_strength * ao_factor;
-		EMISSION *= mix(0.12, 1.0, total_occ);
-		SPECULAR *= mix(0.16, 1.0, total_occ);
-		CLEARCOAT *= mix(0.18, 1.0, total_occ);
-		AO = ao_factor;
-		AO_LIGHT_AFFECT = 0.85;
+		float shadow_factor = mix(1.0, dir_shadow, bake_shadow_strength * sol_int);
+		ao_factor = mix(1.0, ao_bake, bake_ao_strength);
+		total_occ = shadow_factor * ao_factor;
+	} else {
+		// AO procedural universal de bajos + caras inferiores (para vehículos sin bake UV2)
+		float lower_ao = mix(0.48, 1.0, smoothstep(0.0, 0.38, h_norm));
+		float down_ao = mix(0.58, 1.0, smoothstep(-0.85, 0.20, norm_w_lit.y));
+		ao_factor = lower_ao * down_ao;
+		total_occ = ao_factor;
 	}
+
+	// Aplicar oclusión + GI hemisférica
+	float occ_lit = mix(0.12, 1.0, total_occ);
+	ALBEDO = ALBEDO * occ_lit + wet_darkened * gi_col * bake_gi_strength * ao_factor;
+	EMISSION *= mix(0.15, 1.0, total_occ);
+	SPECULAR *= mix(0.18, 1.0, total_occ);
+	CLEARCOAT *= mix(0.20, 1.0, total_occ);
+	AO = ao_factor;
+	AO_LIGHT_AFFECT = 0.88;
+
+	// Rim Light / Backlight solar sutil en carrocería limpia (realza bordes al amanecer/atardecer)
+	float ndv_lit = clamp(dot(norm_w_lit, view_w_lit), 0.0, 1.0);
+	float rim_dir = clamp(dot(-view_w_lit, sun_w) * 0.5 + 0.5, 0.0, 1.0);
+	float rim_sun = pow(1.0 - ndv_lit, 3.4) * smoothstep(0.30, 0.95, rim_dir) * smoothstep(-0.1, 0.5, norm_w_lit.y + 0.3);
+	EMISSION += sun_col * rim_sun * 0.22 * sol_int * ao_factor * (1.0 - mud_mask);
 }

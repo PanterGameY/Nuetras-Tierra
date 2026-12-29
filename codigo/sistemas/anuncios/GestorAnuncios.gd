@@ -37,6 +37,7 @@ var _cargando_recompensado := false
 var _mostrar_intersticial_pendiente := false
 var _mostrar_recompensado_pendiente := false
 var _reward_listener = null
+var _recompensa_entregada_actual := false
 
 
 func _ready() -> void:
@@ -221,8 +222,10 @@ func _al_cargar_recompensado(ad) -> void:
 	_recompensado = ad
 	var contenido = FullScreenContentCallback.new()
 	contenido.on_ad_dismissed_full_screen_content = func() -> void:
+		_recompensado = null
 		intersticial_cerrado.emit()
 	contenido.on_ad_failed_to_show_full_screen_content = func(error) -> void:
+		_recompensado = null
 		anuncio_fallido.emit("RECOMPENSADO", str(error.message))
 	ad.full_screen_content_callback = contenido
 	recompensado_cargado.emit()
@@ -232,6 +235,7 @@ func _al_cargar_recompensado(ad) -> void:
 
 
 func _mostrar_recompensado() -> void:
+	_recompensa_entregada_actual = false
 	if has_node("/root/AntiCheat"):
 		var ac := get_node("/root/AntiCheat")
 		if ac and ac.network_ads:
@@ -239,6 +243,8 @@ func _mostrar_recompensado() -> void:
 	if _reward_listener == null:
 		_reward_listener = OnUserEarnedRewardListener.new()
 		_reward_listener.on_user_earned_reward = func(item) -> void:
+			if _recompensa_entregada_actual:
+				return
 			if has_node("/root/AntiCheat"):
 				var ac := get_node("/root/AntiCheat")
 				if ac and ac.has_method("validar_recompensa_anuncio"):
@@ -246,6 +252,7 @@ func _mostrar_recompensado() -> void:
 					if not val.get("ok", true):
 						anuncio_fallido.emit("RECOMPENSADO", "Recompensa rechazada por AntiCheat: %s" % str(val.get("motivo", "")))
 						return
+			_recompensa_entregada_actual = true
 			recompensa_obtenida.emit(int(item.amount), str(item.type))
 	_recompensado.show(_reward_listener)
 
@@ -331,18 +338,26 @@ func _mostrar_overlay_simulado(formato: String, es_recompensado: bool) -> void:
 	vbox.add_child(lbl_desc)
 
 	var btn_cerrar := Button.new()
-	btn_cerrar.text = "CERRAR ANUNCIO Y CONTINUAR"
-	btn_cerrar.custom_minimum_size = Vector2(340, 56)
+	btn_cerrar.text = "ESPERA 5s..." if es_recompensado else "CERRAR ANUNCIO Y CONTINUAR"
+	btn_cerrar.disabled = es_recompensado
+	btn_cerrar.custom_minimum_size = Vector2(360, 56)
 	btn_cerrar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	btn_cerrar.add_theme_font_size_override("font_size", 20)
 	var estilo_btn := StyleBoxFlat.new()
-	estilo_btn.bg_color = Color(0.78, 0.28, 0.26, 0.95)
+	estilo_btn.bg_color = Color(0.88, 0.68, 0.28, 0.92) if es_recompensado else Color(0.78, 0.28, 0.26, 0.95)
 	estilo_btn.set_corner_radius_all(10)
 	estilo_btn.shadow_size = 5
+	var estilo_btn_dis := StyleBoxFlat.new()
+	estilo_btn_dis.bg_color = Color(0.16, 0.18, 0.22, 0.85)
+	estilo_btn_dis.border_color = Color(0.78, 0.81, 0.85, 0.22)
+	estilo_btn_dis.set_border_width_all(1)
+	estilo_btn_dis.set_corner_radius_all(10)
 	btn_cerrar.add_theme_stylebox_override("normal", estilo_btn)
 	btn_cerrar.add_theme_stylebox_override("hover", estilo_btn)
 	btn_cerrar.add_theme_stylebox_override("pressed", estilo_btn)
-	btn_cerrar.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0))
+	btn_cerrar.add_theme_stylebox_override("disabled", estilo_btn_dis)
+	btn_cerrar.add_theme_color_override("font_color", Color(0.06, 0.07, 0.08, 1.0) if es_recompensado else Color(1.0, 1.0, 1.0, 1.0))
+	btn_cerrar.add_theme_color_override("font_disabled_color", Color(0.78, 0.81, 0.85, 0.65))
 	btn_cerrar.pressed.connect(func() -> void:
 		if is_instance_valid(capa):
 			capa.queue_free()
@@ -352,6 +367,45 @@ func _mostrar_overlay_simulado(formato: String, es_recompensado: bool) -> void:
 		intersticial_cerrado.emit()
 	)
 	vbox.add_child(btn_cerrar)
+
+	if es_recompensado:
+		var btn_cancelar := Button.new()
+		btn_cancelar.text = "CANCELAR (SIN RECOMPENSA)"
+		btn_cancelar.custom_minimum_size = Vector2(360, 48)
+		btn_cancelar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		btn_cancelar.add_theme_font_size_override("font_size", 16)
+		var estilo_canc := StyleBoxFlat.new()
+		estilo_canc.bg_color = Color(0.78, 0.28, 0.26, 0.90)
+		estilo_canc.set_corner_radius_all(10)
+		btn_cancelar.add_theme_stylebox_override("normal", estilo_canc)
+		btn_cancelar.add_theme_stylebox_override("hover", estilo_canc)
+		btn_cancelar.add_theme_stylebox_override("pressed", estilo_canc)
+		btn_cancelar.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0))
+		btn_cancelar.pressed.connect(func() -> void:
+			if is_instance_valid(capa):
+				capa.queue_free()
+			_overlay_simulado = null
+			intersticial_cerrado.emit()
+		)
+		vbox.add_child(btn_cancelar)
+
+		var restante: Array[int] = [5]
+		var timer_ad := Timer.new()
+		timer_ad.wait_time = 1.0
+		timer_ad.one_shot = false
+		timer_ad.autostart = true
+		timer_ad.timeout.connect(func() -> void:
+			if not is_instance_valid(capa) or not is_instance_valid(btn_cerrar):
+				return
+			restante[0] -= 1
+			if restante[0] > 0:
+				btn_cerrar.text = "ESPERA %ds..." % restante[0]
+			else:
+				timer_ad.stop()
+				btn_cerrar.disabled = false
+				btn_cerrar.text = "COMPLETAR Y CONTINUAR"
+		)
+		capa.add_child(timer_ad)
 
 	get_tree().root.add_child(capa)
 	panel.pivot_offset = panel.custom_minimum_size * 0.5

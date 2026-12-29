@@ -45,6 +45,13 @@ var _palanca_tilt_actual: Vector2 = Vector2.ZERO
 var _sombra_suelo: MeshInstance3D = null
 var _timer_sombras: float = 0.0
 var _ultimo_estado_sombras: int = -1
+var _mat_flanco_custom: ShaderMaterial = null
+var _neumaticos_optimizados: bool = false
+var _texto_llanta_actual: String = "NUESTRA TIERRA"
+var _texto_llanta_sec: String = "11R22.5 HD"
+var _color_texto_llanta: Color = Color(0.175, 0.185, 0.200, 1.0)
+var _color_caucho_llanta: Color = Color(0.110, 0.118, 0.130, 1.0)
+var _mostrar_texto_llanta: bool = true
 
 
 func _ready() -> void:
@@ -59,6 +66,7 @@ func _ready() -> void:
 			_palanca_rot_base = _palanca_pivot.rotation
 	if not Engine.is_editor_hint():
 		_aplicar_material_radiador()
+		call_deferred("_optimizar_neumaticos_t800")
 		call_deferred("_activar_raytrace_en_vehiculo")
 		call_deferred("_conectar_ruedas_a_fisicas")
 		call_deferred("_reconectar_enganche")
@@ -91,16 +99,371 @@ func _process(delta: float) -> void:
 	_actualizar_animacion_palanca(delta, activo_actual)
 
 
+func _optimizar_neumaticos_t800() -> void:
+	if _neumaticos_optimizados or not is_instance_valid(_coche):
+		return
+	_neumaticos_optimizados = true
+	var mapa_sup_goma := {
+		"Rueda_DD": 0,
+		"Rueda_DI": 0,
+		"Rueda_TD1": 0,
+		"Rueda_TD2": 1,
+		"Rueda_TI1": 0,
+		"Rueda_TI2": 0,
+	}
+	var mat_goma := StandardMaterial3D.new()
+	mat_goma.resource_name = "T800_Neumatico_PBR_Opt"
+	mat_goma.albedo_color = Color(0.68, 0.70, 0.72, 1.0)
+	var p_alb := "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/textures/t800_neumatico_albedo.png"
+	var p_nrm := "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/textures/t800_neumatico_normal.png"
+	var p_rgh := "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/textures/t800_neumatico_roughness.png"
+	if ResourceLoader.exists(p_alb):
+		mat_goma.albedo_texture = load(p_alb) as Texture2D
+	if ResourceLoader.exists(p_nrm):
+		mat_goma.normal_enabled = true
+		mat_goma.normal_scale = 1.75
+		mat_goma.normal_texture = load(p_nrm) as Texture2D
+	if ResourceLoader.exists(p_rgh):
+		mat_goma.roughness_texture = load(p_rgh) as Texture2D
+	mat_goma.roughness = 0.90
+	mat_goma.metallic = 0.0
+	mat_goma.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat_goma.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+	# Material shader personalizable para flancos: permite cambiar texto y color en tiempo de juego (0 ms)
+	var mat_flanco: Material = null
+	var p_shader_fl := "res://shaders/vehiculos/neumatico_flanco_custom.gdshader"
+	var pf_mask := "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/textures/t800_flanco_mascara.png"
+	var pf_nrm := "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/textures/t800_flanco_normal.png"
+	var pf_rgh := "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/textures/t800_flanco_roughness.png"
+	if ResourceLoader.exists(p_shader_fl) and ResourceLoader.exists(pf_mask):
+		var sm_fl := ShaderMaterial.new()
+		sm_fl.resource_name = "T800_Flanco_Custom"
+		sm_fl.shader = load(p_shader_fl) as Shader
+		sm_fl.set_shader_parameter("tex_mascara", load(pf_mask) as Texture2D)
+		if ResourceLoader.exists(pf_nrm):
+			sm_fl.set_shader_parameter("tex_normal", load(pf_nrm) as Texture2D)
+		if ResourceLoader.exists(pf_rgh):
+			sm_fl.set_shader_parameter("tex_roughness", load(pf_rgh) as Texture2D)
+		sm_fl.set_shader_parameter("color_caucho", _color_caucho_llanta)
+		sm_fl.set_shader_parameter("color_texto", _color_texto_llanta)
+		sm_fl.set_shader_parameter("color_detalle", Color(0.155, 0.165, 0.180, 1.0))
+		sm_fl.set_shader_parameter("fuerza_relieve", 2.0)
+		_mat_flanco_custom = sm_fl
+		mat_flanco = sm_fl
+	else:
+		var std_fl := StandardMaterial3D.new()
+		std_fl.resource_name = "T800_Flanco_Caucho"
+		std_fl.albedo_color = _color_caucho_llanta
+		std_fl.roughness = 0.86
+		std_fl.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat_flanco = std_fl
+
+	var ruedas_root := _coche.find_child("Ruedas", true, false)
+	var buscar_en: Node = ruedas_root if ruedas_root != null else _coche
+	for nombre in mapa_sup_goma.keys():
+		var mi := buscar_en.find_child(str(nombre), true, false) as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var sup_goma: int = int(mapa_sup_goma[nombre])
+		if sup_goma >= mi.mesh.get_surface_count():
+			continue
+		var nuevo_mesh := _reconstruir_rueda_neumatico_limpio(mi, sup_goma, mat_goma, mat_flanco)
+		if nuevo_mesh != null:
+			mi.mesh = nuevo_mesh
+			mi.set_surface_override_material(sup_goma, mat_goma)
+
+
+func _reconstruir_rueda_neumatico_limpio(mi: MeshInstance3D, sup_goma: int, mat_goma: Material, mat_flanco: Material) -> ArrayMesh:
+	var orig := mi.mesh
+	var arr_goma := orig.surface_get_arrays(sup_goma)
+	var verts_g: PackedVector3Array = arr_goma[Mesh.ARRAY_VERTEX]
+	if verts_g.is_empty():
+		return null
+
+	var vmin := verts_g[0]
+	var vmax := verts_g[0]
+	for v: Vector3 in verts_g:
+		vmin.x = minf(vmin.x, v.x); vmin.y = minf(vmin.y, v.y); vmin.z = minf(vmin.z, v.z)
+		vmax.x = maxf(vmax.x, v.x); vmax.y = maxf(vmax.y, v.y); vmax.z = maxf(vmax.z, v.z)
+
+	var centro := (vmin + vmax) * 0.5
+	var ancho := maxf(vmax.x - vmin.x, 0.24)
+	var radio_ext := maxf(vmax.y - vmin.y, vmax.z - vmin.z) * 0.5
+	var radio_int := radio_ext * 0.56
+	var hw := ancho * 0.5
+
+	# Perfil limpio de 12 puntos: [x_norm, radio_norm, u_tex]
+	# Segmentos 4..6 = banda de rodadura (con textura PBR Nano Banana)
+	# Segmentos 0..3 y 7..10 = flancos lisos de caucho mate (sin estiramiento)
+	var perfil := [
+		[-0.86, 0.00, 0.0],
+		[-0.96, 0.24, 0.0],
+		[-1.00, 0.56, 0.0],
+		[-0.94, 0.84, 0.0],
+		[-0.80, 0.97, 0.0],
+		[-0.56, 1.00, 0.15],
+		[ 0.56, 1.00, 0.85],
+		[ 0.80, 0.97, 1.0],
+		[ 0.94, 0.84, 1.0],
+		[ 1.00, 0.56, 1.0],
+		[ 0.96, 0.24, 1.0],
+		[ 0.86, 0.00, 1.0],
+	]
+
+	const SEG_RADIAL := 32
+	const V_REPEAT := 4.0
+
+	var st_banda := SurfaceTool.new()
+	st_banda.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_banda.set_smooth_group(0)
+
+	var st_flanco := SurfaceTool.new()
+	st_flanco.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_flanco.set_smooth_group(0)
+
+	var n_prof := perfil.size()
+	for i in range(SEG_RADIAL):
+		var a0 := float(i) / float(SEG_RADIAL) * TAU
+		var a1 := float(i + 1) / float(SEG_RADIAL) * TAU
+		var v0 := float(i) / float(SEG_RADIAL) * V_REPEAT
+		var v1 := float(i + 1) / float(SEG_RADIAL) * V_REPEAT
+
+		var c0 := cos(a0); var s0 := sin(a0)
+		var c1 := cos(a1); var s1 := sin(a1)
+
+		for j in range(n_prof - 1):
+			var es_banda := (j >= 4 and j <= 6)
+			var st := st_banda if es_banda else st_flanco
+			var pf0: Array = perfil[j]
+			var pf1: Array = perfil[j + 1]
+
+			var x0 := centro.x + float(pf0[0]) * hw
+			var r0 := lerpf(radio_int, radio_ext, float(pf0[1]))
+			var u0 := float(pf0[2])
+
+			var x1 := centro.x + float(pf1[0]) * hw
+			var r1 := lerpf(radio_int, radio_ext, float(pf1[1]))
+			var u1 := float(pf1[2])
+
+			var p00 := Vector3(x0, centro.y + c0 * r0, centro.z + s0 * r0)
+			var p10 := Vector3(x0, centro.y + c1 * r0, centro.z + s1 * r0)
+			var p11 := Vector3(x1, centro.y + c1 * r1, centro.z + s1 * r1)
+			var p01 := Vector3(x1, centro.y + c0 * r1, centro.z + s0 * r1)
+
+			if es_banda:
+				st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
+				st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
+				st.set_uv(Vector2(u0, v1)); st.add_vertex(p10)
+
+				st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
+				st.set_uv(Vector2(u1, v0)); st.add_vertex(p01)
+				st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
+			else:
+				# UV radial circular con signo por lado para que "NUESTRA TIERRA" se lea derecho desde afuera
+				var ru0 := lerpf(0.28, 0.48, float(pf0[1]))
+				var ru1 := lerpf(0.28, 0.48, float(pf1[1]))
+				var signo_u := -1.0 if float(pf0[0]) > 0.0 else 1.0
+				var uv00 := Vector2(0.5 + signo_u * s0 * ru0, 0.5 - c0 * ru0)
+				var uv10 := Vector2(0.5 + signo_u * s1 * ru0, 0.5 - c1 * ru0)
+				var uv11 := Vector2(0.5 + signo_u * s1 * ru1, 0.5 - c1 * ru1)
+				var uv01 := Vector2(0.5 + signo_u * s0 * ru1, 0.5 - c0 * ru1)
+				st.set_uv(uv00); st.add_vertex(p00)
+				st.set_uv(uv11); st.add_vertex(p11)
+				st.set_uv(uv10); st.add_vertex(p10)
+
+				st.set_uv(uv00); st.add_vertex(p00)
+				st.set_uv(uv01); st.add_vertex(p01)
+				st.set_uv(uv11); st.add_vertex(p11)
+
+	st_banda.generate_normals()
+	st_banda.generate_tangents()
+	st_flanco.generate_normals()
+	st_flanco.generate_tangents()
+	var arr_banda := st_banda.commit_to_arrays()
+	var arr_flanco := st_flanco.commit_to_arrays()
+
+	var final_mesh := ArrayMesh.new()
+	for s in range(orig.get_surface_count()):
+		if s == sup_goma:
+			final_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr_banda)
+			final_mesh.surface_set_material(s, mat_goma)
+		else:
+			var arr_s := orig.surface_get_arrays(s)
+			var mat_s := mi.get_surface_override_material(s)
+			if mat_s == null:
+				mat_s = orig.surface_get_material(s)
+			final_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr_s)
+			if mat_s != null:
+				final_mesh.surface_set_material(s, mat_s)
+	# Agregar superficie de flancos lisos al final
+	var idx_flanco := final_mesh.get_surface_count()
+	final_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr_flanco)
+	final_mesh.surface_set_material(idx_flanco, mat_flanco)
+	return final_mesh
+
+
+# ── API PÚBLICA DE PERSONALIZACIÓN DE FLANCOS DE NEUMÁTICO ──────────────
+
+func set_color_texto_llanta(color: Color) -> void:
+	_color_texto_llanta = color
+	if is_instance_valid(_mat_flanco_custom):
+		_mat_flanco_custom.set_shader_parameter("color_texto", color)
+
+
+func set_color_detalle_llanta(color: Color) -> void:
+	if is_instance_valid(_mat_flanco_custom):
+		_mat_flanco_custom.set_shader_parameter("color_detalle", color)
+
+
+func set_color_caucho_llanta(color: Color) -> void:
+	_color_caucho_llanta = color
+	if is_instance_valid(_mat_flanco_custom):
+		_mat_flanco_custom.set_shader_parameter("color_caucho", color)
+
+
+func set_polvo_llanta(cantidad: float) -> void:
+	if is_instance_valid(_mat_flanco_custom):
+		_mat_flanco_custom.set_shader_parameter("polvo_suelo", clampf(cantidad, 0.0, 1.0))
+
+
+func set_texto_visible_llanta(visible: bool) -> void:
+	_mostrar_texto_llanta = visible
+	if is_instance_valid(_mat_flanco_custom):
+		_mat_flanco_custom.set_shader_parameter("mostrar_texto", 1.0 if visible else 0.0)
+
+
+func obtener_config_llanta() -> Dictionary:
+	return {
+		"texto": _texto_llanta_actual,
+		"texto_secundario": _texto_llanta_sec,
+		"color_texto": _color_texto_llanta,
+		"color_caucho": _color_caucho_llanta,
+		"mostrar_texto": _mostrar_texto_llanta,
+	}
+
+
+func set_texto_llanta(texto: String, texto_secundario: String = "11R22.5 HD") -> void:
+	var txt_limpio := texto.strip_edges().to_upper()
+	if txt_limpio.is_empty():
+		set_texto_visible_llanta(false)
+		return
+	set_texto_visible_llanta(true)
+	if txt_limpio.length() > 18:
+		txt_limpio = txt_limpio.substr(0, 18)
+	_texto_llanta_actual = txt_limpio
+	_texto_llanta_sec = texto_secundario.strip_edges().to_upper()
+	if not is_instance_valid(_mat_flanco_custom):
+		return
+	call_deferred("_generar_mascara_flanco_dinamica", _texto_llanta_actual, _texto_llanta_sec)
+
+
+func _generar_mascara_flanco_dinamica(txt_main: String, txt_sec: String) -> void:
+	const SZ := 512
+	var vp := SubViewport.new()
+	vp.size = Vector2i(SZ, SZ)
+	vp.transparent_bg = false
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(vp)
+
+	var bg := ColorRect.new()
+	bg.color = Color(0.0, 0.0, 0.45, 1.0) # B = base anillos/grano
+	bg.size = Vector2(SZ, SZ)
+	vp.add_child(bg)
+
+	var fuente: Font = load("res://recursos/fonts/Moderniz.otf") if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf") else null
+	_agregar_arco_texto_flanco(vp, txt_main, SZ * 0.5, 200.0, -90.0, 28, 7.8, fuente, Color(1.0, 0.0, 0.45), false)
+	_agregar_arco_texto_flanco(vp, txt_main, SZ * 0.5, 200.0,  90.0, 28, 7.8, fuente, Color(1.0, 0.0, 0.45), true)
+	if not txt_sec.is_empty():
+		_agregar_arco_texto_flanco(vp, txt_sec, SZ * 0.5, 200.0,   0.0, 15, 4.6, fuente, Color(0.0, 1.0, 0.45), false)
+		_agregar_arco_texto_flanco(vp, txt_sec, SZ * 0.5, 200.0, 180.0, 15, 4.6, fuente, Color(0.0, 1.0, 0.45), false)
+
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	if not is_instance_valid(vp):
+		return
+	var img := vp.get_texture().get_image()
+	vp.queue_free()
+	if img == null or img.is_empty():
+		return
+	img.generate_mipmaps()
+	var tex_mask := ImageTexture.create_from_image(img)
+	if is_instance_valid(_mat_flanco_custom):
+		_mat_flanco_custom.set_shader_parameter("tex_mascara", tex_mask)
+		# Generar normal map rápido desde la nueva máscara para que el relieve siga al nuevo texto
+		var img_h := img.duplicate() as Image
+		img_h.clear_mipmaps()
+		var nrm_data := PackedByteArray()
+		nrm_data.resize(SZ * SZ * 3)
+		var strength := 5.0
+		for y in range(SZ):
+			var ym := (y - 1 + SZ) % SZ
+			var yp := (y + 1) % SZ
+			for x in range(SZ):
+				var xm := (x - 1 + SZ) % SZ
+				var xp := (x + 1) % SZ
+				var c_l := img_h.get_pixel(xm, y)
+				var c_r := img_h.get_pixel(xp, y)
+				var c_u := img_h.get_pixel(x, ym)
+				var c_d := img_h.get_pixel(x, yp)
+				var h_l := maxf(c_l.r, c_l.g * 0.8)
+				var h_r := maxf(c_r.r, c_r.g * 0.8)
+				var h_u := maxf(c_u.r, c_u.g * 0.8)
+				var h_d := maxf(c_d.r, c_d.g * 0.8)
+				var dx := (h_r - h_l) * 0.5 * strength
+				var dy := (h_d - h_u) * 0.5 * strength
+				var nvec := Vector3(-dx, dy, 1.0).normalized()
+				var idx := (y * SZ + x) * 3
+				nrm_data[idx] = int(clampf(nvec.x * 0.5 + 0.5, 0.0, 1.0) * 255.0)
+				nrm_data[idx + 1] = int(clampf(nvec.y * 0.5 + 0.5, 0.0, 1.0) * 255.0)
+				nrm_data[idx + 2] = int(clampf(nvec.z * 0.5 + 0.5, 0.0, 1.0) * 255.0)
+		var img_nrm := Image.create_from_data(SZ, SZ, false, Image.FORMAT_RGB8, nrm_data)
+		img_nrm.generate_mipmaps()
+		_mat_flanco_custom.set_shader_parameter("tex_normal", ImageTexture.create_from_image(img_nrm))
+
+
+func _agregar_arco_texto_flanco(padre: Node, texto: String, centro: float, radio: float, ang_centro_deg: float, tam: int, esp_deg: float, fuente: Font, color: Color, flip: bool) -> void:
+	var seq := texto.reverse() if flip else texto
+	var n := seq.length()
+	if n == 0:
+		return
+	var start_deg := ang_centro_deg - float(n - 1) * esp_deg * 0.5
+	for i in range(n):
+		var ch := seq[i]
+		if ch == " ":
+			continue
+		var ang_deg := start_deg + float(i) * esp_deg
+		var ang_rad := deg_to_rad(ang_deg)
+		var lbl := Label.new()
+		lbl.text = ch
+		lbl.add_theme_font_size_override("font_size", tam)
+		lbl.add_theme_color_override("font_color", color)
+		if fuente != null:
+			lbl.add_theme_font_override("font", fuente)
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl.size = Vector2(40, 40)
+		lbl.pivot_offset = Vector2(20, 20)
+		lbl.position = Vector2(centro + cos(ang_rad) * radio - 20.0, centro + sin(ang_rad) * radio - 20.0)
+		lbl.rotation_degrees = ang_deg + (90.0 if not flip else -90.0)
+		padre.add_child(lbl)
+
+
 func _actualizar_visibilidad_sombra_suelo() -> void:
 	if not is_instance_valid(_sombra_suelo) and is_instance_valid(_coche):
 		_sombra_suelo = _coche.find_child("SombraContactoSuelo", true, false) as MeshInstance3D
 	if not is_instance_valid(_sombra_suelo):
 		return
+	# Si AutoIluminacionVehiculo creó un fallback universal, ocultar la heredada;
+	# si AutoIluminacionVehiculo usa directamente SombraContactoSuelo (horneada 360°), respetarla.
+	if is_instance_valid(_coche) and _coche.get_node_or_null("SombraContactoUniversal") != null:
+		_sombra_suelo.visible = false
+		return
 	var sm := get_node_or_null("/root/SettingsManager")
 	var nivel := int(sm.get("current_sombras")) if sm else 1
 	if nivel != _ultimo_estado_sombras:
 		_ultimo_estado_sombras = nivel
-		_sombra_suelo.visible = (nivel > 0)
+		_sombra_suelo.visible = (nivel == 1)
 
 
 func _aplicar_material_radiador() -> void:
@@ -168,7 +531,12 @@ func _convertir_material_horneado(mat: Material, bake_tex: Texture2D, pbr_shader
 
 	if mat is ShaderMaterial:
 		var sm := mat as ShaderMaterial
-		if sm.shader and sm.shader.resource_path.ends_with("sombra_suelo_horneada.gdshader"):
+		if sm.shader and (
+			sm.shader.resource_path.ends_with("sombra_suelo_horneada.gdshader")
+			or sm.shader.resource_path.ends_with("neumatico_flanco_custom.gdshader")
+			or sm.shader.resource_path.ends_with("cristal.gdshader")
+			or sm.shader.resource_path.ends_with("parabrisas.gdshader")
+		):
 			cache[key] = mat
 			return mat
 		var dup := sm.duplicate() as ShaderMaterial

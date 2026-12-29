@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_always, cull_disabled, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_lambert, specular_schlick_ggx;
 
 // ── Control principal ─────────────────────────────────────────────────
 uniform vec4  glass_color      : source_color = vec4(0.72, 0.82, 0.86, 0.10);
@@ -8,9 +8,19 @@ uniform float metallic         : hint_range(0.0, 1.0) = 0.0;
 uniform float specular_str     : hint_range(0.0, 1.0) = 0.98;
 
 // ── Fresnel ───────────────────────────────────────────────────────────
-uniform float fresnel_power    : hint_range(1.0, 8.0) = 5.0;
-uniform float fresnel_scale    : hint_range(0.0, 1.0) = 0.7;
-uniform vec4  fresnel_tint     : source_color = vec4(0.55, 0.72, 0.78, 1.0);
+uniform float fresnel_power    : hint_range(1.0, 8.0) = 4.2;
+uniform float fresnel_scale    : hint_range(0.0, 1.0) = 0.85;
+uniform vec4  fresnel_tint     : source_color = vec4(0.62, 0.78, 0.82, 1.0);
+
+// ── Reflejo panorámico 360° (misma imagen del cromo) ──────────────────
+uniform bool activar_reflejo_entorno = true;
+uniform sampler2D env_map : source_color, filter_linear_mipmap, repeat_enable;
+uniform float intensidad_reflejo : hint_range(0.0, 1.8, 0.05) = 0.92;
+uniform float reflejo_frontal_min : hint_range(0.0, 0.5, 0.01) = 0.10;
+uniform float atenuacion_interior : hint_range(0.0, 1.0, 0.05) = 0.28;
+uniform float brillo_sol : hint_range(0.0, 2.0, 0.05) = 0.85;
+uniform vec3 bake_sun_world = vec3(0.25, 0.72, -0.65);
+uniform float bake_sol_intensidad : hint_range(0.0, 1.0) = 0.88;
 
 // ── Suciedad ──────────────────────────────────────────────────────────
 uniform float dirt_level       : hint_range(0.0, 1.0) = 0.0;
@@ -235,19 +245,40 @@ void fragment() {
     METALLIC  = metallic;
     SPECULAR  = specular_str;
 
-    // ── Reflexión falsa de cielo/horizonte + brillo solar (0 SSR costoso) ──
-    vec3 refl_v = reflect(-normalize(VIEW), N);
+    // ── Reflexión panorámica 360° (imagen del cromo) + brillo solar ───
+    // Orientar normal hacia la cámara (evita reflejos apagados en mallas con normales invertidas)
+    vec3 n_eff = (dot(N, VIEW) < 0.0) ? -N : N;
+    float NoV_eff = clamp(dot(n_eff, normalize(VIEW)), 0.0, 1.0);
+    float clean_glass = (1.0 - dirt_mask * 0.85) * (1.0 - crack_mask) * (1.0 - cond * 0.65);
+    vec3 refl_v = reflect(-normalize(VIEW), n_eff);
     vec3 refl_w = normalize((INV_VIEW_MATRIX * vec4(refl_v, 0.0)).xyz);
-    float sky_h = clamp(refl_w.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 col_suelo_r = vec3(0.18, 0.17, 0.15);
-    vec3 col_horiz_r = vec3(0.76, 0.85, 0.96);
-    vec3 col_cenit_r = vec3(0.28, 0.50, 0.82);
-    vec3 sky_refl = mix(col_suelo_r, mix(col_horiz_r, col_cenit_r, smoothstep(0.48, 0.95, sky_h)), smoothstep(0.42, 0.56, sky_h));
-    // Sutil destello solar en el vidrio (sin luz dinámica extra)
-    vec3 sun_dir_w = normalize(vec3(0.32, 0.72, -0.62));
-    float sun_glint = pow(max(dot(refl_w, sun_dir_w), 0.0), 48.0) * 0.55;
-    float clean_glass = (1.0 - dirt_mask * 0.85) * (1.0 - crack_mask) * (1.0 - cond * 0.7);
-    float refl_str = clamp((0.12 + fresnel * 0.85) * clean_glass, 0.0, 0.72);
-    float rim_glow = pow(fresnel, 3.0) * 0.10;
-    EMISSION = mix(base_col * rim_glow + (sky_refl * refl_str * 0.42) + vec3(1.0, 0.96, 0.88) * (sun_glint * clean_glass), crack_white * 0.12, crack_mask);
+
+    vec3 env_refl = vec3(0.0);
+    if (activar_reflejo_entorno) {
+        float safe_x = (abs(refl_w.x) < 0.0001 && abs(refl_w.z) < 0.0001) ? 0.0001 : refl_w.x;
+        float u_env = fract(atan(refl_w.z, safe_x) * 0.15915494 + 0.5);
+        float v_env = 0.5 - asin(clamp(refl_w.y, -1.0, 1.0)) * 0.31830989;
+        vec3 env_col = texture(env_map, vec2(u_env, v_env)).rgb;
+        env_refl = env_col * (0.65 + 0.35 * env_col) * mix(vec3(1.0), fresnel_tint.rgb, 0.25);
+    } else {
+        float sky_h = clamp(refl_w.y * 0.5 + 0.5, 0.0, 1.0);
+        env_refl = mix(vec3(0.18, 0.17, 0.15), mix(vec3(0.76, 0.85, 0.96), vec3(0.28, 0.50, 0.82), smoothstep(0.48, 0.95, sky_h)), smoothstep(0.42, 0.56, sky_h));
+    }
+
+    float om_g = 1.0 - NoV_eff;
+    float om2_g = om_g * om_g;
+    float f_total = clamp(max(fresnel, om2_g * om2_g), 0.0, 1.0);
+    float sol_mod = mix(0.28, 1.0, clamp(bake_sol_intensidad, 0.0, 1.0));
+    float refl_str = clamp((reflejo_frontal_min + (1.0 - reflejo_frontal_min) * f_total) * intensidad_reflejo * clean_glass, 0.0, 1.0);
+
+    vec3 sun_dir_w = normalize(bake_sun_world);
+    float sg1 = max(dot(refl_w, sun_dir_w), 0.0);
+    float sg2 = sg1 * sg1;
+    float sg4 = sg2 * sg2;
+    float sg16 = sg4 * sg4;
+    float sun_glint = sg16 * sg16 * sg16 * brillo_sol * clamp(bake_sol_intensidad, 0.0, 1.0) * clean_glass;
+
+    ALBEDO = mix(base_col, env_refl, clamp(refl_str * 0.28, 0.0, 0.45));
+    ALPHA = clamp(max(ALPHA, ALPHA + refl_str * 0.18 + sun_glint * 0.20), 0.10, 0.82);
+    EMISSION = mix(env_refl * (refl_str * 0.44 * sol_mod) + vec3(1.0, 0.97, 0.90) * sun_glint, crack_white * 0.14, crack_mask);
 }

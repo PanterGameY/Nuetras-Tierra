@@ -353,7 +353,7 @@ func cargar_escena_con_hilo(ruta_escena: String) -> void:
 		return
 
 	actualizar_progreso(0.03, "CARGANDO MOTOR DEL MAPA", "Solicitando escena en segundo plano...", "FASE 1 / 2")
-	var err := ResourceLoader.load_threaded_request(ruta_escena, "", true)
+	var err := ResourceLoader.load_threaded_request(ruta_escena, "", false)
 	if err != OK:
 		actualizar_progreso(0.12, "CARGANDO MOTOR DEL MAPA", "Cambiando a la escena del mapa...", "FASE 1 / 2")
 		await get_tree().process_frame
@@ -408,9 +408,9 @@ func finalizar_y_ocultar() -> void:
 		queue_free()
 		return
 
-	await get_tree().create_timer(0.28).timeout
+	await get_tree().create_timer(0.10).timeout
 	var tw := create_tween()
-	tw.tween_property(_cortina, "modulate:a", 1.0, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_property(_cortina, "modulate:a", 1.0, 0.15).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	tw.tween_callback(func():
 		if is_instance_valid(_fondo):
 			_fondo.visible = false

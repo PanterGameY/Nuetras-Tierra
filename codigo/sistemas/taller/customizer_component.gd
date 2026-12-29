@@ -218,9 +218,102 @@ func _es_material_carroceria(mat: Material) -> bool:
 	return "carroceria" in m_name or "carroceria" in m_path or "carroceria" in s_path or "paint" in m_name
 
 
+const RUTA_SHADER_GRUA_ATLAS := "res://shaders/vehiculo/grua_atlas_pintura.gdshader"
+var grua_color_independiente: bool = false
+var grua_color_actual: Color = Color(0.88, 0.68, 0.28, 1.0)
+var grua_metallic_actual: float = 0.35
+var grua_roughness_actual: float = 0.18
+var grua_specular_actual: float = 0.55
+var _grua_atlas_shader_mat: ShaderMaterial = null
+var _grua_atlas_slot_idx: int = -1
+
+
+func _es_material_grua_atlas(mat: Material) -> bool:
+	if not mat:
+		return false
+	var m_name: String = mat.resource_name.to_lower() if mat.resource_name != null else ""
+	var m_path: String = mat.resource_path.to_lower() if mat.resource_path != null else ""
+	return "grua_atlas" in m_name or "grua_atlas" in m_path
+
+
+func _asegurar_shader_grua_atlas(slot_idx: int) -> ShaderMaterial:
+	if is_instance_valid(_grua_atlas_shader_mat):
+		return _grua_atlas_shader_mat
+	if slot_idx < 0 or slot_idx >= materiales_detectados.size():
+		return null
+	var mat_orig: Material = materiales_detectados[slot_idx]
+	if mat_orig is ShaderMaterial:
+		_grua_atlas_shader_mat = mat_orig as ShaderMaterial
+		return _grua_atlas_shader_mat
+	if not ResourceLoader.exists(RUTA_SHADER_GRUA_ATLAS):
+		return null
+	var sm := ShaderMaterial.new()
+	sm.shader = load(RUTA_SHADER_GRUA_ATLAS) as Shader
+	sm.resource_name = "Grua_Atlas_PBR"
+	sm.set_meta("_custom_dup", true)
+	if mat_orig is StandardMaterial3D:
+		var std := mat_orig as StandardMaterial3D
+		if std.albedo_texture:
+			sm.set_shader_parameter("albedo_tex", std.albedo_texture)
+		if std.metallic_texture:
+			sm.set_shader_parameter("metallic_tex", std.metallic_texture)
+		if std.roughness_texture:
+			sm.set_shader_parameter("roughness_tex", std.roughness_texture)
+		if std.normal_texture:
+			sm.set_shader_parameter("normal_tex", std.normal_texture)
+		if std.emission_texture:
+			sm.set_shader_parameter("emission_tex", std.emission_texture)
+		sm.set_shader_parameter("normal_scale", std.normal_scale)
+	var lista: Array = meshes_materiales_mapeo.get(mat_orig, [])
+	for item in lista:
+		var mesh: MeshInstance3D = item["mesh"]
+		var index: int = int(item["index"])
+		if not is_instance_valid(mesh):
+			continue
+		if index == -1:
+			mesh.material_override = sm
+		else:
+			mesh.set_surface_override_material(index, sm)
+	_grua_atlas_shader_mat = sm
+	return sm
+
+
+func _aplicar_color_grua_atlas(color: Color, metallic: float, roughness: float, specular: float) -> void:
+	if _grua_atlas_slot_idx < 0:
+		return
+	var sm: ShaderMaterial = _asegurar_shader_grua_atlas(_grua_atlas_slot_idx)
+	if not sm:
+		return
+	sm.set_shader_parameter("use_custom_paint", 1.0)
+	sm.set_shader_parameter("paint_color", color)
+	sm.set_shader_parameter("paint_metallic", metallic)
+	sm.set_shader_parameter("paint_roughness", roughness)
+	sm.set_shader_parameter("paint_specular", specular)
+
+
+func set_grua_color_independiente(indep: bool) -> void:
+	grua_color_independiente = indep
+	if not indep and _grua_atlas_slot_idx >= 0:
+		grua_color_actual = color_actual
+		grua_metallic_actual = metallic_actual
+		grua_roughness_actual = roughness_actual
+		grua_specular_actual = specular_actual
+		_aplicar_color_grua_atlas(color_actual, metallic_actual, roughness_actual, specular_actual)
+
+
+func tiene_grua_atlas() -> bool:
+	return _grua_atlas_slot_idx >= 0
+
+
+func get_grua_atlas_slot_idx() -> int:
+	return _grua_atlas_slot_idx
+
+
 func detectar_materiales_personalizables() -> void:
 	materiales_detectados.clear()
 	meshes_materiales_mapeo.clear()
+	_grua_atlas_slot_idx = -1
+	_grua_atlas_shader_mat = null
 	var parent = get_parent()
 	if parent:
 		_detectar_materiales_recursivo(parent)
@@ -243,6 +336,10 @@ func detectar_materiales_personalizables() -> void:
 		if idx_p > 0:
 			materiales_detectados.remove_at(idx_p)
 			materiales_detectados.insert(0, mat_principal)
+	for k in range(materiales_detectados.size()):
+		if _es_material_grua_atlas(materiales_detectados[k]):
+			_grua_atlas_slot_idx = k
+			break
 
 
 func _clasificar_categoria_slot(slot_idx: int) -> String:
@@ -251,6 +348,8 @@ func _clasificar_categoria_slot(slot_idx: int) -> String:
 	var mat: Material = materiales_detectados[slot_idx]
 	if slot_idx == 0 and _es_material_carroceria(mat):
 		return "CARROCERIA"
+	if slot_idx == _grua_atlas_slot_idx:
+		return "GRUA TRASERA"
 	var lista: Array = meshes_materiales_mapeo.get(mat, [])
 	var nombres := ""
 	for item in lista:
@@ -273,7 +372,7 @@ func _clasificar_categoria_slot(slot_idx: int) -> String:
 
 
 func obtener_grupos_pintura() -> Array:
-	var orden := ["CARROCERIA", "PUERTA BAUL", "PUERTAS", "PARACHOQUES", "CARROCERIA EXT", "INTERIOR", "MOTOR", "DETALLES"]
+	var orden := ["CARROCERIA", "GRUA TRASERA", "PUERTA BAUL", "PUERTAS", "PARACHOQUES", "CARROCERIA EXT", "INTERIOR", "MOTOR", "DETALLES"]
 	var mapa: Dictionary = {}
 	for cat in orden:
 		mapa[cat] = []
@@ -327,11 +426,26 @@ func _registrar_material(mat: Material, mesh: MeshInstance3D, index: int) -> voi
 func aplicar_color_slot(slot_idx: int, color: Color, metallic: float, roughness: float, specular: float) -> void:
 	if slot_idx < 0 or slot_idx >= materiales_detectados.size():
 		return
+	# Pintar la carrocería trasera de la grúa con máscara de atlas (independiente o sincronizada con la cabina)
+	if slot_idx == _grua_atlas_slot_idx:
+		grua_color_independiente = true
+		grua_color_actual = color
+		grua_metallic_actual = metallic
+		grua_roughness_actual = roughness
+		grua_specular_actual = specular
+		_aplicar_color_grua_atlas(color, metallic, roughness, specular)
+		return
 	if slot_idx == 0:
 		color_actual = color
 		metallic_actual = metallic
 		roughness_actual = roughness
 		specular_actual = specular
+		if _grua_atlas_slot_idx >= 0 and not grua_color_independiente:
+			grua_color_actual = color
+			grua_metallic_actual = metallic
+			grua_roughness_actual = roughness
+			grua_specular_actual = specular
+			_aplicar_color_grua_atlas(color, metallic, roughness, specular)
 	elif slot_idx == 1:
 		color_sec_actual = color
 		metallic_sec_actual = metallic
@@ -366,14 +480,24 @@ func aplicar_color_slot(slot_idx: int, color: Color, metallic: float, roughness:
 			if mat_actual.shader:
 				for u in mat_actual.shader.get_shader_uniform_list():
 					uniform_names.append(u.get("name", ""))
+			if "use_custom_paint" in uniform_names:
+				mat_actual.set_shader_parameter("use_custom_paint", 1.0)
 			for param in ["albedo", "paint_color", "albedo_color", "base_color", "color"]:
 				if param in uniform_names or mat_actual.get_shader_parameter(param) != null:
 					mat_actual.set_shader_parameter(param, color)
 					break
-			if "metallic" in uniform_names or mat_actual.get_shader_parameter("metallic") != null:
-				mat_actual.set_shader_parameter("metallic", metallic)
-			if "roughness" in uniform_names or mat_actual.get_shader_parameter("roughness") != null:
-				mat_actual.set_shader_parameter("roughness", roughness)
+			for p_met in ["metallic", "paint_metallic", "metalico"]:
+				if p_met in uniform_names or mat_actual.get_shader_parameter(p_met) != null:
+					mat_actual.set_shader_parameter(p_met, metallic)
+					break
+			for p_rgh in ["roughness", "paint_roughness", "rugosidad_base"]:
+				if p_rgh in uniform_names or mat_actual.get_shader_parameter(p_rgh) != null:
+					mat_actual.set_shader_parameter(p_rgh, roughness)
+					break
+			for p_spc in ["especular", "paint_specular", "specular"]:
+				if p_spc in uniform_names or mat_actual.get_shader_parameter(p_spc) != null:
+					mat_actual.set_shader_parameter(p_spc, specular)
+					break
 			if "specular_strength" in uniform_names or mat_actual.get_shader_parameter("specular_strength") != null:
 				mat_actual.set_shader_parameter("specular_strength", specular)
 		if index == -1:
@@ -670,7 +794,12 @@ func exportar_personalizacion_dict() -> Dictionary:
 		"aleron": aleron_id,
 		"visera": visera_id,
 		"snorkel": snorkel_id,
-		"volante": volante_id
+		"volante": volante_id,
+		"grua_indep": grua_color_independiente,
+		"grua_color": grua_color_actual.to_html(false),
+		"grua_metallic": grua_metallic_actual,
+		"grua_roughness": grua_roughness_actual,
+		"grua_specular": grua_specular_actual
 	}
 
 func guardar_personalizacion() -> void:
@@ -686,6 +815,10 @@ func guardar_personalizacion() -> void:
 			vp["Hiage"] = dict.duplicate(true)
 		elif parent_name == "Hiage":
 			vp["ToyotaHiace"] = dict.duplicate(true)
+		elif parent_name in ["T800_Grua", "T800Grua", "Ken T800 Grua"]:
+			vp["T800_Grua"] = dict.duplicate(true)
+			vp["T800Grua"] = dict.duplicate(true)
+			vp["Ken T800 Grua"] = dict.duplicate(true)
 		du.save_local(true)
 		var sb := get_node_or_null("/root/SupabaseManager")
 		if sb and sb.has_method("esta_autenticado") and sb.esta_autenticado() and sb.has_method("guardar_perfil"):
@@ -700,6 +833,9 @@ func _buscar_dict_personalizacion(dicts: Dictionary, clave: String) -> Dictionar
 		"T800_Alargada": ["T800_A", "T800", "800_Modular"],
 		"T800": ["T800_A", "T800_Alargada", "800_Modular"],
 		"800_Modular": ["T800_A", "T800_Alargada", "T800"],
+		"T800_Grua": ["T800Grua", "Ken T800 Grua"],
+		"T800Grua": ["T800_Grua", "Ken T800 Grua"],
+		"Ken T800 Grua": ["T800_Grua", "T800Grua"],
 		"ToyotaHiace": ["Hiage"],
 		"Hiage": ["ToyotaHiace"]
 	}
@@ -718,11 +854,23 @@ func aplicar_personalizacion_dict(data: Dictionary) -> void:
 	var rough_list = data.get("roughness_slots", [])
 	var spec_list = data.get("specular_slots", [])
 	for i in range(min(col_list.size(), materiales_detectados.size())):
+		if i == _grua_atlas_slot_idx:
+			continue
 		var col = Color.html(str(col_list[i]))
 		var met = float(met_list[i]) if i < met_list.size() else 0.0
 		var rough = float(rough_list[i]) if i < rough_list.size() else 0.5
 		var spec = float(spec_list[i]) if i < spec_list.size() else 0.5
 		aplicar_color_slot(i, col, met, rough, spec)
+	if _grua_atlas_slot_idx >= 0 and data.has("grua_color"):
+		grua_color_independiente = bool(data.get("grua_indep", false))
+		grua_color_actual = Color.html(str(data.get("grua_color", color_actual.to_html(false))))
+		grua_metallic_actual = float(data.get("grua_metallic", metallic_actual))
+		grua_roughness_actual = float(data.get("grua_roughness", roughness_actual))
+		grua_specular_actual = float(data.get("grua_specular", specular_actual))
+		if grua_color_independiente:
+			_aplicar_color_grua_atlas(grua_color_actual, grua_metallic_actual, grua_roughness_actual, grua_specular_actual)
+		else:
+			_aplicar_color_grua_atlas(color_actual, metallic_actual, roughness_actual, specular_actual)
 	var meshes_colores: Dictionary = data.get("meshes_colores", {})
 	if not meshes_colores.is_empty():
 		if meshes_detectados.is_empty():
@@ -1861,13 +2009,18 @@ func aplicar_color_rines(color: Color, metallic: float, roughness: float) -> voi
 		return
 	if parent.has_method("aplicar_color_rines"):
 		parent.call("aplicar_color_rines", color, metallic, roughness)
+	var encontro_ruedas_top := false
 	for hijo in parent.get_children():
 		if hijo.name in ["ControladorLlantas", "controlador_llantas", "Ruedas"]:
+			encontro_ruedas_top = true
 			for llanta in hijo.get_children():
 				if llanta.has_method("aplicar_color_rin"):
 					llanta.aplicar_color_rin(color, metallic, roughness)
 				else:
 					_apply_color_to_node_meshes(llanta, color, metallic, roughness, llanta)
+	if not encontro_ruedas_top:
+		var pn_scr := preload("res://codigo/entidades/vehiculo/PersonalizadorNeumaticos.gd")
+		pn_scr.aplicar_color_rines_universal(parent, color, metallic, roughness)
 
 func _es_nodo_neumatico(node: Node, raiz_llanta: Node) -> bool:
 	var curr: Node = node
@@ -2033,9 +2186,15 @@ func obtener_opciones_bomper_trasero() -> Array:
 	return _obtener_opciones_variante(BOMPER_TRASERO_OPCIONES)
 
 func obtener_punto_bomper_trasero() -> Node3D:
+	# En Ken T800 Grua no se permite modificar el parachoques trasero (lleva underlift/torre de grúa)
+	if tiene_grua_atlas():
+		return null
 	return _buscar_nodo_vehiculo("Punto_Bomper_Trasero")
 
 func aplicar_bomper_trasero(bomper_id: String) -> void:
+	if tiene_grua_atlas():
+		bomper_trasero_id = "original"
+		return
 	bomper_trasero_id = _aplicar_variante_nodos(BOMPER_TRASERO_OPCIONES, bomper_id)
 
 func obtener_opciones_exosto() -> Array:
@@ -2300,7 +2459,7 @@ func _detectar_meshes_recursivo(nodo: Node) -> void:
 		var n_name = nodo.name.to_lower()
 		var parent_name = nodo.get_parent().name.to_lower() if nodo.get_parent() else ""
 		var es_excluido := false
-		for kw in ["llanta", "wheel", "rin", "tire", "rubber", "caucho", "vidrio", "cristal", "glass", "windshield", "window", "placa", "plate", "luz", "luces", "stop", "dir_", "faro", "light", "motor", "caja_motor", "rejilla", "pedales", "palancas", "neon", "asiento", "tablero", "consola", "piso_interior", "techo_interior", "volante", "limpiaparabrisas", "antena"]:
+		for kw in ["llanta", "wheel", "rin", "tire", "rubber", "caucho", "vidrio", "cristal", "glass", "windshield", "window", "placa", "plate", "luz", "luces", "stop", "dir_", "faro", "light", "motor", "caja_motor", "rejilla", "pedales", "palancas", "neon", "asiento", "tablero", "consola", "piso_interior", "techo_interior", "volante", "limpiaparabrisas", "antena", "dynhyd", "dyncable", "dynboom", "grua_cil_", "grua_cable_", "grua_cables_estaticos", "grua_manguera_", "grua_pasador_", "grua_tuberia_", "grua_abrazadera_", "grua_rodillo_", "grua_guia_", "grua_seguro_", "grua_polea_", "grua_pasteca_rueda", "grua_pluma_placa_lat", "grua_eje_pivote", "grua_cabeza_transversal", "grua_estab_garra", "grua_estab_zapata", "grua_underlift_cil_", "grua_underlift_pivote", "grua_cuna_"]:
 			if kw in n_name:
 				es_excluido = true
 				break
@@ -2434,7 +2593,7 @@ func aplicar_color_a_mesh_material(mesh: MeshInstance3D, surface_idx: int, color
 					_asignar_material_a_mesh(mesh, si, mat_actual)
 			
 	if mat_actual is StandardMaterial3D:
-		mat_actual.albedo_texture = null
+		# Conservar albedo_texture para NO borrar detalles, láminas diamantadas ni calcomanías al cambiar de color
 		mat_actual.albedo_color = color
 		mat_actual.metallic = metallic
 		mat_actual.roughness = roughness
@@ -2444,20 +2603,25 @@ func aplicar_color_a_mesh_material(mesh: MeshInstance3D, surface_idx: int, color
 		if mat_actual.shader:
 			for u in mat_actual.shader.get_shader_uniform_list():
 				uniform_names.append(u.get("name", ""))
+		# Si es el shader atlas de la grúa, activar inmediatamente la máscara de pintura custom
+		if "use_custom_paint" in uniform_names:
+			mat_actual.set_shader_parameter("use_custom_paint", 1.0)
 		for param in ["albedo", "paint_color", "albedo_color", "base_color", "color", "color_cromo"]:
 			if param in uniform_names or mat_actual.get_shader_parameter(param) != null:
 				mat_actual.set_shader_parameter(param, color)
 				break
-		if "metallic" in uniform_names or mat_actual.get_shader_parameter("metallic") != null:
-			mat_actual.set_shader_parameter("metallic", metallic)
-		elif "metalico" in uniform_names or mat_actual.get_shader_parameter("metalico") != null:
-			mat_actual.set_shader_parameter("metalico", metallic)
-		if "roughness" in uniform_names or mat_actual.get_shader_parameter("roughness") != null:
-			mat_actual.set_shader_parameter("roughness", roughness)
-		elif "rugosidad_base" in uniform_names or mat_actual.get_shader_parameter("rugosidad_base") != null:
-			mat_actual.set_shader_parameter("rugosidad_base", roughness)
-		if "especular" in uniform_names or mat_actual.get_shader_parameter("especular") != null:
-			mat_actual.set_shader_parameter("especular", specular)
+		for p_met in ["metallic", "paint_metallic", "metalico"]:
+			if p_met in uniform_names or mat_actual.get_shader_parameter(p_met) != null:
+				mat_actual.set_shader_parameter(p_met, metallic)
+				break
+		for p_rgh in ["roughness", "paint_roughness", "rugosidad_base"]:
+			if p_rgh in uniform_names or mat_actual.get_shader_parameter(p_rgh) != null:
+				mat_actual.set_shader_parameter(p_rgh, roughness)
+				break
+		for p_spc in ["especular", "paint_specular", "specular"]:
+			if p_spc in uniform_names or mat_actual.get_shader_parameter(p_spc) != null:
+				mat_actual.set_shader_parameter(p_spc, specular)
+				break
 			
 	_registrar_material_mesh(mesh, surface_idx, mat_original, mat_actual)
 

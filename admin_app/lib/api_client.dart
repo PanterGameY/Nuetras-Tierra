@@ -254,4 +254,47 @@ class ApiClient {
       request('PATCH', '/api/notifications/${Uri.encodeComponent(id)}', body: {'active': active});
   Future<void> deleteNotification(String id) =>
       request('DELETE', '/api/notifications/${Uri.encodeComponent(id)}');
+
+  // --- Novedades & Actualizaciones con IA ---
+  Future<Map<String, dynamic>> getUpdates() => request('GET', '/api/updates');
+  Future<Map<String, dynamic>> generateUpdateAiDraft({
+    required String notes,
+    String version = 'v2.0',
+    String category = 'Actualización',
+  }) =>
+      request('POST', '/api/updates/ai-draft', body: {
+        'notes': notes,
+        'version': version,
+        'category': category,
+      });
+  Future<Map<String, dynamic>> createUpdate({
+    required String title,
+    required String summary,
+    required String body,
+    String version = 'v2.0',
+    String category = 'Actualización',
+    String imageUrl = '',
+  }) =>
+      request('POST', '/api/updates', body: {
+        'title': title,
+        'summary': summary,
+        'body': body,
+        'version': version,
+        'category': category,
+        'image_url': imageUrl,
+      });
+  Future<void> deleteUpdate(String id) =>
+      request('DELETE', '/api/updates/${Uri.encodeComponent(id)}');
+
+  // --- Asistente IA Unificado ---
+  Future<Map<String, dynamic>> aiAssist({
+    required String mode,
+    required String input,
+    Map<String, dynamic>? context,
+  }) =>
+      request('POST', '/api/ai/assist', body: {
+        'mode': mode,
+        'input': input,
+        if (context != null) 'context': context,
+      });
 }

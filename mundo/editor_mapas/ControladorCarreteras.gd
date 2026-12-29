@@ -439,37 +439,51 @@ func _crear_marcador_cruce_seleccionado() -> void:
 	_nodo_overlay_herramientas_cruce.visible = false
 	add_child(_nodo_overlay_herramientas_cruce)
 
-func _process(_delta: float) -> void:
-	if is_instance_valid(cruce_seleccionado) and _marcador_cruce_seleccionado and _marcador_cruce_seleccionado.visible:
-		var t = Time.get_ticks_msec() * 0.005
-		var pulse_alpha = sin(t) * 0.12 + 0.88
-		if _mat_anillo_cruce:
-			_mat_anillo_cruce.albedo_color.a = 0.95 * pulse_alpha
-		if _mat_disco_cruce:
-			_mat_disco_cruce.albedo_color.a = 0.25 * pulse_alpha
-			
-	if is_instance_valid(punto_carretera_seleccionado) and _marcador_punto_seleccionado and _marcador_punto_seleccionado.visible:
-		var t2 = Time.get_ticks_msec() * 0.007
-		var pulse = sin(t2) * 0.10 + 1.0
-		_marcador_punto_seleccionado.scale = Vector3(pulse, 1.0, pulse)
-	if is_instance_valid(punto_carretera_seleccionado) or is_instance_valid(ramal_cruce_seleccionado):
-		_actualizar_marcador_curvas_extremo()
-	elif is_instance_valid(_marcador_curvas_extremo) and _marcador_curvas_extremo.visible:
-		_marcador_curvas_extremo.visible = false
-	if is_instance_valid(_contenedor_etiquetas_transicion) and _contenedor_etiquetas_transicion.visible and not _dict_etiquetas_transicion.is_empty():
-		_actualizar_escala_etiquetas_transicion()
-	if road_container and is_instance_valid(road_container):
-		for obj_s in road_container.get_segments():
-			var seg_a := obj_s as RoadSegment
-			if is_instance_valid(seg_a) and seg_a.get_meta("es_adoquin_pbr", false) and is_instance_valid(seg_a.road_mesh):
-				var am_a := seg_a.road_mesh.mesh as ArrayMesh
-				if am_a and (not am_a.has_meta("_uv_adq_listo") or seg_a.get_meta("_necesita_uv_adq", false)):
-					_reaplicar_uv_adoquin_seg(seg_a)
-			elif is_instance_valid(seg_a) and seg_a.get_meta("es_trocha", false) and is_instance_valid(seg_a.road_mesh):
-				var am_t := seg_a.road_mesh.mesh as ArrayMesh
-				if am_t and (not am_t.has_meta("_relieve_trocha_listo") or seg_a.get_meta("_necesita_uv_trocha", false)):
-					seg_a.set_meta("_necesita_uv_trocha", false)
-					_aplicar_uvs_y_material_trocha_a_segmento(seg_a)
+var _accum_check_uvs: float = 0.0
+var _accum_gizmo_anim: float = 0.0
+var _ultima_cam_pos_etq: Vector3 = Vector3(1e9, 1e9, 1e9)
+
+func _process(delta: float) -> void:
+	# Throttle de animación de gizmos y etiquetas de transición: ~15 Hz en vez de cada frame
+	_accum_gizmo_anim += delta
+	if _accum_gizmo_anim >= 0.066:
+		_accum_gizmo_anim = 0.0
+		if is_instance_valid(cruce_seleccionado) and _marcador_cruce_seleccionado and _marcador_cruce_seleccionado.visible:
+			var t = Time.get_ticks_msec() * 0.005
+			var pulse_alpha = sin(t) * 0.12 + 0.88
+			if _mat_anillo_cruce:
+				_mat_anillo_cruce.albedo_color.a = 0.95 * pulse_alpha
+			if _mat_disco_cruce:
+				_mat_disco_cruce.albedo_color.a = 0.25 * pulse_alpha
+		if is_instance_valid(punto_carretera_seleccionado) and _marcador_punto_seleccionado and _marcador_punto_seleccionado.visible:
+			var t2 = Time.get_ticks_msec() * 0.007
+			var pulse = sin(t2) * 0.10 + 1.0
+			_marcador_punto_seleccionado.scale = Vector3(pulse, 1.0, pulse)
+		if is_instance_valid(punto_carretera_seleccionado) or is_instance_valid(ramal_cruce_seleccionado):
+			_actualizar_marcador_curvas_extremo()
+		elif is_instance_valid(_marcador_curvas_extremo) and _marcador_curvas_extremo.visible:
+			_marcador_curvas_extremo.visible = false
+		if is_instance_valid(_contenedor_etiquetas_transicion) and _contenedor_etiquetas_transicion.visible and not _dict_etiquetas_transicion.is_empty():
+			var cam_etq := get_viewport().get_camera_3d()
+			if is_instance_valid(cam_etq) and cam_etq.global_position.distance_squared_to(_ultima_cam_pos_etq) > 0.25:
+				_ultima_cam_pos_etq = cam_etq.global_position
+				_actualizar_escala_etiquetas_transicion()
+	# Throttle de revisión de UVs de adoquín/trocha: cada 0.5s en vez de cada frame
+	_accum_check_uvs += delta
+	if _accum_check_uvs >= 0.5:
+		_accum_check_uvs = 0.0
+		if road_container and is_instance_valid(road_container):
+			for obj_s in road_container.get_segments():
+				var seg_a := obj_s as RoadSegment
+				if is_instance_valid(seg_a) and seg_a.get_meta("es_adoquin_pbr", false) and is_instance_valid(seg_a.road_mesh):
+					var am_a := seg_a.road_mesh.mesh as ArrayMesh
+					if am_a and (not am_a.has_meta("_uv_adq_listo") or seg_a.get_meta("_necesita_uv_adq", false)):
+						_reaplicar_uv_adoquin_seg(seg_a)
+				elif is_instance_valid(seg_a) and seg_a.get_meta("es_trocha", false) and is_instance_valid(seg_a.road_mesh):
+					var am_t := seg_a.road_mesh.mesh as ArrayMesh
+					if am_t and (not am_t.has_meta("_relieve_trocha_listo") or seg_a.get_meta("_necesita_uv_trocha", false)):
+						seg_a.set_meta("_necesita_uv_trocha", false)
+						_aplicar_uvs_y_material_trocha_a_segmento(seg_a)
 
 func _crear_contenedor_seleccionadores() -> void:
 	_contenedor_seleccionadores_puntos = Node3D.new()
@@ -3975,7 +3989,7 @@ func eliminar_cruce_seleccionado() -> void:
 func _configurar_tipo_via(rp: RoadPoint) -> void:
 	_aplicar_tipo_via_a_punto(rp, tipo_via_actual)
 
-func _aplicar_tipo_via_a_punto(rp: RoadPoint, tipo: TipoVia) -> void:
+func _aplicar_tipo_via_a_punto(rp: RoadPoint, tipo: TipoVia, aplicar_superficie_actual: bool = true) -> void:
 	rp.gutter_profile = Vector2(0.0, 0.0) # Desactiva zanja que causaba muescas triangulares negras en curvas
 	rp.set_meta("tipo_via", int(tipo))
 	rp.set_meta("es_trocha", tipo == TipoVia.TROCHA)
@@ -4069,8 +4083,10 @@ func _aplicar_tipo_via_a_punto(rp: RoadPoint, tipo: TipoVia) -> void:
 			rp.shoulder_width_r = 0.8
 
 	# Superficie elegida en el selector lateral del editor (0 = asfalto estándar)
-	if superficie_via_actual > 0:
+	if aplicar_superficie_actual and superficie_via_actual > 0:
 		rp.set_meta("superficie_via", superficie_via_actual)
+	if rp.auto_lanes or rp.lanes.size() != rp.traffic_dir.size():
+		rp.assign_lanes()
 
 func _asegurar_recursos_trocha() -> void:
 	if not _mat_trocha_via and ResourceLoader.exists(RUTA_MATERIAL_TROCHA):
@@ -6361,6 +6377,14 @@ func serializar_carreteras() -> Array:
 		if tr_dir != 0: d_rp["transicion_dir"] = tr_dir
 		if bool(rp.get_meta("trazo_recto", false)): d_rp["trazo_recto"] = true
 		if bool(rp.get_meta("es_rotonda", false)): d_rp["es_rotonda"] = true
+		if bool(rp.get_meta("rotacion_manual", false)):
+			d_rp["rotacion_manual"] = true
+			d_rp["angulo_manual_y"] = _r3(float(rp.get_meta("angulo_manual_y", rp.rotation.y)))
+		if not rp.traffic_dir.is_empty():
+			var tdir_arr: Array = []
+			for td in rp.traffic_dir:
+				tdir_arr.append(int(td))
+			d_rp["traffic_dir"] = tdir_arr
 		puntos_data.append(d_rp)
 
 	var inter_data: Array = []
@@ -6451,7 +6475,13 @@ func deserializar_carreteras(datos: Array) -> void:
 		else:
 			faltan_tangentes = true
 		var tipo_v := int(item.get("tipo_via", 0)) as TipoVia
-		_aplicar_tipo_via_a_punto(rp, tipo_v)
+		_aplicar_tipo_via_a_punto(rp, tipo_v, false)
+		if item.has("traffic_dir") and item["traffic_dir"] is Array and not (item["traffic_dir"] as Array).is_empty():
+			var dirs_saved: Array[RoadPoint.LaneDir] = []
+			for td_val in item["traffic_dir"]:
+				dirs_saved.append(int(td_val) as RoadPoint.LaneDir)
+			rp.traffic_dir = dirs_saved
+		rp.assign_lanes()
 		var off_y := float(item.get("offset_y", 0.0))
 		if absf(off_y) > 0.001:
 			rp.set_meta("offset_y", off_y)
@@ -6472,6 +6502,9 @@ func deserializar_carreteras(datos: Array) -> void:
 			rp.set_meta("trazo_recto", true)
 		if bool(item.get("es_rotonda", false)):
 			rp.set_meta("es_rotonda", true)
+		if bool(item.get("rotacion_manual", false)):
+			rp.set_meta("rotacion_manual", true)
+			rp.set_meta("angulo_manual_y", float(item.get("angulo_manual_y", rp.rotation.y)))
 		_puntos_creados.append(rp)
 		mapa_rps[nombre_item] = rp
 		mapa_datos_rps[nombre_item] = item

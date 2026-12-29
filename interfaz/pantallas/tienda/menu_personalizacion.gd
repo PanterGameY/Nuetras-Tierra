@@ -63,6 +63,10 @@ var is_dragging_cam_slider: bool = false
 
 # Nuevos controles para el menú de categorías principal
 var container_menu_categorias: VBoxContainer = null
+var _destino_color_picker: String = "carroceria" # "carroceria" | "rines" | "caucho_llanta" | "texto_llanta"
+var _bar_destino_color: HBoxContainer = null
+var _lbl_destino_color: Label = null
+var _panel_texto_llanta: PanelContainer = null
 var btn_volver_menu_principal: Button = null
 
 # Pintura selector de canales
@@ -830,8 +834,234 @@ func _cambiar_tab(index: int) -> void:
 				btn.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
 
 func _on_color_changed(color: Color) -> void:
+	if _destino_color_picker == "rines":
+		if customizer_ref and customizer_ref.has_method("aplicar_color_rines"):
+			var met_r: float = float(customizer_ref.rims_metallic_actual) if "rims_metallic_actual" in customizer_ref else 0.80
+			var rgh_r: float = float(customizer_ref.rims_roughness_actual) if "rims_roughness_actual" in customizer_ref else 0.20
+			customizer_ref.aplicar_color_rines(color, met_r, rgh_r)
+		return
+	elif _destino_color_picker == "caucho_llanta":
+		var sn_c: Node = _obtener_setup_llantas_activo()
+		if sn_c and sn_c.has_method("set_color_caucho_llanta"):
+			sn_c.call("set_color_caucho_llanta", color)
+		return
+	elif _destino_color_picker == "texto_llanta":
+		var sn_t: Node = _obtener_setup_llantas_activo()
+		if sn_t:
+			if sn_t.has_method("set_texto_visible_llanta"):
+				sn_t.call("set_texto_visible_llanta", true)
+			if sn_t.has_method("set_color_texto_llanta"):
+				sn_t.call("set_color_texto_llanta", color)
+		return
 	color_seleccionado = color
 	_aplicar_cambios()
+
+
+func _obtener_setup_llantas_activo() -> Node:
+	if customizer_ref and is_instance_valid(customizer_ref.get_parent()):
+		var veh := customizer_ref.get_parent()
+		var pn_scr := preload("res://codigo/entidades/vehiculo/PersonalizadorNeumaticos.gd")
+		return pn_scr.obtener_o_crear(veh)
+	return null
+
+
+func _abrir_color_picker_para(destino: String, titulo: String, color_inicial: Color) -> void:
+	_destino_color_picker = destino
+	if _panel_texto_llanta:
+		_panel_texto_llanta.visible = false
+	if tab_container:
+		tab_container.visible = true
+		_cambiar_tab(0) # Pestaña Pintura donde vive el ColorWheelPicker reutilizado
+	if card_sliders:
+		card_sliders.visible = false
+	if color_picker:
+		color_picker.visible = true
+		color_picker.set_color_hsv(color_inicial.h, color_inicial.s, color_inicial.v)
+	_mostrar_barra_retorno_color(destino != "carroceria", titulo)
+
+
+func _mostrar_barra_retorno_color(visible_bar: bool, titulo: String = "") -> void:
+	if not visible_bar:
+		if is_instance_valid(_bar_destino_color):
+			_bar_destino_color.visible = false
+		return
+	if not is_instance_valid(_bar_destino_color) and color_picker:
+		var vbox_p := color_picker.get_parent()
+		if vbox_p:
+			_bar_destino_color = HBoxContainer.new()
+			_bar_destino_color.name = "BarDestinoColor"
+			_bar_destino_color.add_theme_constant_override("separation", 10)
+			_lbl_destino_color = Label.new()
+			_lbl_destino_color.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_lbl_destino_color.add_theme_font_size_override("font_size", 20)
+			_lbl_destino_color.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.98))
+			_bar_destino_color.add_child(_lbl_destino_color)
+			var btn_vol := Button.new()
+			btn_vol.text = "← VOLVER A RUEDAS"
+			btn_vol.focus_mode = Control.FOCUS_NONE
+			btn_vol.custom_minimum_size = Vector2(190, 44)
+			btn_vol.add_theme_font_size_override("font_size", 16)
+			_estilizar_boton_glass_rin(btn_vol, true)
+			btn_vol.pressed.connect(func():
+				_destino_color_picker = "carroceria"
+				_bar_destino_color.visible = false
+				if tab_container:
+					_cambiar_tab(2) # Volver a Rines/Ruedas
+			)
+			_bar_destino_color.add_child(btn_vol)
+			vbox_p.add_child(_bar_destino_color)
+			vbox_p.move_child(_bar_destino_color, 0)
+	if is_instance_valid(_lbl_destino_color):
+		_lbl_destino_color.text = titulo
+	if is_instance_valid(_bar_destino_color):
+		_bar_destino_color.visible = true
+
+
+func _abrir_panel_texto_llanta() -> void:
+	if not is_instance_valid(_panel_texto_llanta):
+		var pf := get_node_or_null("PanelFondo") as Control
+		if pf == null:
+			return
+		var panel := PanelContainer.new()
+		panel.name = "PanelTextoLlantaIndependiente"
+		panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		panel.offset_left = 18
+		panel.offset_right = -18
+		panel.offset_top = 82
+		panel.offset_bottom = -18
+		var sb_p := StyleBoxFlat.new()
+		sb_p.bg_color = Color(0.06, 0.07, 0.08, 0.96)
+		for side in ["left", "top", "right", "bottom"]:
+			sb_p.set("border_width_" + side, 1)
+		sb_p.border_color = Color(0.78, 0.81, 0.85, 0.24)
+		sb_p.set_corner_radius_all(12)
+		sb_p.content_margin_left = 24
+		sb_p.content_margin_right = 24
+		sb_p.content_margin_top = 22
+		sb_p.content_margin_bottom = 22
+		panel.add_theme_stylebox_override("panel", sb_p)
+
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 18)
+		panel.add_child(vb)
+
+		var hdr := HBoxContainer.new()
+		hdr.add_theme_constant_override("separation", 12)
+		vb.add_child(hdr)
+
+		var lbl_t := Label.new()
+		lbl_t.text = "TEXTO DEL NEUMÁTICO"
+		lbl_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl_t.add_theme_font_size_override("font_size", 26)
+		lbl_t.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.98))
+		hdr.add_child(lbl_t)
+
+		var btn_cerrar := Button.new()
+		btn_cerrar.text = "← VOLVER"
+		btn_cerrar.focus_mode = Control.FOCUS_NONE
+		btn_cerrar.custom_minimum_size = Vector2(140, 48)
+		btn_cerrar.add_theme_font_size_override("font_size", 18)
+		_estilizar_boton_glass_rin(btn_cerrar, false)
+		btn_cerrar.pressed.connect(func():
+			panel.visible = false
+			var ctb := get_node_or_null("PanelFondo/CustomTabBar") as Control
+			if ctb:
+				ctb.visible = true
+			if tab_container:
+				tab_container.visible = true
+				_cambiar_tab(2)
+		)
+		hdr.add_child(btn_cerrar)
+
+		var lbl_desc := Label.new()
+		lbl_desc.text = "Escribe el texto que aparecerá moldeado en el flanco de las 6 ruedas (máx. 18 caracteres)."
+		lbl_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl_desc.add_theme_font_size_override("font_size", 18)
+		lbl_desc.add_theme_color_override("font_color", Color(0.82, 0.85, 0.89, 0.82))
+		vb.add_child(lbl_desc)
+
+		# Campo de texto grande y cómodo para móvil
+		var input_big := LineEdit.new()
+		input_big.name = "InputTextoLlantaBig"
+		input_big.placeholder_text = "NUESTRA TIERRA"
+		input_big.text = "NUESTRA TIERRA"
+		input_big.max_length = 18
+		input_big.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		input_big.custom_minimum_size = Vector2(0, 74)
+		input_big.add_theme_font_size_override("font_size", 28)
+		if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf"):
+			input_big.add_theme_font_override("font", load("res://recursos/fonts/Moderniz.otf"))
+		var sb_in := StyleBoxFlat.new()
+		sb_in.bg_color = Color(0.09, 0.10, 0.12, 0.94)
+		for side in ["left", "top", "right", "bottom"]:
+			sb_in.set("border_width_" + side, 2)
+		sb_in.border_color = Color(0.88, 0.68, 0.28, 0.65)
+		sb_in.set_corner_radius_all(10)
+		input_big.add_theme_stylebox_override("normal", sb_in)
+		input_big.add_theme_stylebox_override("focus", sb_in)
+		vb.add_child(input_big)
+
+		var btn_aplicar := Button.new()
+		btn_aplicar.text = "APLICAR TEXTO"
+		btn_aplicar.focus_mode = Control.FOCUS_NONE
+		btn_aplicar.custom_minimum_size = Vector2(0, 62)
+		btn_aplicar.add_theme_font_size_override("font_size", 22)
+		_estilizar_boton_glass_rin(btn_aplicar, true)
+		btn_aplicar.pressed.connect(func():
+			var sn: Node = _obtener_setup_llantas_activo()
+			if sn and sn.has_method("set_texto_llanta"):
+				sn.call("set_texto_llanta", input_big.text)
+		)
+		vb.add_child(btn_aplicar)
+
+		var btn_color_txt := Button.new()
+		btn_color_txt.text = "COLOR DEL TEXTO"
+		btn_color_txt.focus_mode = Control.FOCUS_NONE
+		btn_color_txt.custom_minimum_size = Vector2(0, 62)
+		btn_color_txt.add_theme_font_size_override("font_size", 20)
+		_estilizar_boton_glass_rin(btn_color_txt, false)
+		btn_color_txt.pressed.connect(func():
+			var ctb := get_node_or_null("PanelFondo/CustomTabBar") as Control
+			if ctb:
+				ctb.visible = true
+			var sn: Node = _obtener_setup_llantas_activo()
+			var col_ini := Color(0.175, 0.185, 0.200, 1.0)
+			if sn and sn.has_method("obtener_config_llanta"):
+				col_ini = sn.call("obtener_config_llanta").get("color_texto", col_ini)
+			_abrir_color_picker_para("texto_llanta", "COLOR DEL TEXTO DEL NEUMÁTICO", col_ini)
+		)
+		vb.add_child(btn_color_txt)
+
+		var btn_quitar := Button.new()
+		btn_quitar.text = "QUITAR TEXTO"
+		btn_quitar.focus_mode = Control.FOCUS_NONE
+		btn_quitar.custom_minimum_size = Vector2(0, 58)
+		btn_quitar.add_theme_font_size_override("font_size", 20)
+		var sb_q := StyleBoxFlat.new()
+		sb_q.bg_color = Color(0.20, 0.08, 0.08, 0.90)
+		for side in ["left", "top", "right", "bottom"]:
+			sb_q.set("border_width_" + side, 1)
+		sb_q.border_color = Color(0.78, 0.28, 0.26, 0.95)
+		sb_q.set_corner_radius_all(10)
+		btn_quitar.add_theme_stylebox_override("normal", sb_q)
+		btn_quitar.add_theme_stylebox_override("hover", sb_q)
+		btn_quitar.add_theme_stylebox_override("pressed", sb_q)
+		btn_quitar.pressed.connect(func():
+			var sn: Node = _obtener_setup_llantas_activo()
+			if sn and sn.has_method("set_texto_visible_llanta"):
+				sn.call("set_texto_visible_llanta", false)
+		)
+		vb.add_child(btn_quitar)
+
+		pf.add_child(panel)
+		_panel_texto_llanta = panel
+
+	if tab_container:
+		tab_container.visible = false
+	var ctb_open := get_node_or_null("PanelFondo/CustomTabBar") as Control
+	if ctb_open:
+		ctb_open.visible = false
+	_panel_texto_llanta.visible = true
 
 func _on_material_changed(_val = null) -> void:
 	_aplicar_cambios()
@@ -1159,6 +1389,48 @@ func _generar_opciones() -> void:
 			_slider_rim_camber.value = 0.0
 		)
 		stance_vbox.add_child(btn_reset_stance)
+
+		# ── Botón independiente: COLOR RINES (reutiliza ColorWheelPicker de Pintura) ──
+		var card_color_rin := _crear_tarjeta_seccion("Color de Rines", rines_vbox)
+		var btn_color_rines := Button.new()
+		btn_color_rines.text = "PERSONALIZAR COLOR DE RINES"
+		btn_color_rines.focus_mode = Control.FOCUS_NONE
+		btn_color_rines.custom_minimum_size = Vector2(0, 56)
+		btn_color_rines.add_theme_font_size_override("font_size", 19)
+		_estilizar_boton_glass_rin(btn_color_rines, true)
+		btn_color_rines.pressed.connect(func():
+			var col_r: Color = customizer_ref.rims_color_actual if customizer_ref else Color(0.95, 0.96, 0.98)
+			_abrir_color_picker_para("rines", "COLOR DE RINES", col_r)
+		)
+		card_color_rin.add_child(btn_color_rines)
+
+		# ── Sección independiente: NEUMÁTICOS (Tono neumático + Texto en sub-panel amplio) ──
+		var card_neumaticos := _crear_tarjeta_seccion("Neumáticos", rines_vbox)
+		var btn_tono_neumatico := Button.new()
+		btn_tono_neumatico.text = "TONO DEL NEUMÁTICO"
+		btn_tono_neumatico.focus_mode = Control.FOCUS_NONE
+		btn_tono_neumatico.custom_minimum_size = Vector2(0, 56)
+		btn_tono_neumatico.add_theme_font_size_override("font_size", 19)
+		_estilizar_boton_glass_rin(btn_tono_neumatico, false)
+		btn_tono_neumatico.pressed.connect(func():
+			var sn: Node = _obtener_setup_llantas_activo()
+			var col_c := Color(0.110, 0.118, 0.130, 1.0)
+			if sn and sn.has_method("obtener_config_llanta"):
+				col_c = sn.call("obtener_config_llanta").get("color_caucho", col_c)
+			_abrir_color_picker_para("caucho_llanta", "TONO DEL NEUMÁTICO", col_c)
+		)
+		card_neumaticos.add_child(btn_tono_neumatico)
+
+		var btn_texto_neumatico := Button.new()
+		btn_texto_neumatico.text = "TEXTO DEL NEUMÁTICO"
+		btn_texto_neumatico.focus_mode = Control.FOCUS_NONE
+		btn_texto_neumatico.custom_minimum_size = Vector2(0, 56)
+		btn_texto_neumatico.add_theme_font_size_override("font_size", 19)
+		_estilizar_boton_glass_rin(btn_texto_neumatico, true)
+		btn_texto_neumatico.pressed.connect(func():
+			_abrir_panel_texto_llanta()
+		)
+		card_neumaticos.add_child(btn_texto_neumatico)
 
 		_actualizar_estilo_botones_rin(customizer_ref.modelo_rines if customizer_ref else "original")
 		_actualizar_estilo_color_rines(customizer_ref.rims_color_actual if customizer_ref else Color(0.95, 0.96, 0.98))
@@ -1546,10 +1818,44 @@ func _inicializar_nueva_ui_objetos() -> void:
 func _formatear_nombre_pieza(raw_name: String) -> String:
 	var n := raw_name.strip_edges().to_lower()
 	n = n.replace("_ok", "").replace(" ok", "").replace("accesorio_", "").replace("accesorios ", "")
+	# Nombres limpios para piezas de la Ken T800 Grua (ASCII sin tildes para Moderniz.otf)
+	if n.begins_with("grua_"):
+		if "carroceria_trasera" in n: return "CARROCERIA TRASERA GRUA"
+		if "torre_estructura" in n: return "ESTRUCTURA TORRE GRUA"
+		if "torreta_luces" in n: return "BARRA DE LUCES"
+		if "cromados" in n: return "CROMADOS GRUA"
+		if "pluma_etapa1" in n: return "PLUMA PRINCIPAL"
+		if "pluma_etapa2" in n: return "PLUMA INTERMEDIA"
+		if "pluma_etapa3" in n: return "PLUMA PUNTA"
+		if "ganchos" in n: return "GANCHOS Y PASTECAS"
+		if "underlift" in n: return "UNDERLIFT TRASERO"
+		if "estabilizadores" in n: return "ESTABILIZADORES"
+		if "pluma_collar" in n: return "COLLAR DE PLUMA"
+		if "cabeza_" in n: return "CABEZAL DE POLEAS"
+		if "polea_" in n: return "POLEA SUPERIOR"
+		if "pasteca_" in n: return "PASTECA DE GANCHO"
+		if "gancho_" in n: return "GANCHO FORJADO"
+		if "winche_" in n: return "WINCHE"
+		if "underlift_torre" in n: return "TORRE UNDERLIFT"
+		if "underlift_pluma" in n: return "BRAZO UNDERLIFT"
+		if "underlift_stinger" in n: return "EXTENSION UNDERLIFT"
+		if "underlift_barra" in n: return "BARRA UNDERLIFT"
+		if "horquilla_" in n: return "HORQUILLA REMOLQUE"
+		if "estab_" in n: return "ESTABILIZADOR"
+		if "gabinete" in n or "caja" in n: return "CAJA HERRAMIENTAS"
+		if "plataforma" in n or "deck" in n or "piso" in n: return "PLATAFORMA GRUA"
+		if "arco" in n or "torre" in n or "cabecera" in n: return "ESTRUCTURA GRUA"
+		if "barra_luz" in n or "baliza" in n or "torreta" in n: return "BARRA DE LUCES"
+		if "defensa" in n or "bumper" in n: return "DEFENSA GRUA"
+		if "cuerpo" in n or "lateral" in n or "panel" in n or "costado" in n: return "CARROCERIA GRUA"
+		return "PIEZA GRUA"
+	# Nombres crudos de Blender / exportaciones genericas
+	if n.begins_with("sin nombre") or n.begins_with("cube.") or n.begins_with("plane.") or n.begins_with("cylinder.") or n.begins_with("object_"):
+		return "DETALLE EXTERIOR"
 	var lado := ""
-	if "_izq" in n or "izq" in n or "_fl" in n or "_rl" in n or "left" in n or "_l" in n.right(2):
+	if "_izq" in n or "izq" in n or "_fl" in n or "_rl" in n or "left" in n or n.ends_with("_l") or n.ends_with("_i"):
 		lado = " (IZQ)"
-	elif "_der" in n or "der" in n or "_fr" in n or "_rr" in n or "right" in n or "_r" in n.right(2) or n.ends_with("d"):
+	elif "_der" in n or "der" in n or "_fr" in n or "_rr" in n or "right" in n or n.ends_with("_r") or n.ends_with("_d"):
 		if "parachoquesd" in raw_name.to_lower():
 			return "PARACHOQUES DELANTERO"
 		lado = " (DER)"
@@ -1584,10 +1890,16 @@ func _formatear_nombre_pieza(raw_name: String) -> String:
 		return "LUCES / FAROS"
 	if "glass" in n or "vidrio" in n or "windshield" in n or "parabrisas" in n or "ventana" in n:
 		return "VIDRIOS"
+	if "filtro" in n or "airfilter" in n or "air_filter" in n:
+		return "FILTRO DE AIRE" + lado
+	if "estrib" in n or "step" in n or "escalera" in n:
+		return "ESTRIBOS" + lado
+	if "visera" in n or "visor" in n:
+		return "VISERA"
 	if "antena" in n:
 		return "ANTENA"
 	if "tanque" in n or "tank" in n:
-		return "TANQUES"
+		return "TANQUES" + lado
 	if "pendejos" in n:
 		return "ACCESORIOS EXTRAS"
 	return n.replace("_", " ").to_upper().replace("Á", "A").replace("É", "E").replace("Í", "I").replace("Ó", "O").replace("Ú", "U")
@@ -1595,9 +1907,11 @@ func _formatear_nombre_pieza(raw_name: String) -> String:
 func _clasificar_pieza(nombre_formateado: String) -> int:
 	if "CARROCERIA" in nombre_formateado or "CAPO" in nombre_formateado or "PUERTA" in nombre_formateado or "TECHO" in nombre_formateado or "COMPUERTA" in nombre_formateado:
 		return 0
-	if "PARACHOQUES" in nombre_formateado or "PARRILLA" in nombre_formateado or "GUARDAFANGO" in nombre_formateado or "ESPEJOS" in nombre_formateado or "VIDRIOS" in nombre_formateado:
+	if "PARACHOQUES" in nombre_formateado or "PARRILLA" in nombre_formateado or "GUARDAFANGO" in nombre_formateado or "ESPEJOS" in nombre_formateado or "VIDRIOS" in nombre_formateado or "VISERA" in nombre_formateado or "ESTRIBOS" in nombre_formateado:
 		return 1
-	return 2
+	if "GRUA" in nombre_formateado or "PLUMA" in nombre_formateado or "UNDERLIFT" in nombre_formateado or "GANCHO" in nombre_formateado or "PASTECA" in nombre_formateado or "POLEA" in nombre_formateado or "WINCHE" in nombre_formateado or "ESTABILIZADOR" in nombre_formateado or "HORQUILLA" in nombre_formateado:
+		return 2
+	return 3
 
 var _fila_copiar_pegar: HBoxContainer = null
 var _btn_copiar_color: Button = null
@@ -1643,6 +1957,44 @@ func _abrir_pintura_general_completa() -> void:
 	_actualizar_estilo_btn_cromado()
 	_update_labels()
 
+func _abrir_pintura_grua_trasera() -> void:
+	if not customizer_ref or not customizer_ref.has_method("get_grua_atlas_slot_idx"):
+		return
+	var slot_g: int = int(customizer_ref.call("get_grua_atlas_slot_idx"))
+	if slot_g < 0:
+		return
+	_reproducir_sonido_seleccion()
+	customizer_ref.desactivar_xray()
+	mesh_seleccionado_actual = null
+	index_material_seleccionado = -1
+	slot_color_seleccionado = slot_g
+	if scroll_objetos: scroll_objetos.visible = false
+	if is_instance_valid(_panel_selector_pieza): _panel_selector_pieza.visible = false
+	if container_materiales_objeto: container_materiales_objeto.visible = false
+	if btn_volver_objetos: btn_volver_objetos.visible = true
+	var col: Color = customizer_ref.grua_color_actual if "grua_color_actual" in customizer_ref else customizer_ref.color_actual
+	color_seleccionado = col
+	if color_picker:
+		color_picker.set_color_hsv(col.h, col.s, max(col.v, 0.9))
+		color_picker.visible = true
+	if color_preview:
+		color_preview.color = col
+		color_preview.visible = true
+	if is_instance_valid(btn_cromado):
+		btn_cromado.visible = true
+	if is_instance_valid(_fila_copiar_pegar):
+		_fila_copiar_pegar.visible = true
+		_actualizar_estilo_pegar_color()
+	if btn_configurar:
+		btn_configurar.visible = true
+	if card_sliders:
+		card_sliders.visible = false
+	if slider_metallic and "grua_metallic_actual" in customizer_ref: slider_metallic.value = customizer_ref.grua_metallic_actual
+	if slider_roughness and "grua_roughness_actual" in customizer_ref: slider_roughness.value = customizer_ref.grua_roughness_actual
+	if slider_specular and "grua_specular_actual" in customizer_ref: slider_specular.value = customizer_ref.grua_specular_actual
+	_actualizar_estilo_btn_cromado()
+	_update_labels()
+
 func _refrescar_lista_objetos() -> void:
 	if not vbox_objetos or not customizer_ref:
 		return
@@ -1678,7 +2030,55 @@ func _refrescar_lista_objetos() -> void:
 	btn_todo.pressed.connect(_abrir_pintura_general_completa)
 	vbox_objetos.add_child(btn_todo)
 
-	var grupos: Array = [[], [], []]
+	# Controles dedicados para pintar la grúa trasera independiente o sincronizada con la cabina
+	if customizer_ref.has_method("tiene_grua_atlas") and bool(customizer_ref.call("tiene_grua_atlas")):
+		var fila_grua := HBoxContainer.new()
+		fila_grua.add_theme_constant_override("separation", 10)
+		vbox_objetos.add_child(fila_grua)
+
+		var btn_grua := Button.new()
+		btn_grua.text = "GRUA TRASERA (INDEP.)"
+		btn_grua.focus_mode = Control.FOCUS_NONE
+		btn_grua.custom_minimum_size = Vector2(0, 64)
+		btn_grua.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if font: btn_grua.add_theme_font_override("font", font)
+		btn_grua.add_theme_font_size_override("font_size", 20)
+		var sb_g := StyleBoxFlat.new()
+		sb_g.bg_color = Color(0.09, 0.10, 0.12, 0.92)
+		sb_g.set_border_width_all(1)
+		sb_g.border_color = Color(0.88, 0.68, 0.28, 0.85)
+		sb_g.set_corner_radius_all(10)
+		btn_grua.add_theme_stylebox_override("normal", sb_g)
+		btn_grua.add_theme_stylebox_override("hover", sb_g)
+		btn_grua.add_theme_stylebox_override("pressed", sb_g)
+		btn_grua.add_theme_color_override("font_color", Color(0.92, 0.94, 0.96, 0.98))
+		btn_grua.pressed.connect(_abrir_pintura_grua_trasera)
+		fila_grua.add_child(btn_grua)
+
+		var es_indep: bool = bool(customizer_ref.get("grua_color_independiente"))
+		if es_indep:
+			var btn_sync := Button.new()
+			btn_sync.text = "UNIR CABINA"
+			btn_sync.focus_mode = Control.FOCUS_NONE
+			btn_sync.custom_minimum_size = Vector2(180, 64)
+			if font: btn_sync.add_theme_font_override("font", font)
+			btn_sync.add_theme_font_size_override("font_size", 18)
+			var sb_s := StyleBoxFlat.new()
+			sb_s.bg_color = Color(0.14, 0.16, 0.20, 0.92)
+			sb_s.set_border_width_all(1)
+			sb_s.border_color = Color(0.78, 0.81, 0.85, 0.30)
+			sb_s.set_corner_radius_all(10)
+			btn_sync.add_theme_stylebox_override("normal", sb_s)
+			btn_sync.add_theme_stylebox_override("hover", sb_s)
+			btn_sync.add_theme_stylebox_override("pressed", sb_s)
+			btn_sync.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
+			btn_sync.pressed.connect(func():
+				customizer_ref.call("set_grua_color_independiente", false)
+				_refrescar_lista_objetos()
+			)
+			fila_grua.add_child(btn_sync)
+
+	var grupos: Array = [[], [], [], []]
 	for mesh in customizer_ref.meshes_detectados:
 		if not is_instance_valid(mesh):
 			continue
@@ -1686,8 +2086,8 @@ func _refrescar_lista_objetos() -> void:
 		var cat_idx := _clasificar_pieza(label_limpio)
 		grupos[cat_idx].append({"mesh": mesh, "label": label_limpio})
 
-	var titulos := ["CARROCERIA Y CABINA", "EXTERIOR Y PARACHOQUES", "ACCESORIOS Y DETALLES"]
-	for g_idx in range(3):
+	var titulos := ["CARROCERIA Y CABINA", "EXTERIOR Y PARACHOQUES", "SISTEMA DE GRUA", "ACCESORIOS Y DETALLES"]
+	for g_idx in range(4):
 		var items: Array = grupos[g_idx]
 		if items.is_empty():
 			continue

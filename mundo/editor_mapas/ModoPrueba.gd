@@ -13,9 +13,9 @@ const RUTA_FUENTE_MODERNIZ := "res://recursos/fonts/Moderniz.otf"
 const RUTA_MENU_PERSONALIZACION := "res://interfaz/pantallas/tienda/MenuPersonalizacion.tscn"
 const VEHICULOS_GARAJE := [
 	{"nombre": "T800 Alargada", "categoria": "TRACTOMULA", "ruta": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn"},
+	{"nombre": "Ken T800 Grua", "categoria": "GRUA PESADA", "ruta": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua.tscn"},
 	{"nombre": "Chevrolet Kodiak", "categoria": "CAMIÓN", "ruta": "res://modelos3d/vehiculos/tractomulas/cabezotes/KODIAK/kodiak.tscn"},
 	{"nombre": "Chevrolet NPR", "categoria": "CAMIÓN LIGERO", "ruta": "res://modelos3d/vehiculos/NPR/npr.tscn"},
-	{"nombre": "Marcopolo G8 1200", "categoria": "BUS", "ruta": "res://modelos3d/vehiculos/Buses/MarcopoloG8-1200/MarcopoloG8-1200.tscn"},
 	{"nombre": "Renault Duster", "categoria": "SUV", "ruta": "res://modelos3d/vehiculos/automoviles/Duster/duster.tscn"},
 	{"nombre": "Chevrolet Spark", "categoria": "AUTOMÓVIL", "ruta": "res://modelos3d/vehiculos/automoviles/Mespark/mespark.tscn"},
 ]
@@ -43,6 +43,122 @@ var _garaje_activo: Node3D = null
 var _mouse_mode_previo: int = Input.MOUSE_MODE_VISIBLE
 var _sonido_ambiental: Node = null
 
+# Persistencia local por mapa (BaseDatosMapas)
+const INTERVALO_AUTOGUARDADO_MAPA := 10.0
+var _persistencia_activa: bool = false
+var _mapa_db_key: String = ""
+var _mapa_ruta: String = ""
+var _mapa_nombre: String = ""
+var _estado_guardado_inicial: Dictionary = {}
+var _timer_autoguardado: float = 0.0
+
+func configurar_persistencia_mapa(map_key: String, ruta_mapa: String, nombre_mapa: String) -> void:
+	_mapa_db_key = map_key.strip_edges()
+	_mapa_ruta = ruta_mapa
+	_mapa_nombre = nombre_mapa
+	_persistencia_activa = not _mapa_db_key.is_empty()
+	_estado_guardado_inicial = {}
+	_timer_autoguardado = 0.0
+	if _persistencia_activa:
+		var db := get_node_or_null("/root/BaseDatosMapas")
+		if db and db.has_method("obtener_estado_mapa"):
+			_estado_guardado_inicial = db.call("obtener_estado_mapa", _mapa_db_key)
+			if not _estado_guardado_inicial.is_empty():
+				print("[ModoPrueba] Estado previo cargado desde BaseDatosMapas para '%s'." % _mapa_db_key)
+
+func guardar_estado_mapa_actual() -> void:
+	if not _persistencia_activa or not en_prueba or _mapa_db_key.is_empty():
+		return
+	var db := get_node_or_null("/root/BaseDatosMapas")
+	if db and db.has_method("capturar_y_guardar_desde_escena"):
+		db.call(
+			"capturar_y_guardar_desde_escena",
+			_mapa_db_key,
+			_mapa_ruta,
+			_mapa_nombre,
+			_nodo_padre_ref,
+			_instancia_jugador,
+			_instancia_vehiculo
+		)
+
+func reiniciar_estado_mapa_guardado() -> void:
+	if _mapa_db_key.is_empty():
+		return
+	var db := get_node_or_null("/root/BaseDatosMapas")
+	if db and db.has_method("eliminar_estado_mapa"):
+		db.call("eliminar_estado_mapa", _mapa_db_key)
+	_estado_guardado_inicial = {}
+
+func _notification(what: int) -> void:
+	if not _persistencia_activa or not en_prueba:
+		return
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_EXIT_TREE:
+		guardar_estado_mapa_actual()
+
+func _aplicar_estado_entorno_guardado(nodo_padre: Node3D) -> void:
+	if not _persistencia_activa or _estado_guardado_inicial.is_empty():
+		return
+	if _estado_guardado_inicial.has("hora_dia") and is_instance_valid(nodo_padre):
+		var sol := nodo_padre.find_child("ControladorSolLuna", true, false)
+		if sol and "hora_actual" in sol:
+			var hora := float(_estado_guardado_inicial["hora_dia"])
+			if not is_nan(hora) and not is_inf(hora):
+				sol.set("hora_actual", clampf(hora, 0.0, 24.0))
+	if _estado_guardado_inicial.has("vehiculo") and _estado_guardado_inicial["vehiculo"] is Dictionary:
+		var vd: Dictionary = _estado_guardado_inicial["vehiculo"]
+		if vd.has("combustible"):
+			var inp := get_node_or_null("/root/InputVehiculo")
+			if inp and "combustible" in inp:
+				var comb := float(vd["combustible"])
+				if not is_nan(comb) and not is_inf(comb):
+					inp.set("combustible", clampf(comb, 0.0, 100.0))
+
+func _posicion_restauracion_valida(nodo_padre: Node3D, pos: Vector3, spawn_origin: Vector3 = Vector3.ZERO) -> bool:
+	if is_nan(pos.x) or is_nan(pos.y) or is_nan(pos.z) or is_inf(pos.x) or is_inf(pos.y) or is_inf(pos.z):
+		return false
+	if pos.y < -60.0:
+		return false
+	# Descartar posición corrupta (0,0,0) guardada al salir cuando los nodos ya estaban fuera del árbol
+	if pos.distance_squared_to(Vector3.ZERO) < 0.04 and spawn_origin.distance_squared_to(Vector3.ZERO) > 25.0:
+		return false
+	var tiene_terreno := false
+	var ctrl_terr = nodo_padre.find_child("ControladorTerreno", true, false)
+	if ctrl_terr and "terrain" in ctrl_terr and is_instance_valid(ctrl_terr.terrain) and ctrl_terr.terrain.data:
+		var h_terr: float = ctrl_terr.terrain.data.get_height(pos)
+		if not is_nan(h_terr) and not is_inf(h_terr):
+			tiene_terreno = true
+	if tiene_terreno:
+		return true
+	var space: PhysicsDirectSpaceState3D = nodo_padre.get_world_3d().direct_space_state if nodo_padre.get_world_3d() else null
+	if space:
+		var q := PhysicsRayQueryParameters3D.create(pos + Vector3(0.0, 20.0, 0.0), pos - Vector3(0.0, 20.0, 0.0))
+		if not space.intersect_ray(q).is_empty():
+			return true
+	return false
+
+func _ajustar_y_restauracion_segura(nodo_padre: Node3D, pos: Vector3, margen_altura: float = 0.25) -> float:
+	var y_final: float = pos.y
+	# 1. Evitar caer por debajo del terreno (si no es un hueco/túnel)
+	var ctrl_terr = nodo_padre.find_child("ControladorTerreno", true, false)
+	if ctrl_terr and "terrain" in ctrl_terr and is_instance_valid(ctrl_terr.terrain) and ctrl_terr.terrain.data:
+		var es_hueco := bool(ctrl_terr.terrain.data.get_control_hole(pos))
+		if not es_hueco:
+			var h_terr: float = ctrl_terr.terrain.data.get_height(pos)
+			if not is_nan(h_terr) and not is_inf(h_terr) and y_final < h_terr + margen_altura:
+				y_final = h_terr + margen_altura
+	# 2. Raycast corto local (±3m) para apoyarse en carretera/puente sin saltar al techo de un túnel
+	var space: PhysicsDirectSpaceState3D = nodo_padre.get_world_3d().direct_space_state if nodo_padre.get_world_3d() else null
+	if space:
+		var orig := Vector3(pos.x, pos.y + 3.0, pos.z)
+		var dest := Vector3(pos.x, pos.y - 4.0, pos.z)
+		var q := PhysicsRayQueryParameters3D.create(orig, dest)
+		var res := space.intersect_ray(q)
+		if not res.is_empty():
+			var hit_y: float = res["position"].y
+			if y_final < hit_y + margen_altura:
+				y_final = hit_y + margen_altura
+	return y_final
+
 func iniciar_prueba(nodo_padre: Node3D, transform_spawn: Transform3D, _modo_spawn: String = "vehiculo") -> void:
 	if en_prueba:
 		return
@@ -51,8 +167,9 @@ func iniciar_prueba(nodo_padre: Node3D, transform_spawn: Transform3D, _modo_spaw
 
 	# 1. Crear HUD flotante de salida y estado (Glassmorphic)
 	_crear_hud_prueba()
+	_aplicar_estado_entorno_guardado(nodo_padre)
 
-	# 2. Instanciar la tractomula T800_A en el punto de spawn
+	# 2. Instanciar la tractomula T800_A en el punto de spawn o posición guardada
 	_iniciar_t800(nodo_padre, transform_spawn)
 
 	# 3. Instanciar el personaje Jugador al lado de la T800 (puerta del conductor)
@@ -83,29 +200,25 @@ func iniciar_prueba_progresiva(nodo_padre: Node3D, transform_spawn: Transform3D,
 	if on_progreso.is_valid():
 		on_progreso.call(0.05, "PREPARANDO INTERFAZ DE JUEGO...")
 	_crear_hud_prueba()
-	await get_tree().process_frame
+	_aplicar_estado_entorno_guardado(nodo_padre)
 
 	if on_progreso.is_valid():
 		on_progreso.call(0.28, "CARGANDO VEHÍCULO...")
 	await _iniciar_vehiculo_asincrono(nodo_padre, transform_spawn)
-	await get_tree().process_frame
 
 	if on_progreso.is_valid():
 		on_progreso.call(0.55, "CARGANDO PERSONAJE...")
 	_iniciar_jugador(nodo_padre, transform_spawn)
-	await get_tree().process_frame
 
 	if on_progreso.is_valid():
 		on_progreso.call(0.70, "VINCULANDO COLISIONES DEL TERRENO...")
 	_configurar_colision_terreno(nodo_padre, _instancia_jugador)
-	await get_tree().process_frame
 
 	if on_progreso.is_valid():
 		on_progreso.call(0.84, "GENERANDO TRÁFICO Y GPS...")
 	var ctrl_carr = nodo_padre.find_child("ControladorCarreteras", true, false)
 	if ctrl_carr and "road_container" in ctrl_carr and ctrl_carr.road_container:
 		_generar_red_trafico_ia(ctrl_carr.road_container)
-	await get_tree().process_frame
 
 	if on_progreso.is_valid():
 		on_progreso.call(0.95, "INICIANDO AUDIO AMBIENTAL...")
@@ -122,25 +235,27 @@ func _iniciar_vehiculo_asincrono(nodo_padre: Node3D, transform_spawn: Transform3
 	var ruta_veh: String = sel["ruta"]
 	if not ResourceLoader.exists(ruta_veh):
 		ruta_veh = PATH_T800
-	var escena_precargada: Resource = null
-	if ResourceLoader.exists(ruta_veh):
-		var err := ResourceLoader.load_threaded_request(ruta_veh, "", true)
-		if err == OK:
-			var t_lim := Time.get_ticks_msec() + 15000
-			while Time.get_ticks_msec() < t_lim:
-				var st := ResourceLoader.load_threaded_get_status(ruta_veh)
-				if st == ResourceLoader.THREAD_LOAD_LOADED:
-					escena_precargada = ResourceLoader.load_threaded_get(ruta_veh)
-					break
-				elif st == ResourceLoader.THREAD_LOAD_FAILED or st == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
-					break
-				await get_tree().process_frame
+	var net := get_node_or_null("/root/Network")
+	var ya_precargado := net != null and net.has_method("obtener_recurso_precargado") and net.call("obtener_recurso_precargado", ruta_veh) != null
+	if not ya_precargado and ResourceLoader.exists(ruta_veh):
+		var st_ini := ResourceLoader.load_threaded_get_status(ruta_veh)
+		if st_ini != ResourceLoader.THREAD_LOAD_LOADED:
+			# use_sub_threads = false evita deadlocks en Godot 4 cuando varios .tres comparten la misma textura
+			var err := ResourceLoader.load_threaded_request(ruta_veh, "", false)
+			if err == OK:
+				var t_lim := Time.get_ticks_msec() + 15000
+				while Time.get_ticks_msec() < t_lim:
+					var st := ResourceLoader.load_threaded_get_status(ruta_veh)
+					if st == ResourceLoader.THREAD_LOAD_LOADED or st == ResourceLoader.THREAD_LOAD_FAILED or st == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+						break
+					await get_tree().process_frame
 	_iniciar_t800(nodo_padre, transform_spawn)
-	escena_precargada = null
 
 func finalizar_prueba() -> void:
 	if not en_prueba:
 		return
+	if _persistencia_activa:
+		guardar_estado_mapa_actual()
 	if _en_personalizacion:
 		_cerrar_taller_personalizacion()
 	en_prueba = false
@@ -214,15 +329,18 @@ func finalizar_prueba() -> void:
 	_nodo_padre_ref = null
 	prueba_finalizada.emit()
 
+static var _cache_escenas_mp: Dictionary = {}
+
 const CATALOGO_VEHICULOS_MAPA := {
 	"T800_A": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
 	"T800_Alargada": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
+	"T800_Grua": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua.tscn",
+	"T800Grua": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua.tscn",
 	"T800": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
 	"800_Modular": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
 	"T680": "res://modelos3d/vehiculos/tractomulas/cabezotes/T680/T680.tscn",
 	"Kodiak": "res://modelos3d/vehiculos/tractomulas/cabezotes/KODIAK/kodiak.tscn",
 	"NPR": "res://modelos3d/vehiculos/NPR/npr.tscn",
-	"Marcopolo": "res://modelos3d/vehiculos/Buses/MarcopoloG8-1200/MarcopoloG8-1200.tscn",
 	"Duster": "res://modelos3d/vehiculos/automoviles/Duster/duster.tscn",
 	"Mespark": "res://modelos3d/vehiculos/automoviles/Mespark/mespark.tscn",
 	"ToyotaHiace": "res://modelos3d/vehiculos/automoviles/toyota-hiace/hiage.tscn",
@@ -233,8 +351,12 @@ const CATALOGO_VEHICULOS_MAPA := {
 
 func _obtener_vehiculo_seleccionado() -> Dictionary:
 	var id_veh := "T800_A"
+	if _persistencia_activa and _estado_guardado_inicial.has("vehiculo") and _estado_guardado_inicial["vehiculo"] is Dictionary:
+		var id_guardado := str((_estado_guardado_inicial["vehiculo"] as Dictionary).get("modelo_id", "")).strip_edges()
+		if not id_guardado.is_empty():
+			id_veh = id_guardado
 	var du := get_node_or_null("/root/DatosUsuario")
-	if du:
+	if id_veh == "T800_A" and du:
 		if "guardado_player_vehiculo_nombre" in du and str(du.guardado_player_vehiculo_nombre) != "":
 			id_veh = str(du.guardado_player_vehiculo_nombre)
 		elif "vehiculo_actual" in du and str(du.vehiculo_actual) != "":
@@ -258,7 +380,14 @@ func _iniciar_t800(nodo_padre: Node3D, transform_spawn: Transform3D) -> void:
 		push_error("No se encontró la escena de vehículo en: " + ruta_veh)
 		return
 
-	var escena_veh = load(ruta_veh) as PackedScene
+	var escena_veh: PackedScene = _cache_escenas_mp.get(ruta_veh, null) as PackedScene
+	if escena_veh == null:
+		if ResourceLoader.load_threaded_get_status(ruta_veh) == ResourceLoader.THREAD_LOAD_LOADED:
+			escena_veh = ResourceLoader.load_threaded_get(ruta_veh) as PackedScene
+		else:
+			escena_veh = load(ruta_veh) as PackedScene
+		if escena_veh:
+			_cache_escenas_mp[ruta_veh] = escena_veh
 	if not escena_veh:
 		return
 
@@ -280,9 +409,27 @@ func _iniciar_t800(nodo_padre: Node3D, transform_spawn: Transform3D) -> void:
 	if cust and cust.has_method("cargar_personalizacion"):
 		cust.cargar_personalizacion()
 
-	# Ubicación en el spawn ajustada a la altura real de terreno/carretera
+	# Ubicación en posición guardada del mapa o en el spawn ajustado a terreno/carretera
 	var xf := transform_spawn
-	xf.origin.y = _obtener_altura_suelo_segura(nodo_padre, xf.origin) + 0.45
+	var restauro_veh := false
+	if _persistencia_activa and _estado_guardado_inicial.has("vehiculo") and _estado_guardado_inicial["vehiculo"] is Dictionary:
+		var vd: Dictionary = _estado_guardado_inicial["vehiculo"]
+		var pv = vd.get("posicion", null)
+		if pv is Array and pv.size() >= 3:
+			var pos_v := Vector3(float(pv[0]), float(pv[1]), float(pv[2]))
+			if _posicion_restauracion_valida(nodo_padre, pos_v, transform_spawn.origin):
+				pos_v.y = _ajustar_y_restauracion_segura(nodo_padre, pos_v, 0.30)
+				xf.origin = pos_v
+				var rv = vd.get("rotacion", null)
+				if rv is Array and rv.size() >= 3:
+					var rot_v := Vector3(float(rv[0]), float(rv[1]), float(rv[2]))
+					if not is_nan(rot_v.x) and not is_nan(rot_v.y) and not is_nan(rot_v.z):
+						xf.basis = Basis.from_euler(rot_v)
+				restauro_veh = true
+			else:
+				print("[ModoPrueba] Posición guardada del vehículo fuera del terreno/vacío %s; usando punto de spawn." % str(pos_v))
+	if not restauro_veh:
+		xf.origin.y = _obtener_altura_suelo_segura(nodo_padre, xf.origin) + 0.45
 	_instancia_vehiculo.global_transform = xf
 
 	if _instancia_vehiculo is RigidBody3D:
@@ -301,7 +448,11 @@ func _iniciar_jugador(nodo_padre: Node3D, transform_spawn: Transform3D) -> void:
 		push_error("No se encontró la escena de Jugador en: " + PATH_JUGADOR)
 		return
 
-	var escena_jugador = load(PATH_JUGADOR) as PackedScene
+	var escena_jugador: PackedScene = _cache_escenas_mp.get(PATH_JUGADOR, null) as PackedScene
+	if escena_jugador == null:
+		escena_jugador = load(PATH_JUGADOR) as PackedScene
+		if escena_jugador:
+			_cache_escenas_mp[PATH_JUGADOR] = escena_jugador
 	if not escena_jugador:
 		return
 
@@ -310,22 +461,49 @@ func _iniciar_jugador(nodo_padre: Node3D, transform_spawn: Transform3D) -> void:
 	_instancia_jugador.set_meta("en_modo_prueba", true)
 	nodo_padre.add_child(_instancia_jugador)
 
-	# Posicionar al lado izquierdo de la cabina (puerta del conductor)
-	# En T800_A la ZonaEntrada está en X ~ -1.36, Z ~ -2.53 relativo al origen del camión
-	var fwd := -transform_spawn.basis.z.normalized()
-	var right := transform_spawn.basis.x.normalized()
-	var offset_local := Vector3(-2.6, 0.25, -2.2) # A la izquierda y a la altura de la cabina
-	var pos_jugador := transform_spawn.origin + (right * offset_local.x) + (fwd * -offset_local.z)
-	pos_jugador.y = _obtener_altura_suelo_segura(nodo_padre, Vector3(pos_jugador.x, transform_spawn.origin.y, pos_jugador.z)) + 0.25
+	# Posicionar en estado guardado del mapa o al lado izquierdo de la cabina (puerta del conductor)
+	var restauro_jug := false
+	var volver_a_conducir := false
+	if _persistencia_activa and _estado_guardado_inicial.has("jugador") and _estado_guardado_inicial["jugador"] is Dictionary:
+		var jd: Dictionary = _estado_guardado_inicial["jugador"]
+		var pj = jd.get("posicion", null)
+		if pj is Array and pj.size() >= 3:
+			var pos_j := Vector3(float(pj[0]), float(pj[1]), float(pj[2]))
+			if _posicion_restauracion_valida(nodo_padre, pos_j, transform_spawn.origin):
+				pos_j.y = _ajustar_y_restauracion_segura(nodo_padre, pos_j, 0.18)
+				_instancia_jugador.global_position = pos_j
+				if jd.has("rot_y"):
+					var ry := float(jd["rot_y"])
+					if not is_nan(ry) and not is_inf(ry):
+						_instancia_jugador.rotation.y = ry
+				volver_a_conducir = bool(jd.get("conduciendo", false))
+				restauro_jug = true
+			else:
+				print("[ModoPrueba] Posición guardada del jugador fuera del terreno/vacío %s; usando punto de spawn." % str(pos_j))
 
-	_instancia_jugador.global_position = pos_jugador
-	# Orientar al personaje mirando ligeramente hacia la puerta del camión
-	var rot_y: float = transform_spawn.basis.get_euler().y + deg_to_rad(45.0)
-	_instancia_jugador.rotation.y = rot_y
+	if not restauro_jug:
+		# En T800_A la ZonaEntrada está en X ~ -1.36, Z ~ -2.53 relativo al origen del camión
+		var fwd := -transform_spawn.basis.z.normalized()
+		var right := transform_spawn.basis.x.normalized()
+		var offset_local := Vector3(-2.6, 0.25, -2.2) # A la izquierda y a la altura de la cabina
+		var pos_jugador := transform_spawn.origin + (right * offset_local.x) + (fwd * -offset_local.z)
+		pos_jugador.y = _obtener_altura_suelo_segura(nodo_padre, Vector3(pos_jugador.x, transform_spawn.origin.y, pos_jugador.z)) + 0.25
+
+		_instancia_jugador.global_position = pos_jugador
+		# Orientar al personaje mirando ligeramente hacia la puerta del camión
+		var rot_y: float = transform_spawn.basis.get_euler().y + deg_to_rad(45.0)
+		_instancia_jugador.rotation.y = rot_y
 
 	# Notificar al jugador que el camión está cerca para que se active la interacción si lo desea
 	if is_instance_valid(_instancia_vehiculo) and _instancia_jugador.has_method("notificar_vehiculo_cerca"):
 		_instancia_jugador.notificar_vehiculo_cerca(_instancia_vehiculo)
+
+	if volver_a_conducir and is_instance_valid(_instancia_vehiculo):
+		get_tree().create_timer(0.25).timeout.connect(func():
+			if is_instance_valid(_instancia_jugador) and is_instance_valid(_instancia_vehiculo):
+				if _instancia_jugador.has_method("_subir_al_vehiculo"):
+					_instancia_jugador.call("_subir_al_vehiculo", _instancia_vehiculo)
+		, CONNECT_ONE_SHOT)
 
 func _configurar_colision_terreno(nodo_padre: Node3D, objetivo: Node3D) -> void:
 	if not is_instance_valid(nodo_padre):
@@ -375,9 +553,14 @@ func _obtener_altura_suelo_segura(nodo_padre: Node3D, pos: Vector3) -> float:
 
 	return mejor_y
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if not en_prueba or not is_instance_valid(_nodo_padre_ref):
 		return
+	if _persistencia_activa:
+		_timer_autoguardado += delta
+		if _timer_autoguardado >= INTERVALO_AUTOGUARDADO_MAPA:
+			_timer_autoguardado = 0.0
+			guardar_estado_mapa_actual()
 	# Mantener el clipmap LOD y la colisión de Terrain3D centrados en la cámara y objetivo activos
 	var ctrl_terr = _nodo_padre_ref.find_child("ControladorTerreno", true, false)
 	if ctrl_terr and "terrain" in ctrl_terr and is_instance_valid(ctrl_terr.terrain):
@@ -607,21 +790,14 @@ func _generar_red_trafico_ia(road_container: Node3D) -> void:
 		return
 
 	var max_veh := 8
-	var s_rad := 190.0
-	var d_rad := 260.0
+	var s_rad := 280.0
+	var d_rad := 400.0
 	var traf_on := true
 	var sm := get_node_or_null("/root/SettingsManager")
 	if sm:
 		traf_on = bool(sm.get("trafico_activo"))
 		if sm.has_method("obtener_max_vehiculos_trafico"):
 			max_veh = int(sm.call("obtener_max_vehiculos_trafico"))
-		var dens := int(sm.get("trafico_densidad"))
-		if dens <= 1:
-			s_rad = 150.0
-			d_rad = 210.0
-		elif dens >= 3:
-			s_rad = 240.0
-			d_rad = 320.0
 
 	var traffic_mgr := TrafficNetworkManager3D.new()
 	traffic_mgr.name = "TrafficNetworkManager3D_Prueba"

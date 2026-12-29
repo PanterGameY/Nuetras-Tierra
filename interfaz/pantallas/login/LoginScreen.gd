@@ -354,7 +354,7 @@ func _on_discord_pressed() -> void:
 	var sb := get_node_or_null("/root/SupabaseManager")
 	if sb and sb.has_method("iniciar_sesion_oauth"):
 		_show_loading(true, "Abriendo Discord en el navegador...")
-		_start_auth_timeout("inicio de sesión con Discord")
+		_start_auth_timeout("inicio de sesión con Discord", 180.0)
 		sb.iniciar_sesion_oauth("discord")
 	else:
 		_mostrar_error(label_error_login, "SupabaseManager no está disponible.")
@@ -823,30 +823,69 @@ func _mostrar_secuencia_verificacion(nombre_pj: String, provider: String) -> voi
 	if not is_instance_valid(overlay):
 		return
 
-	# Leer datos reales sincronizados de DatosUsuario (sin sobrescribir con INVITADO_PRUEBA)
-	var nombre_final := _resolver_nombre_cuenta(nombre_pj)
-	var id_mostrar := "001"
-	var nivel_txt := "LVL 0"
-	var monedas_txt := "$ 5.000"
-	var du := get_node_or_null("/root/DatosUsuario")
-	if du:
-		if not str(du.id_usuario).strip_edges().is_empty():
-			id_mostrar = str(du.id_usuario).strip_edges()
-		if "avatar_texture" in du and du.avatar_texture != null:
-			_aplicar_avatar.call(du.avatar_texture)
-		if "nivel" in du:
-			nivel_txt = "LVL %d" % int(du.nivel)
-		if "monedas" in du:
-			var m_val := int(du.monedas)
-			var m_str := str(m_val)
-			var out_m := ""
-			var cnt := 0
-			for i in range(m_str.length() - 1, -1, -1):
-				if cnt > 0 and cnt % 3 == 0:
-					out_m = "." + out_m
-				out_m = m_str[i] + out_m
-				cnt += 1
-			monedas_txt = "$ " + out_m
+	# Esperar a que Supabase termine de sincronizar public.perfiles (con timeout de seguridad de 6s)
+	var sb_sync := get_node_or_null("/root/SupabaseManager")
+	if sb_sync and ("perfil_sincronizado" in sb_sync) and not sb_sync.perfil_sincronizado and sb_sync.has_signal("perfil_cargado"):
+		var _esperando := [true]
+		var _cb_sync := func(_p: Dictionary) -> void:
+			_esperando[0] = false
+		sb_sync.perfil_cargado.connect(_cb_sync, CONNECT_ONE_SHOT)
+		var _t_ini := Time.get_ticks_msec()
+		while _esperando[0] and is_instance_valid(overlay) and (Time.get_ticks_msec() - _t_ini) < 6000:
+			if "perfil_sincronizado" in sb_sync and sb_sync.perfil_sincronizado:
+				break
+			await get_tree().process_frame
+		if sb_sync.perfil_cargado.is_connected(_cb_sync):
+			sb_sync.perfil_cargado.disconnect(_cb_sync)
+	if not is_instance_valid(overlay):
+		return
+
+	# Leer datos reales sincronizados de DatosUsuario (Supabase -> DatosUsuario)
+	var _nombre_actual := [_resolver_nombre_cuenta(nombre_pj)]
+	var _refrescar_datos_perfil := func() -> void:
+		if not is_instance_valid(overlay):
+			return
+		var nombre_sync := _resolver_nombre_cuenta(nombre_pj)
+		_nombre_actual[0] = nombre_sync
+		var id_mostrar := "001"
+		var nivel_txt := "LVL 0"
+		var dinero_txt := "$ 0"
+		var du := get_node_or_null("/root/DatosUsuario")
+		if du:
+			if not str(du.id_usuario).strip_edges().is_empty():
+				id_mostrar = str(du.id_usuario).strip_edges()
+			if "avatar_texture" in du and du.avatar_texture != null:
+				_aplicar_avatar.call(du.avatar_texture)
+			if "nivel" in du:
+				nivel_txt = "LVL %d" % int(du.nivel)
+			if "dinero" in du:
+				var m_val := int(du.dinero)
+				var m_neg := m_val < 0
+				var m_str := str(abs(m_val))
+				var out_m := ""
+				var cnt := 0
+				for i in range(m_str.length() - 1, -1, -1):
+					if cnt > 0 and cnt % 3 == 0:
+						out_m = "." + out_m
+					out_m = m_str[i] + out_m
+					cnt += 1
+				dinero_txt = ("-$ " if m_neg else "$ ") + out_m
+		lbl_id_badge.text = "ID #%s" % id_mostrar
+		lbl_estado.text = nombre_sync.to_upper()
+		stat_valores[1].text = nivel_txt
+		stat_valores[2].text = dinero_txt
+
+	_refrescar_datos_perfil.call()
+
+	# Si perfil_cargado llega tarde tras el timeout, refrescar la tarjeta en vivo
+	if sb_sync and sb_sync.has_signal("perfil_cargado"):
+		var _cb_late := func(_p: Dictionary) -> void:
+			_refrescar_datos_perfil.call()
+		sb_sync.perfil_cargado.connect(_cb_late)
+		overlay.tree_exiting.connect(func():
+			if is_instance_valid(sb_sync) and sb_sync.perfil_cargado.is_connected(_cb_late):
+				sb_sync.perfil_cargado.disconnect(_cb_late)
+		)
 
 	# Transicion suave a estado VERIFICADO
 	tw_pulse.kill()
@@ -887,19 +926,15 @@ func _mostrar_secuencia_verificacion(nombre_pj: String, provider: String) -> voi
 
 	lbl_prov.text = "CONEXION %s ACTIVA" % prov_txt
 	lbl_prov.add_theme_color_override("font_color", Color(0.42, 0.96, 0.64, 1.0))
-	lbl_id_badge.text = "ID #%s" % id_mostrar
 	badge_id.visible = true
 
 	lbl_kicker.text = "BIENVENIDO DE VUELTA"
 	lbl_kicker.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.92))
-	lbl_estado.text = nombre_final.to_upper()
 	lbl_estado.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0, 1.0))
 	lbl_telemetria.text = "CUENTA VERIFICADA  ·  LISTO PARA TRABAJAR"
 	lbl_telemetria.add_theme_color_override("font_color", Color(0.38, 0.92, 0.58, 0.96))
 
 	stat_valores[0].text = prov_txt
-	stat_valores[1].text = nivel_txt
-	stat_valores[2].text = monedas_txt
 	stat_valores[2].add_theme_color_override("font_color", Color(0.96, 0.80, 0.42, 1.0))
 
 	# Ocultar barra suavemente y revelar resumen + botones
@@ -912,7 +947,7 @@ func _mostrar_secuencia_verificacion(nombre_pj: String, provider: String) -> voi
 
 	btn_continuar.pressed.connect(func():
 		btn_continuar.disabled = true
-		_entrar_al_juego(nombre_final)
+		_entrar_al_juego(_nombre_actual[0])
 	)
 	btn_cambiar.pressed.connect(func():
 		var sb := get_node_or_null("/root/SupabaseManager")
@@ -944,7 +979,7 @@ func _on_google_pressed() -> void:
 	var sb := get_node_or_null("/root/SupabaseManager")
 	if sb and sb.has_method("iniciar_sesion_oauth"):
 		_show_loading(true, "Abriendo Google en el navegador...")
-		_start_auth_timeout("inicio de sesión con Google")
+		_start_auth_timeout("inicio de sesión con Google", 180.0)
 		sb.iniciar_sesion_oauth("google")
 		return
 	if not _ensure_backend_available("login con Google"): return

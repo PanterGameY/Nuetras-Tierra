@@ -2,17 +2,26 @@
 
 [ext_resource type="Shader" uid="uid://clxocurel1p74" path="res://shaders/parabrisas.gdshader" id="1_parabrisas_shader"]
 [ext_resource type="Texture2D" uid="uid://jk2t2lm5hg3j" path="res://shaders/parabrisas_roto.png" id="2_lky2l"]
+[ext_resource type="Texture2D" uid="uid://0ufq3cunspp6" path="res://materiales/Vehiculos/reflejo_entorno_360.png" id="3_env"]
 
 [resource]
 render_priority = 0
 shader = ExtResource("1_parabrisas_shader")
-shader_parameter/glass_color = Color(0.10823264, 0.1272627, 0.13684662, 0.15)
-shader_parameter/roughness = 0.05
-shader_parameter/metallic = 0.1
+shader_parameter/glass_color = Color(0.03, 0.05, 0.065, 0.12)
+shader_parameter/roughness = 0.02
+shader_parameter/metallic = 0.0
 shader_parameter/specular_str = 0.98
-shader_parameter/fresnel_power = 5.0
-shader_parameter/fresnel_scale = 0.82400003914
+shader_parameter/fresnel_power = 4.2
+shader_parameter/fresnel_scale = 0.85
 shader_parameter/fresnel_tint = Color(0.55, 0.72, 0.78, 1)
+shader_parameter/activar_reflejo_entorno = true
+shader_parameter/env_map = ExtResource("3_env")
+shader_parameter/intensidad_reflejo = 0.78
+shader_parameter/reflejo_frontal_min = 0.12
+shader_parameter/atenuacion_interior = 0.28
+shader_parameter/brillo_sol = 0.75
+shader_parameter/bake_sun_world = Vector3(0.25, 0.72, -0.65)
+shader_parameter/bake_sol_intensidad = 0.88
 shader_parameter/dirt_level = 0.0
 shader_parameter/dirt_color = Color(0.42, 0.36, 0.28, 0.95)
 shader_parameter/rain_intensity = 0.0

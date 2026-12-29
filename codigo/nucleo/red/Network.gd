@@ -1150,7 +1150,6 @@ const CATALOGO_VEHICULOS_PRECARGA := {
 	"T680": "res://modelos3d/vehiculos/tractomulas/cabezotes/T680/T680.tscn",
 	"Kodiak": "res://modelos3d/vehiculos/tractomulas/cabezotes/KODIAK/kodiak.tscn",
 	"NPR": "res://modelos3d/vehiculos/NPR/npr.tscn",
-	"Marcopolo": "res://modelos3d/vehiculos/Buses/MarcopoloG8-1200/MarcopoloG8-1200.tscn",
 	"Duster": "res://modelos3d/vehiculos/automoviles/Duster/duster.tscn",
 	"Mespark": "res://modelos3d/vehiculos/automoviles/Mespark/mespark.tscn",
 	"ToyotaHiace": "res://modelos3d/vehiculos/automoviles/toyota-hiace/hiage.tscn",
@@ -1205,12 +1204,21 @@ func _procesar_precarga_secuencial(delta: float) -> void:
 	if partida_en_curso:
 		return
 	var sc := get_tree().current_scene
-	if sc and (sc.name.contains("CargadorMapas") or sc.name.contains("Principal") or sc.name.contains("EditorMapas")):
+	if sc == null or sc.name.contains("CargadorMapas") or sc.name.contains("Principal") or sc.name.contains("EditorMapas") or sc.name.contains("escena_carga") or sc.scene_file_path.contains("escena_carga"):
 		return
+	if has_node("/root/DatosUsuario"):
+		var du_tr := get_node("/root/DatosUsuario")
+		if "next_scene" in du_tr and not str(du_tr.next_scene).is_empty():
+			return
 	if _precarga_en_curso != "":
 		var st := ResourceLoader.load_threaded_get_status(_precarga_en_curso)
 		if st == ResourceLoader.THREAD_LOAD_LOADED:
-			_cache_objetos_precarga[_precarga_en_curso] = ResourceLoader.load_threaded_get(_precarga_en_curso)
+			var res_cargado = ResourceLoader.load_threaded_get(_precarga_en_curso)
+			_cache_objetos_precarga[_precarga_en_curso] = res_cargado
+			if res_cargado is PackedScene and has_node("/root/DatosUsuario"):
+				var du := get_node("/root/DatosUsuario")
+				if "escenas_precargadas" in du:
+					du.escenas_precargadas[_precarga_en_curso] = res_cargado
 			_precarga_en_curso = ""
 			_precarga_cooldown = 0.25
 		elif st == ResourceLoader.THREAD_LOAD_FAILED or st == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
@@ -1226,8 +1234,9 @@ func _procesar_precarga_secuencial(delta: float) -> void:
 			_precarga_en_curso = siguiente
 
 func _precargar_ntmap_dedicado_bg() -> void:
-	if not _cache_ntmap_dedicado.is_empty():
-		return
+	# Desactivado en el hilo principal porque descomprimir y parsear ciudad_prueba_grande.ntmap
+	# con JSON.parse_string() congelaba/crasheaba el juego al entrar a MainMenuModerno.
+	return
 	if not FileAccess.file_exists(DEDICATED_MAPA_DEFECTO):
 		return
 	var f_cab := FileAccess.open(DEDICATED_MAPA_DEFECTO, FileAccess.READ)
@@ -1253,11 +1262,25 @@ func _precargar_ntmap_dedicado_bg() -> void:
 		var parsed = JSON.parse_string(txt)
 		if parsed is Dictionary:
 			_cache_ntmap_dedicado = parsed
+			if has_node("/root/DatosUsuario"):
+				var du := get_node("/root/DatosUsuario")
+				if "mapa_coordenadas_cache" in du:
+					du.mapa_coordenadas_cache[DEDICATED_MAPA_DEFECTO] = parsed
 
 func obtener_ntmap_precargado(ruta: String) -> Dictionary:
 	if ruta == DEDICATED_MAPA_DEFECTO and not _cache_ntmap_dedicado.is_empty():
 		return _cache_ntmap_dedicado
 	return {}
+
+func obtener_recurso_precargado(ruta: String) -> Resource:
+	if _cache_objetos_precarga.has(ruta):
+		return _cache_objetos_precarga[ruta] as Resource
+	if ResourceLoader.load_threaded_get_status(ruta) == ResourceLoader.THREAD_LOAD_LOADED:
+		var res := ResourceLoader.load_threaded_get(ruta)
+		if res:
+			_cache_objetos_precarga[ruta] = res
+			return res
+	return null
 
 func _cargar_escena_multijugador_local(escena_destino: String, map_name: String = "", map_path: String = "") -> void:
 	# Compatibilidad con destinos antiguos que apuntaban al editor de mapas.

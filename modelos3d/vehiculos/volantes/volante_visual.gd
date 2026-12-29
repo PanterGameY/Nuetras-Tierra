@@ -42,23 +42,32 @@ enum TipoEje {
 		invertir_giro = val
 		_recalcular_eje_y_actualizar()
 
-## Relación de vueltas: 2.0 a 3.0 para camiones y tractomulas (múltiples vueltas completas reales)
-@export var steering_wheel_ratio: float = 2.5:
+## Relación de vueltas: 2.5 a 3.0 para camiones y tractomulas (ej. 2.75 = ~990° de tope a tope)
+@export var steering_wheel_ratio: float = 2.75:
 	set(val):
 		steering_wheel_ratio = val
 		_recalcular_eje_y_actualizar()
 
-## Suavizado de giro que simula la masa del aro y la asistencia hidráulica
-@export var suavizado: float = 14.0
+## Respuesta hidráulica del aro (menor = más pesado/realista; camión pesado: 4.5 - 6.5)
+@export var suavizado: float = 5.5
 
-## Rotación máxima permitida en grados (ej. 900° = 2.5 vueltas de tope a tope)
-@export var max_rotation_deg: float = 900.0
+## Velocidad angular máxima normalizada del volante (1.0 = centro a tope en 1.0s; camión real ~0.85 - 1.15)
+@export var vel_max_giro_norm: float = 1.05
 
-## Velocidad base de retorno hacia el centro
-@export var return_speed: float = 8.0
+## Amortiguación de la columna de dirección (inercia real con frenado orgánico, sin golpes digitales)
+@export var amortiguacion_columna: float = 8.5
+
+## Rotación máxima permitida en grados por lado (ej. 540° = 1080° de tope a tope / 3 vueltas reales)
+@export var max_rotation_deg: float = 540.0
+
+## Velocidad base de retorno hacia el centro (efecto caster)
+@export var return_speed: float = 2.4
 
 ## Zona muerta de entrada para evitar jitter o micro-desviaciones
 @export var deadzone_input: float = 0.015
+
+## Priorizar el ángulo real de las llantas directrices físicas sobre el input crudo (evita giros arcade en autopista)
+@export var sincronizar_con_llantas_fisicas: bool = true
 
 @export_group("Prueba en Vivo en el Editor")
 ## Mueve este control en el Inspector para ver girar el volante en tiempo real en la vista 3D de Godot
@@ -82,12 +91,14 @@ enum TipoEje {
 			_actualizar_transform(0.016)
 
 @export_group("Física y Realismo de Conducción")
-## Activa el retorno dinámico (Caster effect): en marcha el retorno es rápido; en parado es pesado por fricción de neumáticos.
+## Activa el retorno dinámico (Caster effect): en marcha el retorno es progresivo; en parado es pesado por fricción de neumáticos.
 @export var habilitar_retorno_dinamico: bool = true
-## Velocidad de retorno con el vehículo detenido (resistencia de neumáticos en seco)
-@export var retorno_en_parado: float = 3.5
-## Velocidad de retorno a velocidad de carretera (auto-alineación ágil y firme)
-@export var retorno_en_carretera: float = 16.0
+## Velocidad de retorno con el vehículo detenido (resistencia real de neumáticos en seco)
+@export var retorno_en_parado: float = 0.75
+## Velocidad de retorno a velocidad de carretera (auto-alineación progresiva y natural)
+@export var retorno_en_carretera: float = 3.2
+## Retroalimentación sutil del camino/suspensión en el aro al rodar
+@export var intensidad_feedback_camino: float = 0.008
 
 @export_group("Vibración de Motor Diésel")
 ## Microvibración mecánica transmitida por los cilindros del motor diésel
@@ -108,6 +119,9 @@ enum TipoEje {
 @export var volante_ui: Node
 
 var rotacion_actual: float = 0.0
+var angulo_actual_rad: float = 0.0
+var _vel_rotacion: float = 0.0
+var _tiempo_camino: float = 0.0
 var _inicializado: bool = false
 var _pose_original_guardada: bool = false
 var _transform_base: Transform3D
@@ -204,47 +218,71 @@ func _process(delta: float) -> void:
 	if absf(target_input) < dz:
 		target_input = 0.0
 
-	if absf(target_input) > 0.001:
-		rotacion_actual = lerp(rotacion_actual, target_input, clampf(suavizado * delta, 0.0, 1.0))
-	else:
-		var speed_retorno := return_speed
-		if habilitar_retorno_dinamico:
-			var vel_kmh := _obtener_velocidad_kmh()
-			speed_retorno = lerpf(retorno_en_parado, retorno_en_carretera, clampf(vel_kmh / 35.0, 0.0, 1.0))
+	var dt: float = clampf(delta, 0.001, 0.05)
+	var vel_kmh: float = _obtener_velocidad_kmh()
 
-		if absf(rotacion_actual) > 0.001:
-			rotacion_actual = move_toward(rotacion_actual, 0.0, speed_retorno * delta)
+	# Modelo físico de 2º orden (inercia de columna hidráulica + límite real de velocidad de giro + caster)
+	if absf(target_input) > 0.001:
+		# A mayor velocidad en carretera, la dirección hidráulica se vuelve más firme y progresiva
+		var factor_peso_vel: float = lerpf(1.0, 0.72, clampf(vel_kmh / 95.0, 0.0, 1.0))
+		var rigidez: float = maxf(suavizado, 1.0) * 6.5 * factor_peso_vel
+		var error: float = target_input - rotacion_actual
+		var acel: float = error * rigidez - _vel_rotacion * amortiguacion_columna
+		_vel_rotacion += acel * dt
+		var vel_cap: float = maxf(vel_max_giro_norm, 0.3) * factor_peso_vel
+		_vel_rotacion = clampf(_vel_rotacion, -vel_cap, vel_cap)
+		rotacion_actual = clampf(rotacion_actual + _vel_rotacion * dt, -1.0, 1.0)
+	else:
+		var speed_retorno: float = return_speed
+		if habilitar_retorno_dinamico:
+			# En parado casi no retorna solo (fricción real de llantas pesadas); en marcha regresa suave por efecto caster
+			speed_retorno = lerpf(retorno_en_parado, retorno_en_carretera, clampf(vel_kmh / 45.0, 0.0, 1.0))
+
+		if absf(rotacion_actual) > 0.001 or absf(_vel_rotacion) > 0.005:
+			var rigidez_ret: float = speed_retorno * 5.2
+			var acel_ret: float = (-rotacion_actual) * rigidez_ret - _vel_rotacion * (amortiguacion_columna * 0.92)
+			_vel_rotacion += acel_ret * dt
+			var cap_ret: float = maxf(speed_retorno * 0.65, 0.25)
+			_vel_rotacion = clampf(_vel_rotacion, -cap_ret, cap_ret)
+			rotacion_actual = clampf(rotacion_actual + _vel_rotacion * dt, -1.0, 1.0)
+			if absf(rotacion_actual) < 0.002 and absf(_vel_rotacion) < 0.01:
+				rotacion_actual = 0.0
+				_vel_rotacion = 0.0
 		else:
 			rotacion_actual = 0.0
+			_vel_rotacion = 0.0
 
-	_actualizar_transform(delta)
+	_actualizar_transform(dt)
 
 func _obtener_input_giro() -> float:
-	# 1. Volante UI táctil directo
+	# 1. Volante UI táctil directo mientras el jugador lo está tocando
 	if _rotacion_ui_activa:
 		if is_instance_valid(volante_ui) and "tocando" in volante_ui and not volante_ui.tocando:
 			_rotacion_ui_activa = false
 		else:
 			return _rotacion_ui_valor
 
+	# 2. Priorizar el ángulo real de las llantas directrices físicas (refleja Ackermann y límite por velocidad real)
+	if sincronizar_con_llantas_fisicas and is_instance_valid(_controlador_llantas):
+		if _controlador_llantas.has_method("get_direccion_normalizada"):
+			var norm_fis := float(_controlador_llantas.get_direccion_normalizada())
+			if absf(norm_fis) > 0.003:
+				return norm_fis
+
 	if is_instance_valid(volante_ui) and "rotacion_actual" in volante_ui:
 		var r_ui = float(volante_ui.rotacion_actual)
 		if absf(r_ui) > 0.005:
 			return r_ui
 
-	# 2. Singleton global InputVehiculo (conecta teclado, joystick, móvil)
+	# 3. Singleton global InputVehiculo (conecta teclado, joystick, móvil)
 	var iv = get_node_or_null("/root/InputVehiculo")
 	if is_instance_valid(iv) and "direccion" in iv:
 		var dir_iv = float(iv.direccion)
 		if absf(dir_iv) > 0.005:
 			return dir_iv
 
-	# 3. Controlador de Llantas y ruedas directrices físicas
+	# 4. Controlador de Llantas (fallback directo de ruedas)
 	if is_instance_valid(_controlador_llantas):
-		if _controlador_llantas.has_method("get_direccion_normalizada"):
-			var norm = float(_controlador_llantas.get_direccion_normalizada())
-			if absf(norm) > 0.005:
-				return norm
 		if "llantas_directrices" in _controlador_llantas:
 			var wheels: Array = _controlador_llantas.llantas_directrices
 			if wheels.size() > 0:
@@ -262,7 +300,7 @@ func _obtener_input_giro() -> float:
 					var ang_max: float = float(_controlador_llantas.get("angulo_max_giro")) if "angulo_max_giro" in _controlador_llantas else 0.61
 					return clampf(-sum_angle / (float(count) * maxf(ang_max, 0.001)), -1.0, 1.0)
 
-	# 4. Fallback de entrada de teclado / joystick directo (funciona siempre al probar escenas con F6)
+	# 5. Fallback de entrada de teclado / joystick directo (funciona siempre al probar escenas con F6)
 	var in_left_right := Input.get_axis("ui_left", "ui_right")
 	if absf(in_left_right) > 0.02:
 		return in_left_right
@@ -302,18 +340,25 @@ func _actualizar_transform(delta: float) -> void:
 	var max_rad: float = deg_to_rad(max_rotation_deg)
 	angulo_final_rad = clampf(angulo_final_rad, -max_rad, max_rad)
 
-	# Microvibración orgánica diésel
+	# Microvibración orgánica diésel + retroalimentación sutil de rodadura/suspensión
 	var vibracion: float = 0.0
-	if not Engine.is_editor_hint() and habilitar_vibracion_motor and _vehiculo_encendido():
-		_tiempo_vibracion += delta * frecuencia_vibracion
+	if not Engine.is_editor_hint():
 		var vel_kmh := _obtener_velocidad_kmh()
-		var factor_rumble := clampf(1.0 - (vel_kmh / 70.0) * 0.5, 0.4, 1.0)
-		var onda1 := sin(_tiempo_vibracion)
-		var onda2 := sin(_tiempo_vibracion * 2.37) * 0.4
-		vibracion = (onda1 + onda2) * intensidad_vibracion * factor_rumble
+		if habilitar_vibracion_motor and _vehiculo_encendido():
+			_tiempo_vibracion += delta * frecuencia_vibracion
+			var factor_rumble := clampf(1.0 - (vel_kmh / 70.0) * 0.5, 0.4, 1.0)
+			var onda1 := sin(_tiempo_vibracion)
+			var onda2 := sin(_tiempo_vibracion * 2.37) * 0.4
+			vibracion += (onda1 + onda2) * intensidad_vibracion * factor_rumble
+		if intensidad_feedback_camino > 0.0 and vel_kmh > 3.0:
+			_tiempo_camino += delta * (2.8 + vel_kmh * 0.08)
+			var factor_rodadura := clampf((vel_kmh - 3.0) / 55.0, 0.0, 1.0)
+			var bache := sin(_tiempo_camino) * 0.6 + sin(_tiempo_camino * 1.93) * 0.4
+			vibracion += bache * intensidad_feedback_camino * factor_rodadura
 
 	var eje_dir := _obtener_vector_eje_activo().normalized()
 	var angulo_total := angulo_final_rad + vibracion
+	angulo_actual_rad = angulo_total
 
 	if espacio_eje == EspacioRotacion.LOCAL:
 		# Rotación directa en el espacio local del volante
@@ -333,3 +378,31 @@ func retorno_automatico() -> void:
 	t.set_trans(Tween.TRANS_SINE)
 	t.set_ease(Tween.EASE_OUT)
 	t.tween_method(_on_tween_retorno_step, rotacion_actual, 0.0, 0.45)
+
+## Devuelve el eje de rotación del volante en espacio global (apuntando hacia el conductor / normal del aro)
+func obtener_eje_giro_global() -> Vector3:
+	var eje_local := _obtener_vector_eje_activo().normalized()
+	if espacio_eje == EspacioRotacion.LOCAL:
+		return (global_transform.basis * eje_local).normalized()
+	var padre := get_parent() as Node3D
+	if padre:
+		return (padre.global_transform.basis * eje_local).normalized()
+	return eje_local
+
+## Devuelve el Marker3D de agarre izquierdo si existe en el volante
+func obtener_marker_mano_izq() -> Marker3D:
+	var m := get_node_or_null("AgarreManoIzq") as Marker3D
+	if not m:
+		m = find_child("AgarreManoIzq", true, false) as Marker3D
+	return m
+
+## Devuelve el Marker3D de agarre derecho si existe en el volante
+func obtener_marker_mano_der() -> Marker3D:
+	var m := get_node_or_null("AgarreManoDer") as Marker3D
+	if not m:
+		m = find_child("AgarreManoDer", true, false) as Marker3D
+	return m
+
+## Devuelve el ángulo actual del volante en radianes
+func obtener_angulo_actual_rad() -> float:
+	return angulo_actual_rad

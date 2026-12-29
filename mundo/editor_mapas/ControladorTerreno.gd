@@ -305,6 +305,10 @@ var _cursor_pincel: MeshInstance3D
 var _cursor_centro: MeshInstance3D
 var _trazo_activo: bool = false
 var _brush_images: Array = []
+
+static var _cache_assets_terreno: Dictionary = {}
+static var _cache_texturas_norm: Dictionary = {}
+static var _cache_shader_terreno: Shader = null
 var perfil_actual: int = 0 # 0: Suave, 1: Medio, 2: Fuerte
 var textura_pintura_actual: int = 0
 var follaje_mesh_actual: int = 0
@@ -318,6 +322,7 @@ func _ready() -> void:
 	_inicializar_terreno()
 
 func _inicializar_terreno() -> void:
+	var t_terr_ini: int = Time.get_ticks_msec()
 	terrain = Terrain3D.new()
 	terrain.name = "Terrain3D"
 	terrain.free_editor_textures = false
@@ -326,11 +331,14 @@ func _inicializar_terreno() -> void:
 	
 	# Usar material con shader liviano para prevenir fallos de compilación SPIR-V en GPU móvil/Intel
 	var mat := Terrain3DMaterial.new()
-	var shader_path := "res://mundo/editor_mapas/terreno_pincel.gdshader"
-	if not ResourceLoader.exists(shader_path):
-		shader_path = "res://addons/terrain_3d/extras/shaders/lightweight.gdshader"
-	if ResourceLoader.exists(shader_path):
-		mat.shader_override = load(shader_path)
+	if _cache_shader_terreno == null:
+		var shader_path := "res://mundo/editor_mapas/terreno_pincel.gdshader"
+		if not ResourceLoader.exists(shader_path):
+			shader_path = "res://addons/terrain_3d/extras/shaders/lightweight.gdshader"
+		if ResourceLoader.exists(shader_path):
+			_cache_shader_terreno = load(shader_path) as Shader
+	if _cache_shader_terreno:
+		mat.shader_override = _cache_shader_terreno
 		mat.shader_override_enabled = true
 	mat.world_background = Terrain3DMaterial.NONE
 	mat.set_shader_param("blend_sharpness", 0.0)
@@ -366,6 +374,7 @@ func _inicializar_terreno() -> void:
 	if terrain.assets and terrain.assets.has_method("update_texture_list"):
 		terrain.assets.update_texture_list()
 	actualizar_parametros_pincel()
+	print("[PERF ControladorTerreno] _inicializar_terreno=%dms" % (Time.get_ticks_msec() - t_terr_ini))
 
 
 func aplicar_distancia_renderizado(dist: float, cam: Camera3D = null) -> void:
@@ -445,7 +454,27 @@ func aplicar_calidad_terreno(calidad: int, follaje_calidad: int, dist_render: fl
 		if terrain.assets.has_method("update_mesh_list"):
 			terrain.assets.update_mesh_list()
 
+func _obtener_tamano_textura_terreno() -> int:
+	var es_movil_o_compat := OS.has_feature("mobile") or OS.get_name() in ["Android", "iOS"] or RenderingServer.get_current_rendering_method() == "gl_compatibility"
+	var sm := get_node_or_null("/root/SettingsManager")
+	var es_bajo_ram := false
+	if sm:
+		es_bajo_ram = bool(sm.get("modo_bajo_ram")) or int(sm.get("current_calidad")) == 0
+	if es_movil_o_compat and es_bajo_ram:
+		return 256
+	if es_movil_o_compat:
+		return 512
+	# En modo juego (CargadorMapas) 512 reduce 4x el tiempo de descompresión/mipmap en primera carga
+	return 512
+
 func _construir_assets_terreno() -> Terrain3DAssets:
+	var tam_tex: int = _obtener_tamano_textura_terreno()
+	var clave_assets: String = "assets_%d" % tam_tex
+	if _cache_assets_terreno.has(clave_assets):
+		var cached_assets = _cache_assets_terreno[clave_assets]
+		if cached_assets is Terrain3DAssets:
+			return cached_assets
+
 	var assets := Terrain3DAssets.new()
 	var lista_meshes: Array[Terrain3DMeshAsset] = []
 	for f_info in FOLLAJE_CATALOGO:
@@ -498,6 +527,7 @@ func _construir_assets_terreno() -> Terrain3DAssets:
 			assets.set_texture_asset(idx, lista_texturas[idx])
 	if assets.has_method("update_texture_list"):
 		assets.update_texture_list()
+	_cache_assets_terreno[clave_assets] = assets
 	return assets
 
 func _crear_textura_terreno(
@@ -517,12 +547,7 @@ func _crear_textura_terreno(
 	tex_asset.ao_strength = 0.85
 	tex_asset.detiling_rotation = 0.15
 
-	var es_movil_o_compat := OS.has_feature("mobile") or OS.get_name() in ["Android", "iOS"] or RenderingServer.get_current_rendering_method() == "gl_compatibility"
-	var sm := get_node_or_null("/root/SettingsManager")
-	var es_bajo_ram := false
-	if sm:
-		es_bajo_ram = bool(sm.get("modo_bajo_ram")) or int(sm.get("current_calidad")) == 0
-	var tamano_tex: int = 256 if (es_movil_o_compat and es_bajo_ram) else (512 if es_movil_o_compat else 1024)
+	var tamano_tex: int = _obtener_tamano_textura_terreno()
 
 	var tex_albedo := _normalizar_textura(ruta_albedo, fallback_albedo, tamano_tex)
 	if tex_albedo:
@@ -533,7 +558,13 @@ func _crear_textura_terreno(
 		tex_asset.normal_texture = tex_normal
 	return tex_asset
 
-func _normalizar_textura(ruta: String, fallback: String, tamano: int = 1024) -> Texture2D:
+func _normalizar_textura(ruta: String, fallback: String, tamano: int = 512) -> Texture2D:
+	var clave_cache: String = "%s|%s|%d" % [ruta, fallback, tamano]
+	if _cache_texturas_norm.has(clave_cache):
+		var cached_tex = _cache_texturas_norm[clave_cache]
+		if cached_tex is Texture2D:
+			return cached_tex
+
 	var tex: Texture2D = null
 	if not ruta.is_empty() and ResourceLoader.exists(ruta):
 		tex = load(ruta) as Texture2D
@@ -544,6 +575,7 @@ func _normalizar_textura(ruta: String, fallback: String, tamano: int = 1024) -> 
 
 	var img := tex.get_image()
 	if not img:
+		_cache_texturas_norm[clave_cache] = tex
 		return tex
 	if img.is_compressed():
 		if img.decompress() != OK:
@@ -554,11 +586,13 @@ func _normalizar_textura(ruta: String, fallback: String, tamano: int = 1024) -> 
 					if img_fb and (not img_fb.is_compressed() or img_fb.decompress() == OK):
 						img = img_fb
 	if img.get_width() != tamano or img.get_height() != tamano:
-		img.resize(tamano, tamano, Image.INTERPOLATE_BILINEAR)
+		img.resize(tamano, tamano, Image.INTERPOLATE_NEAREST)
 	if img.get_format() != Image.FORMAT_RGBA8:
 		img.convert(Image.FORMAT_RGBA8)
 	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
+	var resultado: ImageTexture = ImageTexture.create_from_image(img)
+	_cache_texturas_norm[clave_cache] = resultado
+	return resultado
 
 func configurar_camara(cam: Camera3D) -> void:
 	if terrain and is_instance_valid(terrain) and cam and is_instance_valid(cam):
@@ -1016,12 +1050,18 @@ func _aplicar_pincel_en_tiempo_real(pos_mundo: Vector3) -> void:
 					muestras_suavizado.append([pt, lerpf(h0, suma / float(cnt), clampf(peso, 0.0, 1.0))])
 			for m in muestras_suavizado:
 				var p_m: Vector3 = m[0]
+				var prot_s: float = _factor_proteccion_en(p_m)
+				if prot_s <= 0.001:
+					continue
 				var k_m := Vector2(p_m.x, p_m.z)
+				var h_orig_s: float = data.get_height(p_m)
+				if is_nan(h_orig_s):
+					h_orig_s = 0.0
+				var h_final_s: float = lerpf(h_orig_s, float(m[1]), prot_s)
 				if not _trazo_snap_antes.has(k_m):
-					var h_orig: float = data.get_height(p_m)
-					_trazo_snap_antes[k_m] = 0.0 if is_nan(h_orig) else h_orig
-				_trazo_snap_despues[k_m] = float(m[1])
-				data.set_height(p_m, m[1])
+					_trazo_snap_antes[k_m] = h_orig_s
+				_trazo_snap_despues[k_m] = h_final_s
+				data.set_height(p_m, h_final_s)
 		else:
 			for ix in range(-pasos_r, pasos_r + 1):
 				var wx: float = cx + ix * paso
@@ -1033,12 +1073,15 @@ func _aplicar_pincel_en_tiempo_real(pos_mundo: Vector3) -> void:
 					if d_sq > radio_sq:
 						continue
 					var pt := Vector3(wx, 0.0, wz)
+					var prot: float = _factor_proteccion_en(pt)
+					if prot <= 0.001:
+						continue
 					if not _asegurar_region_en(data, pt):
 						continue
 					var h_actual: float = data.get_height(pt)
 					if is_nan(h_actual):
 						h_actual = 0.0
-					var peso: float = _calcular_peso_perfil(sqrt(d_sq) / radio) * fuerza_pincel
+					var peso: float = _calcular_peso_perfil(sqrt(d_sq) / radio) * fuerza_pincel * prot
 					var h_nueva: float = h_actual
 					match modo_actual:
 						ModoTerreno.ELEVAR:
@@ -1065,10 +1108,13 @@ var _trazo_ctrl_despues: Dictionary = {}
 var _ultima_pos_trazo: Vector3 = Vector3(1e9, 1e9, 1e9)
 var _ultimo_trazo_ms: int = 0
 
+var _zonas_protegidas: Array[Dictionary] = [] # { "inv": Transform3D, "hx": float, "hz": float, "borde": float }
+
 func comenzar_trazo(pos_mundo: Vector3) -> void:
 	if bloqueado_en_prueba or modo_actual == ModoTerreno.LOTES:
 		return
 	_trazo_activo = true
+	_recopilar_zonas_protegidas()
 	_trazo_snap_antes.clear()
 	_trazo_snap_despues.clear()
 	_trazo_ctrl_antes.clear()
@@ -1551,3 +1597,103 @@ func cargar_terreno(dir_terreno: String) -> bool:
 	set_meta("ultimo_dir_terreno_cargado", dir_terreno)
 	terreno_modificado.emit()
 	return true
+
+
+func _recopilar_zonas_protegidas() -> void:
+	_zonas_protegidas.clear()
+	if not is_inside_tree() or not get_tree() or not get_tree().root:
+		return
+	const IGNORAR_IDS := ["arbol", "arboleda", "palma", "pino", "roble", "eucalipto", "arbusto", "flor", "cesped", "pasto", "roca", "piedra", "poste", "senal", "semaforo"]
+	var pila: Array[Node] = [get_tree().root]
+	while not pila.is_empty():
+		var n := pila.pop_back() as Node
+		if not is_instance_valid(n):
+			continue
+		if "Preview" in n.name or "Fantasma" in n.name:
+			continue
+		var registrado := false
+		if n is Node3D:
+			var n3 := n as Node3D
+			var scr = n3.get_script()
+			var es_empresa := (scr != null and str(scr.resource_path).contains("EmpresaContenedores")) or n3.name.begins_with("EmpresaContenedores")
+			if es_empresa:
+				var tam_e: Vector3 = n3.get("tamano_lote") if n3.get("tamano_lote") is Vector3 else Vector3(44.0, 6.0, 48.0)
+				_zonas_protegidas.append({
+					"inv": n3.global_transform.affine_inverse(),
+					"hx": tam_e.x * 0.5 + 1.5,
+					"hz": tam_e.z * 0.5 + 1.5,
+					"borde": 2.0
+				})
+				registrado = true
+			elif n3.has_meta("id_modelo"):
+				var id_m := str(n3.get_meta("id_modelo")).to_lower()
+				var ignorar := false
+				for pref in IGNORAR_IDS:
+					if id_m.contains(pref):
+						ignorar = true
+						break
+				if not ignorar:
+					var tam_m := Vector2.ZERO
+					if n3.has_meta("tamano_modelo") and n3.get_meta("tamano_modelo") is Vector3:
+						var tm: Vector3 = n3.get_meta("tamano_modelo")
+						tam_m = Vector2(tm.x, tm.z)
+					else:
+						tam_m = _calcular_tamano_horizontal_modelo(n3)
+					if tam_m.x >= 1.5 and tam_m.y >= 1.5 and tam_m.x <= 180.0 and tam_m.y <= 180.0:
+						_zonas_protegidas.append({
+							"inv": n3.global_transform.affine_inverse(),
+							"hx": tam_m.x * 0.5 + 1.0,
+							"hz": tam_m.y * 0.5 + 1.0,
+							"borde": 1.6
+						})
+						registrado = true
+		if not registrado:
+			for h in n.get_children():
+				pila.append(h)
+
+
+func _calcular_tamano_horizontal_modelo(raiz: Node3D) -> Vector2:
+	var min_x := INF; var max_x := -INF
+	var min_z := INF; var max_z := -INF
+	var inv_r := raiz.global_transform.affine_inverse()
+	var pila: Array[Node] = [raiz]
+	var hallado := false
+	while not pila.is_empty():
+		var n := pila.pop_back() as Node
+		for h in n.get_children():
+			pila.append(h)
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			if not mi.mesh:
+				continue
+			var aabb := mi.mesh.get_aabb()
+			var tr := inv_r * mi.global_transform
+			for sx in [0.0, 1.0]:
+				for sy in [0.0, 1.0]:
+					for sz in [0.0, 1.0]:
+						var c_l := tr * (aabb.position + aabb.size * Vector3(sx, sy, sz))
+						min_x = minf(min_x, c_l.x); max_x = maxf(max_x, c_l.x)
+						min_z = minf(min_z, c_l.z); max_z = maxf(max_z, c_l.z)
+						hallado = true
+	if not hallado:
+		return Vector2.ZERO
+	return Vector2(max_x - min_x, max_z - min_z)
+
+
+func _factor_proteccion_en(pos_mundo: Vector3) -> float:
+	if _zonas_protegidas.is_empty():
+		return 1.0
+	var f_min := 1.0
+	for z in _zonas_protegidas:
+		var inv: Transform3D = z["inv"]
+		var p_loc := inv * pos_mundo
+		var dx := maxf(0.0, absf(p_loc.x) - float(z["hx"]))
+		var dz := maxf(0.0, absf(p_loc.z) - float(z["hz"]))
+		var d := sqrt(dx * dx + dz * dz)
+		if d <= 0.001:
+			return 0.0
+		var borde := float(z["borde"])
+		if d < borde:
+			var t := d / borde
+			f_min = minf(f_min, t * t)
+	return f_min

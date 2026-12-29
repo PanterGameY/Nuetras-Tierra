@@ -62,12 +62,237 @@ var _prueba_lbl_estado: Label = null
 var _prueba_lbl_dist: Label = null
 
 
+# Texturas y follaje 3D reutilizados directamente del Editor de Mapas (ControladorTerreno.gd)
+const TEX_CESPED_ALBEDO := "res://recursos/texturas/mapas/01_terrenos/pincel_pbr/cesped_verde.png"
+const TEX_CESPED_NORMAL := "res://recursos/texturas/mapas/01_terrenos/pincel_pbr/cesped_verde_normal.png"
+const TEX_FOLLAJE_FRESCO := "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_pasto_alto.png"
+const TEX_FOLLAJE_ALTO := "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_cesped_fino.png"
+const TEX_FOLLAJE_SECO := "res://recursos/texturas/mapas/04_vegetacion/hojas_follaje/follaje_pajonal_seco.png"
+const ESCENA_ROBLE := "res://modelos3d/mapa/arboles/arbol_roble_3d.tscn"
+
 func _ready() -> void:
 	_configurar_interfaz()
 	_conectar_bascula()
 	_actualizar_display_bascula(0.0)
+	_construir_terreno_y_cesped_3d()
+	_construir_arboles_roble()
+	_construir_arboles_atlas_2k()
 	if DatosUsuario and "licencia_prueba_pendiente" in DatosUsuario and DatosUsuario.licencia_prueba_pendiente != "":
 		_iniciar_prueba_licencia(DatosUsuario.licencia_prueba_pendiente)
+
+
+func _construir_terreno_y_cesped_3d() -> void:
+	# 1. Reutilizar textura PBR real del Editor de Mapas en PisoPrincipal
+	var piso := get_node_or_null("MapaPruebas/PisoPrincipal") as CSGBox3D
+	if piso and ResourceLoader.exists(TEX_CESPED_ALBEDO):
+		var mat_piso := StandardMaterial3D.new()
+		mat_piso.albedo_texture = load(TEX_CESPED_ALBEDO) as Texture2D
+		# Tono oliva natural ligeramente más profundo para armonizar con el césped 3D
+		mat_piso.albedo_color = Color(0.76, 0.80, 0.62, 1.0)
+		if ResourceLoader.exists(TEX_CESPED_NORMAL):
+			mat_piso.normal_enabled = true
+			mat_piso.normal_texture = load(TEX_CESPED_NORMAL) as Texture2D
+			mat_piso.normal_scale = 0.85
+		mat_piso.roughness = 0.94
+		mat_piso.metallic = 0.0
+		mat_piso.uv1_triplanar = true
+		mat_piso.uv1_world_triplanar = true
+		mat_piso.uv1_scale = Vector3(0.22, 0.22, 0.22)
+		piso.material_override = mat_piso
+
+	# 2. Respetar calidad de follaje de SettingsManager
+	var sm := get_node_or_null("/root/SettingsManager")
+	var cal_follaje: int = int(sm.get("follaje_calidad")) if sm and "follaje_calidad" in sm else 2
+	if cal_follaje <= 0:
+		return
+	var mult_densidad: float = 0.55 if cal_follaje == 1 else (0.85 if cal_follaje == 2 else 1.15)
+
+	if get_node_or_null("Cesped3D_Editor") != null:
+		return
+	var cont_cesped := Node3D.new()
+	cont_cesped.name = "Cesped3D_Editor"
+	add_child(cont_cesped)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 202604
+
+	# 3 capas ligeras (3 draw calls en total) con tonos igualados a la textura del suelo
+	var capas := [
+		{"nombre": "PastoAlto", "tex": TEX_FOLLAJE_FRESCO, "cantidad": int(2200 * mult_densidad), "w": 0.92, "h": 0.48, "tint": Color(1.06, 1.04, 0.72, 1.0)},
+		{"nombre": "CespedFino", "tex": TEX_FOLLAJE_ALTO, "cantidad": int(1400 * mult_densidad), "w": 0.85, "h": 0.38, "tint": Color(1.00, 0.98, 0.68, 1.0)},
+		{"nombre": "PajonalSeco", "tex": TEX_FOLLAJE_SECO, "cantidad": int(900 * mult_densidad), "w": 0.95, "h": 0.42, "tint": Color(1.08, 1.00, 0.74, 1.0)},
+	]
+
+	for capa in capas:
+		var ruta_tex: String = str(capa["tex"])
+		if not ResourceLoader.exists(ruta_tex):
+			continue
+		var tex := load(ruta_tex) as Texture2D
+		if tex == null:
+			continue
+		var mm_inst := MultiMeshInstance3D.new()
+		mm_inst.name = str(capa["nombre"])
+		mm_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mm_inst.visibility_range_end = 95.0
+		mm_inst.visibility_range_end_margin = 12.0
+
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = _crear_malla_mata_cruzada(float(capa["w"]), float(capa["h"]))
+
+		var mat_f := StandardMaterial3D.new()
+		mat_f.albedo_texture = tex
+		mat_f.albedo_color = capa["tint"] as Color
+		mat_f.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		mat_f.alpha_scissor_threshold = 0.42
+		mat_f.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat_f.roughness = 0.92
+		mat_f.metallic = 0.0
+		mat_f.backlight_enabled = true
+		mat_f.backlight = Color(0.45, 0.44, 0.28)
+		mm_inst.material_override = mat_f
+
+		var cantidad: int = int(capa["cantidad"])
+		mm.instance_count = cantidad
+		var idx := 0
+		var intentos := 0
+		while idx < cantidad and intentos < cantidad * 3:
+			intentos += 1
+			var x := rng.randf_range(-58.0, 58.0)
+			var z := rng.randf_range(-78.0, 38.0)
+			# Dejar libre el centro exacto bajo el T800 y el asfalto inmediato de la báscula
+			if absf(x) < 2.2 and z > -24.5 and z < -14.5:
+				continue
+			if absf(x) < 3.6 and z > -8.0 and z < 16.0:
+				continue
+			var esc := rng.randf_range(0.68, 1.38)
+			var yaw := rng.randf_range(0.0, TAU)
+			var basis_i := Basis(Vector3.UP, yaw).scaled(Vector3(esc, esc * rng.randf_range(0.82, 1.25), esc))
+			mm.set_instance_transform(idx, Transform3D(basis_i, Vector3(x, -0.02, z)))
+			idx += 1
+		if idx < cantidad:
+			mm.instance_count = idx
+
+		mm_inst.multimesh = mm
+		cont_cesped.add_child(mm_inst)
+
+
+func _construir_arboles_roble() -> void:
+	if get_node_or_null("ArbolesRoble") != null or not ResourceLoader.exists(ESCENA_ROBLE):
+		return
+	var packed := load(ESCENA_ROBLE) as PackedScene
+	if packed == null:
+		return
+	var cont := Node3D.new()
+	cont.name = "ArbolesRoble"
+	add_child(cont)
+
+	# Arboleda perimetral y de horizonte para dar escala y profundidad sin estorbar la pista
+	var posiciones: Array[Vector3] = [
+		Vector3(-42.0, 0.0, -58.0), Vector3(-28.0, 0.0, -72.0), Vector3(-14.0, 0.0, -82.0),
+		Vector3(6.0, 0.0, -86.0), Vector3(24.0, 0.0, -78.0), Vector3(40.0, 0.0, -64.0),
+		Vector3(-56.0, 0.0, -34.0), Vector3(-54.0, 0.0, -10.0), Vector3(-58.0, 0.0, 18.0),
+		Vector3(52.0, 0.0, -40.0), Vector3(56.0, 0.0, -12.0), Vector3(54.0, 0.0, 22.0),
+		Vector3(-34.0, 0.0, -96.0), Vector3(-8.0, 0.0, -104.0), Vector3(18.0, 0.0, -102.0),
+		Vector3(44.0, 0.0, -92.0), Vector3(-48.0, 0.0, -84.0), Vector3(36.0, 0.0, -50.0),
+	]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 202609
+	for i in range(posiciones.size()):
+		var inst := packed.instantiate() as Node3D
+		if inst == null:
+			continue
+		inst.name = "Roble_%d" % i
+		var esc := rng.randf_range(0.85, 1.32)
+		inst.position = posiciones[i]
+		inst.rotation = Vector3(0.0, rng.randf_range(0.0, TAU), 0.0)
+		inst.scale = Vector3.ONE * esc
+		cont.add_child(inst)
+
+
+func _construir_arboles_atlas_2k() -> void:
+	if get_node_or_null("ArbolesAtlas2K") != null:
+		return
+	var cont := Node3D.new()
+	cont.name = "ArbolesAtlas2K"
+	add_child(cont)
+
+	# Distribución claramente visible frente a la cámara de prueba (sin estorbar el carril central)
+	var colocaciones := [
+		# Lado derecho visible directo en la vista principal (variedad completa 2K)
+		["arbusto_verde",     Vector3( 11.5, 0.0, -14.0), 1.10],
+		["arbusto_florido",   Vector3( 14.5, 0.0, -18.5), 1.12],
+		["palma_coco",        Vector3( 13.5, 0.0, -25.0), 1.00],
+		["guayacan_amarillo", Vector3( 20.5, 0.0, -22.0), 1.02],
+		["pino_patula",       Vector3( 18.0, 0.0, -32.0), 1.00],
+		["otonal_cobrizo",    Vector3( 12.5, 0.0, -38.0), 1.00],
+		["guayacan_rosado",   Vector3( 23.5, 0.0, -36.0), 1.04],
+		["cipres_andino",     Vector3( 27.5, 0.0, -26.0), 1.00],
+		["jacaranda_morado",  Vector3( 15.5, 0.0, -45.0), 1.04],
+		["ceiba_gigante",     Vector3( 29.0, 0.0, -46.0), 0.96],
+		["palma_cera",        Vector3( 22.0, 0.0, -52.0), 0.96],
+		["eucalipto_plateado",Vector3( 11.5, 0.0, -52.0), 1.00],
+		["pino_gigante",      Vector3( 34.0, 0.0, -38.0), 0.96],
+		["pino_joven",        Vector3( 11.0, 0.0, -21.0), 0.95],
+		["acacia_blanca",     Vector3( 26.5, 0.0, -56.0), 1.00],
+		["palma_real",        Vector3( 17.0, 0.0, -58.0), 0.98],
+		["palma_enana",       Vector3( 16.5, 0.0, -14.5), 1.00],
+		["arbol_seco",        Vector3( 30.0, 0.0, -18.0), 1.00],
+		["arbol_ramas",       Vector3( 33.0, 0.0, -28.0), 1.02],
+		# Lado izquierdo equilibrado
+		["roble_andino",      Vector3(-19.0, 0.0, -28.0), 1.02],
+		["guayacan_rosado",   Vector3(-17.0, 0.0, -20.0), 1.05],
+		["palma_coco",        Vector3(-15.5, 0.0, -36.0), 1.02],
+		["jacaranda_morado",  Vector3(-24.0, 0.0, -38.0), 1.05],
+		["pino_patula",       Vector3(-26.0, 0.0, -24.0), 1.02],
+		["otonal_cobrizo",    Vector3(-14.0, 0.0, -46.0), 1.04],
+		["arbusto_florido",   Vector3(-12.5, 0.0, -16.0), 1.12],
+	]
+	var cache_escenas: Dictionary = {}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261226
+	for i in range(colocaciones.size()):
+		var item: Array = colocaciones[i]
+		var id_sp: String = str(item[0])
+		var pos: Vector3 = item[1]
+		var esc: float = float(item[2])
+		var ruta := "res://modelos3d/mapa/arboles/%s.tscn" % id_sp
+		if not cache_escenas.has(ruta):
+			if ResourceLoader.exists(ruta):
+				cache_escenas[ruta] = load(ruta) as PackedScene
+			else:
+				cache_escenas[ruta] = null
+		var ps := cache_escenas[ruta] as PackedScene
+		if ps == null:
+			continue
+		var inst := ps.instantiate() as Node3D
+		if inst == null:
+			continue
+		inst.name = "%s_%d" % [id_sp, i]
+		inst.position = pos
+		inst.rotation = Vector3(0.0, rng.randf_range(0.0, TAU), 0.0)
+		inst.scale = Vector3.ONE * esc
+		cont.add_child(inst)
+
+func _crear_malla_mata_cruzada(ancho: float, alto: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hw := ancho * 0.5
+	# 2 planos cruzados a 90° (4 triángulos totales por mata)
+	var dirs: Array[Vector3] = [Vector3(hw, 0.0, 0.0), Vector3(0.0, 0.0, hw)]
+	for d: Vector3 in dirs:
+		var n: Vector3 = Vector3(-d.z, 0.0, d.x).normalized()
+		var p0: Vector3 = -d
+		var p1: Vector3 = d
+		var p2: Vector3 = d + Vector3(0.0, alto, 0.0)
+		var p3: Vector3 = -d + Vector3(0.0, alto, 0.0)
+		st.set_normal(n); st.set_uv(Vector2(0, 1)); st.add_vertex(p0)
+		st.set_normal(n); st.set_uv(Vector2(1, 1)); st.add_vertex(p1)
+		st.set_normal(n); st.set_uv(Vector2(1, 0)); st.add_vertex(p2)
+		st.set_normal(n); st.set_uv(Vector2(0, 1)); st.add_vertex(p0)
+		st.set_normal(n); st.set_uv(Vector2(1, 0)); st.add_vertex(p2)
+		st.set_normal(n); st.set_uv(Vector2(0, 0)); st.add_vertex(p3)
+	return st.commit()
 
 
 func _process(delta: float) -> void:

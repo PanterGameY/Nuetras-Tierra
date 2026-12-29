@@ -915,7 +915,15 @@ func _asegurar_raycasts_ruedas() -> void:
 		return
 	var script_rueda := load("res://modelos3d/vehiculos/Trailers/escenas/ruedatrailer.gd")
 	for hijo in ruedas_parent.get_children().duplicate():
-		if not (hijo is Node3D) or hijo is RayCast3D:
+		if not (hijo is Node3D):
+			continue
+		if hijo is RayCast3D:
+			# Si ya es RayCast3D (ej. Rin_T2.tscn) pero sin script RuedaTrailer, inyectar el script
+			if not (hijo is RuedaTrailer) and script_rueda:
+				hijo.set_script(script_rueda)
+				hijo.set("largo_reposo", 0.20)
+				hijo.set("radio_rueda", 0.54)
+				hijo.add_exception(self)
 			continue
 		if not hijo.name.begins_with("Rueda_"):
 			continue

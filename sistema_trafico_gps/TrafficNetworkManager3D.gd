@@ -15,17 +15,16 @@ const ESCENAS_DEFAULT: Array[String] = [
 	"res://modelos3d/TraficoIA/T680_IA/T680_IA.tscn",
 	"res://modelos3d/TraficoIA/Escenas_IA/Furgon1.tscn",
 	"res://modelos3d/TraficoIA/Transit_IA.tscn",
-	"res://modelos3d/TraficoIA/Moto_IA/Moto_IA.tscn",
 ]
 
 @export_group("Configuración de Tráfico y Pool")
 @export var auto_scan_children: bool = true
 @export var spawn_traffic_on_start: bool = true
 @export_range(6, 40, 1) var max_ai_vehicles: int = 16
-@export var spawn_radius: float = 240.0
-@export var despawn_radius: float = 320.0
+@export var spawn_radius: float = 280.0
+@export var despawn_radius: float = 400.0
 @export var separacion_minima: float = 45.0
-@export var intervalo_reciclaje: float = 2.5
+@export var intervalo_reciclaje: float = 2.0
 @export var vehicle_scenes: Array[PackedScene] = []
 
 var lanes: Array[TrafficLane3D] = []
@@ -47,6 +46,7 @@ var _cached_player: Node3D = null
 var _timer_reciclaje: Timer = null
 var _salidas_rotonda: Dictionary = {}
 var _entradas_rotonda: Dictionary = {}
+var _rotondas_cache: Array[Path3D] = []
 var _salidas_calculadas: bool = false
 var _intersecciones_editor: Array[Dictionary] = []
 var _intersecciones_por_id: Dictionary = {}
@@ -91,19 +91,15 @@ func aplicar_densidad_trafico(densidad: int) -> void:
 		aplicar_estado_trafico(false)
 		return
 	var nuevo_max := 8
+	spawn_radius = 280.0
+	despawn_radius = 400.0
 	match d:
 		1:
 			nuevo_max = 4
-			spawn_radius = 150.0
-			despawn_radius = 210.0
 		2:
 			nuevo_max = 8
-			spawn_radius = 190.0
-			despawn_radius = 260.0
 		3:
 			nuevo_max = 12
-			spawn_radius = 240.0
-			despawn_radius = 320.0
 	var sm := get_node_or_null("/root/SettingsManager")
 	if sm and bool(sm.get("modo_bajo_ram")):
 		nuevo_max = mini(nuevo_max, 4)
@@ -225,9 +221,8 @@ func _iniciar_pool_trafico() -> void:
 		push_warning("[TrafficNetworkManager3D] No se pudieron cargar escenas de vehículos.")
 		return
 
-	_pool_vehiculos.clear()
-	_pool_path_follows.clear()
-	_pool_caminos_asignados.clear()
+	if not _pool_vehiculos.is_empty():
+		_limpiar_pool_trafico()
 
 	# Intentar detectar posición del jugador para poblar primero las vías cercanas
 	var player := _find_player()
@@ -246,13 +241,9 @@ func _iniciar_pool_trafico() -> void:
 	if caminos_utilizables.is_empty():
 		return
 
-	# Separar caminos prioritarios (cercanos al jugador)
-	var caminos_cercanos: Array[Path3D] = []
-	if player:
-		for p in caminos_utilizables:
-			var mid := p.to_global(p.curve.sample_baked(p.curve.get_baked_length() * 0.5))
-			if player_pos.distance_to(mid) < spawn_radius * 1.5:
-				caminos_cercanos.append(p)
+	# Distribuir el pool de forma uniforme y aleatoria por TODA la red vial,
+	# siempre fuera de la cámara y sin amontonarlos frente al jugador
+	caminos_utilizables.shuffle()
 
 	var flota_total := max_ai_vehicles
 	if sm and sm.has_method("obtener_max_vehiculos_trafico"):
@@ -262,40 +253,43 @@ func _iniciar_pool_trafico() -> void:
 	elif OS.get_name() in ["Android", "iOS"]:
 		flota_total = mini(flota_total, 8)
 
-	for i in range(flota_total):
-		# Elegir camino: alternar entre caminos cercanos al jugador y red general
-		var camino: Path3D
-		if not caminos_cercanos.is_empty() and (i % 3 != 0):
-			camino = caminos_cercanos[i % caminos_cercanos.size()]
-		else:
-			camino = caminos_utilizables[i % caminos_utilizables.size()]
+	var has_player := (player != null and is_instance_valid(player))
+	var caminos_pool: Array[Path3D] = caminos_utilizables if not caminos_utilizables.is_empty() else all_paths
+	print("[TrafficNetworkManager3D] Iniciando pool: player=%s pos=%s caminos=%d/%d" % [
+		str(player.name) if has_player else "null",
+		str(player_pos),
+		caminos_pool.size(),
+		all_paths.size()
+	])
 
+	for i in range(flota_total):
+		# 1. Primero buscar un punto oculto fuera de cámara y lejos del jugador/otros vehículos (>= 120m)
+		var spawn_info := _buscar_punto_spawn_oculto(caminos_pool, player_pos, has_player, 120.0, false)
+		if spawn_info.is_empty():
+			# 2. En mapas compactos, intentar más cerca pero aún fuera de cámara (>= 65m)
+			spawn_info = _buscar_punto_spawn_oculto(caminos_pool, player_pos, has_player, 65.0, false)
+		if spawn_info.is_empty():
+			# 3. Respaldo SOLO en carga inicial: lejos del jugador (>= 95m) y sin superponerse, para no dejar el mapa vacío
+			spawn_info = _buscar_punto_spawn_oculto(caminos_pool, player_pos, has_player, 95.0, true)
+		if spawn_info.is_empty():
+			continue
+
+		var camino: Path3D = spawn_info["camino"]
+		var base_prog: float = float(spawn_info["prog"])
 		var escena: PackedScene = escenas_disponibles[i % escenas_disponibles.size()]
 		var inst = escena.instantiate()
 		var vehiculo := inst as VehiculoTraficoIA
 
 		if vehiculo == null:
-			if inst is Node3D:
-				add_child(inst)
+			push_error("[TrafficNetworkManager3D] La escena '%s' no hereda VehiculoTraficoIA; se descarta para evitar cuerpos sin física en (0,0,0)." % escena.resource_path)
+			if inst != null:
+				inst.queue_free()
 			continue
 
 		var pf := PathFollow3D.new()
 		pf.loop = false
 		pf.rotation_mode = PathFollow3D.ROTATION_NONE
 		camino.add_child(pf)
-
-		var camino_len := camino.curve.get_baked_length()
-		var base_prog: float = 0.0
-
-		if player and camino in caminos_cercanos:
-			# Desfasar lejos del jugador (>= 130m) para no spawnear encima de su vista
-			var local_p := camino.to_local(player_pos)
-			var off_player := camino.curve.get_closest_offset(local_p)
-			var offset_rel := 130.0 + float(i) * separacion_minima
-			base_prog = fposmod(off_player + offset_rel, camino_len)
-		else:
-			base_prog = fmod(float(i) * separacion_minima * 2.0, camino_len)
-
 		pf.progress = base_prog
 		pf.add_child(vehiculo)
 
@@ -314,6 +308,7 @@ func _iniciar_pool_trafico() -> void:
 		_pool_vehiculos.append(vehiculo)
 		_pool_path_follows.append(pf)
 		_pool_caminos_asignados.append(camino)
+		print("[TrafficNetworkManager3D] Spawn #%d: %s en %s (prog=%.1f, pos=%s)" % [_pool_vehiculos.size(), vehiculo.name, camino.name, base_prog, str(vehiculo.global_position)])
 
 	print("[TrafficNetworkManager3D] Pool de tráfico denso creado: %d vehículos en %d caminos." % [_pool_vehiculos.size(), caminos_utilizables.size()])
 
@@ -381,15 +376,19 @@ func _physics_process(delta: float) -> void:
 		if not actualizar_lideres_frame:
 			continue
 
-		# Los vehículos que están cruzando una intersección ya abandonaron su Path3D previo:
-		# no deben generar bloqueo fantasma sobre quienes vienen detrás en el carril anterior
+		# Los vehículos que están cruzando una intersección se excluyen solo cuando ya se alejaron del empalme
 		if veh._cruzando_interseccion:
-			veh.distancia_lider = INF
-			continue
+			if veh._tiempo_en_cruce > 0.6:
+				veh.distancia_lider = INF
+				continue
 
 		if not por_camino.has(camino):
 			por_camino[camino] = []
 		por_camino[camino].append({"veh": veh, "pf": pf, "prog": pf.progress})
+
+	# Actualizar planificación y cruces CADA frame físico para evitar demoras de decisión en intersecciones
+	if not _pool_vehiculos.is_empty():
+		_actualizar_planificacion_y_cruces_editor(delta, ahora)
 
 	if not actualizar_lideres_frame:
 		return
@@ -444,6 +443,9 @@ func _physics_process(delta: float) -> void:
 						dist_adelante = fposmod((otro_prog - prog) * float(veh.sentido), c_len)
 					else:
 						dist_adelante = (otro_prog - prog) * float(veh.sentido)
+						# Anti-fusión: si dos vehículos quedaron exactamente superpuestos, solo el de menor ID frena y el otro avanza para separarse
+						if absf(dist_adelante) < 1.5 and veh.get_instance_id() > otro_veh.get_instance_id():
+							continue
 						if dist_adelante <= 0.0:
 							continue
 
@@ -454,6 +456,23 @@ func _physics_process(delta: float) -> void:
 						var gap: float = maxf(dist_adelante - mitad_muras, 0.0)
 						if gap < menor_gap:
 							menor_gap = gap
+
+				# Continuidad entre Path3D conectados: detectar vehículo detenido al inicio del siguiente carril
+				if not es_cerrado and veh.sentido >= 0 and is_instance_valid(veh._camino_siguiente_planificado) and por_camino.has(veh._camino_siguiente_planificado):
+					var dist_fin_veh := c_len - prog
+					if dist_fin_veh >= 0.0 and dist_fin_veh <= 30.0:
+						var lista_sig: Array = por_camino[veh._camino_siguiente_planificado]
+						for sig_item in lista_sig:
+							var sig_veh: VehiculoTraficoIA = sig_item["veh"]
+							if sig_veh == veh or sig_veh.sentido < 0:
+								continue
+							var sig_prog: float = sig_item["prog"]
+							if sig_prog <= 28.0:
+								var dist_total := dist_fin_veh + sig_prog
+								var mitad_sig := (veh.longitud_vehiculo * 0.5 + sig_veh.longitud_vehiculo * 0.5)
+								var gap_sig := maxf(dist_total - mitad_sig, 0.0)
+								if gap_sig < menor_gap:
+									menor_gap = gap_sig
 
 				veh.distancia_lider = menor_gap
 
@@ -474,7 +493,7 @@ func _physics_process(delta: float) -> void:
 						veh_e.distancia_lider = minf(veh_e.distancia_lider, hueco_ceda)
 						lider_cediendo_rotonda = true
 
-		# Desbloqueo prioritario de cabeza de fila solo en vías abiertas (sin invadir rotondas ocupadas)
+		# Desbloqueo prioritario de cabeza de fila solo si NO tiene semáforo ni obstáculo físico real detectado
 		if not es_cerrado and n_veh >= 2 and not lider_cediendo_rotonda:
 			var lider_grupo: VehiculoTraficoIA = lista[n_veh - 1]["veh"]
 			var todos_detenidos := true
@@ -482,11 +501,11 @@ func _physics_process(delta: float) -> void:
 				if item_v["veh"].velocidad_actual > 1.2:
 					todos_detenidos = false
 					break
-			if todos_detenidos and is_instance_valid(lider_grupo) and not lider_grupo.frenar_por_semaforo:
+			if todos_detenidos and is_instance_valid(lider_grupo) and not lider_grupo.frenar_por_semaforo and lider_grupo._ultimo_col_ray == null:
 				lider_grupo.distancia_lider = INF
 
-	if not _pool_vehiculos.is_empty():
-		_actualizar_planificacion_y_cruces_editor(delta, ahora)
+	# (ya se ejecuta cada frame físico antes del early-return de actualizar_lideres_frame)
+	pass
 
 
 func _actualizar_planificacion_y_cruces_editor(delta: float, ahora: float) -> void:
@@ -536,7 +555,7 @@ func _actualizar_planificacion_y_cruces_editor(delta: float, ahora: float) -> vo
 
 		var prox := veh._camino_siguiente_planificado as TrafficLane3D
 		if is_instance_valid(prox) and bool(prox.get_meta("es_interseccion", false)) and not bool(camino.get_meta("es_interseccion", false)):
-			if dist_fin <= 13.5 and dist_fin >= -1.0:
+			if dist_fin <= 8.5 and dist_fin >= -1.0:
 				var cid := int(prox.get_meta("cruce_id", 0))
 				var modo := str(prox.get_meta("prioridad_brazo", prox.get_meta("control_trafico", "semaforo")))
 				if modo == "libre":
@@ -548,10 +567,10 @@ func _actualizar_planificacion_y_cruces_editor(delta: float, ahora: float) -> vo
 					debe_parar = not _semaforo_en_verde(cid, arm_dir)
 				elif modo == "pare":
 					var t_pare := float(veh.get_meta("pare_timer_%d" % cid, 0.0))
-					if veh.velocidad_actual < 0.6:
+					if veh.velocidad_actual < 0.8:
 						t_pare += delta
 						veh.set_meta("pare_timer_%d" % cid, t_pare)
-					if t_pare < 1.1:
+					if t_pare < 0.20:
 						debe_parar = true
 					elif _hay_trafico_prioritario_aproximandose(cid, arm_dir, veh):
 						debe_parar = true
@@ -562,6 +581,16 @@ func _actualizar_planificacion_y_cruces_editor(delta: float, ahora: float) -> vo
 				if not debe_parar and _hay_conflicto_en_interseccion(cid, prox, veh, ahora):
 					debe_parar = true
 
+				# Anti-deadlock ágil en cruces: si lleva > 2.0s bloqueado en PARE/Ceda/conflicto, liberar paso
+				if debe_parar and modo != "semaforo":
+					var t_wait := float(veh.get_meta("cruce_wait_%d" % cid, 0.0)) + delta
+					veh.set_meta("cruce_wait_%d" % cid, t_wait)
+					if t_wait > 2.0:
+						debe_parar = false
+						veh.set_meta("cruce_wait_%d" % cid, 0.0)
+				elif not debe_parar and veh.has_meta("cruce_wait_%d" % cid):
+					veh.remove_meta("cruce_wait_%d" % cid)
+
 				veh.frenar_por_semaforo = debe_parar
 				continue
 
@@ -569,6 +598,20 @@ func _actualizar_planificacion_y_cruces_editor(delta: float, ahora: float) -> vo
 			var cid_act := int(camino.get_meta("cruce_id", 0))
 			if veh.has_meta("pare_timer_%d" % cid_act):
 				veh.remove_meta("pare_timer_%d" % cid_act)
+			# Desbloqueo anti-superposición en cruces: si otro vehículo quedó montado encima (< 5.5m),
+			# el de mayor ID continúa avanzando para despejar el cruce de inmediato
+			if veh.velocidad_actual < 0.8:
+				for j in range(_pool_vehiculos.size()):
+					var o_v := _pool_vehiculos[j] as VehiculoTraficoIA
+					if not is_instance_valid(o_v) or o_v == veh or not o_v.visible:
+						continue
+					if veh.global_position.distance_squared_to(o_v.global_position) < 30.25: # < 5.5m
+						if veh.get_instance_id() > o_v.get_instance_id():
+							veh.frenar_por_semaforo = false
+							veh.distancia_lider = INF
+							veh._en_choque = false
+							veh._tiempo_detenido = 0.0
+							break
 		if veh.frenar_por_semaforo and not bool(camino.get_meta("es_interseccion", false)):
 			veh.frenar_por_semaforo = false
 
@@ -595,19 +638,19 @@ func _hay_trafico_prioritario_aproximandose(cruce_id: int, mi_arm_dir: Vector2, 
 			continue
 		var o_len := o_cam.curve.get_baked_length()
 		var o_dist := (o_len - otro_pf.progress) if otro.sentido >= 0 else otro_pf.progress
-		if o_dist >= -1.0 and o_dist <= 28.0:
+		if o_dist >= -1.0 and o_dist <= 16.0 and otro.velocidad_actual >= 0.8:
 			return true
 	return false
 
 
 func _semaforo_en_verde(cruce_id: int, arm_dir: Vector2) -> bool:
 	var fase_offset := float(cruce_id % 17) * 0.45
-	var ciclo := fposmod(_tiempo_semaforo_global + fase_offset, 18.0)
-	# 0.0..7.2 = Grupo A (ej. N/S), 7.2..9.0 = todo rojo seguridad, 9.0..16.2 = Grupo B (ej. E/O), 16.2..18.0 = todo rojo
+	var ciclo := fposmod(_tiempo_semaforo_global + fase_offset, 7.5)
+	# Ciclo rápido 7.5s: 0.0..3.4 Grupo A, 3.4..3.75 todo rojo (0.35s), 3.75..7.15 Grupo B, 7.15..7.5 todo rojo (0.35s)
 	var grupo_activo := -1
-	if ciclo < 7.2:
+	if ciclo < 3.4:
 		grupo_activo = 0
-	elif ciclo >= 9.0 and ciclo < 16.2:
+	elif ciclo >= 3.75 and ciclo < 7.15:
 		grupo_activo = 1
 	else:
 		return false
@@ -619,8 +662,10 @@ func _semaforo_en_verde(cruce_id: int, arm_dir: Vector2) -> bool:
 func _hay_conflicto_en_interseccion(cruce_id: int, prox_lane: TrafficLane3D, veh: VehiculoTraficoIA, _ahora: float) -> bool:
 	if not is_instance_valid(prox_lane) or prox_lane.curve == null:
 		return false
+	var prox_len := prox_lane.curve.get_baked_length()
 	var p0 := prox_lane.to_global(prox_lane.curve.sample_baked(0.0))
-	var p1 := prox_lane.to_global(prox_lane.curve.sample_baked(prox_lane.curve.get_baked_length()))
+	var p_mid := prox_lane.to_global(prox_lane.curve.sample_baked(prox_len * 0.5))
+	var p1 := prox_lane.to_global(prox_lane.curve.sample_baked(prox_len))
 	var mi_dir := (p1 - p0)
 	mi_dir.y = 0.0
 	if mi_dir.length_squared() < 0.01:
@@ -641,7 +686,13 @@ func _hay_conflicto_en_interseccion(cruce_id: int, prox_lane: TrafficLane3D, veh
 		o_fwd.y = 0.0
 		if o_fwd.length_squared() > 0.01 and mi_dir.dot(o_fwd.normalized()) > 0.72:
 			continue
-		if otro.global_position.distance_to(p0) < 14.0:
+		var rel_o := otro.global_position - p0
+		rel_o.y = 0.0
+		var rel_mid := otro.global_position - p_mid
+		rel_mid.y = 0.0
+		if rel_mid.length() < 8.5:
+			return true
+		if rel_o.length() < 8.5 and not (rel_o.length() > 4.5 and rel_o.dot(mi_dir) > 0.0):
 			return true
 	return false
 
@@ -846,9 +897,17 @@ func obtener_info_carril_paralelo(camino_origen: Path3D, pos_global: Vector3, di
 		if not is_instance_valid(p) or p == camino_origen or p.curve == null or not p.is_inside_tree() or _es_rotonda(p):
 			continue
 
+		var c_len := p.curve.get_baked_length()
+		if c_len < 35.0:
+			continue
+		# Descarte rápido por bounding esférico antes de llamar get_closest_offset() (ahorra CPU en redes grandes)
+		var pt_mid := p.to_global(p.curve.sample_baked(c_len * 0.5))
+		var radio_max_p := c_len * 0.55 + 10.0
+		if pt_mid.distance_squared_to(pos_global) > radio_max_p * radio_max_p:
+			continue
+
 		var loc := p.to_local(pos_global)
 		var offset_p := p.curve.get_closest_offset(loc)
-		var c_len := p.curve.get_baked_length()
 		if c_len - offset_p < 35.0:
 			continue
 		var pt_p := p.to_global(p.curve.sample_baked(offset_p))
@@ -912,15 +971,19 @@ func _actualizar_proximidad_pool() -> void:
 		return
 
 	var player_pos := player.global_position
+	var cam := get_viewport().get_camera_3d() if get_viewport() else null
+	var despawn_sq := despawn_radius * despawn_radius
+	var despawn_forzado_sq := (despawn_radius * 1.35) * (despawn_radius * 1.35)
 
-	# Identificar caminos cercanos al jugador
+	# Identificar caminos dentro del anillo de spawn/persistencia
 	var caminos_cercanos: Array[Path3D] = []
+	var radio_caminos_sq := despawn_radius * despawn_radius
 	for p in all_paths:
 		if is_instance_valid(p) and p.curve != null:
 			var loc := p.to_local(player_pos)
 			var nearest_off := p.curve.get_closest_offset(loc)
 			var pt_world := p.to_global(p.curve.sample_baked(nearest_off))
-			if player_pos.distance_to(pt_world) < spawn_radius * 1.4:
+			if player_pos.distance_squared_to(pt_world) <= radio_caminos_sq:
 				caminos_cercanos.append(p)
 
 	if caminos_cercanos.is_empty():
@@ -932,11 +995,18 @@ func _actualizar_proximidad_pool() -> void:
 		if not is_instance_valid(veh) or not is_instance_valid(pf):
 			continue
 
-		var dist := player_pos.distance_to(veh.global_position)
+		var dist_sq := player_pos.distance_squared_to(veh.global_position)
+		# Mantener SIEMPRE todo vehículo dentro del rango persistente (ej. 400m)
+		if dist_sq <= despawn_sq:
+			continue
 
-		# Si el vehículo se alejó demasiado del jugador (> despawn_radius), reciclarlo fuera de su vista directa
-		if dist > despawn_radius:
-			var spawn_info := _buscar_punto_spawn_oculto(caminos_cercanos, player_pos, true, 165.0)
+		# Más allá de 400m: solo reciclar si está fuera de la cámara (o superó el límite duro 1.35x = 540m)
+		var en_vista := (cam != null and is_instance_valid(cam) and cam.is_position_in_frustum(veh.global_position + Vector3.UP))
+		if en_vista and dist_sq < despawn_forzado_sq:
+			continue
+
+		var spawn_info := _buscar_punto_spawn_oculto(caminos_cercanos, player_pos, true, 160.0)
+		if not spawn_info.is_empty():
 			var nuevo_camino: Path3D = spawn_info["camino"]
 			var nuevo_prog: float = spawn_info["prog"]
 			_reubicar_vehiculo_en_camino(veh, pf, i, nuevo_camino, nuevo_prog)
@@ -944,6 +1014,20 @@ func _actualizar_proximidad_pool() -> void:
 
 ## Reciclaje inteligente tipo ATS/ETS2 cuando un vehículo queda bloqueado o termina una vía sin salida
 func _reciclar_vehiculo_atascado(veh: VehiculoTraficoIA) -> void:
+	if not is_instance_valid(veh):
+		return
+	# Guardia absoluta: JAMÁS desaparecer un vehículo dentro de despawn_radius (400m) ni en cámara
+	var cam_r := get_viewport().get_camera_3d() if get_viewport() else null
+	var pl_r := _find_player()
+	var radio_sq := despawn_radius * despawn_radius
+	if pl_r != null and is_instance_valid(pl_r) and pl_r.global_position.distance_squared_to(veh.global_position) <= radio_sq:
+		return
+	if cam_r != null and is_instance_valid(cam_r):
+		if cam_r.global_position.distance_squared_to(veh.global_position) <= radio_sq:
+			return
+		if cam_r.is_position_in_frustum(veh.global_position + Vector3.UP):
+			return
+
 	var idx := _pool_vehiculos.find(veh)
 	if idx == -1 or idx >= _pool_path_follows.size():
 		return
@@ -966,7 +1050,9 @@ func _reciclar_vehiculo_atascado(veh: VehiculoTraficoIA) -> void:
 		else:
 			return
 
-	var spawn_info := _buscar_punto_spawn_oculto(candidatos, player_pos, has_player, 165.0)
+	var spawn_info := _buscar_punto_spawn_oculto(candidatos, player_pos, has_player, 145.0)
+	if spawn_info.is_empty():
+		return
 	_reubicar_vehiculo_en_camino(veh, pf, idx, spawn_info["camino"], spawn_info["prog"])
 
 
@@ -976,8 +1062,10 @@ func _reubicar_vehiculo_en_camino(veh: VehiculoTraficoIA, pf: PathFollow3D, idx:
 	if pf.get_parent() != nuevo_camino:
 		pf.reparent(nuevo_camino, false)
 	_pool_caminos_asignados[idx] = nuevo_camino
-	pf.progress = nuevo_prog
 	pf.h_offset = 0.0
+	pf.v_offset = 0.0
+	pf.rotation = Vector3.ZERO
+	pf.progress = nuevo_prog
 	veh.sentido = 1
 	veh._cruzando_interseccion = false
 	veh._cruce_camino_destino = null
@@ -1019,15 +1107,18 @@ func _inicializar_salidas_rotonda() -> void:
 	_salidas_calculadas = true
 	_salidas_rotonda.clear()
 	_entradas_rotonda.clear()
+	_rotondas_cache.clear()
 	for r in all_paths:
 		if not _es_rotonda(r):
 			continue
+		_rotondas_cache.append(r)
 		var r_len := r.curve.get_baked_length()
 		var lista_salidas: Array = []
 		for p in all_paths:
 			if not is_instance_valid(p) or p == r or _es_rotonda(p) or p.curve == null or not p.is_inside_tree():
 				continue
 			var p_len := p.curve.get_baked_length()
+			# Incluir conectores cortos de intersección (>= 3.0m) para no perder el empalme en cruces
 			if p_len < 10.0:
 				continue
 			var pt_ini := p.to_global(p.curve.sample_baked(0.0))
@@ -1081,17 +1172,20 @@ func _es_rotonda(cam: Path3D) -> bool:
 
 
 func _esta_en_zona_rotonda(pt: Vector3, radio_exclusion: float = 75.0) -> bool:
-	for r in all_paths:
-		if not _es_rotonda(r):
+	if not _salidas_calculadas:
+		_inicializar_salidas_rotonda()
+	var radio_sq := radio_exclusion * radio_exclusion
+	for r in _rotondas_cache:
+		if not is_instance_valid(r) or r.curve == null:
 			continue
 		var off := r.curve.get_closest_offset(r.to_local(pt))
 		var pt_r := r.to_global(r.curve.sample_baked(off))
-		if pt.distance_to(pt_r) < radio_exclusion:
+		if pt.distance_squared_to(pt_r) < radio_sq:
 			return true
 	return false
 
 
-func _buscar_punto_spawn_oculto(caminos: Array[Path3D], player_pos: Vector3, has_player: bool, min_dist_player: float) -> Dictionary:
+func _buscar_punto_spawn_oculto(caminos: Array[Path3D], player_pos: Vector3, has_player: bool, min_dist_player: float, permitir_en_vista: bool = false) -> Dictionary:
 	var caminos_spawn: Array[Path3D] = []
 	for c in caminos:
 		if not _es_rotonda(c) and not bool(c.get_meta("es_interseccion", false)):
@@ -1117,46 +1211,83 @@ func _buscar_punto_spawn_oculto(caminos: Array[Path3D], player_pos: Vector3, has
 		if _in_degree_caminos.has(c) and int(_in_degree_caminos[c]) == 0:
 			entradas_abiertas.append(c)
 
-	var mejor_camino: Path3D = caminos_spawn[0]
+	var cam := get_viewport().get_camera_3d() if get_viewport() else null
+	var ref_cam_pos: Vector3 = cam.global_position if (cam != null and is_instance_valid(cam)) else player_pos
+	var cam_fwd: Vector3 = (-cam.global_transform.basis.z) if (cam != null and is_instance_valid(cam)) else Vector3.ZERO
+	cam_fwd.y = 0.0
+	if cam_fwd.length_squared() > 0.001:
+		cam_fwd = cam_fwd.normalized()
+	var mundo := get_world_3d()
+	var space: PhysicsDirectSpaceState3D = mundo.direct_space_state if mundo else null
+	var mejor_camino: Path3D = null
 	var mejor_prog: float = 0.0
 	var mejor_score: float = -INF
+	var hard_min_dist: float = clampf(min_dist_eff * 0.65, 35.0, 95.0) if has_player else 0.0
 
-	for intento in range(36):
-		var usar_entrada := (not entradas_abiertas.is_empty() and intento < 16)
-		var cam: Path3D = entradas_abiertas.pick_random() if usar_entrada else caminos_spawn.pick_random()
-		if not is_instance_valid(cam) or cam.curve == null:
+	for intento in range(64):
+		var usar_entrada := (not entradas_abiertas.is_empty() and intento < 12)
+		var cam_cand: Path3D = entradas_abiertas.pick_random() if usar_entrada else caminos_spawn.pick_random()
+		if not is_instance_valid(cam_cand) or cam_cand.curve == null:
 			continue
-		var c_len := cam.curve.get_baked_length()
+		var c_len := cam_cand.curve.get_baked_length()
 		if c_len <= 10.0:
 			continue
 		var prog := randf_range(0.5, minf(8.0, c_len * 0.25)) if usar_entrada else randf_range(0.0, maxf(c_len - 10.0, 0.0))
-		var pt := cam.to_global(cam.curve.sample_baked(prog))
+		var pt := cam_cand.to_global(cam_cand.curve.sample_baked(prog))
 
 		# Nunca generar coches dentro de la rotonda ni en sus entradas/salidas cercanas
 		if _esta_en_zona_rotonda(pt, 75.0):
 			continue
 
+		# Preferir puntos con suelo/carretera real debajo (en carga inicial Terrain3D/vías aún pueden estar sincronizando colisión)
+		var tiene_suelo := true
+		if space != null:
+			var q_suelo := PhysicsRayQueryParameters3D.create(pt + Vector3(0.0, 8.0, 0.0), pt - Vector3(0.0, 12.0, 0.0), 1)
+			tiene_suelo = not space.intersect_ray(q_suelo).is_empty()
+			if not tiene_suelo and not permitir_en_vista and intento < 36:
+				continue
+
 		var dist_p := pt.distance_to(player_pos) if has_player else min_dist_eff
-		if has_player and dist_p > despawn_radius * 0.92:
+		var dist_cam := pt.distance_to(ref_cam_pos) if (has_player and cam != null) else dist_p
+		var dist_segura := minf(dist_p, dist_cam)
+		if has_player and dist_p > despawn_radius * 0.95:
 			continue
+		# Bloqueo estricto: JAMÁS aparecer debajo o encima del jugador / cámara
+		if has_player and dist_segura < hard_min_dist:
+			continue
+
+		# Bloqueo estricto durante reciclaje: no aparecer delante de la cámara (en carga inicial se permite si está lejos)
+		if not permitir_en_vista and has_player and cam != null and is_instance_valid(cam) and dist_cam < 220.0:
+			if cam.is_position_in_frustum(pt + Vector3.UP):
+				continue
+			if cam_fwd.length_squared() > 0.5:
+				var to_pt := pt - ref_cam_pos
+				to_pt.y = 0.0
+				if to_pt.length_squared() > 1.0 and cam_fwd.dot(to_pt.normalized()) > 0.15:
+					continue
 
 		var cerca_otro := false
 		for v in _pool_vehiculos:
 			if is_instance_valid(v) and v.visible and v.global_position.distance_squared_to(pt) < 484.0: # < 22m
 				cerca_otro = true
 				break
+		# Bloqueo estricto: JAMÁS spawnear o reciclar encima de otro vehículo IA
+		if cerca_otro:
+			continue
 
-		if not has_player and not cerca_otro:
-			return {"camino": cam, "prog": prog}
-		if has_player and dist_p >= min_dist_eff and not cerca_otro:
-			return {"camino": cam, "prog": prog}
+		if not has_player:
+			return {"camino": cam_cand, "prog": prog}
+		if has_player and dist_segura >= min_dist_eff:
+			return {"camino": cam_cand, "prog": prog}
 
-		var score := dist_p + (25.0 if usar_entrada else 0.0) - (500.0 if cerca_otro else 0.0)
+		var score := dist_segura + (25.0 if usar_entrada else 0.0)
 		if score > mejor_score:
 			mejor_score = score
-			mejor_camino = cam
+			mejor_camino = cam_cand
 			mejor_prog = prog
 
+	if mejor_camino == null:
+		return {}
 	return {"camino": mejor_camino, "prog": mejor_prog}
 
 
@@ -1255,7 +1386,8 @@ func traspasar_vehiculo_siguiente_camino(veh: VehiculoTraficoIA, camino_actual: 
 			if not is_instance_valid(p) or p == camino_actual or p.curve == null or not p.is_inside_tree():
 				continue
 			var p_len := p.curve.get_baked_length()
-			if p_len < 10.0:
+			# Incluir conectores cortos de intersección (>= 3.0m) para no perder el empalme en cruces
+			if p_len < 3.0:
 				continue
 
 			var pt_ini := p.to_global(p.curve.sample_baked(0.0))
@@ -1295,33 +1427,58 @@ func traspasar_vehiculo_siguiente_camino(veh: VehiculoTraficoIA, camino_actual: 
 			if d_ini > 45.0:
 				continue
 
-			# Debe estar en un cono frontal delante del vehículo (no a un lado ni atrás)
+			# Permitir giros a izquierda/derecha en empalmes cercanos (<= 6.5m); exigir cono frontal si está más lejos
+			var es_empalme_directo := (d_ini <= 6.5)
 			if d_ini > 0.5:
 				var dir_al_ini := to_ini / d_ini
-				if dir_salida.dot(dir_al_ini) < 0.75:
+				var min_dot_cono := -0.10 if es_empalme_directo else 0.45
+				if dir_salida.dot(dir_al_ini) < min_dot_cono:
 					continue
 
-			# La vía de adelante debe ir en la misma dirección de flujo
+			# La vía de adelante debe ir hacia adelante o girar a 90° en un empalme directo
 			var pt_fwd := p.to_global(p.curve.sample_baked(minf(3.0, p_len)))
 			var dir_p := pt_fwd - pt_ini
 			dir_p.y = 0.0
 			if dir_p.length_squared() > 0.001:
-				if dir_salida.dot(dir_p.normalized()) < 0.60:
+				var min_dot_dir := -0.15 if es_empalme_directo else 0.35
+				if dir_salida.dot(dir_p.normalized()) < min_dot_dir:
 					continue
 
-			# Penalizar desvío lateral para que cada carril empalme con su carril correspondiente adelante
+			# Penalizar desvío lateral para preferir el carril alineado cuando hay varias opciones
 			var desvio_lat := absf(right_salida.dot(to_ini))
-			var score := d_ini + desvio_lat * 4.0
+			var score := d_ini + desvio_lat * (2.0 if es_empalme_directo else 4.0)
 			if score < menor_score:
 				menor_score = score
 				mejor_camino = p
 				target_offset = 0.0
 
+	# 2.5 Respaldo amplio en intersecciones: si no hubo coincidencia estricta, buscar cualquier carril cercano (<= 22m)
+	# que no sea en sentido contrario exacto, para que los vehículos NUNCA se congelen ni desaparezcan en un cruce
+	if mejor_camino == null:
+		var mejor_d_respaldo := 22.0
+		for p in all_paths:
+			if not is_instance_valid(p) or p == camino_actual or p.curve == null or not p.is_inside_tree():
+				continue
+			var p_len := p.curve.get_baked_length()
+			if p_len < 3.0:
+				continue
+			var pt_ini := p.to_global(p.curve.sample_baked(0.0))
+			var d_ini := pt_fin.distance_to(pt_ini)
+			if d_ini < mejor_d_respaldo:
+				var pt_fwd := p.to_global(p.curve.sample_baked(minf(3.0, p_len)))
+				var dir_p := pt_fwd - pt_ini
+				dir_p.y = 0.0
+				if dir_p.length_squared() > 0.001 and dir_salida.dot(dir_p.normalized()) >= -0.55:
+					mejor_d_respaldo = d_ini
+					mejor_camino = p
+					target_offset = 0.0
+
 	if mejor_camino != null and mejor_camino.curve != null:
 		var clamped_off := clampf(target_offset, 0.0, mejor_camino.curve.get_baked_length())
 		var pt_destino := mejor_camino.to_global(mejor_camino.curve.sample_baked(clamped_off))
-		if _es_rotonda(mejor_camino) and not _espacio_libre_entrada_rotonda(mejor_camino, pt_destino, 9.0, veh):
-			# Esperar al borde de entrada sin invadir la rotonda ni reciclar
+		var radio_libre := 9.5 if _es_rotonda(mejor_camino) else maxf(veh.longitud_vehiculo * 0.9 + 2.5, 9.0)
+		if not _punto_destino_libre_de_vehiculos(pt_destino, radio_libre, veh):
+			# Esperar al borde del empalme sin invadir, fusionarse ni desaparecer
 			pf.progress = c_len if saliendo_por_fin else 0.0
 			veh.velocidad_actual = 0.0
 			veh.luces_stop = true
@@ -1332,8 +1489,28 @@ func traspasar_vehiculo_siguiente_camino(veh: VehiculoTraficoIA, camino_actual: 
 		finalizar_cruce_camino(veh, mejor_camino, clamped_off)
 		return true
 
-	# 3. Fin de vía sin continuación: reciclar limpiamente sin trompos ni levitaciones
+	# 3. Fin de vía sin continuación: JAMÁS desaparecer dentro del anillo persistente (despawn_radius = 400m) ni en cámara
+	var cam_vista := get_viewport().get_camera_3d() if get_viewport() else null
+	var dist_cam_v := cam_vista.global_position.distance_to(veh.global_position) if (cam_vista != null and is_instance_valid(cam_vista)) else veh.distancia_al_jugador
+	var en_vista := (cam_vista != null and is_instance_valid(cam_vista) and cam_vista.is_position_in_frustum(veh.global_position + Vector3.UP))
+	if en_vista or veh.distancia_al_jugador <= despawn_radius or dist_cam_v <= despawn_radius:
+		pf.progress = c_len if saliendo_por_fin else 0.0
+		veh.velocidad_actual = 0.0
+		veh.luces_stop = true
+		return true
+
 	_reciclar_vehiculo_atascado(veh)
+	return true
+
+
+## Verifica que no haya otro vehículo IA ocupando el punto de entrada/empalme (evita fusiones en cruces)
+func _punto_destino_libre_de_vehiculos(pt_destino: Vector3, radio: float, ignorar_veh: VehiculoTraficoIA) -> bool:
+	var radio_sq := radio * radio
+	for v in _pool_vehiculos:
+		if not is_instance_valid(v) or not v.visible or v == ignorar_veh:
+			continue
+		if v.global_position.distance_squared_to(pt_destino) < radio_sq:
+			return false
 	return true
 
 
@@ -1347,8 +1524,10 @@ func finalizar_cruce_camino(veh: VehiculoTraficoIA, mejor_camino: Path3D, target
 	var basis_prev := veh.global_transform.basis
 	pf.reparent(mejor_camino, false)
 	_pool_caminos_asignados[idx] = mejor_camino
-	pf.progress = clampf(target_offset, 0.0, mejor_camino.curve.get_baked_length())
 	pf.h_offset = 0.0
+	pf.v_offset = 0.0
+	pf.rotation = Vector3.ZERO
+	pf.progress = clampf(target_offset, 0.0, mejor_camino.curve.get_baked_length())
 	veh.sentido = 1
 	veh.position = Vector3(0.0, veh.offset_y, 0.0)
 	veh.global_transform.basis = basis_prev

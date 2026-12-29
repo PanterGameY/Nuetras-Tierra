@@ -1,0 +1,22 @@
+{
+  "source_glb": "portacontenedores_chasis.glb",
+  "resolution": 512,
+  "plane_size": [
+    7.4676,
+    17.8066
+  ],
+  "center_xz": [
+    0.0,
+    0.3945
+  ],
+  "aabb_min": [
+    -1.35,
+    0.006,
+    -6.125
+  ],
+  "aabb_max": [
+    1.35,
+    1.65,
+    6.914
+  ]
+}

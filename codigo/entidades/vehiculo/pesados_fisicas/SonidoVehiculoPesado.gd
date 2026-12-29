@@ -63,6 +63,7 @@ var _p_sfx_reversa: AudioStreamPlayer3D
 var _p_sfx_arranque: AudioStreamPlayer3D
 var _p_sfx_apagar: AudioStreamPlayer3D
 var _p_sfx_bocina: AudioStreamPlayer3D
+var bocina_activa: bool = false
 var _p_sfx_flutter: AudioStreamPlayer3D
 var _p_sfx_bov: AudioStreamPlayer3D
 var _freno_servicio_activo: bool = false
@@ -309,6 +310,7 @@ func reproducir_apagar() -> void:
 		_p_sfx_apagar.play()
 
 func tocar_bocina(activar: bool) -> void:
+	bocina_activa = activar
 	if not _p_sfx_bocina: return
 	if activar and not _p_sfx_bocina.playing:
 		_p_sfx_bocina.play()
@@ -317,6 +319,9 @@ func tocar_bocina(activar: bool) -> void:
 
 func set_bocina(activar: bool) -> void:
 	tocar_bocina(activar)
+
+func esta_pitando() -> bool:
+	return bocina_activa or (is_instance_valid(_p_sfx_bocina) and _p_sfx_bocina.playing)
 
 func set_direccional(_lado: String) -> void:
 	pass

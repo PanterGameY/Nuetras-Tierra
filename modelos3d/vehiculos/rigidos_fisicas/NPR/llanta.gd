@@ -288,9 +288,10 @@ func _physics_process(delta: float) -> void:
 
 	var vel_forward: float = forward.dot(vel_punto)
 
+	var en_remolque: bool = bool(coche.get_meta("en_remolque_grua", false))
 	var multiplicador_motor: float = 0.0
 	var bloqueo_parking: bool = false
-	if is_instance_valid(InputVehiculo):
+	if not en_remolque and is_instance_valid(InputVehiculo):
 		match InputVehiculo.marcha_actual:
 			InputVehiculo.Marcha.PARQUEO:
 				bloqueo_parking = true
@@ -305,14 +306,14 @@ func _physics_process(delta: float) -> void:
 	var par_motor_final: float = torque_drive * multiplicador_motor
 
 	var fuerza_traccion: float = 0.0
-	if es_tractriz and not bloqueo_parking:
+	if es_tractriz and not bloqueo_parking and not en_remolque:
 		var fuerza_teorica: float = 0.0
 		if abs(par_motor_final) > 0.1:
 			fuerza_teorica = par_motor_final / max(radio_rueda, 0.05)
 		var limite_traccion: float = agarre_longitudinal * grip_multiplier * fuerza_normal_total
 		fuerza_traccion = clamp(fuerza_teorica, -limite_traccion, limite_traccion)
 
-	var fuerza_freno_total: float = fuerza_freno + (fuerza_freno_mano if es_freno_mano else 0.0)
+	var fuerza_freno_total: float = 0.0 if en_remolque else (fuerza_freno + (fuerza_freno_mano if es_freno_mano else 0.0))
 	if bloqueo_parking:
 		fuerza_freno_total = max(fuerza_freno_total, fuerza_max_freno * 2.0)
 
@@ -328,7 +329,7 @@ func _physics_process(delta: float) -> void:
 		fuerza_rodadura = -sign(vel_forward) * min(abs(vel_forward) * resistencia_rodadura, agarre_longitudinal * grip_multiplier * fuerza_normal_total)
 		fuerza_traccion += fuerza_rodadura
 
-	var sin_entrada_longitudinal: bool = abs(torque_drive) < 0.1 and fuerza_freno_total < 0.05
+	var sin_entrada_longitudinal: bool = not en_remolque and abs(torque_drive) < 0.1 and fuerza_freno_total < 0.05
 	if sin_entrada_longitudinal and abs(vel_forward) < umbral_vel_reposo:
 		var fuerza_reposo_long: float = clamp(
 			-vel_forward * respuesta_longitudinal_reposo * factor_peso_rep,

@@ -117,7 +117,7 @@ float ruido_suave(vec2 p) {
 	vec2 f = fract(p);
 	vec2 u = f * f * (3.0 - 2.0 * f);
 	return mix(mix(hash_trocha(i + vec2(0.0, 0.0)), hash_trocha(i + vec2(1.0, 0.0)), u.x),
-	           mix(hash_trocha(i + vec2(0.0, 1.0)), hash_trocha(i + vec2(1.0, 1.0)), u.x), u.y);
+			   mix(hash_trocha(i + vec2(0.0, 1.0)), hash_trocha(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 
 float fbm_trocha(vec2 p) {

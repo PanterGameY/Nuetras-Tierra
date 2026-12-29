@@ -84,6 +84,23 @@ var _en_modo_multijugador: bool = false
 var _pintando_zona_roja: bool = false
 var _snap_zona_roja_antes: Array = []
 
+func _exit_tree() -> void:
+	if is_instance_valid(_undo_redo):
+		_undo_redo.free()
+		_undo_redo = null
+	# Evitar que el modo ligero del editor afecte al juego al salir
+	OS.low_processor_usage_mode = false
+	_aplicar_terreno_modo_ligero(false)
+	var sm_exit := get_node_or_null("/root/SettingsManager")
+	if sm_exit and sm_exit.has_method("apply_all_settings"):
+		sm_exit.apply_all_settings()
+
+func _aplicar_terreno_modo_ligero(activo: bool) -> void:
+	if controlador_terreno and "terrain" in controlador_terreno and is_instance_valid(controlador_terreno.terrain):
+		var mat_t = controlador_terreno.terrain.material
+		if mat_t and mat_t.has_method("set_shader_param"):
+			mat_t.call("set_shader_param", "modo_editor_ligero", activo)
+
 func _ready() -> void:
 	controlador_equipamiento = ControladorEquipamientoVias.new()
 	controlador_equipamiento.name = "ControladorEquipamientoVias"
@@ -901,8 +918,11 @@ func _conectar_senales_ui() -> void:
 	)
 	ui_editor.objeto_mover_alternado.connect(func(activo):
 		_modo_mover_objeto = activo
+		if controlador_objetos:
+			controlador_objetos.modo_mover_objeto_libre = activo
+			controlador_objetos.establecer_visibilidad_gizmo_flechas(activo and is_instance_valid(controlador_objetos.objeto_seleccionado))
 		if activo:
-			ui_editor.mostrar_notificacion("Toca el terreno para mover el objeto a esa posición.")
+			ui_editor.mostrar_notificacion("Toca o arrastra sobre el terreno para mover el objeto.")
 	)
 	ui_editor.objeto_conectar_carretera_solicitado.connect(_conectar_objeto_a_carretera_cercana)
 	ui_editor.objeto_edicion_cerrada.connect(func():
@@ -1903,6 +1923,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_pos_toque_pantalla_anterior = event.position
 			if _modo_camara_movil == "seleccionar":
 				_actualizar_raycast_terreno()
+				if (_modo_mover_objeto or (controlador_objetos and controlador_objetos.modo_mover_objeto_libre)) and controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado) and _impacto_valido:
+					controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
+					get_viewport().set_input_as_handled()
+					return
 				if _categoria_activa == "trafico":
 					_manejar_toque_en_modo_trafico()
 				else:
@@ -1915,8 +1939,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_actualizar_raycast_terreno()
 			var toco_elemento = _verificar_seleccion_en_click()
 			if not toco_elemento and not _arrastrando_punto_carretera and not _arrastrando_objeto and not _arrastrando_esquina_parqueo:
+				if (_modo_mover_objeto or (controlador_objetos and controlador_objetos.modo_mover_objeto_libre)) and controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado) and _impacto_valido:
+					controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
 				# Solo permitir arrastrar cámara con 1 dedo si estamos en vías en espacio libre (salvo mejorar/rotonda)
-				if _categoria_activa == "vias":
+				elif _categoria_activa == "vias":
 					if controlador_carreteras.modo_mejorar_via and _impacto_valido:
 						if controlador_carreteras.mejorar_segmento_en_posicion(_pos_impacto_terreno, controlador_carreteras.tipo_via_actual):
 							ui_editor.mostrar_notificacion("✓ Vía actualizada al tipo seleccionado")
@@ -1987,6 +2013,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			controlador_concreto.mover_punto(_punto_concreto_idx_zona, _punto_concreto_idx_pto, _pos_impacto_terreno)
 		elif _arrastrando_punto_gasolinera and controlador_gasolineras and _impacto_valido:
 			controlador_gasolineras.mover_punto(_punto_gasolinera_idx_zona, _punto_gasolinera_idx_pto, _pos_impacto_terreno)
+		elif (_modo_mover_objeto or (controlador_objetos and controlador_objetos.modo_mover_objeto_libre)) and controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado) and _puntero_presionado and _impacto_valido:
+			controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
 		elif _modo_camara_movil == "seleccionar":
 			return
 		elif _arrastrando_rotonda and _impacto_valido and controlador_carreteras:
@@ -2028,6 +2056,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_pos_toque_pantalla_anterior = event.position
 				if _modo_camara_movil == "seleccionar":
 					_actualizar_raycast_terreno()
+					if (_modo_mover_objeto or (controlador_objetos and controlador_objetos.modo_mover_objeto_libre)) and controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado) and _impacto_valido:
+						controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
+						get_viewport().set_input_as_handled()
+						return
 					if _categoria_activa == "trafico":
 						_manejar_toque_en_modo_trafico()
 					else:
@@ -2040,8 +2072,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_actualizar_raycast_terreno()
 				var toco_elemento = _verificar_seleccion_en_click()
 				if not toco_elemento and not _arrastrando_punto_carretera and not _arrastrando_objeto and not _arrastrando_esquina_parqueo:
+					if (_modo_mover_objeto or (controlador_objetos and controlador_objetos.modo_mover_objeto_libre)) and controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado) and _impacto_valido:
+						controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
 					# Solo permitir arrastrar cámara con clic izquierdo si estamos en vías en espacio libre (salvo mejorar/rotonda)
-					if _categoria_activa == "vias":
+					elif _categoria_activa == "vias":
 						if controlador_carreteras.modo_mejorar_via and _impacto_valido:
 							if controlador_carreteras.mejorar_segmento_en_posicion(_pos_impacto_terreno, controlador_carreteras.tipo_via_actual):
 								ui_editor.mostrar_notificacion("✓ Vía actualizada al tipo seleccionado")
@@ -2115,6 +2149,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			controlador_concreto.mover_punto(_punto_concreto_idx_zona, _punto_concreto_idx_pto, _pos_impacto_terreno)
 		elif _arrastrando_punto_gasolinera and controlador_gasolineras and _impacto_valido:
 			controlador_gasolineras.mover_punto(_punto_gasolinera_idx_zona, _punto_gasolinera_idx_pto, _pos_impacto_terreno)
+		elif (_modo_mover_objeto or (controlador_objetos and controlador_objetos.modo_mover_objeto_libre)) and controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado) and _puntero_presionado and _impacto_valido:
+			controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
 		elif _modo_camara_movil == "seleccionar":
 			return
 		elif _arrastrando_rotonda and _impacto_valido and controlador_carreteras:
@@ -3261,6 +3297,8 @@ func _aplicar_config_rendimiento_editor() -> void:
 	var vp := get_viewport()
 	if vp:
 		vp.scaling_3d_scale = clampf(float(_config_editor.get("escala_resolucion", 0.75)), 0.4, 1.0)
+		vp.use_occlusion_culling = false
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 		var msaa_idx := int(_config_editor.get("msaa", 0))
 		if msaa_idx == 1:
 			vp.msaa_3d = Viewport.MSAA_2X
@@ -3268,18 +3306,33 @@ func _aplicar_config_rendimiento_editor() -> void:
 			vp.msaa_3d = Viewport.MSAA_4X
 		else:
 			vp.msaa_3d = Viewport.MSAA_DISABLED
-	Engine.max_fps = int(_config_editor.get("max_fps", 60))
+	# Desactivar AA post-proceso global únicamente dentro del editor para ahorrar GPU
+	var sm_ed := get_node_or_null("/root/SettingsManager")
+	if sm_ed and sm_ed.has_method("_aplicar_aa_optimizado"):
+		sm_ed.call("_aplicar_aa_optimizado", false, 0, 100.0)
+	var ligero := bool(_config_editor.get("modo_ligero", true))
+	_aplicar_terreno_modo_ligero(ligero)
+	# Nunca activar OS.low_processor_usage_mode en viewport 3D: en OpenGL 3.3 Compatibility congela el render al mover la cámara
+	OS.low_processor_usage_mode = false
+	var max_fps_cfg := int(_config_editor.get("max_fps", 60))
+	Engine.max_fps = mini(max_fps_cfg, 45) if (ligero and max_fps_cfg > 45) else max_fps_cfg
 	_aplicar_distancia_renderizado(float(_config_editor.get("distancia_render", 600.0)))
 	if controlador_sol_luna and is_instance_valid(controlador_sol_luna.luz_sol):
 		controlador_sol_luna.luz_sol.shadow_enabled = bool(_config_editor.get("sombras", false))
 	if is_instance_valid(world_env_editor):
-		var ligero := bool(_config_editor.get("modo_ligero", true))
 		if controlador_sol_luna and is_instance_valid(controlador_sol_luna.luz_luna):
 			controlador_sol_luna.luz_luna.visible = not ligero
+			if ligero:
+				controlador_sol_luna.luz_luna.shadow_enabled = false
 		if _env_editor:
 			_env_editor.glow_enabled = not ligero
+			_env_editor.fog_enabled = false
 			_env_editor.volumetric_fog_enabled = false
-		world_env_editor.environment = _env_editor if (ligero or not _env_prueba) else _env_prueba
+			_env_editor.ssao_enabled = false
+			_env_editor.ssil_enabled = false
+			_env_editor.sdfgi_enabled = false
+			_env_editor.adjustment_enabled = not ligero
+		world_env_editor.environment = _env_editor
 
 func _proteger_vias_contra_oclusion() -> void:
 	var contenedores: Array = []
@@ -3296,6 +3349,8 @@ func _proteger_vias_contra_oclusion() -> void:
 				gi.ignore_occlusion_culling = true
 
 func _restaurar_rendimiento_juego_prueba() -> void:
+	OS.low_processor_usage_mode = false
+	_aplicar_terreno_modo_ligero(false)
 	_proteger_vias_contra_oclusion()
 	var sm := get_node_or_null("/root/SettingsManager")
 	if sm and sm.has_method("apply_all_settings"):
@@ -3354,6 +3409,8 @@ func _aplicar_distancia_renderizado(dist: float) -> void:
 		controlador_objetos.aplicar_distancia_visibilidad(d * 0.92)
 
 
+var _acera_btn_visible_prev: bool = false
+
 func _process(delta: float) -> void:
 	if controlador_objetos and camara_editor:
 		controlador_objetos.actualizar_posiciones_botones_3d(camara_editor.obtener_camara())
@@ -3364,13 +3421,16 @@ func _process(delta: float) -> void:
 			if is_instance_valid(rp_ac) and is_instance_valid(cam_ac) and not cam_ac.is_position_behind(rp_ac.global_position):
 				var p2d_ac := cam_ac.unproject_position(rp_ac.global_position + Vector3(0.0, 2.2, 0.0))
 				ui_editor.actualizar_boton_crear_acera_3d(true, p2d_ac, bool(controlador_aceras.es_punto_cruce_seleccionado()))
-			else:
+				_acera_btn_visible_prev = true
+			elif _acera_btn_visible_prev:
 				ui_editor.actualizar_boton_crear_acera_3d(false, Vector2.ZERO, false)
-		else:
+				_acera_btn_visible_prev = false
+		elif _acera_btn_visible_prev:
 			ui_editor.actualizar_boton_crear_acera_3d(false, Vector2.ZERO, false)
+			_acera_btn_visible_prev = false
 	if not modo_prueba.en_prueba and not _en_modo_multijugador:
 		_accum_telemetria += delta
-		if _accum_telemetria >= 0.25:
+		if _accum_telemetria >= 0.6:
 			_accum_telemetria = 0.0
 			ui_editor.actualizar_telemetria(
 				Engine.get_frames_per_second(),

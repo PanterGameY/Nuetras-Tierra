@@ -78,6 +78,15 @@ var _gv_cache: Node = null
 var _sonido_choque: Node3D = null
 var _tiempo_en_aire: float = 0.0
 var _factor_apoyo_suave: float = 1.0
+var _peso_remolque_cache: float = 0.0
+var _peso_remolque_timer: float = 0.0
+var _capo_rot_prev_x: float = NAN
+var _jugador_cache: Node3D = null
+var _mangueras_timer: float = 0.0
+var _mangueras_trailer_cache_id: int = 0
+var _mangueras_punto_rem_cache: Node3D = null
+var _mangueras_eng_rem_cache: Node3D = null
+var _mangueras_prev_fin_local: Vector3 = Vector3(1e9, 1e9, 1e9)
 
 func es_autoridad_local() -> bool:
 	if not multiplayer or not multiplayer.has_multiplayer_peer():
@@ -148,7 +157,7 @@ func _ready() -> void:
 	center_of_mass = centro_de_masa_pesado
 	inertia = Vector3(42000.0, 56000.0, 62000.0) # Inercia rotacional equilibrada para tractocamión pesado (kg*m^2)
 	linear_damp = 0.04
-	angular_damp = 0.35
+	angular_damp = 0.20
 	
 	# Desactivación inicial de procesamiento físico y desactivación de congelamiento de físicas
 	if not es_autoridad_local():
@@ -218,12 +227,16 @@ func _aplicar_fisica_aire(delta: float, ruedas_suelo: int) -> void:
 		apply_torque(-global_transform.basis.x.normalized() * (torque_cabeceo_aire_pesado * factor_aire))
 
 func _physics_process(delta: float) -> void:
+	_peso_remolque_timer -= delta
+	if _peso_remolque_timer <= 0.0:
+		_peso_remolque_timer = 0.25
+		_peso_remolque_cache = _calcular_peso_remolque_real()
 	_sincronizar_colision_capo()
 	_actualizar_plumillas(delta)
 	_actualizar_punto_capo()
 	_actualizar_punto_motor()
 	_actualizar_punto_mangueras()
-	_actualizar_malla_mangueras()
+	_actualizar_malla_mangueras(delta)
 	if not es_autoridad_local():
 		_activar_luces(activo)
 		return
@@ -294,16 +307,23 @@ func _physics_process(delta: float) -> void:
 			apply_torque(torque_balanceo)
 
 	# Estabilización activa de cabeceo (Anti-Pitch):
-	# Contrarresta el levantamiento excesivo al acelerar para que las ruedas delanteras nunca se despeguen del suelo
+	# Mantiene la trompa plantada al llevar remolque/peso, pero deja respirar libremente la suspensión al frenar
 	var inclinacion_frontal_rad: float = -global_transform.basis.z.dot(Vector3.UP)
-	if factor_apoyo > 0.0 and inclinacion_frontal_rad > deg_to_rad(2.5):
+	var limite_pitch_up: float = deg_to_rad(2.2) if obtener_peso_remolque() > 1000.0 else deg_to_rad(3.2)
+	if factor_apoyo > 0.0 and inclinacion_frontal_rad > limite_pitch_up:
 		var eje_pitch: Vector3 = global_transform.basis.x.normalized()
-		var exceso_pitch = inclinacion_frontal_rad - deg_to_rad(2.5)
-		var torque_mag = clampf(exceso_pitch * 120000.0, 0.0, 90000.0) * factor_apoyo
+		var exceso_pitch = inclinacion_frontal_rad - limite_pitch_up
+		var torque_mag = clampf(exceso_pitch * 145000.0, 0.0, 125000.0) * factor_apoyo
 		var torque_anti_pitch: Vector3 = -eje_pitch * torque_mag
 		var omega_pitch = angular_velocity.dot(eje_pitch)
-		var amort_pitch: Vector3 = -eje_pitch * clampf(omega_pitch * 30000.0 * factor_apoyo, -35000.0, 35000.0)
+		var amort_pitch: Vector3 = -eje_pitch * clampf(omega_pitch * 28000.0 * factor_apoyo, -38000.0, 38000.0)
 		apply_torque(torque_anti_pitch + amort_pitch)
+	elif factor_apoyo > 0.0 and inclinacion_frontal_rad < deg_to_rad(-7.5):
+		# Tope de seguridad muy holgado solo para evitar vuelco frontal extremo (sin restringir el cabeceo natural al frenar)
+		var eje_pitch_f: Vector3 = global_transform.basis.x.normalized()
+		var exceso_dive = deg_to_rad(-7.5) - inclinacion_frontal_rad
+		var torque_anti_dive = eje_pitch_f * (clampf(exceso_dive * 90000.0, 0.0, 75000.0) * factor_apoyo)
+		apply_torque(torque_anti_dive)
 
 	# Control dinámico de distancia de cámara basado en la aceleración del chasis pesado
 	if spring_arm and activo:
@@ -332,9 +352,12 @@ func _physics_process(delta: float) -> void:
 		impulso_input -= signf(vel_forward) * freno_cab * 0.90
 
 	var target_cabeceo: float = clampf((accel_long / 4.5) + impulso_input, -1.0, 1.0) * factor_apoyo
-	_cabeceo_suave = lerpf(_cabeceo_suave, target_cabeceo, clampf(delta * 8.5, 0.0, 1.0))
+	# Reducir cabeceo artificial hacia arriba cuando lleva remolque para no levantar la trompa
+	if target_cabeceo > 0.0 and obtener_peso_remolque() > 1000.0:
+		target_cabeceo *= 0.35
+	_cabeceo_suave = lerpf(_cabeceo_suave, target_cabeceo, clampf(delta * 8.0, 0.0, 1.0))
 	if factor_apoyo > 0.0 and absf(_cabeceo_suave) > 0.01:
-		var fuerza_pitch: float = 165000.0 if _cabeceo_suave > 0.0 else 230000.0
+		var fuerza_pitch: float = 95000.0 if _cabeceo_suave > 0.0 else 155000.0
 		apply_torque(global_transform.basis.x.normalized() * (_cabeceo_suave * fuerza_pitch))
 
 	_aplicar_torsion_chasis_carga(delta)
@@ -349,8 +372,11 @@ func _physics_process(delta: float) -> void:
 
 	_vel_previa = linear_velocity
 
-## Retorna la masa del remolque acoplado al camión
+## Retorna la masa del remolque acoplado al camión (cacheada cada 0.25s para evitar lookups repetidos por rueda)
 func obtener_peso_remolque() -> float:
+	return _peso_remolque_cache
+
+func _calcular_peso_remolque_real() -> float:
 	if not enganche_nodo:
 		enganche_nodo = find_child("Enganche", true, false)
 		if not enganche_nodo:
@@ -750,6 +776,10 @@ func _obtener_transform_relativo_capo() -> Transform3D:
 func _sincronizar_colision_capo() -> void:
 	if not _tiene_col_capo_sync or not is_instance_valid(_col_capo) or not is_instance_valid(_capo_pivot):
 		return
+	var rx: float = _capo_pivot.rotation.x
+	if not is_nan(_capo_rot_prev_x) and is_equal_approx(rx, _capo_rot_prev_x):
+		return
+	_capo_rot_prev_x = rx
 	var nuevo_xf := _obtener_transform_relativo_capo() * _col_capo_en_pivot_xf
 	if not _col_capo.transform.is_equal_approx(nuevo_xf):
 		_col_capo.transform = nuevo_xf
@@ -881,15 +911,28 @@ func _aplicar_rebote_suspension_capo(abriendo: bool) -> void:
 	)
 
 
+func _obtener_jugador_cache() -> Node3D:
+	if is_instance_valid(_jugador_cache):
+		return _jugador_cache
+	var tree := get_tree()
+	if not tree:
+		return null
+	_jugador_cache = tree.get_first_node_in_group("jugador") as Node3D
+	if not is_instance_valid(_jugador_cache):
+		_jugador_cache = tree.get_first_node_in_group("player") as Node3D
+	return _jugador_cache
+
+
 func _actualizar_punto_capo() -> void:
 	if not is_instance_valid(_sprite_capo) or not is_instance_valid(_btn_capo):
 		return
-	var tree := get_tree()
-	if not tree:
+	if activo:
+		if _sprite_capo.visible:
+			_sprite_capo.visible = false
+		if _btn_capo.visible:
+			_btn_capo.visible = false
 		return
-	var j := tree.get_first_node_in_group("jugador") as Node3D
-	if not is_instance_valid(j):
-		j = tree.get_first_node_in_group("player") as Node3D
+	var j := _obtener_jugador_cache()
 
 	var ocupado := is_instance_valid(j) and (bool(j.get("_entrando_vehiculo")) or bool(j.get("_conduciendo")))
 	var mostrar := (not activo) and (not ocupado) and is_instance_valid(j) and (_sprite_capo.global_position.distance_to(j.global_position) <= 4.5)
@@ -912,6 +955,9 @@ var _punto_mangueras_camion: Node3D = null
 var _enganche_camion: Node = null
 var _trailer_mangueras: Node3D = null
 var _mangueras_conectadas: bool = false
+
+func tiene_trailer_sin_mangueras() -> bool:
+	return is_instance_valid(_enganche_camion) and _enganche_camion.get("conectado") == true and not _mangueras_conectadas
 var _mangueras_dinamicas_root: Node3D = null
 var _mangueras_meshes: Array[MeshInstance3D] = []
 var _mangueras_conectores_trailer: Array[MeshInstance3D] = []
@@ -1058,11 +1104,21 @@ func _aplicar_estado_mangueras() -> void:
 	if is_instance_valid(_mangueras_dinamicas_root):
 		_mangueras_dinamicas_root.visible = _mangueras_conectadas and is_instance_valid(_trailer_mangueras)
 	if _mangueras_conectadas:
-		_actualizar_malla_mangueras()
+		_mangueras_prev_fin_local = Vector3(1e9, 1e9, 1e9)
+		_actualizar_malla_mangueras(1.0)
 
 
 func _actualizar_punto_mangueras() -> void:
 	if not is_instance_valid(_sprite_mangueras) or not is_instance_valid(_btn_mangueras) or not is_instance_valid(_punto_mangueras_camion):
+		return
+	if activo:
+		if _sprite_mangueras.visible:
+			_sprite_mangueras.visible = false
+		if _btn_mangueras.visible:
+			_btn_mangueras.visible = false
+		if _mangueras_conectadas and not is_instance_valid(_trailer_mangueras):
+			_mangueras_conectadas = false
+			_aplicar_estado_mangueras()
 		return
 	_sprite_mangueras.global_position = _punto_mangueras_camion.global_position + Vector3(0.0, 0.32, 0.0)
 
@@ -1072,12 +1128,7 @@ func _actualizar_punto_mangueras() -> void:
 		_trailer_mangueras = null
 		_aplicar_estado_mangueras()
 
-	var tree := get_tree()
-	if not tree:
-		return
-	var j := tree.get_first_node_in_group("jugador") as Node3D
-	if not is_instance_valid(j):
-		j = tree.get_first_node_in_group("player") as Node3D
+	var j := _obtener_jugador_cache()
 
 	var hay_objetivo := is_instance_valid(trailer) or _mangueras_conectadas
 	var ocupado := is_instance_valid(j) and (bool(j.get("_entrando_vehiculo")) or bool(j.get("_conduciendo")))
@@ -1102,20 +1153,26 @@ func _actualizar_punto_mangueras() -> void:
 		_btn_mangueras.visible = false
 
 
-func _actualizar_malla_mangueras() -> void:
+func _actualizar_malla_mangueras(delta: float = 0.016) -> void:
 	if not _mangueras_conectadas or not is_instance_valid(_trailer_mangueras) or not is_instance_valid(_punto_mangueras_camion):
 		return
 	if _mangueras_meshes.size() < 3:
 		return
 
-	var punto_rem := _trailer_mangueras.find_child("PuntoMangueras", true, false) as Node3D
-	var eng_rem := _trailer_mangueras.find_child("Enganche", true, false) as Node3D
+	# Cachear nodos de acople del remolque una sola vez (cero find_child por frame)
+	var tid: int = _trailer_mangueras.get_instance_id()
+	if _mangueras_trailer_cache_id != tid:
+		_mangueras_trailer_cache_id = tid
+		_mangueras_punto_rem_cache = _trailer_mangueras.find_child("PuntoMangueras", true, false) as Node3D
+		_mangueras_eng_rem_cache = _trailer_mangueras.find_child("Enganche", true, false) as Node3D
+		_mangueras_prev_fin_local = Vector3(1e9, 1e9, 1e9)
+
 	var base_trailer_pos: Vector3
 	var basis_trailer: Basis = _trailer_mangueras.global_transform.basis.orthonormalized()
-	if is_instance_valid(punto_rem):
-		base_trailer_pos = punto_rem.global_position
-	elif is_instance_valid(eng_rem):
-		base_trailer_pos = eng_rem.global_position + basis_trailer.y * 0.48 + basis_trailer.z * 0.95
+	if is_instance_valid(_mangueras_punto_rem_cache):
+		base_trailer_pos = _mangueras_punto_rem_cache.global_position
+	elif is_instance_valid(_mangueras_eng_rem_cache):
+		base_trailer_pos = _mangueras_eng_rem_cache.global_position + basis_trailer.y * 0.48 + basis_trailer.z * 0.95
 	else:
 		base_trailer_pos = _trailer_mangueras.global_position + basis_trailer.y * 1.65 - basis_trailer.z * 3.5
 
@@ -1125,19 +1182,32 @@ func _actualizar_malla_mangueras() -> void:
 	var basis_camion := global_transform.basis.orthonormalized()
 	var offsets_x: Array[float] = [-0.11, 0.0, 0.11]
 	for i in range(3):
+		if i < _mangueras_conectores_trailer.size() and is_instance_valid(_mangueras_conectores_trailer[i]):
+			var p_fin_con: Vector3 = base_trailer_pos + basis_trailer.x * offsets_x[i]
+			var b_con: Basis = Basis(basis_trailer.x, basis_trailer.z, -basis_trailer.y)
+			_mangueras_conectores_trailer[i].global_transform = Transform3D(b_con, p_fin_con - basis_trailer.z * 0.03)
+
+	# Limitar reconstrucción de malla a ~15 Hz y solo si el tráiler se movió respecto al cabezote (>1.5 cm)
+	_mangueras_timer += delta
+	if _mangueras_timer < 0.065:
+		return
+	var fin_local: Vector3 = to_local(base_trailer_pos)
+	if fin_local.distance_squared_to(_mangueras_prev_fin_local) < 0.000225:
+		return
+	_mangueras_timer = 0.0
+	_mangueras_prev_fin_local = fin_local
+
+	for i in range(3):
 		var p_ini: Vector3 = _punto_mangueras_camion.global_position + basis_camion.x * offsets_x[i]
 		var p_fin: Vector3 = base_trailer_pos + basis_trailer.x * offsets_x[i]
-		if i < _mangueras_conectores_trailer.size() and is_instance_valid(_mangueras_conectores_trailer[i]):
-			var b_con: Basis = Basis(basis_trailer.x, basis_trailer.z, -basis_trailer.y)
-			_mangueras_conectores_trailer[i].global_transform = Transform3D(b_con, p_fin - basis_trailer.z * 0.03)
-		_mangueras_meshes[i].mesh = _construir_malla_espiral(p_ini, p_fin, 9, 0.028, 0.011, 0.36)
+		_mangueras_meshes[i].mesh = _construir_malla_espiral(p_ini, p_fin, 7, 0.028, 0.011, 0.36)
 
 
 func _construir_malla_espiral(p_ini: Vector3, p_fin: Vector3, vueltas: int, radio_espiral: float, grosor: float, caida: float) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var pasos := vueltas * 6
-	var segs := 6
+	var pasos := vueltas * 5
+	var segs := 5
 	var puntos: Array[Vector3] = []
 	var dir := (p_fin - p_ini).normalized()
 	var lado := dir.cross(Vector3.UP)
@@ -1363,12 +1433,13 @@ func interactuar() -> void:
 func _actualizar_punto_motor() -> void:
 	if not is_instance_valid(_sprite_motor) or not is_instance_valid(_btn_motor):
 		return
-	var tree := get_tree()
-	if not tree:
+	if activo or not _capo_abierto or _motor_panel_abierto:
+		if _sprite_motor.visible:
+			_sprite_motor.visible = false
+		if _btn_motor.visible:
+			_btn_motor.visible = false
 		return
-	var j := tree.get_first_node_in_group("jugador") as Node3D
-	if not is_instance_valid(j):
-		j = tree.get_first_node_in_group("player") as Node3D
+	var j := _obtener_jugador_cache()
 
 	var ocupado := is_instance_valid(j) and (bool(j.get("_entrando_vehiculo")) or bool(j.get("_conduciendo")))
 	var mostrar: bool = (not activo) and (not ocupado) and _capo_abierto and not _motor_panel_abierto and is_instance_valid(j) and (_sprite_motor.global_position.distance_to(j.global_position) <= 4.8)

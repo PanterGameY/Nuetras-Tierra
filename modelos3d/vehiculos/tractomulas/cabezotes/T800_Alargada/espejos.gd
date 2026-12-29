@@ -4,11 +4,11 @@
 # - Soporta actualización manual por timer (limitar FPS) o automática (UPDATE_WHEN_VISIBLE).
 extends Node3D
 
-@export var resolucion: Vector2i = Vector2i(512, 256)
-@export var fps_mirrors: int = 30 # 0 = sin límite (UPDATE_WHEN_VISIBLE)
+@export var resolucion: Vector2i = Vector2i(256, 128)
+@export var fps_mirrors: int = 12 # 0 = sin límite (UPDATE_WHEN_VISIBLE)
 @export var viewport_node_name: String = "SubViewport"
 @export var auto_connect_vehicle_signals: bool = true
-@export var active_by_default: bool = true
+@export var active_by_default: bool = false
 @export var auto_assign_materials: bool = true
 
 var _viewports: Array[SubViewport] = []
@@ -17,6 +17,18 @@ var _timer: Timer = null
 @export var debug_espejos: bool = false
 
 func _ready() -> void:
+	# En calidad Baja/Media desactivar espejos SubViewport para ahorrar 2 pases 3D completos
+	var sm := get_node_or_null("/root/SettingsManager")
+	var calidad_g: int = int(sm.get("current_calidad")) if sm and "current_calidad" in sm else 1
+	if calidad_g <= 1:
+		active_by_default = false
+		for espejo in get_children():
+			var vp_off: SubViewport = espejo.get_node_or_null(viewport_node_name) as SubViewport
+			if vp_off:
+				vp_off.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		set_process(false)
+		set_physics_process(false)
+		return
 	# Recolectar SubViewports dentro de los hijos directos
 	for espejo in get_children():
 		var vp: SubViewport = espejo.get_node_or_null(viewport_node_name) as SubViewport

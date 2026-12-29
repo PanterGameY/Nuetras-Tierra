@@ -726,36 +726,25 @@ func terminar_y_cobrar() -> void:
 		panel_factura.remove_meta("factura_mostrada")
 
 	var pago: float = mision_activa.get("recompensa", 0.0)
+	var paquetes_ent: int = int(mision_activa.get("total_destinos", 1))
 
 	_despawnear_vehiculo()
-
-	# Agregar recompensa
-	var datos = get_node_or_null("/root/DatosUsuario")
-	if datos:
-		datos.dinero += pago
-		if datos.has_method("save_local"):
-			datos.save_local()
-			print("[Mensajero] Recompensa de $", pago, " sumada a DatosUsuario. Nuevo saldo: $", datos.dinero)
-		elif datos.has_method("guardar_progreso"):
-			datos.call("guardar_progreso")
-			
-		# Si hay algún script escuchando cambios o si el celular tiene que refrescar el saldo
-		var celular = get_tree().get_first_node_in_group("celular")
-		if not celular:
-			celular = get_tree().current_scene.find_child("CelularUI", true, false)
-		if celular:
-			if celular.has_method("_update_bank_display"):
-				celular.call("_update_bank_display")
-
 	_resetear_sistema()
-	
-	# Mensaje de pago grande, brillante y satisfactorio al finalizar la misión
-	_mostrar_notificacion("TRABAJO COMPLETADO! RECOMPENSA: +" + _formatear_cop(pago))
-	
-	# Forzar un sonido de éxito
-	var jugador = _obtener_jugador_local()
-	if jugador and jugador.has_method("play_sound"):
-		jugador.call("play_sound", "recompensa")
+
+	var pago_ui := load("res://interfaz/sistema/PagoRecibidoOverlay.gd")
+	if pago_ui:
+		pago_ui.call("procesar_y_mostrar", get_tree(), {
+		"categoria": "MENSAJERÍA URBANA",
+		"titulo": "RUTA DE ENTREGAS COMPLETADA",
+		"subtitulo": "Servicio de reparto finalizado (%d entregas)" % paquetes_ent,
+		"concepto_banco": "Pago Mensajería",
+		"dinero": pago,
+		"experiencia": 60,
+		"desglose": [
+			{"etiqueta": "Liquidación de ruta de mensajería", "valor": pago},
+		],
+		"acreditar": true,
+	})
 
 func cancelar_trabajo() -> void:
 	if estado_actual == EstadoTrabajo.INACTIVO:

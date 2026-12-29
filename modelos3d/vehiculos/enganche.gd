@@ -282,24 +282,29 @@ func _activar_joint(cuerpo_a: PhysicsBody3D, cuerpo_b: PhysicsBody3D) -> void:
 		j6.set("linear_limit_%s/lower_distance" % axis, 0.0)
 		j6.set("linear_spring_%s/enabled" % axis, false)
 
-	# Grados de libertad angulares:
+	# Grados de libertad angulares (softness solo aplica si no es Jolt Physics):
+	var usa_jolt: bool = str(ProjectSettings.get_setting("physics/3d/physics_engine", "")).contains("Jolt")
+
 	# Pitch (eje X): Permite inclinación en pendientes (+-22 grados)
 	j6.set("angular_limit_x/enabled", true)
 	j6.set("angular_limit_x/lower_angle", deg_to_rad(-22.0))
 	j6.set("angular_limit_x/upper_angle", deg_to_rad(22.0))
-	j6.set("angular_limit_x/softness", 0.5)
+	if not usa_jolt:
+		j6.set("angular_limit_x/softness", 0.5)
 
 	# Yaw (eje Y): Tope amplio de quinta rueda (+-115 grados) para maniobras cerradas en reversa
 	j6.set("angular_limit_y/enabled", true)
 	j6.set("angular_limit_y/lower_angle", deg_to_rad(-115.0))
 	j6.set("angular_limit_y/upper_angle", deg_to_rad(115.0))
-	j6.set("angular_limit_y/softness", 0.8)
+	if not usa_jolt:
+		j6.set("angular_limit_y/softness", 0.8)
 
 	# Roll (eje Z): Permitir balanceo y torsión lateral del remolque (+-7 grados) para que el chasis oscile con las irregularidades del camino
 	j6.set("angular_limit_z/enabled", true)
 	j6.set("angular_limit_z/lower_angle", deg_to_rad(-7.0))
 	j6.set("angular_limit_z/upper_angle", deg_to_rad(7.0))
-	j6.set("angular_limit_z/softness", 0.4)
+	if not usa_jolt:
+		j6.set("angular_limit_z/softness", 0.4)
 
 	joint = j6
 

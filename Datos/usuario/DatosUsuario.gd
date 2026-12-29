@@ -26,6 +26,7 @@ var dinero : float = 0.0
 var next_scene : String = ""
 var previous_scene : String = ""
 var escenas_precargadas : Dictionary = {}
+var mapa_coordenadas_cache: Dictionary = {}
 
 func cambiar_escena(ruta_destino: String) -> void:
 	next_scene = ruta_destino
@@ -1008,20 +1009,26 @@ func _experiencia_con_bonus(puntos: int) -> int:
 
 func _agregar_experiencia_base(puntos: int) -> void:
 	experiencia += puntos
-	print("[DatosUsuario] Experiencia aÃ±adida: +", puntos, " | Total en este nivel: ", experiencia)
-	
+	print("[DatosUsuario] Experiencia añadida: +", puntos, " | Total en este nivel: ", experiencia)
+
 	# Verificar si sube de nivel con reinicio de barra a 0 (acumulando el sobrante)
-	var req = (nivel + 1) * 300
-	var subio_nivel = false
+	var nivel_anterior: int = nivel
+	var req: int = (nivel + 1) * 300
+	var subio_nivel: bool = false
+	var total_esmeraldas: int = 0
+	var total_monedas: int = 0
 	while experiencia >= req:
 		experiencia -= req
 		nivel += 1
-		_otorgar_premios_nivel(nivel)
+		var premios: Dictionary = _otorgar_premios_nivel(nivel, false)
+		total_esmeraldas += int(premios.get("esmeraldas", 0))
+		total_monedas += int(premios.get("monedas", 0))
 		req = (nivel + 1) * 300
 		subio_nivel = true
-		
+
 	if subio_nivel:
 		save_local()
+		_mostrar_celebracion_nivel(nivel_anterior, nivel, experiencia, req, total_esmeraldas, total_monedas)
 
 
 # ── Pase Élite ────────────────────────────────────────────────────────────
@@ -1174,163 +1181,27 @@ func segundos_hasta_proximo_pase() -> int:
 	return maxi(0, 86400 - transcurridos)
 
 
-func _otorgar_premios_nivel(n: int) -> void:
+func _otorgar_premios_nivel(n: int, mostrar_ui: bool = true) -> Dictionary:
 	var premio_esmeraldas := 1 if n < 5 else (2 if n < 10 else 3)
 	esmeraldas += premio_esmeraldas
-	
+
 	var premio_monedas := 15000 + (n - 1) * 5000
 	dinero += premio_monedas
-	
-	# Mostrar celebraciÃ³n en pantalla completa
-	_mostrar_celebracion_nivel(n, premio_esmeraldas, premio_monedas)
 
-func _mostrar_celebracion_nivel(n: int, prem_esm: int, prem_mon: int) -> void:
-	var font = load("res://recursos/fonts/Moderniz.otf") as FontFile
-	
-	var canvas = CanvasLayer.new()
-	canvas.name = "LevelUpOverlay"
-	canvas.layer = 100
-	
-	var root = get_tree().current_scene if get_tree() else null
-	if root:
-		root.add_child(canvas)
-	else:
+	if mostrar_ui:
+		_mostrar_celebracion_nivel(maxi(0, n - 1), n, experiencia, (n + 1) * 300, premio_esmeraldas, premio_monedas)
+
+	return {"esmeraldas": premio_esmeraldas, "monedas": premio_monedas}
+
+func _mostrar_celebracion_nivel(nivel_anterior: int, nivel_nuevo: int, xp_actual: int, req_siguiente: int, prem_esm: int, prem_mon: int) -> void:
+	var tree := get_tree()
+	if not tree:
 		return
-	
-	# 1. Reproducir sonido de subida de nivel (level_up.mp3)
-	var sfx = AudioStreamPlayer.new()
-	sfx.name = "LevelUpSFX"
-	var stream_res = load("res://recursos/efectos/level_up.mp3")
-	if stream_res:
-		sfx.stream = stream_res
-		canvas.add_child(sfx)
-		sfx.play()
-		sfx.finished.connect(func(): sfx.queue_free())
-	
-	var center = CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	canvas.add_child(center)
-	
-	var vbox = VBoxContainer.new()
-	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 35)
-	center.add_child(vbox)
-	
-	# Icono/NÃºmero de Nivel
-	var icon_lbl = Label.new()
-	icon_lbl.text = "⚡"
-	icon_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	icon_lbl.add_theme_font_size_override("font_size", 140)
-	vbox.add_child(icon_lbl)
-	
-	# TÃ­tulo principal: Â¡NUEVO NIVEL X!
-	var title_lbl = Label.new()
-	title_lbl.text = "¡NUEVO NIVEL %d!" % n
-	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title_lbl.add_theme_font_size_override("font_size", 60)
-	title_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.1)) # Dorado
-	title_lbl.add_theme_color_override("font_shadow_color", Color.BLACK)
-	title_lbl.add_theme_constant_override("shadow_offset_x", 3)
-	title_lbl.add_theme_constant_override("shadow_offset_y", 3)
-	title_lbl.add_theme_constant_override("shadow_outline_size", 12)
-	if font:
-		title_lbl.add_theme_font_override("font", font)
-	vbox.add_child(title_lbl)
-
-# Contenedor para recompensas con iconos (money.png y esmeralda.png)
-	var rewards_container = HBoxContainer.new()
-	rewards_container.alignment = BoxContainer.ALIGNMENT_CENTER
-	rewards_container.add_theme_constant_override("separation", 60)
-	rewards_container.modulate.a = 0.0 # Invisible al inicio
-	vbox.add_child(rewards_container)
-
-# Columna Esmeraldas
-	var esm_vbox = VBoxContainer.new()
-	esm_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	esm_vbox.add_theme_constant_override("separation", 10)
-	rewards_container.add_child(esm_vbox)
-
-	var esm_icon = TextureRect.new()
-	esm_icon.custom_minimum_size = Vector2(40, 40)
-	esm_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	esm_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	esm_icon.texture = load("res://recursos/botones/Esmeralda.png")
-	esm_vbox.add_child(esm_icon)
-
-	var esm_lbl = Label.new()
-	esm_lbl.text = "+%d ESMERALDAS" % prem_esm
-	esm_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	esm_lbl.add_theme_font_size_override("font_size", 28)
-	esm_lbl.add_theme_color_override("font_color", Color(0.14, 0.85, 0.45)) # Verde esmeralda
-	esm_lbl.add_theme_color_override("font_shadow_color", Color.BLACK)
-	esm_lbl.add_theme_constant_override("shadow_outline_size", 8)
-	if font:
-		esm_lbl.add_theme_font_override("font", font)
-	esm_vbox.add_child(esm_lbl)
-
-# Columna Monedas
-	var mon_vbox = VBoxContainer.new()
-	mon_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	mon_vbox.add_theme_constant_override("separation", 10)
-	rewards_container.add_child(mon_vbox)
-
-	var mon_icon = TextureRect.new()
-	mon_icon.custom_minimum_size = Vector2(90, 90)
-	mon_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	mon_icon.texture = load("res://recursos/botones/money.png")
-	mon_vbox.add_child(mon_icon)
-
-	var mon_lbl = Label.new()
-	mon_lbl.text = "+$ %d" % prem_mon
-	mon_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	mon_lbl.add_theme_font_size_override("font_size", 28)
-	mon_lbl.add_theme_color_override("font_color", Color(0.20, 0.80, 1.00)) # Azul
-	mon_lbl.add_theme_color_override("font_shadow_color", Color.BLACK)
-	mon_lbl.add_theme_constant_override("shadow_outline_size", 8)
-	if font:
-		mon_lbl.add_theme_font_override("font", font)
-	mon_vbox.add_child(mon_lbl)
-
-# Configurar el pivote de escala del VBox para que se mueva como unidad
-	vbox.pivot_offset = Vector2(350, 220)
-
-# Configurar animaciÃ³n secuencial
-	var main_tw = get_tree().create_tween()
-
-# 1. AnimaciÃ³n del tÃ­tulo/nÃºmero de abajo hacia arriba con fade-in y escala aumentada
-	vbox.modulate.a = 0.0
-	vbox.scale = Vector2(1.3, 1.3)
-	var original_pos_y = vbox.position.y
-	vbox.position.y += 350
-
-	var slide_tw = get_tree().create_tween().set_parallel(true)
-	slide_tw.tween_property(vbox, "position:y", original_pos_y, 0.65).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	slide_tw.tween_property(vbox, "modulate:a", 1.0, 0.5)
-
-# 2. Encogimiento (shrink) despuÃ©s de subir
-	main_tw.tween_interval(0.65) # Esperar a que termine la subida
-	main_tw.tween_property(vbox, "scale", Vector2(1.0, 1.0), 0.35).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-
-# 3. Al aparecer recompensas, reproducir el sonido money.mp3 y fade-in del contenedor
-	main_tw.tween_callback(func():
-		var sfx_money = AudioStreamPlayer.new()
-		sfx_money.name = "MoneySFX"
-		var money_stream = load("res://recursos/efectos/money.mp3")
-		if money_stream:
-			sfx_money.stream = money_stream
-			canvas.add_child(sfx_money)
-			sfx_money.play()
-			sfx_money.finished.connect(func(): sfx_money.queue_free())
-	)
-	main_tw.tween_property(rewards_container, "modulate:a", 1.0, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-
-# 4. Desvanecido final y limpieza del overlay
-	var fade_tw = get_tree().create_tween()
-	fade_tw.tween_interval(4.2)
-	fade_tw.tween_property(vbox, "modulate:a", 0.0, 0.6)
-	fade_tw.tween_callback(func():
-		canvas.queue_free()
-)
+	var ruta_overlay := "res://interfaz/sistema/LevelUpOverlay.gd"
+	if ResourceLoader.exists(ruta_overlay):
+		var overlay_cls = load(ruta_overlay)
+		if overlay_cls and overlay_cls.has_method("mostrar"):
+			overlay_cls.mostrar(tree, nivel_anterior, nivel_nuevo, xp_actual, req_siguiente, prem_esm, prem_mon)
 
 
 func tiene_licencia(categoria: String) -> bool:
@@ -1385,6 +1256,12 @@ func _normalizar_clave_mapa(nombre_mapa: String) -> String:
 func obtener_slots_mapa(nombre_mapa: String) -> int:
 	var k := _normalizar_clave_mapa(nombre_mapa)
 	return clampi(int(slots_colab_por_mapa.get(k, 0)), 0, 6)
+
+func limpiar_cache_coordenadas_mapa(ruta: String = "") -> void:
+	if ruta.is_empty():
+		mapa_coordenadas_cache.clear()
+	else:
+		mapa_coordenadas_cache.erase(ruta)
 
 func comprar_slot_mapa(nombre_mapa: String, precio_esmeraldas: int = 100, max_slots: int = 6) -> bool:
 	var k := _normalizar_clave_mapa(nombre_mapa)

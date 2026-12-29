@@ -53,7 +53,7 @@ func _ready() -> void:
 	_setup_referencias_moto()
 
 	super._ready()
-	collision_layer = 7
+	collision_layer = 4   # Capa 3 (Tráfico IA). Excluye Capa 1 (Suelo/Mundo)
 	collision_mask = 7
 
 

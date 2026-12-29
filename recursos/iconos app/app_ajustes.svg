@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 208 208" width="256" height="256">
+  <defs>
+    <linearGradient id="bgSet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2c323b"/>
+      <stop offset="100%" stop-color="#14171c"/>
+    </linearGradient>
+    <linearGradient id="gearSet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#eef2f7"/>
+      <stop offset="55%" stop-color="#a8b3c2"/>
+      <stop offset="100%" stop-color="#697485"/>
+    </linearGradient>
+  </defs>
+  <rect x="28" y="28" width="200" height="200" rx="44" fill="url(#bgSet)" stroke="rgba(210,220,235,0.28)" stroke-width="3"/>
+  <!-- Outer gear teeth -->
+  <g fill="url(#gearSet)" transform="translate(128,128)">
+    <rect x="-15" y="-76" width="30" height="152" rx="10"/>
+    <rect x="-15" y="-76" width="30" height="152" rx="10" transform="rotate(45)"/>
+    <rect x="-15" y="-76" width="30" height="152" rx="10" transform="rotate(90)"/>
+    <rect x="-15" y="-76" width="30" height="152" rx="10" transform="rotate(135)"/>
+    <circle cx="0" cy="0" r="58"/>
+  </g>
+  <!-- Inner machined dial -->
+  <circle cx="128" cy="128" r="38" fill="#181c22" stroke="#dce3ec" stroke-width="4"/>
+  <circle cx="128" cy="128" r="20" fill="#252b34" stroke="#e0ad47" stroke-width="5"/>
+  <circle cx="128" cy="128" r="7" fill="#e0ad47"/>
+</svg>

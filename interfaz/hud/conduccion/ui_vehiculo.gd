@@ -136,6 +136,7 @@ var _linea_gps_hud_borde: Line2D            = null
 var _gps_hud_yaw: float                     = 0.0
 var _gps_hud_yaw_init: bool                 = false
 var _gps_road_scan_timer: float             = 0.0
+var _modal_mapa_grande: CanvasLayer         = null
 var _cel_ui_ref: Node                       = null
 
 # ════════════════════════════════════════════════════════════════════
@@ -434,6 +435,14 @@ func _configurar_gps_hud_inicial() -> void:
 
 	if _gps_viewport:
 		_gps_viewport.msaa_3d = Viewport.MSAA_DISABLED
+	if _panel_gps:
+		_panel_gps.mouse_filter = Control.MOUSE_FILTER_STOP
+		_panel_gps.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		for ch in _panel_gps.get_children():
+			if ch is Control:
+				(ch as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if not _panel_gps.gui_input.is_connected(_on_panel_gps_gui_input):
+			_panel_gps.gui_input.connect(_on_panel_gps_gui_input)
 	call_deferred("_asegurar_carreteras_en_capa_gps")
 
 func _asegurar_carreteras_en_capa_gps() -> void:
@@ -1283,6 +1292,227 @@ func _on_toggle_gps_pressed() -> void:
 		_gps_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if _gps_visible else SubViewport.UPDATE_DISABLED
 	if boton_toggle_gps:
 		boton_toggle_gps.text = "MAPA" if _gps_visible else "+ MAPA"
+
+func _on_panel_gps_gui_input(event: InputEvent) -> void:
+	var es_toque: bool = (event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed)
+	var es_clic: bool = (event is InputEventMouseButton and (event as InputEventMouseButton).pressed and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT)
+	if es_toque or es_clic:
+		if _panel_gps:
+			_panel_gps.accept_event()
+		_abrir_mapa_grande()
+
+func _crear_btn_mapa_modal(texto: String, ancho: int, es_alerta: bool = false) -> Button:
+	var btn := Button.new()
+	btn.text = texto
+	btn.custom_minimum_size = Vector2(ancho, 58)
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf"):
+		btn.add_theme_font_override("font", load("res://recursos/fonts/Moderniz.otf") as Font)
+	btn.add_theme_font_size_override("font_size", 20)
+	btn.add_theme_color_override("font_color", Color(0.88, 0.90, 0.93, 0.95))
+
+	var sb_n := StyleBoxFlat.new()
+	sb_n.set_corner_radius_all(10)
+	sb_n.set_border_width_all(1)
+	sb_n.content_margin_left = 14.0
+	sb_n.content_margin_right = 14.0
+	if es_alerta:
+		sb_n.bg_color = Color(0.24, 0.10, 0.10, 0.92)
+		sb_n.border_color = Color(0.78, 0.28, 0.26, 0.85)
+	else:
+		sb_n.bg_color = Color(0.08, 0.09, 0.11, 0.85)
+		sb_n.border_color = Color(0.78, 0.81, 0.85, 0.22)
+
+	var sb_h := sb_n.duplicate() as StyleBoxFlat
+	if es_alerta:
+		sb_h.bg_color = Color(0.78, 0.28, 0.26, 0.95)
+	else:
+		sb_h.bg_color = Color(0.14, 0.16, 0.19, 0.94)
+		sb_h.border_color = Color(0.88, 0.68, 0.28, 0.88)
+
+	var sb_p := sb_h.duplicate() as StyleBoxFlat
+	sb_p.border_width_bottom = 2
+
+	btn.add_theme_stylebox_override("normal", sb_n)
+	btn.add_theme_stylebox_override("hover", sb_h)
+	btn.add_theme_stylebox_override("pressed", sb_p)
+	return btn
+
+func _abrir_mapa_grande() -> void:
+	if is_instance_valid(_modal_mapa_grande):
+		return
+	var mapa_script := load("res://sistema_trafico_gps/GPSMapView2D.gd")
+	if not mapa_script:
+		return
+
+	var modal := CanvasLayer.new()
+	modal.name = "ModalMapaGrande"
+	modal.layer = 95
+	modal.process_mode = Node.PROCESS_MODE_ALWAYS
+	_modal_mapa_grande = modal
+	add_child(modal)
+
+	var backdrop := ColorRect.new()
+	backdrop.color = Color(0.02, 0.03, 0.04, 0.78)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.modulate.a = 0.0
+	modal.add_child(backdrop)
+
+	var margin := MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 40)
+	margin.add_theme_constant_override("margin_top", 26)
+	margin.add_theme_constant_override("margin_right", 40)
+	margin.add_theme_constant_override("margin_bottom", 26)
+	backdrop.add_child(margin)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(1100, 680)
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var sb_card := StyleBoxFlat.new()
+	sb_card.bg_color = Color(0.06, 0.07, 0.08, 0.95)
+	sb_card.set_border_width_all(1)
+	sb_card.border_color = Color(0.78, 0.81, 0.85, 0.24)
+	sb_card.set_corner_radius_all(18)
+	sb_card.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	sb_card.shadow_size = 16
+	sb_card.content_margin_left = 24.0
+	sb_card.content_margin_right = 24.0
+	sb_card.content_margin_top = 18.0
+	sb_card.content_margin_bottom = 18.0
+	card.add_theme_stylebox_override("panel", sb_card)
+	margin.add_child(card)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 14)
+	card.add_child(vbox)
+
+	# --- CABECERA ---
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
+	vbox.add_child(header)
+
+	var lbl_tit := Label.new()
+	lbl_tit.text = "MAPA DEL MUNDO"
+	lbl_tit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl_tit.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf"):
+		lbl_tit.add_theme_font_override("font", load("res://recursos/fonts/Moderniz.otf") as Font)
+	lbl_tit.add_theme_font_size_override("font_size", 32)
+	lbl_tit.add_theme_color_override("font_color", Color(0.88, 0.90, 0.93, 0.95))
+	header.add_child(lbl_tit)
+
+	var btn_zoom_out := _crear_btn_mapa_modal("-", 68, false)
+	var btn_zoom_in := _crear_btn_mapa_modal("+", 68, false)
+	var btn_centrar := _crear_btn_mapa_modal("CENTRAR", 168, false)
+	var btn_cerrar := _crear_btn_mapa_modal("CERRAR", 156, true)
+	header.add_child(btn_zoom_out)
+	header.add_child(btn_zoom_in)
+	header.add_child(btn_centrar)
+	header.add_child(btn_cerrar)
+
+	# --- LIENZO INTERACTIVO DE MAPA ---
+	var map_frame := PanelContainer.new()
+	map_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map_frame.clip_contents = true
+	var sb_mf := StyleBoxFlat.new()
+	sb_mf.bg_color = Color(0.04, 0.05, 0.07, 1.0)
+	sb_mf.set_border_width_all(1)
+	sb_mf.border_color = Color(0.88, 0.68, 0.28, 0.28)
+	sb_mf.set_corner_radius_all(12)
+	map_frame.add_theme_stylebox_override("panel", sb_mf)
+	vbox.add_child(map_frame)
+
+	var mapa_view: Control = mapa_script.new() as Control
+	if mapa_view:
+		if "modo_embebido" in mapa_view:
+			mapa_view.set("modo_embebido", true)
+		mapa_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		map_frame.add_child(mapa_view)
+		if mapa_view.has_method("configurar_objetivo") and is_instance_valid(vehiculo):
+			mapa_view.call("configurar_objetivo", vehiculo)
+
+		btn_zoom_in.pressed.connect(func():
+			if is_instance_valid(mapa_view) and mapa_view.has_method("zoom_in"):
+				mapa_view.call("zoom_in")
+		)
+		btn_zoom_out.pressed.connect(func():
+			if is_instance_valid(mapa_view) and mapa_view.has_method("zoom_out"):
+				mapa_view.call("zoom_out")
+		)
+		btn_centrar.pressed.connect(func():
+			if is_instance_valid(mapa_view) and mapa_view.has_method("centrar_en_jugador"):
+				mapa_view.call("centrar_en_jugador")
+		)
+
+	# --- LEYENDA COMPACTA ---
+	var leyenda := HBoxContainer.new()
+	leyenda.alignment = BoxContainer.ALIGNMENT_CENTER
+	leyenda.add_theme_constant_override("separation", 18)
+	vbox.add_child(leyenda)
+
+	var items_leyenda := [
+		["PARQUEO", "res://recursos/iconos_mapa/ico_estacionamiento.svg", Color(0.35, 0.72, 0.98, 1.0)],
+		["MECANICO", "res://recursos/iconos_mapa/ico_mecanico.svg", Color(0.95, 0.62, 0.25, 1.0)],
+		["MENSAJERIA", "res://recursos/iconos_mapa/ico_mensajeria.svg", Color(0.88, 0.68, 0.28, 1.0)],
+		["CARGA", "res://recursos/iconos_mapa/ico_carga.svg", Color(0.28, 0.88, 0.52, 1.0)],
+		["DESCARGA", "res://recursos/iconos_mapa/ico_descarga.svg", Color(0.45, 0.82, 0.98, 1.0)],
+		["TRAILER", "res://recursos/iconos_mapa/ico_alquiler_trailer.svg", Color(0.82, 0.58, 0.96, 1.0)],
+		["GASOLINA", "res://recursos/iconos_mapa/ico_gasolinera.svg", Color(0.96, 0.40, 0.38, 1.0)],
+		["CHECKPOINT", "res://recursos/iconos_mapa/ico_checkpoint.svg", Color(1.0, 0.82, 0.30, 1.0)],
+	]
+	var font_ley: Font = load("res://recursos/fonts/Moderniz.otf") as Font if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf") else null
+	for it in items_leyenda:
+		var item_hb := HBoxContainer.new()
+		item_hb.add_theme_constant_override("separation", 6)
+		var ruta_ico: String = str(it[1])
+		if ResourceLoader.exists(ruta_ico):
+			var ico_tr := TextureRect.new()
+			ico_tr.custom_minimum_size = Vector2(20, 20)
+			ico_tr.texture = load(ruta_ico) as Texture2D
+			ico_tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			ico_tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			ico_tr.modulate = it[2] as Color
+			item_hb.add_child(ico_tr)
+		var lbl_it := Label.new()
+		lbl_it.text = str(it[0])
+		if font_ley:
+			lbl_it.add_theme_font_override("font", font_ley)
+		lbl_it.add_theme_font_size_override("font_size", 14)
+		lbl_it.add_theme_color_override("font_color", Color(0.76, 0.80, 0.86, 0.90))
+		item_hb.add_child(lbl_it)
+		leyenda.add_child(item_hb)
+
+	btn_cerrar.pressed.connect(func(): _cerrar_mapa_grande(backdrop))
+
+	# Entrada suave con Tween
+	await get_tree().process_frame
+	if not is_instance_valid(card):
+		return
+	card.pivot_offset = card.size * 0.5
+	card.scale = Vector2(0.92, 0.92)
+	card.modulate.a = 0.0
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(backdrop, "modulate:a", 1.0, 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(card, "scale", Vector2.ONE, 0.30).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(card, "modulate:a", 1.0, 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+func _cerrar_mapa_grande(backdrop: Control) -> void:
+	if not is_instance_valid(_modal_mapa_grande):
+		return
+	var modal_ref := _modal_mapa_grande
+	_modal_mapa_grande = null
+	if is_instance_valid(backdrop):
+		var tw := create_tween()
+		tw.tween_property(backdrop, "modulate:a", 0.0, 0.16).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+		tw.finished.connect(func():
+			if is_instance_valid(modal_ref):
+				modal_ref.queue_free()
+		)
+	else:
+		modal_ref.queue_free()
 
 func _cerrar_menu_cabina() -> void:
 	if _menu_desplegado:

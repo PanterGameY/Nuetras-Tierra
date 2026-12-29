@@ -151,7 +151,7 @@ float smooth_noise(vec2 p) {
 	vec2 f = fract(p);
 	vec2 u = f * f * (3.0 - 2.0 * f);
 	return mix(mix(hash_noise(i + vec2(0.0, 0.0)), hash_noise(i + vec2(1.0, 0.0)), u.x),
-	           mix(hash_noise(i + vec2(0.0, 1.0)), hash_noise(i + vec2(1.0, 1.0)), u.x), u.y);
+			   mix(hash_noise(i + vec2(0.0, 1.0)), hash_noise(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 
 float fbm_noise(vec2 p) {

@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 208 208" width="256" height="256">
+  <defs>
+    <linearGradient id="bgBank" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#11382a"/>
+      <stop offset="100%" stop-color="#091a14"/>
+    </linearGradient>
+    <linearGradient id="goldBank" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f7d37a"/>
+      <stop offset="100%" stop-color="#c98e22"/>
+    </linearGradient>
+    <linearGradient id="cardBank" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1c5c43"/>
+      <stop offset="100%" stop-color="#0f3325"/>
+    </linearGradient>
+  </defs>
+  <!-- Background tile -->
+  <rect x="28" y="28" width="200" height="200" rx="44" fill="url(#bgBank)" stroke="rgba(100,230,165,0.28)" stroke-width="3"/>
+  <!-- Back card -->
+  <rect x="58" y="66" width="144" height="92" rx="18" fill="url(#goldBank)" opacity="0.90" transform="rotate(-8 130 112)"/>
+  <!-- Front metal card -->
+  <rect x="54" y="88" width="148" height="96" rx="18" fill="url(#cardBank)" stroke="url(#goldBank)" stroke-width="4"/>
+  <!-- Card chip -->
+  <rect x="76" y="114" width="32" height="24" rx="6" fill="url(#goldBank)"/>
+  <path d="M92 114 L92 138 M76 126 L108 126" stroke="#11382a" stroke-width="2" opacity="0.65"/>
+  <!-- Contactless waves -->
+  <path d="M168 112 A18 18 0 0 1 168 138" fill="none" stroke="#a6f2cc" stroke-width="3.5" stroke-linecap="round" opacity="0.8"/>
+  <path d="M159 118 A10 10 0 0 1 159 132" fill="none" stroke="#a6f2cc" stroke-width="3.5" stroke-linecap="round" opacity="0.8"/>
+  <!-- Card number dots -->
+  <g fill="#d9f5e6" opacity="0.8">
+    <circle cx="80" cy="162" r="4"/><circle cx="94" cy="162" r="4"/><circle cx="108" cy="162" r="4"/>
+    <circle cx="132" cy="162" r="4"/><circle cx="146" cy="162" r="4"/><circle cx="160" cy="162" r="4"/>
+    <circle cx="176" cy="162" r="4"/>
+  </g>
+</svg>

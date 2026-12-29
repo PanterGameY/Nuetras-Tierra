@@ -7,9 +7,9 @@ class_name ZonaAlquilerTrailer
 
 const RUTA_CARPADO_1 := "res://modelos3d/vehiculos/Trailers/escenas/Carpado1.tscn"
 const RUTA_CARPADO_ALT := "res://modelos3d/Trailers y remolques/Carpado/carpado.tscn"
-const RUTA_CHASIS := "res://modelos3d/vehiculos/Trailers/chasis/CT_1.tscn"
+const RUTA_CHASIS := "res://modelos3d/vehiculos/Trailers/portacontenedores/Portacontenedores.tscn"
 const RUTA_CARPADO_GLB := "res://modelos3d/vehiculos/Trailers/carpado1_optimizado.glb"
-const RUTA_CHASIS_GLB := "res://modelos3d/vehiculos/Trailers/chasis/1.glb"
+const RUTA_CHASIS_GLB := "res://modelos3d/vehiculos/Trailers/portacontenedores/portacontenedores_chasis.glb"
 const FUENTE_MODERNIZ := "res://recursos/fonts/Moderniz.otf"
 const FUENTE_TITULO := "res://recursos/fonts/creato_display/CreatoDisplay-Bold.otf"
 const FUENTE_CUERPO := "res://recursos/fonts/creato_display/CreatoDisplay-Medium.otf"
@@ -19,6 +19,8 @@ const COL_CARD := Color(0.09, 0.10, 0.12, 0.68)
 const COL_BORDE := Color(0.78, 0.81, 0.85, 0.16)
 const COL_ACENTO := Color(0.88, 0.68, 0.28, 0.78)
 const COL_CERRAR := Color(0.78, 0.28, 0.26, 0.70)
+
+@export var offset_spawn_local: Vector3 = Vector3(0.0, 0.0, 7.5)
 
 var _area: Area3D = null
 var _ui_layer: CanvasLayer = null
@@ -42,7 +44,8 @@ func _ready() -> void:
 		p = p.get_parent()
 
 	_crear_area_deteccion()
-	_precargar_trailers()
+	if _en_modo_juego():
+		call_deferred("_precargar_trailers")
 	set_notify_transform(true)
 	call_deferred("_actualizar_alturas_proyeccion")
 
@@ -432,7 +435,7 @@ func _bahia_ocupada(centro_bahia: Vector3) -> String:
 
 
 func _spawnear_trailer(ruta_escena: String, nombre_tipo: String) -> void:
-	var pos_bahia: Vector3 = global_position + (global_transform.basis * Vector3(0.0, 0.0, 7.5))
+	var pos_bahia: Vector3 = global_position + (global_transform.basis * offset_spawn_local)
 	var obstaculo := _bahia_ocupada(pos_bahia)
 	if not obstaculo.is_empty():
 		if _badge_estado:

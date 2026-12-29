@@ -1290,7 +1290,10 @@ const server = http.createServer(async (req, res) => {
           fetch(`${SUPABASE_URL}/auth/v1/admin/users?per_page=500`, {
             headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` },
           }).then((r) => (r.ok ? r.json() : { users: [] })).catch(() => ({ users: [] })),
-          supabaseReq("/perfiles?select=*&order=creado_en.desc&limit=500").catch(() => []),
+          supabaseReq("/perfiles?select=*&order=actualizado_en.desc&limit=500").catch((err) => {
+            console.warn("[admin_pc] Error consultando /perfiles:", err?.message || err);
+            return [];
+          }),
           getWebCollection("conductores").catch(() => []),
           getWebCollection("equipo").catch(() => []),
           getWebCollection("soporte_tickets").catch(() => []),
@@ -2099,6 +2102,203 @@ const server = http.createServer(async (req, res) => {
       if (pathname === "/api/economy/audit" && req.method === "GET") {
         if (!requirePerm("jugadores")) return;
         return sendJson(res, 200, { ok: true, logs: (store.economy_audit || []).slice(0, 100) });
+      }
+
+      if (pathname === "/api/ai/assist" && req.method === "POST") {
+        const data = await readBody(req);
+        const mode = String(data.mode || "general").trim();
+        const input = String(data.input || "").trim();
+        const ctx = (data.context && typeof data.context === "object") ? data.context : {};
+        const stripDrive = (txt) => String(txt || "").replace(/https?:\/\/(?:drive|docs)\.google\.com[^\s)]*/gi, "").replace(/\n{3,}/g, "\n\n").trim();
+
+        const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "";
+        if (!apiKey) {
+          return sendJson(res, 503, { ok: false, error: "GEMINI_API_KEY no configurada en el servidor." });
+        }
+
+        const baseProject = "Nuestra Tierra Job Simulator (Panter Studio Game Dev): simulador de trabajos desarrollado en Colombia por colombianos para Android y PC, con oficios inspirados en trabajos latinoamericanos y un Editor de Mapas 3D (.ntmap) para crear el mapa que desees. NUNCA incluyas enlaces de Google Drive (drive.google.com / docs.google.com).";
+        let prompt = "";
+        let wantJson = false;
+
+        if (mode === "ticket_reply") {
+          const msgs = Array.isArray(ctx.messages)
+            ? ctx.messages.slice(-8).map((m) => `${m.author || "Usuario"}: ${m.text || m.body || ""}`).join("\n")
+            : "";
+          prompt = `Eres el equipo oficial de soporte de ${baseProject}
+Redacta una respuesta oficial en español (sin mencionar nombres propios del staff; habla como "Equipo de Soporte") para este ticket.
+Asunto: ${ctx.subject || "Soporte"} | Categoría: ${ctx.category || "General"} | Jugador: ${ctx.player || "Jugador"}
+Historial reciente:
+${msgs || "(sin historial)"}
+Borrador/indicación del staff: ${input || "Responder de forma amable, clara y útil."}
+Devuelve SOLO el texto de la respuesta listo para enviar (claro, empático y conciso).`;
+        } else if (mode === "ticket_summary") {
+          const msgs = Array.isArray(ctx.messages)
+            ? ctx.messages.slice(-15).map((m) => `${m.author || "Usuario"}: ${m.text || m.body || ""}`).join("\n")
+            : "";
+          prompt = `Resume este ticket de soporte de Nuestra Tierra en máximo 4 viñetas breves en español: qué reporta el jugador, qué se ha respondido y cuál es el siguiente paso recomendado.\nAsunto: ${ctx.subject || ""}\nMensajes:\n${msgs}`;
+        } else if (mode === "notification") {
+          wantJson = true;
+          prompt = `Eres el comunicador oficial de ${baseProject}
+Convierte esta idea en una notificación global grande para la web y el juego en español, usando formato Discord (**negrita**) y viñetas claras.
+Idea: ${input || "Nuevo evento o actualización en Nuestra Tierra"}
+Responde SOLO en JSON válido: {"badge":"ACTUALIZACIÓN|EVENTO|MANTENIMIENTO|ANUNCIO","title":"título corto atractivo","message":"mensaje bien acomodado con **negrita** y máximo 4 líneas"}`;
+        } else if (mode === "moderation_reason") {
+          prompt = `Convierte esta nota de moderación de Nuestra Tierra en un mensaje formal, claro y respetuoso que verá el jugador en pantalla (${ctx.type || "warn"}).\nNota del moderador: ${input || "Incumplimiento de normas de la comunidad"}\nResponde SOLO con el mensaje final (1-2 frases).`;
+        } else {
+          prompt = `${baseProject}\nAyuda al staff con esta solicitud en español:\n${input}`;
+        }
+
+        try {
+          const gRes = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: stripDrive(prompt) }] }],
+              generationConfig: wantJson
+                ? { responseMimeType: "application/json", temperature: 0.6 }
+                : { temperature: 0.55 },
+            }),
+          });
+          if (!gRes.ok) {
+            return sendJson(res, 502, { ok: false, error: `Gemini respondió HTTP ${gRes.status}` });
+          }
+          const gJson = await gRes.json();
+          const rawText = gJson?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+          if (wantJson) {
+            const parsed = JSON.parse(rawText);
+            return sendJson(res, 200, {
+              ok: true,
+              data: {
+                badge: String(parsed.badge || "ANUNCIO").toUpperCase(),
+                title: stripDrive(parsed.title || "").slice(0, 120),
+                message: stripDrive(parsed.message || "").slice(0, 1200),
+              },
+            });
+          }
+          return sendJson(res, 200, { ok: true, text: stripDrive(rawText) });
+        } catch (err) {
+          return sendJson(res, 500, { ok: false, error: err.message || "Error consultando IA." });
+        }
+      }
+
+      if (pathname === "/api/updates" && req.method === "GET") {
+        if (!requirePerm("liveops")) return;
+        const list = await getWebCollection("actualizaciones_studio").catch(() => []);
+        list.sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
+        return sendJson(res, 200, { ok: true, updates: list });
+      }
+      if (pathname === "/api/updates/ai-draft" && req.method === "POST") {
+        if (!requirePerm("liveops")) return;
+        const data = await readBody(req);
+        const notes = String(data.notes || "").trim();
+        const version = String(data.version || "v2.0").trim().slice(0, 32);
+        const category = String(data.category || "Actualización").trim().slice(0, 32);
+        if (!notes) return sendJson(res, 400, { ok: false, error: "Escribe al menos unas notas o puntos clave para la IA." });
+
+        const cleanNotes = notes.replace(/https?:\/\/(?:drive|docs)\.google\.com[^\s)]*/gi, "").trim();
+        const stripDrive = (txt) => String(txt || "").replace(/https?:\/\/(?:drive|docs)\.google\.com[^\s)]*/gi, "").replace(/\n{3,}/g, "\n\n").trim();
+
+        const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "";
+        if (apiKey) {
+          try {
+            const prompt = `Eres el redactor oficial de Panter Studio Game Dev para el sitio web https://panterstudio.lat.
+CONTEXTO REAL DEL PROYECTO (Úsalo cuando corresponda, sin inventar fechas ni funciones falsas):
+- Juego: Nuestra Tierra Job Simulator (Nuestra Tierra 2.0), un simulador de trabajos desarrollado en Colombia por colombianos, para Android y PC (motor Godot).
+- Identidad y Trabajos: Todos los trabajos y oficios están inspirados en trabajos reales latinoamericanos (como transporte de carga pesada, buses intermunicipales, mensajería/repartos, maniobras en muelles y más).
+- Editor de Mapas 3D (.ntmap): Permite a cualquier jugador crear el mapa que desee desde cero (carreteras curvas, puentes con pilares, glorietas/rotondas procedurales, escultura de terreno, biomas, props locales, tráfico IA y edición colaborativa) y jugarlo o compartirlo en salas multijugador.
+- Progreso y Comunidad: Licencias C1, C2 y C3, misiones diarias, salas multijugador en tiempo real, ranking de jugadores y web oficial https://panterstudio.lat (Novedades, Galería, Foro, Soporte, Beta Testers).
+
+REGLAS ESTRICTAS DE REDACCIÓN Y DISEÑO:
+1. NUNCA incluyas enlaces de Google Drive (drive.google.com, docs.google.com) ni pidas descargar desde Drive. Si las notas mencionan un enlace de Drive, omítelo por completo.
+2. Deja el texto muy bien acomodado, limpio y fácil de leer: usa encabezados cortos (## o ###), viñetas (•), negritas estilo Discord (**texto**) en palabras clave, y separa cada bloque con una línea en blanco para que se vea profesional en la web.
+3. Español natural, tono profesional de estudio de videojuegos (cercano pero serio).
+
+Versión: ${version} | Categoría: ${category}
+Notas del equipo:
+${cleanNotes}
+
+Responde SOLO en JSON válido con esta estructura exacta:
+{"title":"título atractivo corto sin enlaces","summary":"resumen ejecutivo de 1-2 frases","body":"cuerpo completo bien estructurado con ##, •, **negrita** y saltos de línea limpios"}`;
+            const gRes = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-goog-api-key": apiKey,
+              },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: { responseMimeType: "application/json", temperature: 0.6 },
+              }),
+            });
+            if (gRes.ok) {
+              const gJson = await gRes.json();
+              const txt = gJson?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+              const parsed = JSON.parse(txt);
+              if (parsed?.title && parsed?.body) {
+                return sendJson(res, 200, {
+                  ok: true,
+                  ai_provider: "gemini",
+                  draft: {
+                    title: stripDrive(parsed.title).slice(0, 120),
+                    summary: stripDrive(parsed.summary || "").slice(0, 260),
+                    body: stripDrive(parsed.body).slice(0, 4000),
+                    version,
+                    category,
+                  },
+                });
+              }
+            }
+          } catch (_) {}
+        }
+
+        // Fallback editorial estructurado en servidor (si Gemini no responde)
+        const lines = cleanNotes.split(/\r?\n/).map((l) => l.replace(/^[-*•]\s*/, "").trim()).filter(Boolean);
+        const first = lines[0] || "Novedades de Desarrollo";
+        const cleanTitle = first.length > 64 ? first.slice(0, 61) + "..." : first;
+        const bullets = lines.map((l) => `• **${l.split(":")[0]}**${l.includes(":") ? ":" + l.slice(l.indexOf(":") + 1) : ""}`).join("\n");
+        const body = `## 🚀 ${category} ${version} — Nuestra Tierra Job Simulator\n\n¡Hola, comunidad! Compartimos las novedades más recientes del desarrollo:\n\n### ✨ Cambios y Mejoras Destacadas\n${bullets}\n\n> 🛠️ Seguimos optimizando la experiencia en **Android y PC** junto a nuestros Beta Testers en **panterstudio.lat**.`;
+        return sendJson(res, 200, {
+          ok: true,
+          ai_provider: "studio-formatter",
+          draft: {
+            title: `${cleanTitle} (${version})`,
+            summary: lines.slice(0, 2).join(" · ").slice(0, 220),
+            body: stripDrive(body),
+            version,
+            category,
+          },
+        });
+      }
+      if (pathname === "/api/updates" && req.method === "POST") {
+        if (!requirePerm("liveops")) return;
+        const data = await readBody(req);
+        const id = "UPD-" + Date.now();
+        const title = String(data.title || "").trim().slice(0, 140);
+        const body = String(data.body || "").trim().slice(0, 5000);
+        if (!title || !body) return sendJson(res, 400, { ok: false, error: "Título y contenido son obligatorios." });
+        const item = {
+          id,
+          title,
+          summary: String(data.summary || "").trim().slice(0, 280),
+          body,
+          version: String(data.version || "v2.0").trim().slice(0, 32),
+          category: String(data.category || "Actualización").trim().slice(0, 32),
+          image_url: String(data.image_url || "").trim().slice(0, 500),
+          author: me.name || "Panter Studio",
+          created_at: Date.now(),
+          created_iso: new Date().toISOString(),
+        };
+        await upsertWebDoc("actualizaciones_studio", id, item);
+        addLog("updates", id, `Actualización publicada: ${item.title}`, me.name);
+        saveStore();
+        return sendJson(res, 201, { ok: true, update: item });
+      }
+      const updDelMatch = pathname.match(/^\/api\/updates\/([^/]+)$/);
+      if (updDelMatch && req.method === "DELETE") {
+        if (!requirePerm("liveops")) return;
+        const id = decodeURIComponent(updDelMatch[1]);
+        await deleteWebDoc("actualizaciones_studio", id).catch(() => {});
+        return sendJson(res, 200, { ok: true });
       }
 
       if (pathname === "/api/notifications" && req.method === "GET") {

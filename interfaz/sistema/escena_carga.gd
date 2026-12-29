@@ -182,6 +182,8 @@ func _actualizar_destino_badge() -> void:
 		destino_badge.text = "TALLER Y FLOTA"
 	elif ruta.contains("academia_licencias"):
 		destino_badge.text = "ACADEMIA DE LICENCIAS"
+	elif ruta.contains("cargadormapas"):
+		destino_badge.text = "MAPA DEL MUNDO"
 	elif ruta.contains("tienda"):
 		destino_badge.text = "CONCESIONARIO"
 	else:
@@ -349,6 +351,15 @@ func _iniciar_carga_threaded() -> void:
 		var cached: PackedScene = datos.escenas_precargadas[target_scene] as PackedScene
 		if cached:
 			recurso_cargado = cached
+			progreso_real = 1.0
+			cargando = true
+			return
+
+	var net := get_node_or_null("/root/Network")
+	if net and net.has_method("obtener_recurso_precargado"):
+		var cached_net: PackedScene = net.call("obtener_recurso_precargado", target_scene) as PackedScene
+		if cached_net:
+			recurso_cargado = cached_net
 			progreso_real = 1.0
 			cargando = true
 			return

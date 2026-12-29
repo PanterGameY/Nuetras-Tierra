@@ -292,25 +292,25 @@ func _finalizar_fase_descarga() -> void:
 	var pago: float = float(flete_activo.get("pago_cop", 0.0))
 	var recompensa_exp: int = int(flete_activo.get("recompensa_exp", 0))
 	var nombre_c: String = str(flete_activo.get("nombre_carga", "Flete"))
+	var dest_c: String = str(flete_activo.get("destino_nombre", "Destino"))
 
-	var datos = get_node_or_null("/root/DatosUsuario")
-	if datos:
-		datos.dinero += pago
-		if datos.has_method("agregar_experiencia"):
-			datos.call("agregar_experiencia", recompensa_exp)
-		if datos.has_method("save_local"):
-			datos.call("save_local")
-
-	# Registrar movimiento en Nequi
-	var celular = get_tree().get_first_node_in_group("celular") if get_tree() else null
-	if not celular and CelularUI.instance:
-		celular = CelularUI.instance
-	if celular and celular.has_method("registrar_movimiento_nequi"):
-		celular.call("registrar_movimiento_nequi", "in", "Pago Flete: " + nombre_c, pago)
+	var pago_ui := load("res://interfaz/sistema/PagoRecibidoOverlay.gd")
+	if pago_ui:
+		pago_ui.call("procesar_y_mostrar", get_tree(), {
+		"categoria": "FLETE PESADO",
+		"titulo": "ENTREGA COMPLETADA",
+		"subtitulo": "%s  •  %s" % [nombre_c, dest_c],
+		"concepto_banco": "Pago Flete: " + nombre_c,
+		"dinero": pago,
+		"experiencia": recompensa_exp,
+		"desglose": [
+			{"etiqueta": "Transporte de carga (%s)" % nombre_c, "valor": pago},
+		],
+		"acreditar": true,
+	})
 
 	estado_actual = EstadoFlete.COMPLETADO
 	flete_entregado.emit(flete_activo, pago, recompensa_exp)
-	_notificar("¡Flete entregado! Se abonaron %s a tu cuenta del Banco (+%d EXP)." % [formatear_moneda(pago), recompensa_exp], "exito")
 
 	flete_activo.clear()
 	estado_actual = EstadoFlete.DISPONIBLE

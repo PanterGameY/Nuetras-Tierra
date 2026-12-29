@@ -240,8 +240,6 @@ func _conectar_senales_globales() -> void:
 	if ga:
 		if ga.has_signal("recompensa_obtenida") and not ga.recompensa_obtenida.is_connected(_on_anuncio_recompensado):
 			ga.recompensa_obtenida.connect(_on_anuncio_recompensado)
-		if ga.has_signal("simulacion_ejecutada") and not ga.simulacion_ejecutada.is_connected(_on_anuncio_simulado):
-			ga.simulacion_ejecutada.connect(_on_anuncio_simulado)
 
 	var net := get_node_or_null("/root/Network")
 	if net and net.has_signal("partida_iniciada") and not net.partida_iniciada.is_connected(_on_partida_iniciada):
@@ -250,11 +248,6 @@ func _conectar_senales_globales() -> void:
 
 func _on_anuncio_recompensado(_cantidad: int, _tipo: String) -> void:
 	registrar_evento("anuncios", 1.0)
-
-
-func _on_anuncio_simulado(formato: String) -> void:
-	if formato == "RECOMPENSADO":
-		registrar_evento("anuncios", 1.0)
 
 
 func _on_partida_iniciada(_escena: String) -> void:
@@ -387,14 +380,25 @@ func reclamar_bono_maestro() -> Dictionary:
 
 
 func _otorgar_recompensa(dinero: int, esmeraldas: int, xp: int) -> void:
+	if is_inside_tree() and get_tree():
+		var pago_ui := load("res://interfaz/sistema/PagoRecibidoOverlay.gd")
+		if pago_ui:
+			pago_ui.call("procesar_y_mostrar", get_tree(), {
+				"categoria": "MISIONES DIARIAS",
+				"titulo": "RECOMPENSA RECLAMADA",
+				"subtitulo": "Objetivos diarios cumplidos",
+				"concepto_banco": "Recompensa Misión Diaria",
+				"dinero": float(dinero),
+				"experiencia": xp,
+				"esmeraldas": esmeraldas,
+				"acreditar": true,
+			})
+			return
 	var du := get_node_or_null("/root/DatosUsuario")
 	if not du:
 		return
-	if dinero > 0:
-		if du.has_method("agregar_dinero"):
-			du.agregar_dinero(float(dinero))
-		elif "dinero" in du:
-			du.dinero += float(dinero)
+	if dinero > 0 and "dinero" in du:
+		du.dinero += float(dinero)
 	if esmeraldas > 0 and "esmeraldas" in du:
 		du.esmeraldas += esmeraldas
 	if xp > 0 and du.has_method("agregar_experiencia"):

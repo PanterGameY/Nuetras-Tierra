@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 208 208" width="256" height="256">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#133a5e"/>
+      <stop offset="100%" stop-color="#0b1d30"/>
+    </linearGradient>
+    <linearGradient id="pinGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#58d5ff"/>
+      <stop offset="100%" stop-color="#1b7fe8"/>
+    </linearGradient>
+    <linearGradient id="routeGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#e0ad47"/>
+      <stop offset="100%" stop-color="#ffd97d"/>
+    </linearGradient>
+  </defs>
+  <!-- Subtle map grid tiles -->
+  <rect x="28" y="28" width="200" height="200" rx="44" fill="url(#bgGrad)" stroke="rgba(120,195,255,0.28)" stroke-width="3"/>
+  <path d="M28 96 L228 96 M28 164 L228 164 M92 28 L92 228 M168 28 L168 228" stroke="rgba(120,195,255,0.12)" stroke-width="3"/>
+  <!-- Stylized highway route -->
+  <path d="M58 196 C58 148, 128 156, 128 112" fill="none" stroke="url(#routeGrad)" stroke-width="14" stroke-linecap="round"/>
+  <path d="M58 196 C58 148, 128 156, 128 112" fill="none" stroke="#fff3c4" stroke-width="3" stroke-dasharray="10 10" stroke-linecap="round" opacity="0.85"/>
+  <!-- Origin beacon -->
+  <circle cx="58" cy="196" r="11" fill="#0d1e30" stroke="#e0ad47" stroke-width="5"/>
+  <!-- Location Pin -->
+  <path d="M128 48 C98 48 76 70 76 99 C76 136 128 182 128 182 C128 182 180 136 180 99 C180 70 158 48 128 48 Z" fill="url(#pinGrad)" transform="translate(26,-6) scale(0.84)"/>
+  <circle cx="133.5" cy="77" r="17" fill="#0b1d30" opacity="0.85"/>
+  <circle cx="133.5" cy="77" r="9" fill="#8ce8ff"/>
+</svg>

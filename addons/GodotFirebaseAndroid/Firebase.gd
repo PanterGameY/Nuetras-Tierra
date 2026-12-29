@@ -24,4 +24,12 @@ func _ready() -> void:
 		if not OS.has_feature("editor"):
 			printerr("GodotFirebaseAndroid singleton not found!")
 		return
-	
+
+func _exit_tree() -> void:
+	for modulo in [auth, firestore, realtimeDB, storage]:
+		if is_instance_valid(modulo):
+			modulo.free()
+	auth = null
+	firestore = null
+	realtimeDB = null
+	storage = null

@@ -21,6 +21,7 @@ const CATEGORIAS_DEFINIDAS: Array[Dictionary] = [
 static var _catalogo_cargado: Array[Dictionary] = []
 static var _items_por_id: Dictionary = {}
 static var _inicializado: bool = false
+static var _cache_escenas: Dictionary = {}
 
 ## Inicializa y escanea la biblioteca completa
 static func inicializar() -> void:
@@ -177,8 +178,12 @@ static func instanciar_asset(id_item: String) -> Node3D:
 		var info: Dictionary = _items_por_id[id_item]
 		var ruta_escena: String = info.get("ruta_escena", "")
 		if not ruta_escena.is_empty() and ResourceLoader.exists(ruta_escena):
-			var packed = load(ruta_escena)
-			if packed and packed is PackedScene:
+			var packed: PackedScene = _cache_escenas.get(ruta_escena, null) as PackedScene
+			if packed == null:
+				packed = load(ruta_escena) as PackedScene
+				if packed:
+					_cache_escenas[ruta_escena] = packed
+			if packed:
 				var inst = packed.instantiate()
 				if inst is Node3D:
 					inst.set_meta("id_modelo", id_item)
@@ -319,7 +324,28 @@ static func _registrar_modelos_integrados() -> void:
 		{"id": "arbol_roble_3d", "nombre": "Roble 3D", "icono": "🌲", "tex": "res://recursos/iconos_editor/arboles/arbol_roble_3d.png", "tscn": "res://modelos3d/mapa/arboles/arbol_roble_3d.tscn", "tam": Vector3(8.0, 12.0, 8.0)},
 		{"id": "arbol_palmera", "nombre": "Palmera", "icono": "🌴", "tex": "res://recursos/iconos_editor/arboles/arbol_palmera.png", "tscn": "res://modelos3d/mapa/arboles/arbol_palmera.tscn", "tam": Vector3(5.0, 14.0, 5.0)},
 		{"id": "arbol_alto_silvestre", "nombre": "Silvestre Alto", "icono": "🌿", "tex": "res://recursos/iconos_editor/arboles/arbol_alto_silvestre.png", "tscn": "res://modelos3d/mapa/arboles/arbol_alto_silvestre.tscn", "tam": Vector3(7.0, 13.0, 7.0)},
-		{"id": "arbol_frondoso", "nombre": "Árbol Frondoso", "icono": "🍃", "tex": "res://recursos/iconos_editor/arboles/arbol_frondoso.png", "tscn": "res://modelos3d/mapa/arboles/arbol_frondoso.tscn", "tam": Vector3(9.0, 10.5, 9.0)}
+		{"id": "arbol_frondoso", "nombre": "Árbol Frondoso", "icono": "🍃", "tex": "res://recursos/iconos_editor/arboles/arbol_frondoso.png", "tscn": "res://modelos3d/mapa/arboles/arbol_frondoso.tscn", "tam": Vector3(9.0, 10.5, 9.0)},
+		# ── Atlas 4x4 optimizado (1 sola textura compartida) ──
+		{"id": "palma_coco", "nombre": "Palma de Coco", "icono": "🌴", "tex": "res://recursos/iconos_editor/arboles/palma_coco.png", "tscn": "res://modelos3d/mapa/arboles/palma_coco.tscn", "tam": Vector3(6.5, 13.0, 6.5)},
+		{"id": "palma_cera", "nombre": "Palma de Cera", "icono": "🌴", "tex": "res://recursos/iconos_editor/arboles/palma_cera.png", "tscn": "res://modelos3d/mapa/arboles/palma_cera.tscn", "tam": Vector3(5.5, 19.0, 5.5)},
+		{"id": "palma_real", "nombre": "Palma Real", "icono": "🌴", "tex": "res://recursos/iconos_editor/arboles/palma_real.png", "tscn": "res://modelos3d/mapa/arboles/palma_real.tscn", "tam": Vector3(6.5, 15.0, 6.5)},
+		{"id": "palma_enana", "nombre": "Palma Enana", "icono": "🌴", "tex": "res://recursos/iconos_editor/arboles/palma_enana.png", "tscn": "res://modelos3d/mapa/arboles/palma_enana.tscn", "tam": Vector3(4.5, 5.5, 4.5)},
+		{"id": "pino_patula", "nombre": "Pino Pátula", "icono": "🌲", "tex": "res://recursos/iconos_editor/arboles/pino_patula.png", "tscn": "res://modelos3d/mapa/arboles/pino_patula.tscn", "tam": Vector3(6.5, 14.0, 6.5)},
+		{"id": "cipres_andino", "nombre": "Ciprés Andino", "icono": "🌲", "tex": "res://recursos/iconos_editor/arboles/cipres_andino.png", "tscn": "res://modelos3d/mapa/arboles/cipres_andino.tscn", "tam": Vector3(4.2, 13.5, 4.2)},
+		{"id": "pino_gigante", "nombre": "Pino Gigante", "icono": "🌲", "tex": "res://recursos/iconos_editor/arboles/pino_gigante.png", "tscn": "res://modelos3d/mapa/arboles/pino_gigante.tscn", "tam": Vector3(10.5, 21.0, 10.5)},
+		{"id": "pino_joven", "nombre": "Pino Joven", "icono": "🌲", "tex": "res://recursos/iconos_editor/arboles/pino_joven.png", "tscn": "res://modelos3d/mapa/arboles/pino_joven.tscn", "tam": Vector3(4.8, 7.5, 4.8)},
+		{"id": "roble_andino", "nombre": "Roble Andino", "icono": "🌳", "tex": "res://recursos/iconos_editor/arboles/roble_andino.png", "tscn": "res://modelos3d/mapa/arboles/roble_andino.tscn", "tam": Vector3(9.5, 13.0, 9.5)},
+		{"id": "eucalipto_plateado", "nombre": "Eucalipto Plateado", "icono": "🌿", "tex": "res://recursos/iconos_editor/arboles/eucalipto_plateado.png", "tscn": "res://modelos3d/mapa/arboles/eucalipto_plateado.tscn", "tam": Vector3(7.5, 17.0, 7.5)},
+		{"id": "ceiba_gigante", "nombre": "Ceiba Gigante", "icono": "🌳", "tex": "res://recursos/iconos_editor/arboles/ceiba_gigante.png", "tscn": "res://modelos3d/mapa/arboles/ceiba_gigante.tscn", "tam": Vector3(15.0, 18.0, 15.0)},
+		{"id": "guayacan_amarillo", "nombre": "Guayacán Amarillo", "icono": "🌼", "tex": "res://recursos/iconos_editor/arboles/guayacan_amarillo.png", "tscn": "res://modelos3d/mapa/arboles/guayacan_amarillo.tscn", "tam": Vector3(9.0, 12.0, 9.0)},
+		{"id": "guayacan_rosado", "nombre": "Guayacán Rosado", "icono": "🌸", "tex": "res://recursos/iconos_editor/arboles/guayacan_rosado.png", "tscn": "res://modelos3d/mapa/arboles/guayacan_rosado.tscn", "tam": Vector3(9.0, 12.0, 9.0)},
+		{"id": "jacaranda_morado", "nombre": "Jacarandá Morado", "icono": "💜", "tex": "res://recursos/iconos_editor/arboles/jacaranda_morado.png", "tscn": "res://modelos3d/mapa/arboles/jacaranda_morado.tscn", "tam": Vector3(9.0, 12.5, 9.0)},
+		{"id": "acacia_blanca", "nombre": "Acacia Blanca", "icono": "🤍", "tex": "res://recursos/iconos_editor/arboles/acacia_blanca.png", "tscn": "res://modelos3d/mapa/arboles/acacia_blanca.tscn", "tam": Vector3(8.5, 12.0, 8.5)},
+		{"id": "otonal_cobrizo", "nombre": "Árbol Otoñal", "icono": "🍂", "tex": "res://recursos/iconos_editor/arboles/otonal_cobrizo.png", "tscn": "res://modelos3d/mapa/arboles/otonal_cobrizo.tscn", "tam": Vector3(8.5, 11.5, 8.5)},
+		{"id": "arbusto_verde", "nombre": "Arbusto Verde", "icono": "🌿", "tex": "res://recursos/iconos_editor/arboles/arbusto_verde.png", "tscn": "res://modelos3d/mapa/arboles/arbusto_verde.tscn", "tam": Vector3(4.2, 3.8, 4.2)},
+		{"id": "arbusto_florido", "nombre": "Arbusto Florido", "icono": "🌿", "tex": "res://recursos/iconos_editor/arboles/arbusto_florido.png", "tscn": "res://modelos3d/mapa/arboles/arbusto_florido.tscn", "tam": Vector3(4.5, 4.2, 4.5)},
+		{"id": "arbol_seco", "nombre": "Árbol Seco", "icono": "🌾", "tex": "res://recursos/iconos_editor/arboles/arbol_seco.png", "tscn": "res://modelos3d/mapa/arboles/arbol_seco.tscn", "tam": Vector3(6.5, 10.0, 6.5)},
+		{"id": "arbol_ramas", "nombre": "Árbol Solo Ramas", "icono": "🪵", "tex": "res://recursos/iconos_editor/arboles/arbol_ramas.png", "tscn": "res://modelos3d/mapa/arboles/arbol_ramas.tscn", "tam": Vector3(6.5, 10.5, 6.5)},
 	]
 	for a in arboles:
 		var it = {
@@ -374,7 +400,7 @@ static func _registrar_modelos_integrados() -> void:
 				sec = "03_Industrial_Logistica"; sub = "Fabricas_Plantas"
 			"bodega_industrial":
 				sec = "03_Industrial_Logistica"; sub = "Bodegas_Almacenaje"
-			"zona_carga", "zona_descarga", "zona_alquiler_trailer":
+			"zona_carga", "zona_descarga", "zona_alquiler_trailer", "empresa_contenedores":
 				sec = "05_Zonas_Logistica"; sub = "Checkpoints_Logistica"
 			"hospital":
 				sec = "04_Servicios_Publicos"; sub = "Salud"

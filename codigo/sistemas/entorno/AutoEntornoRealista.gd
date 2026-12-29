@@ -1,9 +1,11 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 # AutoEntornoRealista.gd
 # Mejora atmosférica universal ultra-ligera (~0 FPS):
-# - Sombras de contacto falsas bajo árboles, postes y mobiliario urbano.
+# - Sombras direccionales falsas bajo árboles, postes y mobiliario urbano
+#   sincronizadas con la posición real del sol/luna.
 # - Niebla exponencial suave / perspectiva aérea sincronizada con la altura del sol.
-# - Color grading cinematográfico cálido/frío + viñeta sutil detrás del HUD.
+# - Color grading fílmico cinematográfico dinámico (día, atardecer dorado, noche)
+#   detrás del HUD.
 # ═══════════════════════════════════════════════════════════════════════════════
 extends Node
 
@@ -12,12 +14,16 @@ const SHADER_POST_CINE := "res://shaders/ui/post_cine_ligero.gdshader"
 const TEX_CIELO_PANORAMA := "res://recursos/cielo/cielo_dia_panorama_nb.png"
 
 var _mat_sombra_entorno: ShaderMaterial
+var _mat_post_cine: ShaderMaterial
 var _sky_mat_panorama: PanoramaSkyMaterial
 var _canvas_post: CanvasLayer
 var _ultimo_estado_sombras := -1
 var _procesados: Dictionary = {}
 var _sombras_creadas: Array[Node3D] = []
 var _timer_clima := 0.0
+var _cache_scene_id: int = 0
+var _cache_env: WorldEnvironment = null
+var _cache_sun: DirectionalLight3D = null
 
 func _ready() -> void:
 	if ResourceLoader.exists(SHADER_SOMBRA_ENTORNO):
@@ -41,9 +47,9 @@ func _crear_post_cine_ligero() -> void:
 	rect.name = "FiltroColor"
 	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var mat := ShaderMaterial.new()
-	mat.shader = load(SHADER_POST_CINE)
-	rect.material = mat
+	_mat_post_cine = ShaderMaterial.new()
+	_mat_post_cine.shader = load(SHADER_POST_CINE)
+	rect.material = _mat_post_cine
 	_canvas_post.add_child(rect)
 	add_child(_canvas_post)
 
@@ -55,14 +61,15 @@ func _process(delta: float) -> void:
 		_actualizar_visibilidad(sombras_on)
 
 	_timer_clima += delta
-	if _timer_clima >= 1.5:
+	if _timer_clima >= 1.2:
 		_timer_clima = 0.0
-		_sincronizar_niebla_con_sol()
+		_sincronizar_entorno_con_sol()
 
 func _sombras_activas() -> bool:
+	# 0 = Apagadas, 1 = Bajas (solo sombras falsas), 2+ = Medias/Altas (solo sombras reales)
 	var sm = get_node_or_null("/root/SettingsManager")
 	if sm and "current_sombras" in sm:
-		return int(sm.current_sombras) > 0
+		return int(sm.current_sombras) == 1
 	return true
 
 func _escanear_escena_actual() -> void:
@@ -70,7 +77,7 @@ func _escanear_escena_actual() -> void:
 	if root == null:
 		return
 	_recorrer_nodo(root)
-	_sincronizar_niebla_con_sol()
+	_sincronizar_entorno_con_sol()
 
 func _recorrer_nodo(nodo: Node) -> void:
 	if nodo is MeshInstance3D:
@@ -101,7 +108,7 @@ func _evaluar_prop(mi: MeshInstance3D) -> void:
 	# No poner sombra de entorno dentro de vehículos
 	var p := mi.get_parent()
 	while p != null:
-		if p.is_in_group("Vehiculo"):
+		if p.is_in_group("Vehiculo") or p.is_in_group("vehiculo"):
 			return
 		p = p.get_parent()
 
@@ -112,9 +119,9 @@ func _evaluar_prop(mi: MeshInstance3D) -> void:
 	var aabb: AABB = mi.mesh.get_aabb()
 	var radio: float = max(aabb.size.x, aabb.size.z)
 	if es_arbol:
-		radio = clamp(radio * 0.95, 2.0, 9.0)
+		radio = clamp(radio * 1.15, 2.4, 10.5)
 	else:
-		radio = clamp(radio * 1.15, 0.9, 3.2)
+		radio = clamp(radio * 1.30, 1.1, 3.6)
 
 	var disc := MeshInstance3D.new()
 	disc.name = "SombraEntorno"
@@ -136,17 +143,50 @@ func _actualizar_visibilidad(sombras_on: bool) -> void:
 			continue
 		s.visible = sombras_on
 
-func _sincronizar_niebla_con_sol() -> void:
+func _sincronizar_entorno_con_sol() -> void:
 	var root := get_tree().current_scene
 	if root == null:
 		return
-	var env_node := _buscar_clase(root, "WorldEnvironment") as WorldEnvironment
-	var sun_node := _buscar_clase(root, "DirectionalLight3D") as DirectionalLight3D
+	var sid := root.get_instance_id()
+	if sid != _cache_scene_id or not is_instance_valid(_cache_env) or not is_instance_valid(_cache_sun):
+		_cache_scene_id = sid
+		_cache_env = _buscar_clase(root, "WorldEnvironment") as WorldEnvironment
+		_cache_sun = _buscar_luz_dominante(root)
+	var env_node := _cache_env
+	var sun_node := _cache_sun
+
+	var sun_dir := Vector3(0.25, 0.72, -0.65).normalized()
+	var sol_energia := 1.0
+	if sun_node != null:
+		sun_dir = sun_node.global_transform.basis.z.normalized()
+		sol_energia = clampf(sun_node.light_energy, 0.0, 2.0)
+
+	var sun_y := clampf(sun_dir.y, -0.3, 1.0)
+	var golden_t := smoothstep(-0.04, 0.14, sun_y) * (1.0 - smoothstep(0.18, 0.48, sun_y))
+	var noche_t := 1.0 - smoothstep(-0.06, 0.12, sun_y)
+	var sol_int := clampf((sol_energia * 0.85) * smoothstep(0.0, 0.28, sun_y), 0.12, 1.0) if sun_y > 0.0 else clampf(sol_energia * 0.4, 0.08, 0.25)
+
+	# 1. Sincronizar shader compartido de sombras falsas de entorno (árboles/postes)
+	if is_instance_valid(_mat_sombra_entorno):
+		_mat_sombra_entorno.set_shader_parameter("sun_dir_xz", Vector2(sun_dir.x, sun_dir.z))
+		_mat_sombra_entorno.set_shader_parameter("sun_elev", clampf(sun_y, 0.08, 1.0))
+		_mat_sombra_entorno.set_shader_parameter("sol_intensidad", sol_int)
+		var col_sh_dia := Color(0.022, 0.036, 0.064, 1.0)
+		var col_sh_gold := Color(0.048, 0.036, 0.068, 1.0)
+		var col_sh_noche := Color(0.018, 0.022, 0.038, 1.0)
+		var col_sh := col_sh_dia.lerp(col_sh_gold, golden_t * 0.7).lerp(col_sh_noche, noche_t)
+		_mat_sombra_entorno.set_shader_parameter("color_sombra", col_sh)
+
+	# 2. Sincronizar post-proceso cinematográfico ligero con la hora del día
+	if is_instance_valid(_mat_post_cine):
+		_mat_post_cine.set_shader_parameter("factor_golden", golden_t)
+		_mat_post_cine.set_shader_parameter("factor_noche", noche_t)
+
 	if env_node == null or env_node.environment == null:
 		return
 	var env := env_node.environment
 
-	# Asegurar el cielo panorámico correcto en todos los mapas exteriores
+	# 3. Asegurar el cielo panorámico correcto en todos los mapas exteriores
 	var scene_name := root.name.to_lower()
 	var es_interior_o_menu := scene_name.contains("garaje") or scene_name.contains("bodega") or scene_name.contains("menu")
 	if _sky_mat_panorama != null and not es_interior_o_menu and env.background_mode == Environment.BG_SKY:
@@ -161,26 +201,47 @@ func _sincronizar_niebla_con_sol() -> void:
 				env.sky.sky_material = _sky_mat_panorama
 		env.glow_enabled = false
 
-	# Solo activar/ajustar niebla suave si el mapa no tiene una niebla mucho más densa configurada
+	# 4. Niebla exponencial / perspectiva aérea sincronizada con el sol
+	# Sin niebla mientras se edita en el Editor de Mapas (solo activa en juego o ModoPrueba)
+	var en_editor_mapas := scene_name.contains("editormapas")
+	if en_editor_mapas:
+		var mp := root.get_node_or_null("ModoPrueba")
+		if not (mp and mp.get("en_prueba") == true):
+			env.fog_enabled = false
+			env.volumetric_fog_enabled = false
+			return
 	if not env.fog_enabled:
 		env.fog_enabled = true
 		env.fog_density = 0.0014
 		env.fog_aerial_perspective = 0.72
-		env.fog_sun_scatter = 0.22
+		env.fog_sun_scatter = 0.24
 		env.fog_sky_affect = 0.10
-	if sun_node != null:
-		var sun_y := sun_node.global_transform.basis.z.normalized().y
-		var col_dia := Color(0.68, 0.80, 0.92, 1.0)
-		var col_atardecer := Color(0.86, 0.64, 0.46, 1.0)
-		var col_noche := Color(0.08, 0.12, 0.22, 1.0)
-		if sun_y >= 0.45:
-			env.fog_light_color = col_dia
-		elif sun_y >= 0.08:
-			env.fog_light_color = col_atardecer.lerp(col_dia, (sun_y - 0.08) / 0.37)
-		elif sun_y >= -0.10:
-			env.fog_light_color = col_noche.lerp(col_atardecer, (sun_y + 0.10) / 0.18)
-		else:
-			env.fog_light_color = col_noche
+	var col_dia := Color(0.68, 0.80, 0.92, 1.0)
+	var col_atardecer := Color(0.88, 0.62, 0.42, 1.0)
+	var col_noche := Color(0.08, 0.12, 0.22, 1.0)
+	if sun_y >= 0.45:
+		env.fog_light_color = col_dia
+	elif sun_y >= 0.08:
+		env.fog_light_color = col_atardecer.lerp(col_dia, (sun_y - 0.08) / 0.37)
+	elif sun_y >= -0.10:
+		env.fog_light_color = col_noche.lerp(col_atardecer, (sun_y + 0.10) / 0.18)
+	else:
+		env.fog_light_color = col_noche
+
+func _buscar_luz_dominante(root: Node) -> DirectionalLight3D:
+	var mejor: DirectionalLight3D = null
+	var mejor_energia: float = -1.0
+	var pila: Array[Node] = [root]
+	while not pila.is_empty():
+		var actual: Node = pila.pop_back()
+		if actual is DirectionalLight3D:
+			var dl := actual as DirectionalLight3D
+			if dl.visible and dl.light_energy > mejor_energia:
+				mejor_energia = dl.light_energy
+				mejor = dl
+		for hijo in actual.get_children():
+			pila.append(hijo)
+	return mejor
 
 func _buscar_clase(nodo: Node, nombre_clase: String) -> Node:
 	if nodo.get_class() == nombre_clase:

@@ -1,7 +1,10 @@
 [gd_resource type="StandardMaterial3D" format=3 uid="uid://d4nt5sfbcbkhl"]
 
 [resource]
-cull_mode = 2
-albedo_color = Color(0.7877153, 2.1360581e-06, 8.3766975e-07, 1)
-metallic = 0.62
-roughness = 0.29
+cull_mode = 0
+albedo_color = Color(0.7877153, 0.08, 0.06, 1)
+metallic = 0.45
+roughness = 0.24
+clearcoat_enabled = true
+clearcoat = 0.72
+clearcoat_roughness = 0.16

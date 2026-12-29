@@ -49,8 +49,31 @@ static var instance: ServicioMecanicoCarretera = null
 @export var distancia_estacionamiento_m: float = 9.0   # Distancia de parada detrás del camión averiado
 @export var duracion_reparacion_s: float = 5.5
 
+const RUTA_T800_GRUA_TSCN := "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua.tscn"
+const RUTA_T800_GRUA_GLB := "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua.glb"
+const RUTA_MECANICO_GLB := "res://modelos3d/personajes/mecanico_vial/mecanico_vial.glb"
+const RADIO_RUEDA_GRUA := 0.52
+
+var _mecanico_anim_player: AnimationPlayer = null
+var _mecanico_es_modelo_3d: bool = false
+
 # Referencias a nodos visuales
 var chasis_camioneta: Node3D = null
+var _grua_visual: Node3D = null
+var _ruedas_visuales: Array[Node3D] = []
+var _ruedas_directrices: Array[Node3D] = []
+var _ruedas_base_basis: Dictionary = {}
+var _grua_base_pos: Vector3 = Vector3.ZERO
+var _ground_y_objetivo: float = 0.0
+var _ray_timer: float = 0.0
+var _vel_actual_ms: float = 0.0
+var _vel_prev_ms: float = 0.0
+var _yaw_prev: float = 0.0
+var _angulo_rueda: float = 0.0
+var _steer_actual: float = 0.0
+var _pitch_chasis: float = 0.0
+var _roll_chasis: float = 0.0
+var _luces_grua_hazard: Array[MeshInstance3D] = []
 var luces_estacionarias: Array[MeshInstance3D] = []
 var torreta_ambar: MeshInstance3D = null
 var cartel_mecanico: Label3D = null
@@ -82,14 +105,126 @@ func _ready() -> void:
 	personaje_mecanico = get_node_or_null("PersonajeMecanico")
 	
 	for l in find_children("*Estacionaria*", "MeshInstance3D", true, false):
-		luces_estacionarias.append(l)
-		
+		luces_estacionarias.append(l as MeshInstance3D)
+
+	_montar_visual_t800_grua()
+
 	if is_instance_valid(cartel_mecanico):
 		_iniciar_pulso_cartel()
+
+
+func _montar_visual_t800_grua() -> void:
+	if not is_instance_valid(chasis_camioneta) or is_instance_valid(_grua_visual):
+		return
+	var ruta: String = RUTA_T800_GRUA_TSCN if ResourceLoader.exists(RUTA_T800_GRUA_TSCN) else RUTA_T800_GRUA_GLB
+	if not ResourceLoader.exists(ruta):
+		return
+	var ps := load(ruta) as PackedScene
+	if not ps:
+		return
+
+	# Ocultar la camioneta blanca provisional (mantenemos ObstaculoTraficoIA y el cartel)
+	for hijo in chasis_camioneta.get_children():
+		if hijo == cartel_mecanico or hijo == personaje_mecanico:
+			continue
+		if hijo is Node3D:
+			(hijo as Node3D).visible = false
+
+	var inst := ps.instantiate() as Node3D
+	if not inst:
+		return
+	inst.name = "KenT800GruaIA"
+	# Quitar scripts pesados de físicas/audio/HUD/controles ANTES de add_child para que sea 100% visual y ligero
+	if inst is RigidBody3D:
+		(inst as RigidBody3D).freeze = true
+		(inst as RigidBody3D).freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
+		(inst as RigidBody3D).collision_layer = 0
+		(inst as RigidBody3D).collision_mask = 0
+	inst.set_script(null)
+	var quitar_nodos: Array[Node] = []
+	for ch in inst.find_children("*", "Node", true, false):
+		var nm_c: String = String(ch.name)
+		if nm_c in ["GruaWreckerController", "T800GruaModsSync", "Motor", "ControladorRPM", "SelectorMarchas", "SonidoVehiculoPesado", "CameraManager", "UIVehiculo", "Enganche", "SistemaDanoColision", "CustomizerComponent"]:
+			quitar_nodos.append(ch)
+		elif ch is CollisionShape3D:
+			(ch as CollisionShape3D).disabled = true
+		elif ch is RayCast3D:
+			(ch as RayCast3D).enabled = false
+			ch.set_script(null)
+			ch.set_physics_process(false)
+		elif ch is Node and ch.get_script() != null and nm_c != "T800Setup" and nm_c != "GruaMaterialSync" and nm_c != "IluminacionFalsaVehiculo":
+			ch.set_script(null)
+	for qn in quitar_nodos:
+		if is_instance_valid(qn) and qn.get_parent():
+			qn.get_parent().remove_child(qn)
+			qn.free()
+
+	chasis_camioneta.add_child(inst)
+	inst.visible = true
+	_grua_visual = inst
+
+	# Bajar ligeramente la malla visual de cada rueda para apoyar el caucho exactamente en el suelo (Y=0)
+	var min_wheel_bottom_y: float = 999.0
+	_ruedas_visuales.clear()
+	_ruedas_directrices.clear()
+	_ruedas_base_basis.clear()
+	for n in _grua_visual.find_children("*", "Node3D", true, false):
+		var nm: String = String(n.name)
+		if nm == "Grua_Cables_Estaticos" or nm.begins_with("Grua_Cil_") or nm.begins_with("Grua_Manguera_"):
+			(n as Node3D).visible = false
+		elif nm in ["Rueda_DD", "Rueda_DI", "Rueda_TD1", "Rueda_TD2", "Rueda_TI1", "Rueda_TI2"]:
+			var rn := n as Node3D
+			# En T800_Grua.tscn las ruedas reposan dentro de RayCast3D sin el script llanta_pesada; bajarlas a la línea del suelo
+			rn.position.y -= 0.34
+			_ruedas_visuales.append(rn)
+			_ruedas_base_basis[rn.get_instance_id()] = rn.basis
+			var w_bottom: float = rn.global_position.y - RADIO_RUEDA_GRUA - _grua_visual.global_position.y
+			if w_bottom < min_wheel_bottom_y:
+				min_wheel_bottom_y = w_bottom
+			if nm in ["Rueda_DD", "Rueda_DI"]:
+				_ruedas_directrices.append(rn)
+		elif nm == "Grua_Torreta_Luces" and n is MeshInstance3D:
+			torreta_ambar = n as MeshInstance3D
+	# Compensar altura total para que el punto inferior de las llantas toque exactamente Y = 0.0
+	if min_wheel_bottom_y < 100.0:
+		_grua_visual.position.y -= min_wheel_bottom_y
+
+	# Colocar luces estacionarias ámbar en esquinas delanteras y traseras de la T800 Grua (siempre visibles!)
+	_luces_grua_hazard.clear()
+	var sph := SphereMesh.new()
+	sph.radius = 0.18
+	sph.height = 0.36
+	var pos_luces: Array[Vector3] = [
+		Vector3(-1.16, 1.05, -4.75),
+		Vector3( 1.16, 1.05, -4.75),
+		Vector3(-1.22, 1.18,  4.95),
+		Vector3( 1.22, 1.18,  4.95),
+	]
+	for p in pos_luces:
+		var mi := MeshInstance3D.new()
+		mi.mesh = sph
+		var mat_h := StandardMaterial3D.new()
+		mat_h.albedo_color = Color(1.0, 0.65, 0.08, 1.0)
+		mat_h.emission_enabled = true
+		mat_h.emission = Color(1.0, 0.60, 0.05, 1.0)
+		mat_h.emission_energy_multiplier = 6.0
+		mi.material_override = mat_h
+		mi.position = p
+		_grua_visual.add_child(mi)
+		_luces_grua_hazard.append(mi)
+
+	# Elevar cartel flotante sobre la torre de la grúa si existe
+	if is_instance_valid(cartel_mecanico):
+		cartel_mecanico.visible = true
+		cartel_mecanico.position = Vector3(0.0, 4.35, -0.5)
 
 func _physics_process(delta: float) -> void:
 	if estado_actual == EstadoAuxilio.EN_RUTA_IA:
 		_procesar_transito_ia(delta)
+	elif estado_actual == EstadoAuxilio.ESTACIONANDO:
+		_procesar_estacionamiento_realista(delta)
+	elif estado_actual == EstadoAuxilio.RETIRADA:
+		_procesar_retirada_realista(delta)
 
 # ═════════════════════════════════════════════════════════════════════════════
 # API ESTÁTICA PÚBLICA
@@ -272,29 +407,31 @@ func _iniciar_transito_en_trafico_ia() -> void:
 				mejor_camino = p
 				mejor_offset = off
 				
-	# 3. Configurar spawn integrado en el tráfico
+	# 3. Configurar spawn integrado en el tráfico con arranque realista
 	visible = true
 	scale = Vector3.ONE
+	_vel_actual_ms = 6.5
+	_vel_prev_ms = 6.5
+	_steer_actual = 0.0
+	_pitch_chasis = 0.0
+	_roll_chasis = 0.0
+	_ray_timer = 0.0
 	_activar_luces_estacionarias(true)
 	
-	if mejor_camino != null and menor_dist <= 35.0:
-		# Integrado directamente sobre la curva de tráfico de la carretera
+	if mejor_camino != null and menor_dist <= 180.0:
+		# Integrado directamente sobre el carril de tráfico más cercano
 		_camino_ia = mejor_camino
-		var len_c = _camino_ia.curve.get_baked_length()
+		var len_c: float = _camino_ia.curve.get_baked_length()
 		
 		# Determinar sentido de circulación respecto al camión
-		var off_next = minf(mejor_offset + 3.0, len_c)
-		var pt_next = _camino_ia.to_global(_camino_ia.curve.sample_baked(off_next))
-		var pt_now = _camino_ia.to_global(_camino_ia.curve.sample_baked(mejor_offset))
-		var dir_camino = (pt_next - pt_now).normalized()
+		var off_next: float = minf(mejor_offset + 3.0, len_c)
+		var pt_next: Vector3 = _camino_ia.to_global(_camino_ia.curve.sample_baked(off_next))
+		var pt_now: Vector3 = _camino_ia.to_global(_camino_ia.curve.sample_baked(mejor_offset))
+		var dir_camino: Vector3 = (pt_next - pt_now).normalized()
 		_sentido_ia = 1.0 if forward.dot(dir_camino) >= 0.0 else -1.0
 		
-		var spawn_offset = mejor_offset - (_sentido_ia * distancia_spawn_carretera_m)
-		if spawn_offset < 0.0:
-			spawn_offset = fposmod(spawn_offset, len_c)
-		elif spawn_offset > len_c:
-			spawn_offset = fposmod(spawn_offset, len_c)
-			
+		var spawn_offset: float = fposmod(mejor_offset - (_sentido_ia * distancia_spawn_carretera_m), len_c)
+		
 		_path_follow_ia = PathFollow3D.new()
 		_path_follow_ia.loop = true
 		_path_follow_ia.rotation_mode = PathFollow3D.ROTATION_Y
@@ -302,84 +439,157 @@ func _iniciar_transito_en_trafico_ia() -> void:
 		_path_follow_ia.progress = spawn_offset
 		
 		global_transform = _path_follow_ia.global_transform
-		global_position.y = _obtener_altura_suelo(global_position, global_position.y)
+		_ground_y_objetivo = _obtener_altura_suelo(global_position, global_position.y)
+		global_position.y = _ground_y_objetivo
 	else:
-		# Si está fuera de una carretera con Path3D, aparece a 150m en la vía más cercana
+		# Si está fuera de una carretera con Path3D, aparece a 150m en dirección libre
 		_camino_ia = null
 		_path_follow_ia = null
-		var spawn_pos = _posicion_estacionamiento - (forward * distancia_spawn_carretera_m)
-		spawn_pos.y = _obtener_altura_suelo(spawn_pos, _posicion_estacionamiento.y)
+		var spawn_pos: Vector3 = _posicion_estacionamiento - (forward * distancia_spawn_carretera_m)
+		_ground_y_objetivo = _obtener_altura_suelo(spawn_pos, _posicion_estacionamiento.y)
+		spawn_pos.y = _ground_y_objetivo
 		global_position = spawn_pos
 		look_at(_posicion_estacionamiento, Vector3.UP)
-		
+
+	_yaw_prev = global_rotation.y
 	estado_actual = EstadoAuxilio.EN_RUTA_IA
 	
 	if CelularUI.instance:
-		CelularUI.instance.notificar("🚨 Móvil de auxilio vial en carretera transitando hacia tu ubicación...", "info")
+		CelularUI.instance.notificar("🚨 Ken T800 Grua despachada por el carril más cercano hacia tu ubicación...", "info")
 
 func _procesar_transito_ia(delta: float) -> void:
 	if not is_instance_valid(camión_objetivo):
 		_retirar_camioneta_asistencia()
 		return
 		
-	var dist_al_objetivo = global_position.distance_to(_posicion_estacionamiento)
+	var dist_al_objetivo: float = global_position.distance_to(_posicion_estacionamiento)
 	
 	# Aviso intermedio de aproximación por radio
 	if dist_al_objetivo <= 85.0 and not _notif_media_enviada:
 		_notif_media_enviada = true
 		if CelularUI.instance:
-			CelularUI.instance.notificar("🛠️ Unidad de auxilio en aproximación final (a %d m de tu posición)..." % int(dist_al_objetivo), "info")
+			CelularUI.instance.notificar("🛠️ Ken T800 Grua en aproximación final (a %d m)..." % int(dist_al_objetivo), "info")
+
+	# Velocidad objetivo realista con frenado progresivo desde 48 m antes de estacionar
+	var vel_obj: float = velocidad_crucero_ia_ms
+	if dist_al_objetivo < 48.0:
+		vel_obj = lerpf(3.2, velocidad_crucero_ia_ms, clampf((dist_al_objetivo - 12.0) / 36.0, 0.0, 1.0))
+	var tasa_cambio: float = 2.8 if vel_obj > _vel_actual_ms else 3.6
+	_vel_actual_ms = move_toward(_vel_actual_ms, vel_obj, tasa_cambio * delta)
+
+	# Raycast de altura de suelo optimizado (10 Hz en vez de cada frame)
+	_ray_timer += delta
+	if _ray_timer >= 0.10:
+		_ray_timer = 0.0
+		_ground_y_objetivo = _obtener_altura_suelo(global_position, _ground_y_objetivo)
 			
 	if is_instance_valid(_path_follow_ia) and is_instance_valid(_camino_ia):
-		# Avanzar con velocidad de tráfico IA
-		_path_follow_ia.progress += _sentido_ia * velocidad_crucero_ia_ms * delta
-		global_position = _path_follow_ia.global_position
-		global_position.y = _obtener_altura_suelo(global_position, global_position.y)
+		# Avanzar siguiendo la curva real del carril
+		_path_follow_ia.progress += _sentido_ia * _vel_actual_ms * delta
+		var p_next: Vector3 = _path_follow_ia.global_position
+		global_position.x = p_next.x
+		global_position.z = p_next.z
+		global_position.y = lerpf(global_position.y, _ground_y_objetivo, clampf(delta * 10.0, 0.0, 1.0))
 		
-		# Orientar mirando en el sentido de avance
-		var len_c = _camino_ia.curve.get_baked_length()
-		var next_off = fposmod(_path_follow_ia.progress + (_sentido_ia * 3.0), len_c)
-		var next_pt = _camino_ia.to_global(_camino_ia.curve.sample_baked(next_off))
-		var dir = (next_pt - global_position)
+		var len_c: float = _camino_ia.curve.get_baked_length()
+		var next_off: float = fposmod(_path_follow_ia.progress + (_sentido_ia * 4.5), len_c)
+		var next_pt: Vector3 = _camino_ia.to_global(_camino_ia.curve.sample_baked(next_off))
+		var dir: Vector3 = next_pt - global_position
 		dir.y = 0.0
 		if dir.length_squared() > 0.1:
-			var target_rot = Transform3D().looking_at(dir, Vector3.UP).basis
-			global_transform.basis = global_transform.basis.slerp(target_rot, 7.0 * delta)
+			var target_rot: Basis = Transform3D().looking_at(dir, Vector3.UP).basis
+			global_transform.basis = global_transform.basis.slerp(target_rot, clampf(delta * 5.2, 0.0, 1.0))
 	else:
-		# Movimiento cinemático de aproximación si no hay Path3D
-		var dir = (_posicion_estacionamiento - global_position)
+		# Movimiento suave en línea hacia el punto de estacionamiento
+		var dir: Vector3 = _posicion_estacionamiento - global_position
 		dir.y = 0.0
 		if dir.length_squared() > 0.5:
-			var move_step = dir.normalized() * velocidad_crucero_ia_ms * delta
-			global_position += move_step
-			global_position.y = _obtener_altura_suelo(global_position, global_position.y)
-			var target_rot = Transform3D().looking_at(dir, Vector3.UP).basis
-			global_transform.basis = global_transform.basis.slerp(target_rot, 7.0 * delta)
+			var move_step: Vector3 = dir.normalized() * _vel_actual_ms * delta
+			global_position.x += move_step.x
+			global_position.z += move_step.z
+			global_position.y = lerpf(global_position.y, _ground_y_objetivo, clampf(delta * 10.0, 0.0, 1.0))
+			var target_rot: Basis = Transform3D().looking_at(dir, Vector3.UP).basis
+			global_transform.basis = global_transform.basis.slerp(target_rot, clampf(delta * 5.2, 0.0, 1.0))
+
+	_animar_fisica_visual_grua(delta)
 			
-	# Al llegar al rango de frenado y estacionamiento (~18 metros)
-	if dist_al_objetivo <= 18.0:
+	# Al llegar al rango de parada final (~16 m)
+	if dist_al_objetivo <= 16.0:
 		_iniciar_maniobra_estacionamiento()
+
+
+func _animar_fisica_visual_grua(delta: float) -> void:
+	if not is_instance_valid(_grua_visual):
+		return
+	# Giro realista de las 6 ruedas conservando su orientación base exacta
+	var rot_step: float = (_vel_actual_ms * delta) / RADIO_RUEDA_GRUA
+	_angulo_rueda = fmod(_angulo_rueda + rot_step, TAU)
+	var yaw_rate: float = angle_difference(_yaw_prev, global_rotation.y) / maxf(0.001, delta)
+	_yaw_prev = global_rotation.y
+	var steer_obj: float = clampf(yaw_rate * 0.55, -0.48, 0.48)
+	_steer_actual = lerpf(_steer_actual, steer_obj, clampf(delta * 6.5, 0.0, 1.0))
+
+	var b_spin := Basis(Vector3.RIGHT, -_angulo_rueda)
+	var b_steer := Basis(Vector3.UP, _steer_actual)
+	for r in _ruedas_visuales:
+		if not is_instance_valid(r):
+			continue
+		var id_r: int = r.get_instance_id()
+		var base_b: Basis = _ruedas_base_basis.get(id_r, Basis.IDENTITY) as Basis
+		if r in _ruedas_directrices:
+			r.basis = b_steer * b_spin * base_b
+		else:
+			r.basis = b_spin * base_b
+
+	# Cabeceo firme al frenar/acelerar e inclinación sutil en curva
+	var accel: float = (_vel_actual_ms - _vel_prev_ms) / maxf(0.001, delta)
+	_vel_prev_ms = _vel_actual_ms
+	_pitch_chasis = lerpf(_pitch_chasis, clampf(accel * 0.011, -0.042, 0.036), clampf(delta * 5.5, 0.0, 1.0))
+	_roll_chasis = lerpf(_roll_chasis, clampf(-yaw_rate * 0.042, -0.052, 0.052), clampf(delta * 5.5, 0.0, 1.0))
+	_grua_visual.rotation = Vector3(_pitch_chasis, 0.0, _roll_chasis)
+
 
 func _iniciar_maniobra_estacionamiento() -> void:
 	estado_actual = EstadoAuxilio.ESTACIONANDO
-	
-	# Liberar el PathFollow3D para hacer la parada precisa detrás del camión
 	if is_instance_valid(_path_follow_ia):
 		_path_follow_ia.queue_free()
 		_path_follow_ia = null
-		
-	# Desaceleración y alineación exacta detrás del camión
-	var tw_park = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw_park.tween_property(self, "global_position", _posicion_estacionamiento, 2.8)
-	
-	tw_park.tween_callback(func():
-		look_at(camión_objetivo.global_position, Vector3.UP)
+
+
+func _procesar_estacionamiento_realista(delta: float) -> void:
+	if not is_instance_valid(camión_objetivo):
+		_retirar_camioneta_asistencia()
+		return
+	var diff: Vector3 = _posicion_estacionamiento - global_position
+	diff.y = 0.0
+	var dist: float = diff.length()
+	# Frenado progresivo real (las ruedas siguen girando y la nariz baja al frenar!)
+	var vel_obj: float = clampf(dist * 0.52, 0.65, 6.0)
+	_vel_actual_ms = move_toward(_vel_actual_ms, vel_obj, 3.4 * delta)
+	if dist > 0.25:
+		var paso: float = minf(dist, _vel_actual_ms * delta)
+		var dir_n: Vector3 = diff / dist
+		global_position.x += dir_n.x * paso
+		global_position.z += dir_n.z * paso
+		var target_rot: Basis = Transform3D().looking_at(dir_n, Vector3.UP).basis
+		global_transform.basis = global_transform.basis.slerp(target_rot, clampf(delta * 4.5, 0.0, 1.0))
+
+	_ray_timer += delta
+	if _ray_timer >= 0.10:
+		_ray_timer = 0.0
+		_ground_y_objetivo = _obtener_altura_suelo(global_position, _ground_y_objetivo)
+	global_position.y = lerpf(global_position.y, _ground_y_objetivo, clampf(delta * 10.0, 0.0, 1.0))
+	_animar_fisica_visual_grua(delta)
+
+	if dist <= 0.35:
+		_vel_actual_ms = 0.0
+		_animar_fisica_visual_grua(delta)
+		look_at(Vector3(camión_objetivo.global_position.x, global_position.y, camión_objetivo.global_position.z), Vector3.UP)
 		_reproducir_sfx_llegada()
 		estado_actual = EstadoAuxilio.TRABAJANDO
 		if CelularUI.instance:
-			CelularUI.instance.notificar("👨‍🔧 La unidad de auxilio se ha estacionado detrás. Iniciando maniobras técnicas...", "info")
+			CelularUI.instance.notificar("👨‍🔧 La Ken T800 Grua se estacionó detrás. El mecánico está bajando...", "info")
 		_descender_mecanico()
-	)
 
 func _obtener_gestor_trafico() -> Node:
 	var mgr = get_tree().get_first_node_in_group("traffic_network_manager")
@@ -409,28 +619,151 @@ func _obtener_remolque_acoplado(vehiculo: Node3D) -> RigidBody3D:
 # SECUENCIA DEL MECÁNICO (CÁPSULA 3D)
 # ═════════════════════════════════════════════════════════════════════════════
 
-func _descender_mecanico() -> void:
+func _reproducir_anim_mecanico(nombre_anim: String, looping: bool = true) -> void:
+	if not is_instance_valid(_mecanico_anim_player):
+		return
+	var anim_real: String = ""
+	for a_name in _mecanico_anim_player.get_animation_list():
+		if String(a_name).to_lower() == nombre_anim.to_lower() or nombre_anim.to_lower() in String(a_name).to_lower():
+			anim_real = String(a_name)
+			break
+	if anim_real == "":
+		return
+	var anim_res: Animation = _mecanico_anim_player.get_animation(anim_real)
+	if anim_res:
+		anim_res.loop_mode = Animation.LOOP_LINEAR if looping else Animation.LOOP_NONE
+	if _mecanico_anim_player.current_animation != anim_real or not _mecanico_anim_player.is_playing():
+		_mecanico_anim_player.play(anim_real, 0.22)
+
+
+func _asegurar_mecanico_3d() -> void:
+	if is_instance_valid(personaje_mecanico) and _mecanico_es_modelo_3d:
+		return
+	if ResourceLoader.exists(RUTA_MECANICO_GLB):
+		var ps := load(RUTA_MECANICO_GLB) as PackedScene
+		if ps:
+			# Ocultar cápsula vieja si existía
+			if is_instance_valid(personaje_mecanico):
+				personaje_mecanico.visible = false
+				personaje_mecanico.queue_free()
+			var inst := ps.instantiate() as Node3D
+			inst.name = "MecanicoVial3D"
+			add_child(inst)
+			personaje_mecanico = inst
+			_mecanico_es_modelo_3d = true
+			_mecanico_anim_player = inst.find_child("AnimationPlayer", true, false) as AnimationPlayer
+			if not is_instance_valid(prop_herramienta):
+				prop_herramienta = Node3D.new()
+				prop_herramienta.name = "PropHerramienta"
+				prop_herramienta.position = Vector3(-0.34, 0.85, -0.22)
+				inst.add_child(prop_herramienta)
+			_reproducir_anim_mecanico("Idle", true)
+			return
+	# Respaldo solo si no existiera el GLB
 	if not is_instance_valid(personaje_mecanico):
 		personaje_mecanico = _crear_personaje_mecanico_capsula()
-		
+
+
+func _orientar_mecanico_hacia(punto: Vector3) -> void:
+	if not is_instance_valid(personaje_mecanico):
+		return
+	var p_flat := Vector3(punto.x, personaje_mecanico.global_position.y, punto.z)
+	if personaje_mecanico.global_position.distance_squared_to(p_flat) < 0.001:
+		return
+	personaje_mecanico.look_at(p_flat, Vector3.UP)
+	# mecanico_vial.glb mira hacia +Z local; giramos 180° para que camine y trabaje SIEMPRE de frente!
+	if _mecanico_es_modelo_3d:
+		personaje_mecanico.rotate_y(PI)
+	personaje_mecanico.rotation.x = 0.0
+	personaje_mecanico.rotation.z = 0.0
+
+
+func _construir_ruta_bordeando_camion(inicio: Vector3, fin: Vector3) -> Array[Vector3]:
+	# Ruta perimetral estricta en L/U para rodear AMBOS vehículos (la grúa y el camión del jugador) sin atravesarlos jamás
+	var ruta: Array[Vector3] = []
+	if not is_instance_valid(camión_objetivo):
+		ruta.append(fin)
+		return ruta
+	var c_xf: Transform3D = camión_objetivo.global_transform
+	var fin_loc: Vector3 = c_xf.affine_inverse() * fin
+	var lado: float = -1.0 if (c_xf.affine_inverse() * inicio).x <= 0.1 else 1.0
+	var clearance_x: float = 2.85 * lado
+
+	# 1. Salir perpendicularmente de la puerta del conductor de la grúa al pasillo libre
+	var p1_puerta: Vector3 = to_global(Vector3(-2.85, 0.0, -2.1))
+	p1_puerta.y = _obtener_altura_suelo(p1_puerta, fin.y)
+	ruta.append(p1_puerta)
+
+	# 2. Avanzar por el costado exterior de la grúa hasta pasar su defensa delantera
+	var p2_frente_grua: Vector3 = to_global(Vector3(-2.85, 0.0, -5.8))
+	p2_frente_grua.y = _obtener_altura_suelo(p2_frente_grua, fin.y)
+	ruta.append(p2_frente_grua)
+
+	# 3. Si el punto de trabajo está en el frente o en el lado opuesto, bordear la esquina correspondiente
+	var fin_lado: float = 1.0 if fin_loc.x >= 0.0 else -1.0
+	if tipo_servicio_actual == TipoServicio.AVERIA_MECANICA:
+		var p_esq: Vector3 = c_xf * Vector3(-2.85, 0.0, -5.6)
+		p_esq.y = _obtener_altura_suelo(p_esq, fin.y)
+		ruta.append(p_esq)
+	elif fin_lado != lado:
+		var p_tras: Vector3 = c_xf * Vector3(clearance_x, 0.0, 5.6)
+		p_tras.y = _obtener_altura_suelo(p_tras, fin.y)
+		var p_tras_op: Vector3 = c_xf * Vector3(2.85 * fin_lado, 0.0, 5.6)
+		p_tras_op.y = _obtener_altura_suelo(p_tras_op, fin.y)
+		ruta.append(p_tras)
+		ruta.append(p_tras_op)
+		clearance_x = 2.85 * fin_lado
+
+	# 4. Avanzar paralelo al camión del jugador hasta quedar frente al punto exacto de reparación
+	var p_pasillo: Vector3 = c_xf * Vector3(clearance_x, 0.0, clampf(fin_loc.z, -5.6, 5.6))
+	p_pasillo.y = _obtener_altura_suelo(p_pasillo, fin.y)
+	ruta.append(p_pasillo)
+
+	# 5. Entrar perpendicularmente al punto de trabajo
+	ruta.append(fin)
+	return ruta
+
+
+func _caminar_ruta_mecanico(puntos: Array[Vector3], al_terminar: Callable) -> void:
+	if puntos.is_empty() or not is_instance_valid(personaje_mecanico):
+		al_terminar.call()
+		return
+	var idx: Array[int] = [0]
+	var avanzar: Array[Callable] = [Callable()]
+	avanzar[0] = func() -> void:
+		if idx[0] >= puntos.size() or not is_instance_valid(personaje_mecanico):
+			al_terminar.call()
+			return
+		var destino: Vector3 = puntos[idx[0]]
+		destino.y = _obtener_altura_suelo(destino, personaje_mecanico.global_position.y)
+		_orientar_mecanico_hacia(destino)
+		var dist: float = maxf(0.1, personaje_mecanico.global_position.distance_to(destino))
+		var dur: float = maxf(0.25, dist / 1.70)
+		var tw: Tween = create_tween().set_trans(Tween.TRANS_LINEAR)
+		tw.tween_property(personaje_mecanico, "global_position", destino, dur)
+		tw.tween_callback(func():
+			idx[0] += 1
+			avanzar[0].call()
+		)
+	avanzar[0].call()
+
+
+func _descender_mecanico() -> void:
+	_asegurar_mecanico_3d()
 	personaje_mecanico.visible = true
-	personaje_mecanico.position = Vector3(-1.45, 0.0, 0.5)
+	personaje_mecanico.scale = Vector3.ONE
+	personaje_mecanico.position = Vector3(-1.55, 0.0, -2.1)
 	_actualizar_prop_mecanico(tipo_servicio_actual)
 	_reproducir_sfx_puerta()
-	
-	var target_world_pos = _calcular_posicion_trabajo()
-	
-	var tw_walk = create_tween().set_trans(Tween.TRANS_LINEAR)
-	tw_walk.tween_property(personaje_mecanico, "global_position", target_world_pos, 2.8)
-	
-	var tw_bob = create_tween().set_loops(7)
-	tw_bob.tween_property(personaje_mecanico, "position:y", 0.12, 0.20)
-	tw_bob.tween_property(personaje_mecanico, "position:y", 0.0, 0.20)
-	
-	tw_walk.tween_callback(func():
-		tw_bob.kill()
-		personaje_mecanico.position.y = 0.0
-		personaje_mecanico.look_at(camión_objetivo.global_position, Vector3.UP)
+
+	var target_world_pos: Vector3 = _calcular_posicion_trabajo()
+	target_world_pos.y = _obtener_altura_suelo(target_world_pos, target_world_pos.y)
+	_reproducir_anim_mecanico("Walk", true)
+
+	var ruta: Array[Vector3] = _construir_ruta_bordeando_camion(personaje_mecanico.global_position, target_world_pos)
+	_caminar_ruta_mecanico(ruta, func():
+		if is_instance_valid(camión_objetivo):
+			_orientar_mecanico_hacia(camión_objetivo.global_position)
 		_ejecutar_trabajo_mecanico()
 	)
 
@@ -466,9 +799,15 @@ func _calcular_posicion_trabajo() -> Vector3:
 	return c_trans.origin + (right * 1.5)
 
 func _ejecutar_trabajo_mecanico() -> void:
-	var tw_crouch = create_tween()
-	tw_crouch.tween_property(personaje_mecanico, "scale:y", 0.55, 0.35)
-	tw_crouch.parallel().tween_property(personaje_mecanico, "position:y", -0.38, 0.35)
+	if _mecanico_es_modelo_3d:
+		if tipo_servicio_actual == TipoServicio.PINCHAZO or tipo_servicio_actual == TipoServicio.AVERIA_MECANICA:
+			_reproducir_anim_mecanico("Work_Crouch", true)
+		else:
+			_reproducir_anim_mecanico("Work_Stand", true)
+	else:
+		var tw_crouch = create_tween()
+		tw_crouch.tween_property(personaje_mecanico, "scale:y", 0.55, 0.35)
+		tw_crouch.parallel().tween_property(personaje_mecanico, "position:y", -0.38, 0.35)
 	
 	match tipo_servicio_actual:
 		TipoServicio.COMBUSTIBLE:
@@ -579,31 +918,122 @@ func _enderezar_vehiculo(cuerpo: Node3D) -> void:
 		cuerpo.global_position.y = _obtener_altura_suelo(cuerpo.global_position, cuerpo.global_position.y) + 0.35
 
 func _levantar_y_retirar_mecanico() -> void:
-	var tw_stand = create_tween()
-	tw_stand.tween_property(personaje_mecanico, "scale:y", 1.0, 0.35)
-	tw_stand.parallel().tween_property(personaje_mecanico, "position:y", 0.0, 0.35)
-	
-	var tw_back = create_tween().set_trans(Tween.TRANS_LINEAR)
-	var door_world_pos = to_global(Vector3(-1.45, 0.0, 0.5))
-	tw_back.tween_property(personaje_mecanico, "global_position", door_world_pos, 2.5)
-	
-	tw_back.tween_callback(func():
+	if not _mecanico_es_modelo_3d:
+		var tw_stand = create_tween()
+		tw_stand.tween_property(personaje_mecanico, "scale:y", 1.0, 0.35)
+		tw_stand.parallel().tween_property(personaje_mecanico, "position:y", 0.0, 0.35)
+
+	var door_world_pos: Vector3 = to_global(Vector3(-1.55, 0.0, -2.1))
+	door_world_pos.y = _obtener_altura_suelo(door_world_pos, door_world_pos.y)
+	_reproducir_anim_mecanico("Walk", true)
+
+	var ruta_vuelta: Array[Vector3] = _construir_ruta_bordeando_camion(door_world_pos, personaje_mecanico.global_position)
+	ruta_vuelta.reverse()
+	# Evitar repetir el punto inicial y entrar limpio por el lado exterior de la puerta
+	if ruta_vuelta.size() > 1:
+		ruta_vuelta.remove_at(0)
+	ruta_vuelta.append(door_world_pos)
+	_caminar_ruta_mecanico(ruta_vuelta, func():
+		_reproducir_anim_mecanico("Idle", true)
 		_reproducir_sfx_puerta()
 		personaje_mecanico.visible = false
 		_retirar_camioneta_asistencia()
 	)
 
+var _dist_retirada: float = 0.0
+var _retirada_objetivo_desvio: Vector3 = Vector3.ZERO
+var _retirada_en_carril: bool = false
+
 func _retirar_camioneta_asistencia() -> void:
 	estado_actual = EstadoAuxilio.RETIRADA
+	_vel_actual_ms = 0.0
+	_dist_retirada = 0.0
+	_retirada_en_carril = false
+
+	# Desactivar colisión del obstáculo IA para que JAMÁS choque ni mande a volar al jugador al retirarse
+	var col_obs := get_node_or_null("ObstaculoTraficoIA/CollisionShape3D") as CollisionShape3D
+	if col_obs:
+		col_obs.disabled = true
+
+	# Calcular punto de desvío amplio a la izquierda para rebasar el camión del jugador sin tocarlo
+	var ref_forward: Vector3 = -global_transform.basis.z.normalized()
+	var ref_right: Vector3 = global_transform.basis.x.normalized()
+	if is_instance_valid(camión_objetivo):
+		ref_forward = -camión_objetivo.global_transform.basis.z.normalized()
+		ref_right = camión_objetivo.global_transform.basis.x.normalized()
+		_retirada_objetivo_desvio = camión_objetivo.global_position - (ref_right * 4.4) + (ref_forward * 14.0)
+	else:
+		_retirada_objetivo_desvio = global_position - (ref_right * 4.4) + (ref_forward * 22.0)
+	_retirada_objetivo_desvio.y = _obtener_altura_suelo(_retirada_objetivo_desvio, global_position.y)
+
 	if CelularUI.instance:
-		CelularUI.instance.notificar("La unidad de auxilio vial se retira integrándose nuevamente al flujo vial. ¡Buen viaje!", "info")
-		
-	var tw_leave = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	var forward = -global_transform.basis.z.normalized()
-	tw_leave.tween_property(self, "global_position", global_position + (forward * 42.0), 4.2)
-	tw_leave.parallel().tween_property(self, "scale", Vector3(0.01, 0.01, 0.01), 4.2)
-	
-	tw_leave.tween_callback(func():
+		CelularUI.instance.notificar("La Ken T800 Grua rodea tu vehiculo y se reintegra al carril vial. ¡Buen viaje!", "info")
+
+
+func _conectar_retirada_a_carril_mas_cercano() -> void:
+	if not is_instance_valid(_camino_ia) or _camino_ia.curve == null:
+		return
+	var loc: Vector3 = _camino_ia.to_local(global_position)
+	var off: float = _camino_ia.curve.get_closest_offset(loc)
+	var len_c: float = _camino_ia.curve.get_baked_length()
+	if is_instance_valid(_path_follow_ia):
+		_path_follow_ia.queue_free()
+	_path_follow_ia = PathFollow3D.new()
+	_path_follow_ia.loop = true
+	_path_follow_ia.rotation_mode = PathFollow3D.ROTATION_Y
+	_camino_ia.add_child(_path_follow_ia)
+	_path_follow_ia.progress = fposmod(off + _sentido_ia * 2.0, len_c)
+	_retirada_en_carril = true
+
+
+func _procesar_retirada_realista(delta: float) -> void:
+	_vel_actual_ms = move_toward(_vel_actual_ms, velocidad_crucero_ia_ms * 0.85, 2.8 * delta)
+	var paso: float = _vel_actual_ms * delta
+
+	if not _retirada_en_carril:
+		var diff: Vector3 = _retirada_objetivo_desvio - global_position
+		diff.y = 0.0
+		if diff.length() > 2.2:
+			var dir_n: Vector3 = diff.normalized()
+			global_position.x += dir_n.x * paso
+			global_position.z += dir_n.z * paso
+			var t_rot: Basis = Transform3D().looking_at(dir_n, Vector3.UP).basis
+			global_transform.basis = global_transform.basis.slerp(t_rot, clampf(delta * 4.5, 0.0, 1.0))
+		else:
+			_conectar_retirada_a_carril_mas_cercano()
+			if not _retirada_en_carril:
+				_retirada_en_carril = true
+	elif is_instance_valid(_path_follow_ia) and is_instance_valid(_camino_ia):
+		# Ya rebasó al jugador -> seguir limpiamente la curva REAL del carril vehicular
+		var len_c: float = _camino_ia.curve.get_baked_length()
+		_path_follow_ia.progress = fposmod(_path_follow_ia.progress + _sentido_ia * paso, len_c)
+		var p_next: Vector3 = _path_follow_ia.global_position
+		global_position.x = lerpf(global_position.x, p_next.x, clampf(delta * 5.0, 0.0, 1.0))
+		global_position.z = lerpf(global_position.z, p_next.z, clampf(delta * 5.0, 0.0, 1.0))
+		var next_off: float = fposmod(_path_follow_ia.progress + (_sentido_ia * 4.5), len_c)
+		var next_pt: Vector3 = _camino_ia.to_global(_camino_ia.curve.sample_baked(next_off))
+		var dir: Vector3 = next_pt - global_position
+		dir.y = 0.0
+		if dir.length_squared() > 0.1:
+			var t_rot: Basis = Transform3D().looking_at(dir, Vector3.UP).basis
+			global_transform.basis = global_transform.basis.slerp(t_rot, clampf(delta * 5.2, 0.0, 1.0))
+	else:
+		var forward: Vector3 = -global_transform.basis.z.normalized()
+		global_position.x += forward.x * paso
+		global_position.z += forward.z * paso
+
+	_dist_retirada += paso
+	_ray_timer += delta
+	if _ray_timer >= 0.10:
+		_ray_timer = 0.0
+		_ground_y_objetivo = _obtener_altura_suelo(global_position, _ground_y_objetivo)
+	global_position.y = lerpf(global_position.y, _ground_y_objetivo, clampf(delta * 10.0, 0.0, 1.0))
+	_animar_fisica_visual_grua(delta)
+
+	if _dist_retirada >= 95.0:
+		if is_instance_valid(_path_follow_ia):
+			_path_follow_ia.queue_free()
+			_path_follow_ia = null
 		_activar_luces_estacionarias(false)
 		if _cartel_pulse_tween:
 			_cartel_pulse_tween.kill()
@@ -612,7 +1042,6 @@ func _retirar_camioneta_asistencia() -> void:
 		estado_actual = EstadoAuxilio.INACTIVO
 		emit_signal("vehiculo_retirado")
 		queue_free()
-	)
 
 # ═════════════════════════════════════════════════════════════════════════════
 # CONSTRUCCIÓN VISUAL DEL PERSONAJE (CÁPSULA 3D + UTILERÍA)
@@ -760,16 +1189,24 @@ func _activar_luces_estacionarias(activar: bool) -> void:
 	_hazard_tween.tween_interval(0.38)
 
 func _set_hazard_emission(encendidas: bool) -> void:
-	var col = Color(1.0, 0.68, 0.05, 1.0) if encendidas else Color(0.1, 0.1, 0.1, 1.0)
+	var col := Color(1.0, 0.68, 0.05, 1.0) if encendidas else Color(0.1, 0.1, 0.1, 1.0)
 	for l in luces_estacionarias:
 		if is_instance_valid(l) and l.material_override is StandardMaterial3D:
-			var mat = l.material_override as StandardMaterial3D
+			var mat := l.material_override as StandardMaterial3D
 			mat.emission_enabled = encendidas
 			mat.emission = col
 			mat.emission_energy_multiplier = 4.0 if encendidas else 0.0
-			
+
+	for l in _luces_grua_hazard:
+		if is_instance_valid(l) and l.material_override is StandardMaterial3D:
+			var mat_h := l.material_override as StandardMaterial3D
+			mat_h.emission_enabled = encendidas
+			mat_h.emission = col
+			mat_h.emission_energy_multiplier = 5.0 if encendidas else 0.0
+			l.visible = encendidas
+
 	if is_instance_valid(torreta_ambar) and torreta_ambar.material_override is StandardMaterial3D:
-		var mat_t = torreta_ambar.material_override as StandardMaterial3D
+		var mat_t := torreta_ambar.material_override as StandardMaterial3D
 		mat_t.emission_enabled = encendidas
 		mat_t.emission_energy_multiplier = 5.0 if encendidas else 0.0
 

@@ -787,15 +787,44 @@ class _NotificationsTabState extends State<NotificationsTab> {
                 ],
               ),
               const SizedBox(height: 14),
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton.icon(
-                  onPressed: _submitting ? null : _create,
-                  icon: _submitting
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.campaign_outlined),
-                  label: Text(_submitting ? 'Publicando...' : 'Publicar Notificación'),
-                ),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _submitting
+                        ? null
+                        : () async {
+                            final idea = '${_titleCtrl.text.trim()} ${_msgCtrl.text.trim()}'.trim();
+                            try {
+                              final res = await widget.api.aiAssist(mode: 'notification', input: idea);
+                              final d = Map<String, dynamic>.from((res['data'] as Map?) ?? {});
+                              if (mounted) {
+                                setState(() {
+                                  if ((d['title'] ?? '').toString().isNotEmpty) _titleCtrl.text = d['title'].toString();
+                                  if ((d['message'] ?? '').toString().isNotEmpty) _msgCtrl.text = d['message'].toString();
+                                  final b = (d['badge'] ?? '').toString();
+                                  if (['ACTUALIZACIÓN', 'EVENTO', 'MANTENIMIENTO', 'ANUNCIO'].contains(b)) _badge = b;
+                                });
+                              }
+                            } catch (e) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error IA: $e')));
+                              }
+                            }
+                          },
+                    icon: const Icon(Icons.auto_awesome, color: Color(0xFF00D2FF)),
+                    label: const Text('Redactar con IA'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: _submitting ? null : _create,
+                    icon: _submitting
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.campaign_outlined),
+                    label: Text(_submitting ? 'Publicando...' : 'Publicar Notificación'),
+                  ),
+                ],
               ),
             ],
           ),
@@ -906,6 +935,327 @@ class _NotificationsTabState extends State<NotificationsTab> {
                         tooltip: 'Eliminar',
                       ),
                     ],
+                  ),
+                ],
+              ),
+            );
+          }),
+      ],
+    );
+  }
+}
+
+// =============================================================================
+// NOVEDADES & ACTUALIZACIONES CON IA (SISTEMA UNIFICADO)
+// =============================================================================
+
+class UpdatesAiTab extends StatefulWidget {
+  final ApiClient api;
+  const UpdatesAiTab({super.key, required this.api});
+
+  @override
+  State<UpdatesAiTab> createState() => _UpdatesAiTabState();
+}
+
+class _UpdatesAiTabState extends State<UpdatesAiTab> {
+  List<dynamic> _updates = [];
+  bool _loading = true;
+  bool _generating = false;
+  bool _publishing = false;
+  bool _alsoNotify = false;
+
+  final _notesCtrl = TextEditingController();
+  final _versionCtrl = TextEditingController(text: 'v2.1');
+  String _category = 'Actualización';
+  final _titleCtrl = TextEditingController();
+  final _summaryCtrl = TextEditingController();
+  final _bodyCtrl = TextEditingController();
+  final _imgCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _notesCtrl.dispose();
+    _versionCtrl.dispose();
+    _titleCtrl.dispose();
+    _summaryCtrl.dispose();
+    _bodyCtrl.dispose();
+    _imgCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final res = await widget.api.getUpdates();
+      if (mounted) setState(() => _updates = (res['updates'] as List?) ?? []);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error cargando novedades: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _generateWithAi() async {
+    final notes = _notesCtrl.text.trim();
+    if (notes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Escribe unas notas rápidas para que la IA redacte la actualización.')),
+      );
+      return;
+    }
+    setState(() => _generating = true);
+    try {
+      final res = await widget.api.generateUpdateAiDraft(
+        notes: notes,
+        version: _versionCtrl.text.trim().isEmpty ? 'v2.0' : _versionCtrl.text.trim(),
+        category: _category,
+      );
+      final draft = Map<String, dynamic>.from((res['draft'] as Map?) ?? {});
+      setState(() {
+        _titleCtrl.text = (draft['title'] ?? '').toString();
+        _summaryCtrl.text = (draft['summary'] ?? '').toString();
+        _bodyCtrl.text = (draft['body'] ?? '').toString();
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Borrador generado (${res['ai_provider'] ?? 'IA'}). Revísalo y publica.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error generando con IA: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _generating = false);
+    }
+  }
+
+  Future<void> _publish() async {
+    final title = _titleCtrl.text.trim();
+    final body = _bodyCtrl.text.trim();
+    if (title.isEmpty || body.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Título y contenido son obligatorios.')),
+      );
+      return;
+    }
+    setState(() => _publishing = true);
+    try {
+      await widget.api.createUpdate(
+        title: title,
+        summary: _summaryCtrl.text.trim(),
+        body: body,
+        version: _versionCtrl.text.trim(),
+        category: _category,
+        imageUrl: _imgCtrl.text.trim(),
+      );
+      if (_alsoNotify) {
+        await widget.api.createNotification(
+          title: title,
+          message: _summaryCtrl.text.trim().isNotEmpty ? _summaryCtrl.text.trim() : body,
+          imageUrl: _imgCtrl.text.trim(),
+          badge: _category.toUpperCase(),
+          playSound: true,
+          showOnWeb: true,
+          showOnGame: true,
+        );
+      }
+      _notesCtrl.clear();
+      _titleCtrl.clear();
+      _summaryCtrl.clear();
+      _bodyCtrl.clear();
+      _imgCtrl.clear();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Actualización publicada en panterstudio.lat/actualizaciones')),
+        );
+      }
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error publicando: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _publishing = false);
+    }
+  }
+
+  Future<void> _delete(String id) async {
+    try {
+      await widget.api.deleteUpdate(id);
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error eliminando: $e')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.auto_awesome_outlined, color: Color(0xFF00D2FF), size: 26),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                'Novedades & Actualizaciones con IA',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              ),
+            ),
+            IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
+          ],
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Sistema unificado sin bots externos: escribe puntos clave, genera la nota profesional con IA (formato Discord **) y publícala directo en la web.',
+          style: TextStyle(color: Color(0xFFC7CFD9), fontSize: 13),
+        ),
+        const SizedBox(height: 16),
+        GlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('1. Asistente de Redacción IA', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF00D2FF))),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  SizedBox(
+                    width: 160,
+                    child: TextField(
+                      controller: _versionCtrl,
+                      decoration: const InputDecoration(labelText: 'Versión', isDense: true),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 220,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _category,
+                      decoration: const InputDecoration(labelText: 'Categoría', isDense: true),
+                      items: const [
+                        DropdownMenuItem(value: 'Actualización', child: Text('Actualización')),
+                        DropdownMenuItem(value: 'Editor 3D', child: Text('Editor 3D')),
+                        DropdownMenuItem(value: 'Vehículos', child: Text('Vehículos')),
+                        DropdownMenuItem(value: 'Correcciones', child: Text('Correcciones')),
+                      ],
+                      onChanged: (v) => setState(() => _category = v ?? 'Actualización'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _notesCtrl,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Notas rápidas del equipo (la IA las estructurará)',
+                  hintText: 'Ej: Nuevo trabajo de mensajero\nMejoras en el editor de mapas .ntmap\nCorrección de colisiones en muelle',
+                ),
+              ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.icon(
+                  onPressed: _generating ? null : _generateWithAi,
+                  icon: _generating
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.auto_awesome),
+                  label: Text(_generating ? 'Redactando...' : 'Redactar con IA'),
+                ),
+              ),
+              const Divider(height: 28),
+              const Text('2. Vista / Edición Final', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: kAmber)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _titleCtrl,
+                decoration: const InputDecoration(labelText: 'Título de la actualización', isDense: true),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _summaryCtrl,
+                decoration: const InputDecoration(labelText: 'Resumen corto (para tarjetas)', isDense: true),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _bodyCtrl,
+                maxLines: 7,
+                decoration: const InputDecoration(labelText: 'Contenido completo (soporta **negrita**, listas, ## títulos)'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _imgCtrl,
+                decoration: const InputDecoration(labelText: 'URL de imagen destacada (opcional)', isDense: true),
+              ),
+              const SizedBox(height: 10),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Enviar también como Notificación Global (Web + Juego)', style: TextStyle(fontSize: 13)),
+                value: _alsoNotify,
+                onChanged: (v) => setState(() => _alsoNotify = v),
+              ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.icon(
+                  onPressed: _publishing ? null : _publish,
+                  icon: _publishing
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.publish),
+                  label: Text(_publishing ? 'Publicando...' : 'Publicar Actualización'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        const Text('Historial Publicado', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+        if (_loading)
+          const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+        else if (_updates.isEmpty)
+          const Text('Aún no hay actualizaciones publicadas en el nuevo sistema.', style: TextStyle(color: Color(0xFFC7CFD9)))
+        else
+          ..._updates.map((raw) {
+            final u = Map<String, dynamic>.from(raw as Map);
+            final id = (u['id'] ?? '').toString();
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: kCardGlass,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: kFrostBorder),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${u['version'] ?? ''} • ${u['category'] ?? ''}', style: const TextStyle(fontSize: 11, color: Color(0xFF00D2FF), fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 4),
+                        Text((u['title'] ?? '').toString(), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                        if ((u['summary'] ?? '').toString().isNotEmpty)
+                          Text((u['summary'] ?? '').toString(), style: const TextStyle(fontSize: 12, color: Color(0xFFC7CFD9))),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => _delete(id),
+                    icon: const Icon(Icons.delete_outline, color: kCrimson),
                   ),
                 ],
               ),

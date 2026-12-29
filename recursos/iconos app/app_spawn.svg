@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 208 208" width="256" height="256">
+  <defs>
+    <linearGradient id="bgHome" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#133d3a"/>
+      <stop offset="100%" stop-color="#0b1f1e"/>
+    </linearGradient>
+    <linearGradient id="roofHome" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4ee6c0"/>
+      <stop offset="100%" stop-color="#15a38a"/>
+    </linearGradient>
+  </defs>
+  <rect x="28" y="28" width="200" height="200" rx="44" fill="url(#bgHome)" stroke="rgba(78,230,192,0.30)" stroke-width="3"/>
+  <!-- House body -->
+  <path d="M74 118 L128 74 L182 118 L182 184 C182 190 178 194 172 194 L84 194 C78 194 74 190 74 184 Z" fill="#e8f3f1"/>
+  <!-- Door -->
+  <rect x="112" y="138" width="32" height="56" rx="8" fill="#133d3a"/>
+  <circle cx="136" cy="166" r="3.5" fill="#4ee6c0"/>
+  <!-- Roof accent -->
+  <path d="M56 122 L128 62 L200 122" fill="none" stroke="url(#roofHome)" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

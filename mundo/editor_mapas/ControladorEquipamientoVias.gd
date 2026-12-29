@@ -79,7 +79,7 @@ var _mat_resaltado: StandardMaterial3D = null
 
 # Contenedor raíz donde residen todas las geometrías generadas
 var _contenedor_equipamiento: Node3D = null
-var _escena_reductor_cache: PackedScene = null
+static var _escena_reductor_cache: PackedScene = null
 var _escena_reductor_intentada: bool = false
 var _cursor_reductor: Node3D = null
 
@@ -97,15 +97,24 @@ func _ready() -> void:
 	if not _linea_resaltado_mesh:
 		_crear_linea_resaltado()
 
-func _process(_delta: float) -> void:
-	# Pulso visual en los marcadores de selección A y B
-	if (is_instance_valid(punto_inicio) and _marcador_punto_a and _marcador_punto_a.visible) or (is_instance_valid(punto_fin) and _marcador_punto_b and _marcador_punto_b.visible):
-		var t = Time.get_ticks_msec() * 0.007
-		var pulse = sin(t) * 0.12 + 1.0
-		if _marcador_punto_a and _marcador_punto_a.visible:
-			_marcador_punto_a.scale = Vector3(pulse, 1.0, pulse)
-		if _marcador_punto_b and _marcador_punto_b.visible:
-			_marcador_punto_b.scale = Vector3(pulse, 1.0, pulse)
+var _accum_pulso_eq: float = 0.0
+
+func _process(delta: float) -> void:
+	# Throttle de pulso visual en los marcadores A y B: ~12 Hz en vez de cada frame
+	var ver_a := is_instance_valid(punto_inicio) and _marcador_punto_a != null and _marcador_punto_a.visible
+	var ver_b := is_instance_valid(punto_fin) and _marcador_punto_b != null and _marcador_punto_b.visible
+	if not ver_a and not ver_b:
+		return
+	_accum_pulso_eq += delta
+	if _accum_pulso_eq < 0.083:
+		return
+	_accum_pulso_eq = 0.0
+	var t = Time.get_ticks_msec() * 0.007
+	var pulse = sin(t) * 0.12 + 1.0
+	if ver_a:
+		_marcador_punto_a.scale = Vector3(pulse, 1.0, pulse)
+	if ver_b:
+		_marcador_punto_b.scale = Vector3(pulse, 1.0, pulse)
 
 # ── INICIALIZACIÓN DE COMPONENTES VISUALES ───────────────────────────
 
@@ -710,10 +719,10 @@ func _generar_malla_acera(seg: RoadSegment, es_izquierda: bool, ancho: float) ->
 	# Instanciar mobiliario y detalles 3D modulares del kit de Blender (tapas de registro, sumideros, rampas y bolardos)
 	_instanciar_detalles_acera_latinoamericana(mi, seg, curve, clen, es_izquierda, ancho, w_start, w_end, h_bordillo)
 
-var _cache_texturas_eq: Dictionary = {}
-var _cache_materiales_prop_eq: Dictionary = {}
-var _cache_protos_acera_eq: Dictionary = {}
-var _cache_protos_acera_cargado: bool = false
+static var _cache_texturas_eq: Dictionary = {}
+static var _cache_materiales_prop_eq: Dictionary = {}
+static var _cache_protos_acera_eq: Dictionary = {}
+static var _cache_protos_acera_cargado: bool = false
 
 func _cargar_textura_segura(ruta: String) -> Texture2D:
 	if _cache_texturas_eq.has(ruta):
@@ -3553,7 +3562,7 @@ func deserializar_equipamiento(datos: Array) -> void:
 	for entry in datos:
 		_deserializar_entrada_equipamiento(entry)
 
-func deserializar_equipamiento_progresivo(datos: Array, presupuesto_ms: int = 12, on_progreso: Callable = Callable()) -> void:
+func deserializar_equipamiento_progresivo(datos: Array, presupuesto_ms: int = 75, on_progreso: Callable = Callable()) -> void:
 	if not _preparar_deserializacion_equipamiento(datos):
 		return
 	var total := datos.size()
@@ -3562,8 +3571,10 @@ func deserializar_equipamiento_progresivo(datos: Array, presupuesto_ms: int = 12
 	for entry in datos:
 		_deserializar_entrada_equipamiento(entry)
 		procesados += 1
-		if on_progreso.is_valid():
-			on_progreso.call(procesados, total)
-		if is_inside_tree() and (Time.get_ticks_msec() - t_frame) >= maxi(presupuesto_ms, 8):
+		if is_inside_tree() and (Time.get_ticks_msec() - t_frame) >= maxi(presupuesto_ms, 24):
+			if on_progreso.is_valid():
+				on_progreso.call(procesados, total)
 			await get_tree().process_frame
 			t_frame = Time.get_ticks_msec()
+	if on_progreso.is_valid():
+		on_progreso.call(total, total)

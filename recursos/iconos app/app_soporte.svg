@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 208 208" width="256" height="256">
+  <defs>
+    <linearGradient id="bgSup" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#422a13"/>
+      <stop offset="100%" stop-color="#191009"/>
+    </linearGradient>
+    <linearGradient id="accSup" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffd06b"/>
+      <stop offset="100%" stop-color="#f07822"/>
+    </linearGradient>
+  </defs>
+  <rect x="28" y="28" width="200" height="200" rx="44" fill="url(#bgSup)" stroke="rgba(255,190,90,0.30)" stroke-width="3"/>
+  <!-- Headset arc -->
+  <path d="M68 134 C68 92 94 64 128 64 C162 64 188 92 188 134" fill="none" stroke="url(#accSup)" stroke-width="14" stroke-linecap="round"/>
+  <!-- Ear cups -->
+  <rect x="54" y="118" width="28" height="54" rx="14" fill="#e8edf5" stroke="#c0cad8" stroke-width="2"/>
+  <rect x="174" y="118" width="28" height="54" rx="14" fill="#e8edf5" stroke="#c0cad8" stroke-width="2"/>
+  <!-- Mic boom -->
+  <path d="M188 164 C188 186 168 194 144 194" fill="none" stroke="#e8edf5" stroke-width="8" stroke-linecap="round"/>
+  <rect x="122" y="186" width="26" height="16" rx="8" fill="url(#accSup)"/>
+  <!-- Live green dot -->
+  <circle cx="192" cy="70" r="14" fill="#191009"/>
+  <circle cx="192" cy="70" r="8" fill="#24d973"/>
+</svg>

@@ -29,6 +29,9 @@ var _uids_supabase_peers: Dictionary = {} # peer_id (int) -> String
 var _nombres_verificados_db: Dictionary = {} # peer_id (int) -> bool
 
 const CATALOGO_VEHICULOS_MP := {
+	"T800_Grua": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua.tscn",
+	"T800Grua": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua.tscn",
+	"Ken T800 Grua": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Grua/T800_Grua.tscn",
 	"T800_A": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
 	"T800_Alargada": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
 	"T800": "res://modelos3d/vehiculos/tractomulas/cabezotes/T800_Alargada/T800_A.tscn",
@@ -36,7 +39,6 @@ const CATALOGO_VEHICULOS_MP := {
 	"T680": "res://modelos3d/vehiculos/tractomulas/cabezotes/T680/T680.tscn",
 	"Kodiak": "res://modelos3d/vehiculos/tractomulas/cabezotes/KODIAK/kodiak.tscn",
 	"NPR": "res://modelos3d/vehiculos/NPR/npr.tscn",
-	"Marcopolo": "res://modelos3d/vehiculos/Buses/MarcopoloG8-1200/MarcopoloG8-1200.tscn",
 	"Duster": "res://modelos3d/vehiculos/automoviles/Duster/duster.tscn",
 	"Mespark": "res://modelos3d/vehiculos/automoviles/Mespark/mespark.tscn",
 	"ToyotaHiace": "res://modelos3d/vehiculos/automoviles/toyota-hiace/hiage.tscn",
@@ -157,7 +159,7 @@ func _physics_process(delta: float) -> void:
 	_relay_veh_accum = 0.0
 	var mi_id := multiplayer.get_unique_id()
 	var veh := _buscar_entidad("Vehiculo_" + str(mi_id))
-	if is_instance_valid(veh) and veh.is_multiplayer_authority():
+	if is_instance_valid(veh) and veh.is_multiplayer_authority() and not veh.has_meta("remolcado_por_peer"):
 		var lin_v: Vector3 = (veh as RigidBody3D).linear_velocity if veh is RigidBody3D else Vector3.ZERO
 		var ang_v: Vector3 = (veh as RigidBody3D).angular_velocity if veh is RigidBody3D else Vector3.ZERO
 		var activo_v := bool(veh.get("activo")) if "activo" in veh else false
@@ -240,15 +242,16 @@ func _aplicar_estado_vehiculo_remoto(peer_id: int, pos: Vector3, rot: Vector3, l
 	var veh := _buscar_entidad("Vehiculo_" + str(peer_id))
 	if not is_instance_valid(veh) or veh.is_multiplayer_authority():
 		return
-	veh.global_position = veh.global_position.lerp(pos, 0.45)
-	veh.global_rotation = Vector3(
-		lerp_angle(veh.global_rotation.x, rot.x, 0.45),
-		lerp_angle(veh.global_rotation.y, rot.y, 0.45),
-		lerp_angle(veh.global_rotation.z, rot.z, 0.45)
-	)
-	if veh is RigidBody3D:
-		(veh as RigidBody3D).linear_velocity = lin_v
-		(veh as RigidBody3D).angular_velocity = ang_v
+	if not veh.has_meta("remolcado_por_peer"):
+		veh.global_position = veh.global_position.lerp(pos, 0.45)
+		veh.global_rotation = Vector3(
+			lerp_angle(veh.global_rotation.x, rot.x, 0.45),
+			lerp_angle(veh.global_rotation.y, rot.y, 0.45),
+			lerp_angle(veh.global_rotation.z, rot.z, 0.45)
+		)
+		if veh is RigidBody3D:
+			(veh as RigidBody3D).linear_velocity = lin_v
+			(veh as RigidBody3D).angular_velocity = ang_v
 	if "activo" in veh:
 		veh.set("activo", activo_v)
 	if "luces_emergencia" in veh:

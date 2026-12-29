@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 208 208" width="256" height="256">
+  <defs>
+    <linearGradient id="bgMus" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4d1f59"/>
+      <stop offset="100%" stop-color="#1f0e29"/>
+    </linearGradient>
+    <linearGradient id="noteMus" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff7eb6"/>
+      <stop offset="100%" stop-color="#a855f7"/>
+    </linearGradient>
+  </defs>
+  <rect x="28" y="28" width="200" height="200" rx="44" fill="url(#bgMus)" stroke="rgba(220,130,255,0.32)" stroke-width="3"/>
+  <!-- Subtle audio equalizer bars -->
+  <g fill="#f0abfc" opacity="0.22">
+    <rect x="52" y="132" width="12" height="44" rx="6"/>
+    <rect x="74" y="102" width="12" height="74" rx="6"/>
+    <rect x="170" y="96" width="12" height="80" rx="6"/>
+    <rect x="192" y="128" width="12" height="48" rx="6"/>
+  </g>
+  <!-- Double Music Note -->
+  <path d="M104 166 L104 82 L176 66 L176 150" fill="none" stroke="url(#noteMus)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M104 102 L176 86" fill="none" stroke="#ffc2df" stroke-width="8" stroke-linecap="round" opacity="0.85"/>
+  <ellipse cx="88" cy="170" rx="22" ry="17" fill="url(#noteMus)" transform="rotate(-18 88 170)"/>
+  <ellipse cx="160" cy="154" rx="22" ry="17" fill="url(#noteMus)" transform="rotate(-18 160 154)"/>
+</svg>

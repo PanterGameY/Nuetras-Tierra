@@ -16,6 +16,17 @@ enum Categoria {
 static var _cache_malla_arboleda_unidad: ArrayMesh = null
 static var _cache_mat_arboleda_unidad: Material = null
 static var _cache_xf_arboleda_unidad: Transform3D = Transform3D(Basis(Vector3(1.0, 0.0, 0.0), Vector3(0.0, 0.0, 1.0), Vector3(0.0, -1.0, 0.0)), Vector3(0.0, 3.688, 0.0))
+static var _cache_recursos_ciudad: Dictionary = {}
+
+static func _cargar_recurso_cacheado(ruta: String) -> Resource:
+	if _cache_recursos_ciudad.has(ruta):
+		return _cache_recursos_ciudad[ruta] as Resource
+	if ResourceLoader.exists(ruta):
+		var res := ResourceLoader.load(ruta)
+		if res:
+			_cache_recursos_ciudad[ruta] = res
+			return res
+	return null
 
 static func obtener_catalogo() -> Array[Dictionary]:
 	return [
@@ -43,6 +54,14 @@ static func obtener_catalogo() -> Array[Dictionary]:
 			"icono": "🚛",
 			"tamano": Vector3(5.0, 0.3, 14.0),
 			"desc": "Zona/checkpoint para alquilar y desplegar un tráiler en la bahía."
+		},
+		{
+			"id": "empresa_contenedores",
+			"nombre": "Empresa de Contenedores",
+			"categoria": Categoria.INDUSTRIAL,
+			"icono": "🚢",
+			"tamano": Vector3(44.0, 6.0, 48.0),
+			"desc": "Patio procedimental con caseta, bodega de tráiler, hileras de contenedores y grúas Reach Stacker."
 		},
 		# RESIDENCIAL
 		{
@@ -285,6 +304,8 @@ static func crear_instancia_objeto(id_modelo: String) -> Node3D:
 			_construir_bodega_industrial(nodo_raiz)
 		"zona_carga", "zona_descarga", "zona_alquiler_trailer":
 			_construir_zona_checkpoint(nodo_raiz, id_modelo)
+		"empresa_contenedores":
+			_construir_empresa_contenedores(nodo_raiz)
 		"hospital":
 			_construir_hospital(nodo_raiz)
 		"estacion_bomberos":
@@ -430,6 +451,21 @@ static func _crear_proyector_zona(nombre: String, ancho: float, largo: float, _a
 	proyector.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	proyector.position = pos_local
 	return proyector
+
+
+static func _construir_empresa_contenedores(padre: StaticBody3D) -> void:
+	var tam: Vector3 = padre.get_meta("tamano_modelo", Vector3(58.0, 6.0, 64.0))
+	var scr := preload("res://codigo/sistemas/logistica/EmpresaContenedores.gd")
+	var emp: Node3D = scr.new()
+	emp.name = "EmpresaContenedores"
+	emp.set("tamano_lote", tam)
+	padre.add_child(emp)
+	var col := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(tam.x, 0.20, tam.z)
+	col.shape = bs
+	col.position = Vector3(0.0, -0.05, 0.0)
+	padre.add_child(col)
 
 
 static func _construir_zona_checkpoint(padre: StaticBody3D, id_modelo: String) -> void:
@@ -859,19 +895,19 @@ static func _aplicar_texturas_garaje(nodo: Node) -> void:
 	var mats := {}
 	if ResourceLoader.exists(TEX_PISO):
 		var m_piso := StandardMaterial3D.new()
-		m_piso.albedo_texture = ResourceLoader.load(TEX_PISO) as Texture2D
+		m_piso.albedo_texture = _cargar_recurso_cacheado(TEX_PISO) as Texture2D
 		m_piso.albedo_color = Color.WHITE
 		m_piso.roughness = 0.85
 		mats["MatPisoGaraje"] = m_piso
 	if ResourceLoader.exists(TEX_PARED):
 		var m_pared := StandardMaterial3D.new()
-		m_pared.albedo_texture = ResourceLoader.load(TEX_PARED) as Texture2D
+		m_pared.albedo_texture = _cargar_recurso_cacheado(TEX_PARED) as Texture2D
 		m_pared.albedo_color = Color.WHITE
 		m_pared.roughness = 0.88
 		mats["MatParedGaraje"] = m_pared
 	if ResourceLoader.exists(TEX_TECHO):
 		var m_techo := StandardMaterial3D.new()
-		m_techo.albedo_texture = ResourceLoader.load(TEX_TECHO) as Texture2D
+		m_techo.albedo_texture = _cargar_recurso_cacheado(TEX_TECHO) as Texture2D
 		m_techo.albedo_color = Color.WHITE
 		m_techo.metallic = 0.45
 		m_techo.roughness = 0.42
@@ -893,7 +929,7 @@ static func _aplicar_texturas_garaje(nodo: Node) -> void:
 static func _construir_garaje_variacion(raiz: StaticBody3D, id_modelo: String) -> void:
 	var ruta_glb := "res://mundo/editor_mapas/modelos/%s.glb" % id_modelo
 	if ResourceLoader.exists(ruta_glb):
-		var escena := ResourceLoader.load(ruta_glb) as PackedScene
+		var escena := _cargar_recurso_cacheado(ruta_glb) as PackedScene
 		if escena:
 			var inst := escena.instantiate() as Node3D
 			if inst:

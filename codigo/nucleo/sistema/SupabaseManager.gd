@@ -37,7 +37,10 @@ var _http_rest: HTTPRequest = null
 var sesion_cerrada_manualmente: bool = false
 var _sincronizando_desde_nube: bool = false
 var _sync_pendiente: bool = false
+var perfil_sincronizado: bool = false
+var _obtener_perfil_en_vuelo: bool = false
 var _godot_app_java = null
+var _deeplink_java = null
 
 func _ready() -> void:
 	_http_auth = HTTPRequest.new()
@@ -49,6 +52,7 @@ func _ready() -> void:
 	add_child(_http_rest)
 
 	if OS.has_feature("android"):
+		_deeplink_java = JavaClassWrapper.wrap("com.panterstudio.nuestratierra.DeepLinkActivity")
 		_godot_app_java = JavaClassWrapper.wrap("com.godot.game.GodotApp")
 
 	_cargar_sesion_local()
@@ -101,7 +105,9 @@ func iniciar_sesion_oauth(proveedor: String) -> void:
 
 	var redirect_uri := MOBILE_REDIRECT_URL if _es_movil() else PC_REDIRECT_URL
 	if not _es_movil():
-		_iniciar_servidor_local()
+		if not _iniciar_servidor_local():
+			auth_error.emit("No se pudo abrir el puerto local %d. Cierra otra ventana del juego o revisa tu firewall e inténtalo de nuevo." % LOCAL_CALLBACK_PORT)
+			return
 
 	var url := "%s/auth/v1/authorize?provider=%s&redirect_to=%s&code_challenge=%s&code_challenge_method=s256" % [
 		SUPABASE_URL,
@@ -137,6 +143,7 @@ func procesar_callback_url(callback_url: String) -> void:
 
 func cerrar_sesion() -> void:
 	sesion_cerrada_manualmente = true
+	perfil_sincronizado = false
 	access_token = ""
 	refresh_token = ""
 	user_id = ""
@@ -151,10 +158,13 @@ func cerrar_sesion() -> void:
 		du.id_usuario = ""
 		du.firebase_uid = ""
 		du.id_publico_numero = 0
+		du.nombre_usuario = ""
 		du.email_usuario = ""
 		du.discord_username = ""
 		du.proveedor_auth = ""
-		du.save_local()
+		if du.has_method("_emit_nombre_usuario_actualizado"):
+			du._emit_nombre_usuario_actualizado()
+		du.save_local(true)
 
 func cancelar_oauth_pendiente() -> void:
 	_oauth_provider_pendiente = ""
@@ -194,19 +204,22 @@ func _es_movil() -> bool:
 	return OS.has_feature("android") or OS.has_feature("ios")
 
 func _revisar_deep_link_android() -> void:
-	if _godot_app_java == null:
+	if _deeplink_java == null:
 		return
-	var url := str(_godot_app_java.consumePendingDeepLink()).strip_edges()
+	var url := str(_deeplink_java.consumePendingDeepLink()).strip_edges()
 	if not url.is_empty() and url.begins_with("nuestratierra://"):
 		print("[SupabaseManager] Deep link Android recibido: ", url)
 		procesar_callback_url(url)
 
-func _iniciar_servidor_local() -> void:
+func _iniciar_servidor_local() -> bool:
 	_detener_servidor_local()
 	_tcp_server = TCPServer.new()
 	var err := _tcp_server.listen(LOCAL_CALLBACK_PORT, "127.0.0.1")
 	if err != OK:
 		push_warning("[SupabaseManager] No se pudo abrir puerto local %d (err=%d)" % [LOCAL_CALLBACK_PORT, err])
+		_tcp_server = null
+		return false
+	return true
 
 func _detener_servidor_local() -> void:
 	for c in _tcp_clients:
@@ -376,6 +389,7 @@ func _aplicar_datos_usuario(usr: Dictionary) -> void:
 			du.esmeraldas = 0
 			du.experiencia = 0
 			du.nivel = 0
+			du.nombre_usuario = ""
 			du.vehiculos_comprados = {}
 			du.vehiculos_personalizados = {}
 			du.mapas_comprados = []
@@ -388,15 +402,18 @@ func _aplicar_datos_usuario(usr: Dictionary) -> void:
 		if not discord_handle.is_empty():
 			du.discord_username = discord_handle
 		du.proveedor_auth = "supabase_" + user_provider
-		var nombre_actual := str(du.nombre_usuario).strip_edges()
-		if nombre_actual.is_empty() or nombre_actual == "Conductor":
+		var nombre_previo := str(du.nombre_usuario)
+		if _es_nombre_generico(nombre_previo):
 			du.nombre_usuario = nombre
 		if du.has_method("needs_public_id_assignment") and du.needs_public_id_assignment():
 			du.set_public_id_number(1, false, false)
 		_sincronizando_desde_nube = true
-		du.save_local()
+		du.save_local(true)
 		_sincronizando_desde_nube = false
+		if du.nombre_usuario != nombre_previo and du.has_method("_emit_nombre_usuario_actualizado"):
+			du._emit_nombre_usuario_actualizado()
 
+	perfil_sincronizado = false
 	auth_exito.emit({
 		"id": user_id,
 		"email": user_email,
@@ -408,9 +425,12 @@ func _aplicar_datos_usuario(usr: Dictionary) -> void:
 
 # ── BASE DE DATOS POSTGREST (public.perfiles) ─────────────────────────────
 
-func obtener_perfil() -> void:
+func obtener_perfil(es_reintento: bool = false) -> void:
 	if not esta_autenticado():
+		perfil_cargado.emit({})
 		return
+	perfil_sincronizado = false
+	_obtener_perfil_en_vuelo = true
 	var url := "%s/rest/v1/perfiles?id=eq.%s&select=*" % [SUPABASE_URL, user_id.uri_encode()]
 	var headers := [
 		"apikey: " + SUPABASE_KEY,
@@ -418,15 +438,37 @@ func obtener_perfil() -> void:
 	]
 	var http := HTTPRequest.new()
 	add_child(http)
-	http.request_completed.connect(func(_res: int, status: int, _hdrs: PackedStringArray, resp_body: PackedByteArray):
+	http.request_completed.connect(func(res: int, status: int, _hdrs: PackedStringArray, resp_body: PackedByteArray):
 		http.queue_free()
+		_obtener_perfil_en_vuelo = false
 		var json = JSON.parse_string(resp_body.get_string_from_utf8())
+		var rows: int = (json as Array).size() if json is Array else -1
+		print("[SupabaseManager] obtener_perfil status=", status, " rows=", rows, " res=", res)
+		if status == 401 and not es_reintento and not refresh_token.is_empty():
+			var _cb_ref := func(exito: bool) -> void:
+				if exito and not perfil_sincronizado and not _obtener_perfil_en_vuelo:
+					obtener_perfil(true)
+				elif not exito:
+					perfil_sincronizado = true
+					perfil_cargado.emit({})
+			sesion_refrescada.connect(_cb_ref, CONNECT_ONE_SHOT)
+			refrescar_sesion()
+			return
 		if status >= 200 and status < 300 and json is Array and json.size() > 0:
 			var p: Dictionary = json[0]
 			_sincronizar_perfil_a_datos_usuario(p)
+			perfil_sincronizado = true
 			perfil_cargado.emit(p)
+		else:
+			perfil_sincronizado = true
+			perfil_cargado.emit({})
 	)
-	http.request(url, headers, HTTPClient.METHOD_GET)
+	var err := http.request(url, headers, HTTPClient.METHOD_GET)
+	if err != OK:
+		http.queue_free()
+		_obtener_perfil_en_vuelo = false
+		perfil_sincronizado = true
+		perfil_cargado.emit({})
 
 func programar_guardado_perfil() -> void:
 	if _sincronizando_desde_nube or not esta_autenticado():
@@ -604,16 +646,35 @@ func _iso_a_unix(iso_str: String) -> int:
 		limpia = limpia.substr(0, limpia.length() - 1)
 	return int(Time.get_unix_time_from_datetime_string(limpia))
 
+func _es_nombre_generico(n: String) -> bool:
+	var u := n.strip_edges().to_upper()
+	return u.is_empty() or u == "CONDUCTOR" or u == "INVITADO" or u == "INVITADO_PRUEBA"
+
 func _sincronizar_perfil_a_datos_usuario(p: Dictionary) -> void:
 	if not has_node("/root/DatosUsuario"):
 		return
 	_sincronizando_desde_nube = true
 	var du := get_node("/root/DatosUsuario")
+	print("[SupabaseManager] _sincronizar_perfil_a_datos_usuario nombre=", p.get("nombre"), " nivel=", p.get("nivel"), " monedas=", p.get("monedas"))
+	var nombre_previo := str(du.nombre_usuario)
 	var num_id := int(p.get("numero_id", p.get("id_numerico", p.get("public_id_number", 0))))
 	if num_id > 0 and du.has_method("set_public_id_number"):
 		du.set_public_id_number(num_id, false, false)
-	if p.has("nombre") and p["nombre"] != null and not str(p["nombre"]).is_empty():
-		du.nombre_usuario = str(p["nombre"])
+	var nombre_nube := str(p.get("nombre", "")).strip_edges() if p.get("nombre") != null else ""
+	if not _es_nombre_generico(nombre_nube):
+		du.nombre_usuario = nombre_nube
+	elif _es_nombre_generico(nombre_previo):
+		var discord_nube := str(p.get("discord_usuario", "")).strip_edges() if p.get("discord_usuario") != null else ""
+		var fallback_meta := str(user_metadata.get("full_name", user_metadata.get("name", user_metadata.get("preferred_username", "")))).strip_edges()
+		var candidato := ""
+		if not _es_nombre_generico(discord_nube):
+			candidato = discord_nube
+		elif not _es_nombre_generico(fallback_meta):
+			candidato = fallback_meta
+		elif not user_email.is_empty():
+			candidato = user_email.split("@")[0]
+		if not _es_nombre_generico(candidato):
+			du.nombre_usuario = candidato
 	if p.has("correo") and p["correo"] != null and not str(p["correo"]).is_empty():
 		du.email_usuario = str(p["correo"])
 	if p.has("discord_usuario") and p["discord_usuario"] != null and not str(p["discord_usuario"]).is_empty():
@@ -651,8 +712,10 @@ func _sincronizar_perfil_a_datos_usuario(p: Dictionary) -> void:
 		du.licencia_c3 = bool(lic.get("c3", false))
 	if p.has("avatar_url") and p["avatar_url"] != null and not str(p["avatar_url"]).is_empty() and du.avatar_path.is_empty():
 		descargar_y_aplicar_avatar(str(p["avatar_url"]))
-	du.save_local()
+	du.save_local(true)
 	_sincronizando_desde_nube = false
+	if du.nombre_usuario != nombre_previo and du.has_method("_emit_nombre_usuario_actualizado"):
+		du._emit_nombre_usuario_actualizado()
 
 func descargar_y_aplicar_avatar(url_avatar: String) -> void:
 	var url_limpia := url_avatar.strip_edges()

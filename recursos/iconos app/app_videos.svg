@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 208 208" width="256" height="256">
+  <defs>
+    <linearGradient id="bgPlayNT" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#19283d"/>
+      <stop offset="100%" stop-color="#0b1018"/>
+    </linearGradient>
+    <linearGradient id="amberPlay" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffd978"/>
+      <stop offset="100%" stop-color="#d98a1c"/>
+    </linearGradient>
+    <linearGradient id="cyanRing" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#e0ad47"/>
+    </linearGradient>
+  </defs>
+  <rect x="28" y="28" width="200" height="200" rx="44" fill="url(#bgPlayNT)" stroke="rgba(224,173,71,0.34)" stroke-width="3"/>
+  <!-- Outer signal/broadcast arc -->
+  <circle cx="128" cy="128" r="68" fill="none" stroke="url(#cyanRing)" stroke-width="6" stroke-dasharray="160 62" stroke-linecap="round" opacity="0.72"/>
+  <!-- Inner glass disc -->
+  <circle cx="128" cy="128" r="50" fill="rgba(16,22,34,0.88)" stroke="url(#amberPlay)" stroke-width="4"/>
+  <!-- Crisp Play Triangle -->
+  <polygon points="114,102 158,128 114,154" fill="url(#amberPlay)"/>
+</svg>

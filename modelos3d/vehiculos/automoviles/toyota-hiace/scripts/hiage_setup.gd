@@ -329,7 +329,7 @@ func _configurar_espejos_subviewport(modelo: Node, coche: Node) -> void:
 func _crear_subviewport_espejo(nombre: String, coche: Node, mesh: MeshInstance3D) -> Array:
 	var vp := SubViewport.new()
 	vp.name = "VP_" + nombre
-	vp.size = Vector2i(320, 180)
+	vp.size = Vector2i(224, 126)
 	vp.msaa_3d = SubViewport.MSAA_DISABLED
 	vp.positional_shadow_atlas_size = 0
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -355,29 +355,49 @@ func _crear_subviewport_espejo(nombre: String, coche: Node, mesh: MeshInstance3D
 	return [vp, cam]
 
 
-func _actualizar_espejos_subviewport(activo_veh: bool) -> void:
+var _espejo_tick: float = 0.0
+
+func _actualizar_espejos_subviewport(activo_veh: bool, delta: float = 0.016) -> void:
+	var sm := get_node_or_null("/root/SettingsManager")
+	var calidad_g: int = int(sm.get("current_calidad")) if sm and "current_calidad" in sm else 1
+	if calidad_g <= 1:
+		if is_instance_valid(_vp_espejo_izq):
+			_vp_espejo_izq.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		if is_instance_valid(_vp_espejo_der):
+			_vp_espejo_der.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		return
 	if not is_instance_valid(_cam_mgr_ref) and is_instance_valid(_coche_ref):
 		_cam_mgr_ref = _coche_ref.get_node_or_null("CameraManager")
 	var cam_idx: int = int(_cam_mgr_ref.get("indice_actual")) if is_instance_valid(_cam_mgr_ref) and _cam_mgr_ref.get("indice_actual") != null else 0
 	var render_activo: bool = activo_veh and cam_idx == 1
-	var modo := SubViewport.UPDATE_ALWAYS if render_activo else SubViewport.UPDATE_DISABLED
-	if is_instance_valid(_vp_espejo_izq):
-		_vp_espejo_izq.render_target_update_mode = modo
-	if is_instance_valid(_vp_espejo_der):
-		_vp_espejo_der.render_target_update_mode = modo
-	if render_activo and _coche_ref is Node3D:
+	if not render_activo:
+		if is_instance_valid(_vp_espejo_izq):
+			_vp_espejo_izq.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		if is_instance_valid(_vp_espejo_der):
+			_vp_espejo_der.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		return
+	# Throttle ~12 FPS con UPDATE_ONCE en vez de UPDATE_ALWAYS cada frame
+	_espejo_tick += delta
+	if _espejo_tick < 0.083:
+		return
+	_espejo_tick = 0.0
+	if _coche_ref is Node3D:
 		var xf_veh := (_coche_ref as Node3D).global_transform
 		if is_instance_valid(_cam_espejo_izq):
 			_cam_espejo_izq.global_transform = xf_veh * _xf_cam_izq
 		if is_instance_valid(_cam_espejo_der):
 			_cam_espejo_der.global_transform = xf_veh * _xf_cam_der
+	if is_instance_valid(_vp_espejo_izq):
+		_vp_espejo_izq.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if is_instance_valid(_vp_espejo_der):
+		_vp_espejo_der.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _process(delta: float) -> void:
 	if Engine.is_editor_hint() or not _ruedas_montadas:
 		return
 	var activo_veh: bool = is_instance_valid(_coche_ref) and bool(_coche_ref.get("activo"))
-	_actualizar_espejos_subviewport(activo_veh)
+	_actualizar_espejos_subviewport(activo_veh, delta)
 	_actualizar_sonidos_puertas(activo_veh)
 	var gas: float = 0.0
 	var freno: float = 0.0

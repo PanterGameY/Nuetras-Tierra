@@ -68,6 +68,10 @@ uniform bool flat_terrain_normals = false;
 uniform bool textures_enabled = true;
 uniform float blend_sharpness : hint_range(0, 1) = 0.5;
 uniform int info_vista_modo : hint_range(0, 3) = 0; // 0: Normal, 1: Curvas, 2: Pendientes, 3: Altura
+uniform bool modo_editor_ligero = false; // Solo activo en editor ligero: omite normal maps y macro-variation
+uniform float humedad_clima : hint_range(0.0, 1.0) = 0.0; // Sincronizado desde SistemaClima (0=seco, 1=lluvia/barro)
+uniform float nivel_nieve : hint_range(0.0, 1.0) = 0.0;   // Acumulación de nieve en superficies superiores (0..1)
+uniform float nivel_calor : hint_range(0.0, 1.0) = 0.0;   // Tinte cálido seco en calor extremo (0..1)
 uniform int _tunel_count = 0;
 uniform highp sampler2D _tunel_data : filter_nearest, repeat_disable;
 group_uniforms;
@@ -456,13 +460,18 @@ void fragment() {
 					vec4 i_dd = base_dd * id_scale;
 					vec4 alb = textureGrad(_texture_array_albedo, vec3(id_uv, float(id)), i_dd.xy, i_dd.zw);
 					float world_normal = clamp(fma(TBN[0], vec3(nrm.x), fma(TBN[1], vec3(nrm.z), v_normal * vec3(nrm.y))).y, 0., 1.);
-					nrm = textureGrad(_texture_array_normal, vec3(id_uv, float(id)), i_dd.xy, i_dd.zw);
+					float id_ao = 1.0;
+					if (modo_editor_ligero) {
+						nrm = vec4(0.0, 1.0, 0.0, 0.85);
+					} else {
+						nrm = textureGrad(_texture_array_normal, vec3(id_uv, float(id)), i_dd.xy, i_dd.zw);
+						nrm.a = clamp(nrm.a + _texture_roughness_mod_array[id], 0., 1.);
+						// Unpack normal map for blending.
+						nrm.xyz = fma(nrm.xzy, vec3(2.0), vec3(-1.0));
+						id_ao = length(nrm.xyz) * 2.0 - 1.0;
+						id_ao = mix(id_ao * id_ao * _texture_ao_strength_array[id] + 1.0 - _texture_ao_strength_array[id], 1.0, alb.a * alb.a);
+					}
 					alb.rgb *= _texture_color_array[id].rgb;
-					nrm.a = clamp(nrm.a + _texture_roughness_mod_array[id], 0., 1.);
-					// Unpack normal map for blending.
-					nrm.xyz = fma(nrm.xzy, vec3(2.0), vec3(-1.0));
-					float id_ao = length(nrm.xyz) * 2.0 - 1.0;
-					id_ao = mix(id_ao * id_ao * _texture_ao_strength_array[id] + 1.0 - _texture_ao_strength_array[id], 1.0, alb.a * alb.a);
 					// height weight modifier (mezcla lineal suave cuando blend_sharpness es bajo).
 					float sharp_weight = exp2(sharpness * log2(max(id_w + alb.a * world_normal, 1e-4)));
 					float id_weight = mix(id_w, sharp_weight, clamp(blend_sharpness * 2.0, 0.0, 1.0));
@@ -484,9 +493,9 @@ void fragment() {
 		ao *= weight_inv;
 	}
 
-	// Macro variation. 2 lookups
+	// Macro variation. 2 lookups (se omite en modo_editor_ligero)
 	vec3 macrov = vec3(1.);
-	if (macro_variation_enabled) {
+	if (macro_variation_enabled && !modo_editor_ligero) {
 		float noise1 = texture(noise_texture, (uv * noise1_scale * .1 + noise1_offset) * rotate_plane(noise1_angle)).r;
 		float noise2 = texture(noise_texture, uv * noise2_scale * .1).r;
 		macrov = mix(macro_variation1, vec3(1.), noise1);
@@ -499,7 +508,7 @@ void fragment() {
 
 	// Apply PBR con variación orgánica multi-escala (rompe el patrón repetitivo del pasto sin costo de texturas)
 	vec3 final_albedo = albedo_height.rgb * color_map.rgb * macrov;
-	if (info_vista_modo == 0) {
+	if (info_vista_modo == 0 && !modo_editor_ligero) {
 		float n_med = noise_macro(v_vertex.xz * 0.055);
 		float n_big = noise_macro(v_vertex.xz * 0.014 + vec2(17.3, 9.1));
 		float n_mix = n_med * 0.55 + n_big * 0.45;
@@ -543,14 +552,40 @@ void fragment() {
 			final_albedo = mix(final_albedo, vec3(0.05), line_M * 0.45);
 		}
 	}
+	// Enlace con SistemaClima: calor seco, lluvia/barro y nieve superior (0 texturas extra)
+	if (!modo_editor_ligero && info_vista_modo == 0) {
+		if (nivel_calor > 0.01) {
+			final_albedo = mix(final_albedo, final_albedo * vec3(1.10, 1.00, 0.84), nivel_calor * 0.55);
+			roughness = mix(roughness, 0.96, nivel_calor * 0.45);
+		}
+		if (humedad_clima > 0.01) {
+			float es_tierra = clamp((final_albedo.r - final_albedo.g) * 4.5 + 0.30, 0.0, 1.0);
+			vec3 color_barro = vec3(0.155, 0.105, 0.062);
+			vec3 albedo_humedo = final_albedo * mix(0.72, 0.56, es_tierra);
+			albedo_humedo = mix(albedo_humedo, color_barro, es_tierra * humedad_clima * 0.52);
+			final_albedo = mix(final_albedo, albedo_humedo, humedad_clima);
+			roughness = mix(roughness, mix(0.32, 0.16, es_tierra), humedad_clima * 0.72);
+		}
+		if (nivel_nieve > 0.01) {
+			float ruido_n = fract(sin(dot(floor(v_vertex.xz * 2.0), vec2(12.9898, 78.233))) * 43758.5453);
+			float cara_arriba_t = smoothstep(0.58 - nivel_nieve * 0.18, 0.90, v_normal.y + (ruido_n - 0.5) * 0.08);
+			float m_nieve = clamp(cara_arriba_t * nivel_nieve * 1.15, 0.0, 1.0);
+			final_albedo = mix(final_albedo, vec3(0.90, 0.94, 0.99), m_nieve);
+			roughness = mix(roughness, 0.82, m_nieve);
+		}
+	}
 	ALBEDO = final_albedo;
 	ROUGHNESS = roughness;
 	SPECULAR = 1. - roughness;
-	// Repack final normal map value.
-	NORMAL_MAP = fma(normalize(normal_rough.xzy), vec3(0.5), vec3(0.5));
-	NORMAL_MAP_DEPTH = normal_map_depth;
-
-	AO = clamp(ao, 0., 1.);
-	AO_LIGHT_AFFECT = ao_affect;
+	if (!modo_editor_ligero) {
+		// Repack final normal map value.
+		NORMAL_MAP = fma(normalize(normal_rough.xzy), vec3(0.5), vec3(0.5));
+		NORMAL_MAP_DEPTH = normal_map_depth;
+		AO = clamp(ao, 0., 1.);
+		AO_LIGHT_AFFECT = ao_affect;
+	} else {
+		AO = 1.0;
+		AO_LIGHT_AFFECT = 0.0;
+	}
 
 }

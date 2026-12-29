@@ -26,13 +26,16 @@ var current_sombras: int = 2
 var follaje_calidad: int = 2 # 0: Apagado, 1: Bajo, 2: Medio, 3: Alto
 var luces_mapa_activas: bool = true
 var modo_bajo_ram: bool = false
-var occlusion_culling_enabled: bool = true
+var occlusion_culling_enabled: bool = false
 var dof_far_enabled: bool = false
 var city_optimizer_enabled: bool = true
 var city_optimizer_dist: float = 200.0
 var modo_pc: bool = false
 var trafico_activo: bool = true
 var trafico_densidad: int = 2 # 0: Apagado, 1: Bajo (4), 2: Medio (8), 3: Alto (12)
+var _aa_layer: CanvasLayer = null
+var _aa_rect: ColorRect = null
+var _aa_mat: ShaderMaterial = null
 
 func change_to_settings() -> void:
 	if _instancia_ui and is_instance_valid(_instancia_ui):
@@ -208,13 +211,19 @@ func _apply_graphics(cfg: ConfigFile) -> void:
 	var vp = get_viewport()
 	var es_compat := RenderingServer.get_current_rendering_method() == "gl_compatibility"
 	
-	# Anti-aliasing
-	var aa = cfg.get_value("graficos", "aa", 0)
+	# Anti-aliasing + Glow atmosférico falso (1 sola pasada FXAA + bloom en gl_compatibility)
+	var aa: int = int(cfg.get_value("graficos", "aa", 1))
+	var glow_cfg: bool = bool(cfg.get_value("graficos", "glow_enabled", false))
+	var render_pct_aa: float = clampf(float(cfg.get_value("graficos", "render_scale", 75)), 40.0, 100.0)
 	if es_compat:
-		# En OpenGL ES 3 (gl_compatibility), MSAA/FXAA en FBO puede invertir o corromper el Z-buffer en emuladores
+		# En OpenGL ES 3 (gl_compatibility), MSAA/FXAA en FBO puede invertir o corromper el Z-buffer en emuladores.
+		# Usamos un post-proceso 2D combinado (FXAA direccional + glow falso) que NO toca el depth/Z-buffer.
 		vp.msaa_3d = Viewport.MSAA_DISABLED
 		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		_aplicar_aa_optimizado(aa > 0, aa, render_pct_aa, glow_cfg)
 	else:
+		# En renderer nativo mobile/PC: MSAA/FXAA nativo; el glow falso solo si native glow no se prefiere
+		_aplicar_aa_optimizado(false, 0, render_pct_aa, false)
 		match aa:
 			0:
 				vp.msaa_3d = Viewport.MSAA_DISABLED
@@ -303,7 +312,7 @@ func _apply_graphics(cfg: ConfigFile) -> void:
 	follaje_calidad = int(cfg.get_value("graficos", "follaje_calidad", 2))
 	luces_mapa_activas = bool(cfg.get_value("graficos", "luces_mapa", current_calidad >= 1))
 	modo_bajo_ram = bool(cfg.get_value("graficos", "modo_bajo_ram", false))
-	occlusion_culling_enabled = bool(cfg.get_value("graficos", "occlusion_culling", true))
+	occlusion_culling_enabled = bool(cfg.get_value("graficos", "occlusion_culling", false))
 	dof_far_enabled = bool(cfg.get_value("graficos", "dof_far_enabled", false))
 	vp.use_occlusion_culling = occlusion_culling_enabled
 	city_optimizer_enabled = bool(cfg.get_value("graficos", "city_optimizer_enabled", true))
@@ -327,6 +336,46 @@ func _apply_graphics(cfg: ConfigFile) -> void:
 			cielo.perfil_calidad = current_cielo_calidad
 
 	aplicar_optimizaciones_mapa_actual()
+
+func _aplicar_aa_optimizado(aa_activo: bool, nivel_aa: int, render_pct: float, glow_activo: bool = false) -> void:
+	# En Intel UHD + OpenGL 3.3 (gl_compatibility), el pase de pantalla completa con hint_screen_texture
+	# provoca cuelgue/reinicio del driver GPU (LKD_0x141_Tdr en igdkmd64.sys) al entrar a MainMenuModerno.
+	var adapter_name: String = RenderingServer.get_video_adapter_name().to_lower()
+	if "intel" in adapter_name or not aa_activo and not glow_activo:
+		if is_instance_valid(_aa_layer):
+			_aa_layer.visible = false
+		return
+	if not is_instance_valid(_aa_layer):
+		var shader_aa := load("res://shaders/aa_optimizado.gdshader") as Shader
+		if shader_aa == null:
+			return
+		_aa_mat = ShaderMaterial.new()
+		_aa_mat.shader = shader_aa
+		_aa_layer = CanvasLayer.new()
+		_aa_layer.name = "AAOptimizadoLayer"
+		# layer = -1: se dibuja justo después del 3D y antes de la UI (mantiene textos nítidos)
+		_aa_layer.layer = -1
+		_aa_rect = ColorRect.new()
+		_aa_rect.name = "AAOptimizadoRect"
+		_aa_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_aa_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_aa_rect.material = _aa_mat
+		_aa_layer.add_child(_aa_rect)
+		add_child(_aa_layer)
+	if is_instance_valid(_aa_mat):
+		var suav: float = 0.80 if nivel_aa <= 1 else 1.0
+		var umb: float = 0.045 if nivel_aa <= 1 else 0.032
+		# Recuperar nitidez sutil cuando el render 3D está reescalado (< 100%)
+		var nit: float = clampf((100.0 - render_pct) / 100.0 * 0.30, 0.0, 0.14)
+		_aa_mat.set_shader_parameter("aa_activo", aa_activo)
+		_aa_mat.set_shader_parameter("suavizado", suav)
+		_aa_mat.set_shader_parameter("umbral_borde", umb)
+		_aa_mat.set_shader_parameter("nitidez", nit)
+		_aa_mat.set_shader_parameter("glow_activo", glow_activo)
+		_aa_mat.set_shader_parameter("glow_intensidad", 0.16 if glow_activo else 0.0)
+		_aa_mat.set_shader_parameter("glow_umbral", 0.84)
+		_aa_mat.set_shader_parameter("glow_radio_px", 4.0)
+	_aa_layer.visible = true
 
 func _ensure_audio_buses() -> void:
 	while AudioServer.get_bus_count() < 3:
@@ -360,12 +409,9 @@ func _configurar_luz_sombras(l: Light3D, nivel_sombras: int) -> void:
 	if not is_instance_valid(l):
 		return
 	if l is DirectionalLight3D:
-		l.shadow_enabled = (nivel_sombras > 0)
+		# nivel 1 (Baja/Móvil): usa SOLO nuestras sombras falsas dinámicas (evita doble sombra y gana FPS)
+		l.shadow_enabled = (nivel_sombras >= 2)
 		match nivel_sombras:
-			1: # Baja
-				l.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				l.directional_shadow_max_distance = 80.0
-				l.directional_shadow_blend_splits = false
 			2: # Media
 				l.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 				l.directional_shadow_max_distance = 140.0
@@ -376,7 +422,7 @@ func _configurar_luz_sombras(l: Light3D, nivel_sombras: int) -> void:
 				l.directional_shadow_blend_splits = true
 	elif l is Light3D:
 		# Luces secundarias (faros vehiculares, postes)
-		l.shadow_enabled = (nivel_sombras >= 2)
+		l.shadow_enabled = (nivel_sombras >= 3)
 
 func _find_all_lights(node: Node, result: Array) -> void:
 	if node is Light3D:
@@ -390,8 +436,10 @@ func _find_directional_lights(node: Node, result: Array) -> void:
 func _apply_environment_settings(env: Environment, cfg: ConfigFile) -> void:
 	if not env:
 		return
+	var es_compat := RenderingServer.get_current_rendering_method() == "gl_compatibility"
 	env.ssao_enabled = bool(cfg.get_value("graficos", "ssao_enabled", false))
-	env.glow_enabled = bool(cfg.get_value("graficos", "glow_enabled", false))
+	# En gl_compatibility desactivamos el glow nativo (multi-pase caro) porque lo cubre el glow falso en 1 pasada
+	env.glow_enabled = false if es_compat else bool(cfg.get_value("graficos", "glow_enabled", false))
 	env.sdfgi_enabled = bool(cfg.get_value("graficos", "sdfgi_enabled", false))
 
 func _apply_controls(cfg: ConfigFile) -> void:

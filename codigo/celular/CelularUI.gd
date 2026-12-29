@@ -1,4 +1,4 @@
-@tool
+﻿@tool
 extends CanvasLayer
 class_name CelularUI
 
@@ -39,10 +39,6 @@ var phone_scale: float     = 1.0
 
 # ─── Exported UI Settings (Editor & Runtime Configurable) ────────────────────
 
-@export_group("Bateria y Carga 🔋")
-@export var battery_discharge_speed: float = 1.0
-@export var battery_charge_speed: float = 1.0
-
 @export_group("Vista Previa en Editor 👁️")
 @export var mostrar_en_editor: bool = true:
 	set(val):
@@ -52,7 +48,7 @@ var phone_scale: float     = 1.0
 			phone_frame.modulate.a = 1.0 if val else 0.0
 			_actualizar_posicion_tableta()
 
-@export_enum("home", "waze", "bank", "fletes", "music", "garage", "jobs", "missions", "soporte", "settings", "drone", "gallery") var vista_previa_app: String = "home":
+@export_enum("home", "waze", "bank", "fletes", "music", "garage", "jobs", "missions", "soporte", "settings", "drone", "gallery", "videos") var vista_previa_app: String = "home":
 	set(val):
 		vista_previa_app = val
 		current_app = val
@@ -60,25 +56,25 @@ var phone_scale: float     = 1.0
 			_switch_app(val)
 
 @export_group("App Home (Pantalla Principal)")
-@export var home_icon_size: float = 150.0:
+@export var home_icon_size: float = 176.0:
 	set(val):
 		home_icon_size = val
 		if is_inside_tree() and current_app == "home":
 			_switch_app("home")
 
-@export var home_grid_columns: int = 3:
+@export var home_grid_columns: int = 4:
 	set(val):
 		home_grid_columns = val
 		if is_inside_tree() and current_app == "home":
 			_switch_app("home")
 
-@export var home_grid_h_separation: int = 16:
+@export var home_grid_h_separation: int = 24:
 	set(val):
 		home_grid_h_separation = val
 		if is_inside_tree() and current_app == "home":
 			_switch_app("home")
 
-@export var home_grid_v_separation: int = 16:
+@export var home_grid_v_separation: int = 22:
 	set(val):
 		home_grid_v_separation = val
 		if is_inside_tree() and current_app == "home":
@@ -166,6 +162,7 @@ var app_container_missions: Control = null
 var app_container_support: Control = null
 var app_container_drone: Control = null
 var app_container_gallery: Control = null
+var app_container_videos: Control = null
 var _active_drone: Node = null
 var _soporte_unread_count: int = 0
 var _home_soporte_badge: Control = null
@@ -199,7 +196,6 @@ var _gps_update_timer: float = 0.0
 const GPS_UPDATE_INTERVAL: float = 0.08 # Actualizar línea 2D ~12 veces por segundo
 var _last_minute: int = -1
 var _last_battery_pct: int = -1
-var _last_is_charging: bool = false
 var _gps_dest_check_timer: float = 0.0
 var _coords_label_cache: Label = null
 var _last_vp_size: Vector2 = Vector2.ZERO
@@ -216,14 +212,8 @@ var music_track_label: Label
 var music_artist_label: Label
 var music_progress_bar: ProgressBar
 
-# ─── Estado de Bateria y Carga ───────────────────────────────────────────────
+# ─── Estado de Bateria (decorativa, sin cargador) ───────────────────────────
 var battery_level: float = 100.0
-var is_charging: bool = false
-var is_battery_dead: bool = false
-var dead_battery_overlay: PanelContainer = null
-var charging_banner: PanelContainer = null
-var charger_hud_button: Button = null
-var charger_cable_container: Control = null
 
 # ─── Estado de Tarjetas VIP ───────────────────────────────────────────────────
 var bank_equipped_card: String = "clasica" # "clasica", "reciclaje", "obsidian"
@@ -329,6 +319,42 @@ var ui_pie: CanvasLayer = null
 # Fuente global Moderniz
 var _font: FontFile = null
 
+# ─── Estado iPad Pro Redesign (Backdrop, Dock, Control Center & Gestos) ──────
+var _tablet_backdrop: ColorRect = null
+var _brightness_dimmer: ColorRect = null
+var _control_center: PanelContainer = null
+var _cc_open: bool = false
+var _cc_battery_label: Label = null
+var _cc_signal_label: Label = null
+var _cc_brightness_slider: HSlider = null
+var _cc_muted: bool = false
+var _cc_mute_btn: Button = null
+var _home_clock_label: Label = null
+var _home_date_label: Label = null
+var _home_battery_label: Label = null
+var _home_money_label: Label = null
+var _home_signal_label: Label = null
+var _swipe_bar_node: Panel = null
+var _back_pill_btn: Button = null
+var _gesture_hint_label: Label = null
+
+# Estado de gestos táctiles / mouse
+var _gesture_active: bool = false
+var _gesture_type: String = "" # "home_up", "back_right", "cc_down"
+var _gesture_start_pos: Vector2 = Vector2.ZERO
+var _gesture_last_pos: Vector2 = Vector2.ZERO
+var _gesture_start_msec: int = 0
+var _gesture_base_frame_pos: Vector2 = Vector2.ZERO
+var _gesture_triggered: bool = false
+
+# ─── GPS Real integrado (GPSMapView2D + GPSManager2D) ───────────────────────
+var _waze_map_view: Control = null
+var _waze_gps_manager: Node = null
+var _waze_route_label: Label = null
+var _waze_cancel_btn: Button = null
+var _waze_coords_label: Label = null
+var _waze_map_name_label: Label = null
+
 # ═════════════════════════════════════════════════════════════════════════════
 #  INICIALIZACION
 # ═════════════════════════════════════════════════════════════════════════════
@@ -409,20 +435,17 @@ func _actualizar_ui_bateria(forzar: bool = false) -> void:
 	if not is_instance_valid(status_battery_label):
 		return
 	var pct_int = int(battery_level)
-	if not forzar and pct_int == _last_battery_pct and is_charging == _last_is_charging:
+	if not forzar and pct_int == _last_battery_pct:
 		return
 	_last_battery_pct = pct_int
-	_last_is_charging = is_charging
 
-	if is_charging:
-		status_battery_label.text = str(pct_int) + "% ⚡"
-		status_battery_label.add_theme_color_override("font_color", C_YELLOW)
-	else:
-		status_battery_label.text = str(pct_int) + "% 🔋"
-		if pct_int <= 20:
-			status_battery_label.add_theme_color_override("font_color", C_RED)
-		else:
-			status_battery_label.add_theme_color_override("font_color", C_GREEN)
+	status_battery_label.text = str(pct_int) + "%  ▮"
+	status_battery_label.add_theme_color_override("font_color", Color(0.92, 0.94, 0.97, 0.95))
+	if is_instance_valid(_home_battery_label):
+		_home_battery_label.text = "%d%%" % pct_int
+		_home_battery_label.add_theme_color_override("font_color", C_GREEN)
+	if is_instance_valid(_cc_battery_label):
+		_cc_battery_label.text = "Bateria · %d%%" % pct_int
 
 func _procesar_simulacion_senal(delta: float) -> void:
 	_signal_timer += delta
@@ -459,319 +482,28 @@ func _actualizar_ui_senal() -> void:
 	var bar_str = ""
 	match signal_bars:
 		4: bar_str = "▂▄▆█"
-		3: bar_str = "▂▄▆_"
-		2: bar_str = "▂▄__"
-		1: bar_str = "▂___"
-		_: bar_str = "____"
+		3: bar_str = "▂▄▆·"
+		2: bar_str = "▂▄··"
+		1: bar_str = "▂···"
+		_: bar_str = "····"
 		
 	if signal_type == "SIN SENAL":
-		status_signal_label.text = "🚫 SIN RED  |  📟 TABLETA DIGITAL"
+		status_signal_label.text = "Sin red"
 		status_signal_label.add_theme_color_override("font_color", C_RED)
 	else:
-		status_signal_label.text = "NT-" + signal_type + " " + bar_str + "  |  📟 TABLETA DIGITAL"
+		status_signal_label.text = "%s  %s" % [signal_type, bar_str]
 		if signal_type == "5G":
-			status_signal_label.add_theme_color_override("font_color", Color(0.20, 0.65, 1.00)) # Azul neón 5G
+			status_signal_label.add_theme_color_override("font_color", Color(0.92, 0.94, 0.97, 0.95))
 		elif signal_type == "4G":
-			status_signal_label.add_theme_color_override("font_color", Color(0.14, 0.85, 0.45)) # Verde neón 4G
+			status_signal_label.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96, 0.92))
 		elif signal_type == "3G":
-			status_signal_label.add_theme_color_override("font_color", Color(1.00, 0.78, 0.10)) # Amarillo 3G
+			status_signal_label.add_theme_color_override("font_color", C_AMBER)
 		else:
-			status_signal_label.add_theme_color_override("font_color", Color(0.95, 0.45, 0.10)) # Naranja E
-
-func _mostrar_pantalla_bateria_agotada() -> void:
-	is_battery_dead = true
-	if not is_instance_valid(dead_battery_overlay):
-		_crear_overlay_bateria_agotada()
-	if is_instance_valid(dead_battery_overlay):
-		dead_battery_overlay.visible = true
-		dead_battery_overlay.modulate.a = 0.0
-		dead_battery_overlay.scale = Vector2(0.8, 0.8)
-		var tw = create_tween().set_parallel(true).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		tw.tween_property(dead_battery_overlay, "scale", Vector2(1.0, 1.0), 0.35)
-		tw.tween_property(dead_battery_overlay, "modulate:a", 1.0, 0.35)
-
-func _crear_overlay_bateria_agotada() -> void:
-	if not is_instance_valid(screen_panel):
-		return
-	
-	dead_battery_overlay = PanelContainer.new()
-	dead_battery_overlay.name = "DeadBatteryOverlay"
-	dead_battery_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	dead_battery_overlay.pivot_offset = Vector2(500, 350)
-	
-	var overlay_style = StyleBoxFlat.new()
-	overlay_style.bg_color = Color(0.06, 0.06, 0.08, 0.96) # Glassmorphic dark
-	overlay_style.border_width_left = 3
-	overlay_style.border_width_top = 3
-	overlay_style.border_width_right = 3
-	overlay_style.border_width_bottom = 3
-	overlay_style.border_color = Color(1.00, 0.45, 0.00, 0.90) # Orange Neon
-	overlay_style.corner_radius_top_left = 20
-	overlay_style.corner_radius_top_right = 20
-	overlay_style.corner_radius_bottom_left = 20
-	overlay_style.corner_radius_bottom_right = 20
-	overlay_style.shadow_color = Color(0.0, 0.0, 0.0, 0.8)
-	overlay_style.shadow_size = 30
-	dead_battery_overlay.add_theme_stylebox_override("panel", overlay_style)
-	
-	var margin = MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 40)
-	margin.add_theme_constant_override("margin_right", 40)
-	margin.add_theme_constant_override("margin_top", 40)
-	margin.add_theme_constant_override("margin_bottom", 40)
-	dead_battery_overlay.add_child(margin)
-	
-	var vbox = VBoxContainer.new()
-	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 24)
-	margin.add_child(vbox)
-	
-	var icon_lbl = Label.new()
-	icon_lbl.text = "🪫"
-	icon_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	icon_lbl.add_theme_font_size_override("font_size", 96)
-	vbox.add_child(icon_lbl)
-	
-	var title_lbl = Label.new()
-	title_lbl.text = "BATERIA AGOTADA"
-	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	if _font: title_lbl.add_theme_font_override("font", _font)
-	title_lbl.add_theme_font_size_override("font_size", 48)
-	title_lbl.add_theme_color_override("font_color", Color(0.95, 0.22, 0.22, 1.0))
-	vbox.add_child(title_lbl)
-	
-	var desc_lbl = Label.new()
-	desc_lbl.text = "El dispositivo se ha quedado sin bateria.\nConecta el cargador para reactivarlo."
-	desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	if _font: desc_lbl.add_theme_font_override("font", _font)
-	desc_lbl.add_theme_font_size_override("font_size", 28)
-	desc_lbl.add_theme_color_override("font_color", Color(0.70, 0.70, 0.80, 1.0))
-	vbox.add_child(desc_lbl)
-	
-	var charge_btn = Button.new()
-	charge_btn.text = "⚡ CONECTAR CARGADOR"
-	charge_btn.custom_minimum_size = Vector2(480, 80)
-	charge_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	charge_btn.pivot_offset = Vector2(240, 40)
-	if _font: charge_btn.add_theme_font_override("font", _font)
-	charge_btn.add_theme_font_size_override("font_size", 32)
-	charge_btn.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
-	
-	var btn_normal = StyleBoxFlat.new()
-	btn_normal.bg_color = Color(0.14, 0.85, 0.45, 0.90) # Green accent
-	btn_normal.corner_radius_top_left = 12; btn_normal.corner_radius_top_right = 12
-	btn_normal.corner_radius_bottom_left = 12; btn_normal.corner_radius_bottom_right = 12
-	btn_normal.border_width_left = 2; btn_normal.border_width_top = 2
-	btn_normal.border_width_right = 2; btn_normal.border_width_bottom = 2
-	btn_normal.border_color = Color(1.0, 1.0, 1.0, 0.6)
-	btn_normal.shadow_color = Color(0.14, 0.85, 0.45, 0.4)
-	btn_normal.shadow_size = 15
-	
-	var btn_hover = btn_normal.duplicate() as StyleBoxFlat
-	btn_hover.bg_color = Color(0.18, 0.95, 0.50, 1.0)
-	btn_hover.shadow_size = 22
-	
-	var btn_pressed = btn_normal.duplicate() as StyleBoxFlat
-	btn_pressed.bg_color = Color(0.10, 0.65, 0.35, 1.0)
-	
-	charge_btn.add_theme_stylebox_override("normal", btn_normal)
-	charge_btn.add_theme_stylebox_override("hover", btn_hover)
-	charge_btn.add_theme_stylebox_override("pressed", btn_pressed)
-	charge_btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	
-	charge_btn.pressed.connect(func(): _conectar_cargador())
-	charge_btn.mouse_entered.connect(func():
-		var tw = charge_btn.create_tween().set_parallel(true)
-		tw.tween_property(charge_btn, "scale", Vector2(1.04, 1.04), 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	)
-	charge_btn.mouse_exited.connect(func():
-		var tw = charge_btn.create_tween().set_parallel(true)
-		tw.tween_property(charge_btn, "scale", Vector2(1.0, 1.0), 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	)
-	vbox.add_child(charge_btn)
-	
-	screen_panel.add_child(dead_battery_overlay)
-
-func _conectar_cargador() -> void:
-	if is_charging:
-		return
-	is_charging = true
-	_actualizar_estilo_charger_hud_button()
-
-	# 1. Simulación visual del cable de carga entrando desde el borde derecho de la pantalla
-	_animar_cable_cargador_derecha()
-
-	# 2. Desbloquear la pantalla inmediatamente para seguir usando la tableta
-	is_battery_dead = false
-	if is_instance_valid(dead_battery_overlay):
-		var tw = create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
-		tw.tween_property(dead_battery_overlay, "scale", Vector2(0.8, 0.8), 0.25)
-		tw.tween_property(dead_battery_overlay, "modulate:a", 0.0, 0.25)
-		tw.chain().tween_callback(func():
-			if is_instance_valid(dead_battery_overlay):
-				dead_battery_overlay.visible = false
-		)
-
-	# 3. Mostrar banner flotante de "CARGANDO..." en la parte superior
-	_mostrar_banner_cargando()
-	notificar("⚡ Cargador conectado. Puedes seguir usando el dispositivo.", "exito")
-
-func _animar_cable_cargador_derecha() -> void:
-	if not is_instance_valid(phone_frame):
-		return
-
-	if is_instance_valid(charger_cable_container):
-		charger_cable_container.queue_free()
-
-	charger_cable_container = Control.new()
-	charger_cable_container.name = "ChargerCableContainer"
-	charger_cable_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	charger_cable_container.z_index = -1 # Se renderiza POR DETRAS del marco del celular
-
-	# Agregar como hermano inmediatamente antes de phone_frame o al root CelularUI con z_index=-1
-	add_child(charger_cable_container)
-	move_child(charger_cable_container, max(0, phone_frame.get_index()))
-
-	var vp_size = get_viewport().get_visible_rect().size
-	var right_screen_x = vp_size.x
-	# Se adentra varios píxeles por DETRÁS del teléfono para simular que está enchufado en el marco trasero
-	var target_phone_right_x = phone_frame.position.x + phone_frame.size.x - 35.0
-	var cable_y = phone_frame.position.y + (phone_frame.size.y * 0.60)
-
-	# Cable mucho más grueso y vistoso (width 28px)
-	var cable_line = Line2D.new()
-	cable_line.width = 28.0
-	cable_line.default_color = Color(0.18, 0.20, 0.26, 0.98) # Negro/Gris carbón mate
-	cable_line.begin_cap_mode = Line2D.LINE_CAP_ROUND
-	cable_line.end_cap_mode = Line2D.LINE_CAP_ROUND
-
-	# Puntos del cable trazando curva prominente desde el borde derecho hasta detrás del teléfono
-	var p0 = Vector2(right_screen_x + 180.0, cable_y + 120.0)
-	var p1 = Vector2(right_screen_x - 40.0, cable_y + 90.0)
-	var p2 = Vector2(target_phone_right_x + 120.0, cable_y + 20.0)
-	var p3 = Vector2(target_phone_right_x, cable_y)
-
-	cable_line.add_point(p0)
-	cable_line.add_point(p1)
-	cable_line.add_point(p2)
-	cable_line.add_point(p3)
-	charger_cable_container.add_child(cable_line)
-
-	# Cable interior neón incandescente
-	var cable_glow = Line2D.new()
-	cable_glow.width = 10.0
-	cable_glow.default_color = Color(1.00, 0.78, 0.10, 0.85) # Rayo Neón dorado central
-	cable_glow.begin_cap_mode = Line2D.LINE_CAP_ROUND
-	cable_glow.end_cap_mode = Line2D.LINE_CAP_ROUND
-	cable_glow.add_point(p0)
-	cable_glow.add_point(p1)
-	cable_glow.add_point(p2)
-	cable_glow.add_point(p3)
-	charger_cable_container.add_child(cable_glow)
-
-	# Conector del cargador (Plug USB-C grande y robusto detrás de la pantalla)
-	var plug = Panel.new()
-	plug.custom_minimum_size = Vector2(90, 48)
-	plug.size = Vector2(90, 48)
-	plug.pivot_offset = Vector2(45, 24)
-
-	var plug_st = StyleBoxFlat.new()
-	plug_st.bg_color = Color(0.12, 0.14, 0.20, 1.0)
-	plug_st.border_width_left = 3; plug_st.border_width_top = 3
-	plug_st.border_width_right = 3; plug_st.border_width_bottom = 3
-	plug_st.border_color = Color(1.00, 0.78, 0.10, 1.0) # Borde Neón dorado
-	plug_st.corner_radius_top_left = 12; plug_st.corner_radius_bottom_left = 12
-	plug_st.shadow_color = Color(1.00, 0.78, 0.10, 0.9)
-	plug_st.shadow_size = 20
-	plug.add_theme_stylebox_override("panel", plug_st)
-
-	var icon_lbl = Label.new()
-	icon_lbl.text = "⚡ ENCHUFADO"
-	icon_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	icon_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	if _font: icon_lbl.add_theme_font_override("font", _font)
-	icon_lbl.add_theme_font_size_override("font_size", 13)
-	icon_lbl.add_theme_color_override("font_color", Color(1.00, 0.85, 0.20))
-	icon_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	plug.add_child(icon_lbl)
-
-	charger_cable_container.add_child(plug)
-
-	# Posicionar conector entrando justo por detrás del borde del celular
-	plug.position = p3 - Vector2(45, 24)
-
-	# Animar la entrada fluida del cable desde la derecha deslizándose por detrás
-	charger_cable_container.modulate.a = 0.0
-	charger_cable_container.position.x = 200.0
-
-	var tw = create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.tween_property(charger_cable_container, "position:x", 0.0, 0.45)
-	tw.tween_property(charger_cable_container, "modulate:a", 1.0, 0.35)
-
-func _mostrar_banner_cargando() -> void:
-	if not is_instance_valid(screen_panel):
-		return
-		
-	if is_instance_valid(charging_banner):
-		charging_banner.visible = true
-		charging_banner.modulate.a = 1.0
-		return
-		
-	charging_banner = PanelContainer.new()
-	charging_banner.name = "ChargingBanner"
-	charging_banner.custom_minimum_size = Vector2(0, 48)
-	
-	var b_st = StyleBoxFlat.new()
-	b_st.bg_color = Color(0.08, 0.10, 0.16, 0.94)
-	b_st.border_width_bottom = 2
-	b_st.border_color = Color(1.00, 0.78, 0.10, 0.90) # Amarillo neón
-	b_st.corner_radius_top_left = 16
-	b_st.corner_radius_top_right = 16
-	charging_banner.add_theme_stylebox_override("panel", b_st)
-	
-	var hbox = HBoxContainer.new()
-	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	hbox.add_theme_constant_override("separation", 10)
-	charging_banner.add_child(hbox)
-	
-	var lbl = Label.new()
-	lbl.text = "⚡ CARGANDO DISPOSITIVO..."
-	if _font: lbl.add_theme_font_override("font", _font)
-	lbl.add_theme_font_size_override("font_size", 16)
-	lbl.add_theme_color_override("font_color", Color(1.00, 0.85, 0.20))
-	hbox.add_child(lbl)
-	
-	screen_panel.add_child(charging_banner)
-	charging_banner.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	charging_banner.position.y = 0
-	
-	charging_banner.modulate.a = 0.0
-	var tw = create_tween()
-	tw.tween_property(charging_banner, "modulate:a", 1.0, 0.3)
-
-func _restaurar_pantalla_bateria() -> void:
-	is_battery_dead = false
-	_actualizar_estilo_charger_hud_button()
-	if is_instance_valid(dead_battery_overlay):
-		dead_battery_overlay.visible = false
-		
-	if is_instance_valid(charging_banner):
-		var tw = create_tween()
-		tw.tween_property(charging_banner, "modulate:a", 0.0, 0.3)
-		tw.tween_callback(func():
-			if is_instance_valid(charging_banner):
-				charging_banner.visible = false
-		)
-
-	if is_instance_valid(charger_cable_container):
-		var tw_cable = create_tween()
-		tw_cable.tween_property(charger_cable_container, "modulate:a", 0.0, 0.4)
-		tw_cable.tween_callback(func():
-			if is_instance_valid(charger_cable_container):
-				charger_cable_container.queue_free()
-		)
-		
-	notificar("🔋 Bateria completada al 100%", "exito")
+			status_signal_label.add_theme_color_override("font_color", C_ORANGE)
+	if is_instance_valid(_home_signal_label):
+		_home_signal_label.text = ("Sin red" if signal_type == "SIN SENAL" else ("NT-" + signal_type + "  " + bar_str))
+	if is_instance_valid(_cc_signal_label):
+		_cc_signal_label.text = ("Sin conexión" if signal_type == "SIN SENAL" else ("Red NT-" + signal_type))
 
 func _apply_font_recursive(node: Node, skip_scale: bool = false) -> void:
 	if not _font or not node:
@@ -807,51 +539,89 @@ func _setup_ui() -> void:
 	status_battery_label = get_node_or_null("PhoneFrame/RootVBox/StatusBar/HBox/BatteryLabel") as Label
 	status_signal_label = get_node_or_null("PhoneFrame/RootVBox/StatusBar/HBox/SignalLabel") as Label
 
+	# ─── Backdrop difuminado detrás de la tableta (tocar afuera cierra) ──────
+	_tablet_backdrop = get_node_or_null("TabletBackdrop") as ColorRect
+	if not _tablet_backdrop:
+		_tablet_backdrop = ColorRect.new()
+		_tablet_backdrop.name = "TabletBackdrop"
+		_tablet_backdrop.color = Color(0.02, 0.03, 0.05, 0.58)
+		_tablet_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_tablet_backdrop.visible = false
+		_tablet_backdrop.modulate.a = 0.0
+		_tablet_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+		add_child(_tablet_backdrop)
+		move_child(_tablet_backdrop, 0)
+
+	# ─── Chasis iPad Pro (Titanio Negro Espacial, biseles finos y esquinas 36px) ──
 	var frame_style = StyleBoxFlat.new()
-	frame_style.bg_color            = Color(0.06, 0.07, 0.08, 0.95)
-	frame_style.border_width_left   = 1
-	frame_style.border_width_top    = 1
-	frame_style.border_width_right  = 1
-	frame_style.border_width_bottom = 1
-	frame_style.border_color        = Color(0.82, 0.85, 0.90, 0.28)
-	frame_style.corner_radius_top_left    = 14
-	frame_style.corner_radius_top_right   = 14
-	frame_style.corner_radius_bottom_left = 14
-	frame_style.corner_radius_bottom_right= 14
-	frame_style.shadow_color = Color(0.0, 0.0, 0.0, 0.65)
-	frame_style.shadow_size  = 24
-	frame_style.shadow_offset= Vector2(0, 6)
-	frame_style.content_margin_left   = 10
-	frame_style.content_margin_top    = 8
-	frame_style.content_margin_right  = 10
-	frame_style.content_margin_bottom = 8
+	frame_style.bg_color                 = Color(0.035, 0.038, 0.045, 0.99)
+	frame_style.border_width_left        = 2
+	frame_style.border_width_top         = 2
+	frame_style.border_width_right       = 2
+	frame_style.border_width_bottom      = 2
+	frame_style.border_color             = Color(0.78, 0.81, 0.86, 0.28)
+	frame_style.corner_radius_top_left     = 36
+	frame_style.corner_radius_top_right    = 36
+	frame_style.corner_radius_bottom_left  = 36
+	frame_style.corner_radius_bottom_right = 36
+	frame_style.shadow_color             = Color(0.0, 0.0, 0.0, 0.72)
+	frame_style.shadow_size              = 36
+	frame_style.shadow_offset            = Vector2(0, 14)
+	frame_style.content_margin_left      = 16
+	frame_style.content_margin_top       = 14
+	frame_style.content_margin_right     = 16
+	frame_style.content_margin_bottom    = 12
 	phone_frame.add_theme_stylebox_override("panel", frame_style)
 
+	# Cámara TrueDepth sutil horizontal en el bisel superior (estilo iPad Pro M4)
 	var notch_bar = get_node_or_null("PhoneFrame/RootVBox/NotchBar") as Control
 	if notch_bar:
-		notch_bar.visible = false
+		notch_bar.visible = true
+		notch_bar.custom_minimum_size = Vector2(0, 14)
+		var pill = notch_bar.get_node_or_null("Pill") as Panel
+		if pill:
+			pill.custom_minimum_size = Vector2(10, 10)
+			var cam_st = StyleBoxFlat.new()
+			cam_st.bg_color = Color(0.09, 0.11, 0.16, 1.0)
+			cam_st.border_width_left = 1; cam_st.border_width_top = 1
+			cam_st.border_width_right = 1; cam_st.border_width_bottom = 1
+			cam_st.border_color = Color(0.32, 0.38, 0.48, 0.45)
+			cam_st.set_corner_radius_all(5)
+			pill.add_theme_stylebox_override("panel", cam_st)
+
+	# StatusBar minimalista estilo iPadOS
+	var status_bar = get_node_or_null("PhoneFrame/RootVBox/StatusBar") as MarginContainer
+	if status_bar:
+		status_bar.custom_minimum_size = Vector2(0, 32)
+		status_bar.add_theme_constant_override("margin_left", 24)
+		status_bar.add_theme_constant_override("margin_right", 24)
 
 	var status_signal = get_node_or_null("PhoneFrame/RootVBox/StatusBar/HBox/SignalLabel") as Label
 	if status_signal:
-		status_signal.text = "NT-5G ▲  |  📟 TABLETA DIGITAL"
-		status_signal.add_theme_color_override("font_color", Color(0.20, 0.60, 1.00))
+		status_signal.text = "5G  ▂▄▆█"
+		status_signal.add_theme_font_size_override("font_size", 14)
+		status_signal.add_theme_color_override("font_color", Color(0.92, 0.94, 0.97, 0.92))
 	if status_time_label:
-		status_time_label.add_theme_color_override("font_color", C_TEXT)
+		status_time_label.add_theme_font_size_override("font_size", 15)
+		status_time_label.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 0.95))
 	if status_battery_label:
-		status_battery_label.add_theme_color_override("font_color", C_GREEN)
+		status_battery_label.add_theme_font_size_override("font_size", 14)
+		status_battery_label.add_theme_color_override("font_color", Color(0.92, 0.94, 0.97, 0.95))
 
+	# Pantalla Liquid Retina OLED con esquinas redondeadas limpias
 	var sp_style = StyleBoxFlat.new()
-	sp_style.bg_color              = Color(0.06, 0.07, 0.09, 0.98)
-	sp_style.border_width_left     = 1
-	sp_style.border_width_top      = 1
-	sp_style.border_width_right    = 1
-	sp_style.border_width_bottom   = 1
-	sp_style.border_color          = Color(0.78, 0.81, 0.85, 0.15)
-	sp_style.corner_radius_top_left    = 12
-	sp_style.corner_radius_top_right   = 12
-	sp_style.corner_radius_bottom_left = 12
-	sp_style.corner_radius_bottom_right= 12
+	sp_style.bg_color                 = Color(0.045, 0.052, 0.068, 1.0)
+	sp_style.border_width_left        = 1
+	sp_style.border_width_top         = 1
+	sp_style.border_width_right       = 1
+	sp_style.border_width_bottom      = 1
+	sp_style.border_color             = Color(0.78, 0.81, 0.85, 0.14)
+	sp_style.corner_radius_top_left     = 24
+	sp_style.corner_radius_top_right    = 24
+	sp_style.corner_radius_bottom_left  = 24
+	sp_style.corner_radius_bottom_right = 24
 	screen_panel.add_theme_stylebox_override("panel", sp_style)
+	screen_panel.clip_contents = true
 
 	app_container_home = screen_content.get_node_or_null("AppHome")
 	app_container_waze = screen_content.get_node_or_null("AppWaze")
@@ -917,6 +687,17 @@ func _setup_ui() -> void:
 		if app_container_gallery.has_signal("volver_pressed"):
 			app_container_gallery.connect("volver_pressed", func(): _switch_app("home"))
 
+	var videos_script = load("res://interfaz/celular/aplicaciones/VideosAppUI.gd")
+	if videos_script:
+		app_container_videos = videos_script.new()
+		app_container_videos.name = "AppVideos"
+		app_container_videos.visible = false
+		app_container_videos.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		screen_content.add_child(app_container_videos)
+		app_container_videos.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		if app_container_videos.has_signal("volver_pressed"):
+			app_container_videos.connect("volver_pressed", func(): _switch_app("home"))
+
 	_setup_app_home(screen_content)
 	_setup_app_waze(screen_content)
 	_setup_app_settings(screen_content)
@@ -928,18 +709,101 @@ func _setup_ui() -> void:
 
 	var nav = get_node_or_null("PhoneFrame/RootVBox/NavBar") as HBoxContainer
 	if nav:
-		_configure_nav_bar(nav)
+		nav.visible = false
+		nav.custom_minimum_size = Vector2(0, 0)
 
+	# ─── Barra Home Indicator estilo iPadOS (gesto deslizar arriba / clic) ───
+	var swipe_row = get_node_or_null("PhoneFrame/RootVBox/SwipeRow") as Control
+	if swipe_row:
+		swipe_row.custom_minimum_size = Vector2(0, 32)
+		swipe_row.mouse_filter = Control.MOUSE_FILTER_STOP
 	var swipe_bar = get_node_or_null("PhoneFrame/RootVBox/SwipeRow/SwipeBar") as Panel
 	if swipe_bar:
+		_swipe_bar_node = swipe_bar
+		swipe_bar.custom_minimum_size = Vector2(220, 6)
+		swipe_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var sw_style = StyleBoxFlat.new()
-		sw_style.bg_color              = Color(0.5, 0.5, 0.6, 0.5)
-		sw_style.corner_radius_top_left    = 3
-		sw_style.corner_radius_top_right   = 3
-		sw_style.corner_radius_bottom_left = 3
-		sw_style.corner_radius_bottom_right= 3
+		sw_style.bg_color                  = Color(0.92, 0.94, 0.98, 0.52)
+		sw_style.corner_radius_top_left     = 3
+		sw_style.corner_radius_top_right    = 3
+		sw_style.corner_radius_bottom_left  = 3
+		sw_style.corner_radius_bottom_right = 3
 		swipe_bar.add_theme_stylebox_override("panel", sw_style)
 
+	# Overlay de brillo ajustable desde el Centro de Control
+	_brightness_dimmer = screen_panel.get_node_or_null("BrightnessDimmer") as ColorRect
+	if not _brightness_dimmer:
+		_brightness_dimmer = ColorRect.new()
+		_brightness_dimmer.name = "BrightnessDimmer"
+		_brightness_dimmer.color = Color(0.0, 0.0, 0.0, 0.0)
+		_brightness_dimmer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_brightness_dimmer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_brightness_dimmer.z_index = 90
+		screen_panel.add_child(_brightness_dimmer)
+
+	# Pill contextual de "Atras" flotante en esquina inferior izquierda (legible en móvil)
+	_back_pill_btn = screen_panel.get_node_or_null("BackPillBtn") as Button
+	if not _back_pill_btn:
+		_back_pill_btn = Button.new()
+		_back_pill_btn.name = "BackPillBtn"
+		_back_pill_btn.text = "‹  Atras"
+		_back_pill_btn.custom_minimum_size = Vector2(180, 56)
+		_back_pill_btn.anchor_left = 0.0
+		_back_pill_btn.anchor_top = 1.0
+		_back_pill_btn.anchor_right = 0.0
+		_back_pill_btn.anchor_bottom = 1.0
+		_back_pill_btn.offset_left = 20.0
+		_back_pill_btn.offset_top = -74.0
+		_back_pill_btn.offset_right = 200.0
+		_back_pill_btn.offset_bottom = -18.0
+		_back_pill_btn.visible = false
+		_back_pill_btn.z_index = 40
+		if _font:
+			_back_pill_btn.add_theme_font_override("font", _font)
+		_back_pill_btn.add_theme_font_size_override("font_size", 22)
+		_back_pill_btn.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 0.95))
+		var bp_st = StyleBoxFlat.new()
+		bp_st.bg_color = Color(0.08, 0.09, 0.12, 0.88)
+		bp_st.set_border_width_all(1)
+		bp_st.border_color = Color(0.82, 0.85, 0.90, 0.28)
+		bp_st.set_corner_radius_all(28)
+		bp_st.shadow_color = Color(0.0, 0.0, 0.0, 0.42)
+		bp_st.shadow_size = 8
+		var bp_hover = bp_st.duplicate() as StyleBoxFlat
+		bp_hover.bg_color = Color(0.16, 0.18, 0.22, 0.92)
+		bp_hover.border_color = C_AMBER
+		_back_pill_btn.add_theme_stylebox_override("normal", bp_st)
+		_back_pill_btn.add_theme_stylebox_override("hover", bp_hover)
+		_back_pill_btn.add_theme_stylebox_override("pressed", bp_hover)
+		_back_pill_btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		_back_pill_btn.pressed.connect(_on_tablet_back_pressed)
+		screen_panel.add_child(_back_pill_btn)
+
+	# Indicador sutil flotante para feedback de gestos (ej. "Inicio", "Atrás", "Cerrar")
+	_gesture_hint_label = screen_panel.get_node_or_null("GestureHint") as Label
+	if not _gesture_hint_label:
+		_gesture_hint_label = Label.new()
+		_gesture_hint_label.name = "GestureHint"
+		_gesture_hint_label.text = ""
+		_gesture_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_gesture_hint_label.anchor_left = 0.5
+		_gesture_hint_label.anchor_right = 0.5
+		_gesture_hint_label.anchor_top = 1.0
+		_gesture_hint_label.anchor_bottom = 1.0
+		_gesture_hint_label.offset_left = -120.0
+		_gesture_hint_label.offset_right = 120.0
+		_gesture_hint_label.offset_top = -52.0
+		_gesture_hint_label.offset_bottom = -20.0
+		_gesture_hint_label.modulate.a = 0.0
+		_gesture_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_gesture_hint_label.z_index = 95
+		if _font:
+			_gesture_hint_label.add_theme_font_override("font", _font)
+		_gesture_hint_label.add_theme_font_size_override("font_size", 14)
+		_gesture_hint_label.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 0.92))
+		screen_panel.add_child(_gesture_hint_label)
+
+	_setup_control_center(screen_panel)
 	_setup_hud_button()
 
 func _configure_nav_bar(bar: HBoxContainer) -> void:
@@ -1053,100 +917,6 @@ func _setup_hud_button() -> void:
 		var tw = open_button.create_tween().set_parallel(true)
 		tw.tween_property(open_button, "scale", Vector2(1.0, 1.0), 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	)
-
-	_setup_charger_hud_button()
-
-func _setup_charger_hud_button() -> void:
-	if not is_instance_valid(phone_frame):
-		return
-		
-	if is_instance_valid(charger_hud_button):
-		_actualizar_posicion_boton_cargador()
-		return
-		
-	charger_hud_button = Button.new()
-	charger_hud_button.name = "ChargerBottomButton"
-	charger_hud_button.custom_minimum_size = Vector2(360, 80)
-	charger_hud_button.pivot_offset = Vector2(180, 40)
-	charger_hud_button.visible = is_open
-	charger_hud_button.focus_mode = Control.FOCUS_NONE
-	
-	if _font:
-		charger_hud_button.add_theme_font_override("font", _font)
-	charger_hud_button.add_theme_font_size_override("font_size", 22)
-	charger_hud_button.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
-	
-	_actualizar_estilo_charger_hud_button()
-
-	charger_hud_button.pressed.connect(func(): _conectar_cargador())
-	charger_hud_button.mouse_entered.connect(func():
-		if is_instance_valid(charger_hud_button):
-			var tw = charger_hud_button.create_tween().set_parallel(true)
-			tw.tween_property(charger_hud_button, "scale", Vector2(1.04, 1.04), 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	)
-	charger_hud_button.mouse_exited.connect(func():
-		if is_instance_valid(charger_hud_button):
-			var tw = charger_hud_button.create_tween().set_parallel(true)
-			tw.tween_property(charger_hud_button, "scale", Vector2(1.0, 1.0), 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	)
-
-	add_child(charger_hud_button)
-	_actualizar_posicion_boton_cargador()
-
-func _actualizar_posicion_boton_cargador() -> void:
-	if not is_instance_valid(charger_hud_button):
-		return
-		
-	charger_hud_button.visible = is_open
-	if not is_open:
-		return
-		
-	if is_instance_valid(phone_frame):
-		var btn_w = 360.0
-		var btn_h = 80.0
-		var center_x = phone_frame.position.x + (phone_frame.size.x / 2.0) - (btn_w / 2.0)
-		var bottom_y = phone_frame.position.y + phone_frame.size.y + 16.0
-		
-		# Ajuste por si sobresale del margen inferior de la pantalla
-		var vp_h = get_viewport().get_visible_rect().size.y
-		if bottom_y + btn_h > vp_h - 10.0:
-			bottom_y = phone_frame.position.y + phone_frame.size.y - btn_h - 16.0
-			
-		charger_hud_button.position = Vector2(center_x, bottom_y)
-		charger_hud_button.z_index = 100
-
-func _actualizar_estilo_charger_hud_button() -> void:
-	if not is_instance_valid(charger_hud_button):
-		return
-		
-	if is_charging:
-		charger_hud_button.text = "⚡ CARGANDO"
-	else:
-		charger_hud_button.text = "⚡ CARGADOR"
-		
-	var border_col = Color(0.14, 0.85, 0.45, 0.90) if not is_charging else C_AMBER
-	var bg_col = Color(0.08, 0.12, 0.09, 0.90) if not is_charging else Color(0.14, 0.12, 0.08, 0.92)
-	
-	var n = StyleBoxFlat.new()
-	n.bg_color            = bg_col
-	n.border_width_left   = 1; n.border_width_top    = 1
-	n.border_width_right  = 1; n.border_width_bottom = 2
-	n.border_color        = border_col
-	n.corner_radius_top_left     = 8; n.corner_radius_top_right    = 8
-	n.corner_radius_bottom_left  = 8; n.corner_radius_bottom_right = 8
-	n.shadow_color = Color(0, 0, 0, 0.35)
-	n.shadow_size  = 6
-	n.shadow_offset= Vector2(0, 2)
-
-	var h = n.duplicate() as StyleBoxFlat
-	h.bg_color     = bg_col.lightened(0.08)
-	h.border_color = border_col.lightened(0.15)
-	h.shadow_size  = 8
-
-	charger_hud_button.add_theme_stylebox_override("normal",  n)
-	charger_hud_button.add_theme_stylebox_override("hover",   h)
-	charger_hud_button.add_theme_stylebox_override("pressed", n)
-	charger_hud_button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 
 func _actualizar_estilo_hud_boton(abierto: bool) -> void:
 	if not is_instance_valid(open_button):
@@ -1273,7 +1043,7 @@ func _detener_titileo_boton_tableta() -> void:
 		open_button.modulate = Color(1.0, 1.0, 1.0, 1.0)
 
 # ═════════════════════════════════════════════════════════════════════════════
-#  APP: HOME SCREEN
+#  APP: HOME SCREEN  (iPadOS Pro Dark Glass + Widgets + Floating Dock)
 # ═════════════════════════════════════════════════════════════════════════════
 func _setup_app_home(_parent: Control) -> void:
 	var wallpaper_rect = app_container_home.get_node_or_null("WallpaperRect") as TextureRect
@@ -1286,41 +1056,196 @@ func _setup_app_home(_parent: Control) -> void:
 	wallpaper_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	wallpaper_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	wallpaper_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	wallpaper_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	
+	# Wallpaper abstracto estilo iPad Pro Titanium & Amber
 	var grad = Gradient.new()
 	grad.colors = PackedColorArray([
-		Color(0.08, 0.09, 0.14, 1.0),
-		Color(0.04, 0.05, 0.09, 1.0)
+		Color(0.05, 0.065, 0.095, 1.0),
+		Color(0.09, 0.085, 0.115, 1.0),
+		Color(0.035, 0.045, 0.070, 1.0)
 	])
-	grad.offsets = PackedFloat32Array([0.0, 1.0])
+	grad.offsets = PackedFloat32Array([0.0, 0.48, 1.0])
 	var grad_tex = GradientTexture2D.new()
 	grad_tex.gradient = grad
 	grad_tex.fill_from = Vector2(0.0, 0.0)
 	grad_tex.fill_to = Vector2(1.0, 1.0)
 	wallpaper_rect.texture = grad_tex
 
+	# Orbe ambiental cálido (ámbar difuso)
+	var orb1 = app_container_home.get_node_or_null("AmbientOrbAmber") as TextureRect
+	if not orb1:
+		orb1 = TextureRect.new()
+		orb1.name = "AmbientOrbAmber"
+		orb1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		orb1.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		orb1.stretch_mode = TextureRect.STRETCH_SCALE
+		var g1 = Gradient.new()
+		g1.colors = PackedColorArray([Color(0.88, 0.62, 0.22, 0.22), Color(0.88, 0.62, 0.22, 0.0)])
+		var gt1 = GradientTexture2D.new()
+		gt1.fill = GradientTexture2D.FILL_RADIAL
+		gt1.fill_from = Vector2(0.5, 0.5)
+		gt1.fill_to = Vector2(0.5, 0.0)
+		gt1.gradient = g1
+		orb1.texture = gt1
+		app_container_home.add_child(orb1)
+		app_container_home.move_child(orb1, 1)
+	orb1.anchor_left = 0.52; orb1.anchor_right = 1.08
+	orb1.anchor_top = -0.18; orb1.anchor_bottom = 0.72
+	orb1.offset_left = 0; orb1.offset_right = 0; orb1.offset_top = 0; orb1.offset_bottom = 0
+
+	# Orbe ambiental frío (cian/titanio difuso)
+	var orb2 = app_container_home.get_node_or_null("AmbientOrbCool") as TextureRect
+	if not orb2:
+		orb2 = TextureRect.new()
+		orb2.name = "AmbientOrbCool"
+		orb2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		orb2.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		orb2.stretch_mode = TextureRect.STRETCH_SCALE
+		var g2 = Gradient.new()
+		g2.colors = PackedColorArray([Color(0.20, 0.54, 0.92, 0.20), Color(0.20, 0.54, 0.92, 0.0)])
+		var gt2 = GradientTexture2D.new()
+		gt2.fill = GradientTexture2D.FILL_RADIAL
+		gt2.fill_from = Vector2(0.5, 0.5)
+		gt2.fill_to = Vector2(0.5, 0.0)
+		gt2.gradient = g2
+		orb2.texture = gt2
+		app_container_home.add_child(orb2)
+		app_container_home.move_child(orb2, 2)
+	orb2.anchor_left = -0.12; orb2.anchor_right = 0.50
+	orb2.anchor_top = 0.30; orb2.anchor_bottom = 1.15
+	orb2.offset_left = 0; orb2.offset_right = 0; orb2.offset_top = 0; orb2.offset_bottom = 0
+
 	var root = app_container_home.get_node_or_null("RootVBox") as VBoxContainer
 	if not root:
 		return
-	var header = root.get_node_or_null("Header") as Control
+
+	# ─── Cabecera tipo Widgets iPadOS ─────────────────────────────────────────
+	var header = root.get_node_or_null("Header") as MarginContainer
 	if header:
 		header.visible = true
-		var greet1 = header.get_node_or_null("HBox/GreetVBox/Greet1") as Label
-		if greet1:
-			greet1.text = "Bienvenido, Conductor"
-			greet1.add_theme_color_override("font_color", C_TEXT)
-			greet1.add_theme_font_size_override("font_size", 16)
-		var greet2 = header.get_node_or_null("HBox/GreetVBox/Greet2") as Label
-		if greet2:
-			greet2.text = "NT-OS v2.0 • Sistema Operativo"
-			greet2.add_theme_color_override("font_color", C_ACCENT)
-			greet2.add_theme_font_size_override("font_size", 12)
+		header.add_theme_constant_override("margin_left", 42)
+		header.add_theme_constant_override("margin_right", 42)
+		header.add_theme_constant_override("margin_top", 12)
+		header.add_theme_constant_override("margin_bottom", 4)
+		for child in header.get_children():
+			child.queue_free()
+
+		var whbox = HBoxContainer.new()
+		whbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		whbox.add_theme_constant_override("separation", 22)
+		header.add_child(whbox)
+
+		# Widget Izquierdo: Reloj grande + Fecha + Saludo
+		var clock_card = PanelContainer.new()
+		clock_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		clock_card.custom_minimum_size = Vector2(0, 94)
+		var w_st = StyleBoxFlat.new()
+		w_st.bg_color = Color(0.08, 0.095, 0.125, 0.62)
+		w_st.set_border_width_all(1)
+		w_st.border_color = Color(0.84, 0.88, 0.94, 0.16)
+		w_st.set_corner_radius_all(24)
+		w_st.shadow_color = Color(0.0, 0.0, 0.0, 0.30)
+		w_st.shadow_size = 14
+		w_st.set_content_margin_all(12)
+		w_st.content_margin_left = 24
+		w_st.content_margin_right = 24
+		clock_card.add_theme_stylebox_override("panel", w_st)
+		whbox.add_child(clock_card)
+
+		var cvbox = VBoxContainer.new()
+		cvbox.alignment = BoxContainer.ALIGNMENT_CENTER
+		cvbox.add_theme_constant_override("separation", 2)
+		clock_card.add_child(cvbox)
+
+		var now = Time.get_time_dict_from_system()
+		var chbox = HBoxContainer.new()
+		chbox.add_theme_constant_override("separation", 18)
+		cvbox.add_child(chbox)
+
+		_home_clock_label = Label.new()
+		_home_clock_label.text = "%02d:%02d" % [now.hour, now.minute]
+		_home_clock_label.add_theme_font_size_override("font_size", 46)
+		_home_clock_label.add_theme_color_override("font_color", Color(0.96, 0.97, 0.99, 0.98))
+		if _font:
+			_home_clock_label.add_theme_font_override("font", _font)
+		chbox.add_child(_home_clock_label)
+
+		var meta_vbox = VBoxContainer.new()
+		meta_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+		meta_vbox.add_theme_constant_override("separation", 2)
+		chbox.add_child(meta_vbox)
+
+		var greet_lbl = Label.new()
+		greet_lbl.text = "Bienvenido, Conductor"
+		greet_lbl.add_theme_font_size_override("font_size", 20)
+		greet_lbl.add_theme_color_override("font_color", Color(0.94, 0.95, 0.98, 0.95))
+		meta_vbox.add_child(greet_lbl)
+
+		_home_date_label = Label.new()
+		_home_date_label.text = "iPad Pro · NT-OS 2.0"
+		_home_date_label.add_theme_font_size_override("font_size", 14)
+		_home_date_label.add_theme_color_override("font_color", C_AMBER)
+		meta_vbox.add_child(_home_date_label)
+
+		# Widget Derecho: Telemetría rápida (Saldo, Red, Batería + botón Centro de Control)
+		var stat_card = PanelContainer.new()
+		stat_card.custom_minimum_size = Vector2(360, 94)
+		stat_card.add_theme_stylebox_override("panel", w_st.duplicate())
+		whbox.add_child(stat_card)
+
+		var svbox = VBoxContainer.new()
+		svbox.alignment = BoxContainer.ALIGNMENT_CENTER
+		svbox.add_theme_constant_override("separation", 6)
+		stat_card.add_child(svbox)
+
+		var top_stat = HBoxContainer.new()
+		top_stat.add_theme_constant_override("separation", 12)
+		svbox.add_child(top_stat)
+
+		_home_signal_label = Label.new()
+		_home_signal_label.text = "NT-" + signal_type
+		_home_signal_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_home_signal_label.add_theme_font_size_override("font_size", 14)
+		_home_signal_label.add_theme_color_override("font_color", Color(0.76, 0.82, 0.90, 0.88))
+		top_stat.add_child(_home_signal_label)
+
+		_home_battery_label = Label.new()
+		_home_battery_label.text = ("%d%%" % int(battery_level))
+		_home_battery_label.add_theme_font_size_override("font_size", 14)
+		_home_battery_label.add_theme_color_override("font_color", C_GREEN)
+		top_stat.add_child(_home_battery_label)
+
+		_home_money_label = Label.new()
+		var dinero_actual := int(DatosUsuario.dinero) if (not Engine.is_editor_hint() and DatosUsuario) else _obtener_dinero_jugador()
+		_home_money_label.text = _formatear_pesos_colombianos(dinero_actual)
+		_home_money_label.add_theme_font_size_override("font_size", 28)
+		_home_money_label.add_theme_color_override("font_color", C_AMBER)
+		if _font:
+			_home_money_label.add_theme_font_override("font", _font)
+		svbox.add_child(_home_money_label)
+
+		var cc_btn = Button.new()
+		cc_btn.text = "⊞  Centro de Control"
+		cc_btn.custom_minimum_size = Vector2(0, 26)
+		cc_btn.flat = true
+		cc_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		cc_btn.add_theme_font_size_override("font_size", 13)
+		cc_btn.add_theme_color_override("font_color", Color(0.78, 0.84, 0.92, 0.82))
+		cc_btn.add_theme_color_override("font_hover_color", C_AMBER)
+		cc_btn.pressed.connect(func(): _toggle_control_center())
+		svbox.add_child(cc_btn)
 
 	var sep = root.get_node_or_null("Sep") as Control
-	if sep: sep.custom_minimum_size = Vector2(0, 12)
+	if sep: sep.custom_minimum_size = Vector2(0, 4)
 	
 	var grid_margin = root.get_node_or_null("GridMargin") as MarginContainer
 	var grid = root.find_child("Grid", true, false) as GridContainer
+	if grid_margin:
+		grid_margin.add_theme_constant_override("margin_left", 42)
+		grid_margin.add_theme_constant_override("margin_right", 42)
+		grid_margin.add_theme_constant_override("margin_top", 10)
+		grid_margin.add_theme_constant_override("margin_bottom", 14)
 	if grid_margin and grid and grid.get_parent() == grid_margin:
 		var grid_scroll = ScrollContainer.new()
 		grid_scroll.name = "GridScroll"
@@ -1336,40 +1261,46 @@ func _setup_app_home(_parent: Control) -> void:
 		grid.add_theme_constant_override("h_separation", home_grid_h_separation)
 		grid.add_theme_constant_override("v_separation", home_grid_v_separation)
 
-	var dock_margin = root.get_node_or_null("DockMargin") as Control
-	if dock_margin:
-		dock_margin.visible = false
-
 	for child in grid.get_children():
 		child.queue_free()
 
+	# Todas las apps usan nuestro set cohesivo de iconos vectoriales SVG estilo iPad Pro
 	var apps = [
-		["res://recursos/iconos app/app_mapa.png",    "GPS Waze",  C_ACCENT,                func(): _switch_app("waze")],
-		["res://recursos/iconos app/app_banco.png",   "Banco",     Color(0.08, 0.38, 0.92), func(): _switch_app("bank")],
-		["🚛",                                        "Fletes NT", Color(0.12, 0.48, 0.96), func(): _switch_app("fletes")],
-		["🎯",                                        "Misiones",  Color(1.0, 0.78, 0.10),  func(): _switch_app("missions")],
-		["🔧",                                        "Garage",    C_ORANGE,                func(): _switch_app("garage")],
-		["res://recursos/iconos app/app_musica.png",  "Musica",    C_ACCENT2,               func(): _switch_app("music")],
-		["res://recursos/iconos app/app_dron.svg",    "Dron Cine", C_AMBER,                 func(): _switch_app("drone")],
-		["res://recursos/iconos app/app_galeria.svg", "Galeria",   C_GREEN,                 func(): _switch_app("gallery")],
-		["🎧",                                        "Soporte",   Color(1.0, 0.45, 0.0),   func(): _switch_app("soporte")],
-		["res://recursos/iconos app/app_ajustes.png", "Ajustes",   Color(0.30, 0.32, 0.40), func(): _switch_app("settings")],
-		["🏠",                                        "Al Spawn",  C_GREEN,                  func(): _volver_al_spawn_rapido()],
+		["res://recursos/iconos app/app_mapa.svg",     "GPS Waze",  C_ACCENT,                func(): _switch_app("waze")],
+		["res://recursos/iconos app/app_banco.svg",    "Banco",     Color(0.08, 0.68, 0.45), func(): _switch_app("bank")],
+		["res://recursos/iconos app/app_fletes.svg",   "Fletes NT", Color(0.18, 0.52, 0.96), func(): _switch_app("fletes")],
+		["res://recursos/iconos app/app_misiones.svg", "Misiones",  C_AMBER,                 func(): _switch_app("missions")],
+		["res://recursos/iconos app/app_garaje.svg",   "Garage",    C_ORANGE,                func(): _switch_app("garage")],
+		["res://recursos/iconos app/app_musica.svg",   "Musica",    C_ACCENT2,               func(): _switch_app("music")],
+		["res://recursos/iconos app/app_dron.svg",     "Dron Cine", C_AMBER,                 func(): _switch_app("drone")],
+		["res://recursos/iconos app/app_galeria.svg",  "Galeria",   C_GREEN,                 func(): _switch_app("gallery")],
+		["res://recursos/iconos app/app_soporte.svg",  "Soporte",   Color(1.0, 0.45, 0.0),   func(): _switch_app("soporte")],
+		["res://recursos/iconos app/app_ajustes.svg",  "Ajustes",   Color(0.45, 0.50, 0.58), func(): _switch_app("settings")],
+		["res://recursos/iconos app/app_videos.svg",   "Play NT",   C_AMBER,                 func(): _switch_app("videos")],
+		["res://recursos/iconos app/app_spawn.svg",    "Al Spawn",  C_GREEN,                 func(): _volver_al_spawn_rapido()],
 	]
 	for app_data in apps:
-		grid.add_child(_create_app_icon(app_data[0], app_data[1], app_data[2], app_data[3]))
+		grid.add_child(_create_app_icon(app_data[0], app_data[1], app_data[2], app_data[3], false))
+
+	# ─── Dock oculto (las 11 apps viven en la cuadrícula principal grande) ──
+	var dock_margin = root.get_node_or_null("DockMargin") as MarginContainer
+	if dock_margin:
+		dock_margin.visible = false
+		dock_margin.custom_minimum_size = Vector2(0, 0)
 
 func _save_game() -> void:
 	if player and player.has_method("guardar_progreso_conductor"):
 		player.guardar_progreso_conductor()
 
-func _create_app_icon(icon: String, title: String, _color: Color, action: Callable) -> Button:
+func _create_app_icon(icon: String, title: String, _color: Color, action: Callable, is_dock: bool = false) -> Button:
 	var btn = Button.new()
 	btn.flat = true
-	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.size_flags_vertical   = Control.SIZE_EXPAND_FILL
-	var icon_w = home_icon_size + 60.0
-	var icon_h = home_icon_size + 70.0
+	btn.tooltip_text = title
+	btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER if is_dock else Control.SIZE_EXPAND_FILL
+	btn.size_flags_vertical   = Control.SIZE_SHRINK_CENTER
+	var sz: float = 72.0 if is_dock else home_icon_size
+	var icon_w: float = sz + (10.0 if is_dock else 40.0)
+	var icon_h: float = sz + (6.0 if is_dock else 34.0)
 	btn.custom_minimum_size = Vector2(icon_w, icon_h)
 	btn.pivot_offset = Vector2(icon_w, icon_h) / 2.0
 
@@ -1382,24 +1313,30 @@ func _create_app_icon(icon: String, title: String, _color: Color, action: Callab
 
 	var vbox = VBoxContainer.new()
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 12)
+	vbox.add_theme_constant_override("separation", 6 if not is_dock else 0)
 	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(vbox)
 	vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var holder = Panel.new()
-	holder.custom_minimum_size = Vector2(home_icon_size, home_icon_size)
+	holder.custom_minimum_size = Vector2(sz, sz)
 	holder.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var is_full_squircle_svg: bool = icon.ends_with(".svg") and not icon.ends_with("app_dron.svg") and not icon.ends_with("app_galeria.svg")
 	
 	var h_st = StyleBoxFlat.new()
-	h_st.bg_color = Color(0.08, 0.09, 0.12, 0.85)
-	h_st.border_width_left = 1; h_st.border_width_top = 1
-	h_st.border_width_right = 1; h_st.border_width_bottom = 2
-	h_st.border_color = Color(0.78, 0.81, 0.85, 0.25)
+	if is_full_squircle_svg:
+		h_st.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+		h_st.set_border_width_all(0)
+	else:
+		h_st.bg_color = Color(0.06, 0.075, 0.10, 0.86)
+		h_st.border_width_left = 1; h_st.border_width_top = 1
+		h_st.border_width_right = 1; h_st.border_width_bottom = 2
+		h_st.border_color = Color(0.84, 0.88, 0.94, 0.22)
+	var rad: int = int(round(sz * 0.22))
 	for c in ["top_left","top_right","bottom_left","bottom_right"]:
-		h_st.set("corner_radius_" + c, 20)
-	h_st.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
-	h_st.shadow_size = 10
+		h_st.set("corner_radius_" + c, rad)
+	h_st.shadow_color = Color(0.0, 0.0, 0.0, 0.35 if is_full_squircle_svg else 0.45)
+	h_st.shadow_size = 10 if not is_dock else 6
 	h_st.shadow_offset = Vector2(0, 4)
 	holder.add_theme_stylebox_override("panel", h_st)
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1413,8 +1350,9 @@ func _create_app_icon(icon: String, title: String, _color: Color, action: Callab
 		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		holder.add_child(rect)
 		rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		rect.offset_left = 22; rect.offset_top = 22
-		rect.offset_right = -22; rect.offset_bottom = -22
+		var pad: float = 0.0 if is_full_squircle_svg else 8.0
+		rect.offset_left = pad; rect.offset_top = pad
+		rect.offset_right = -pad; rect.offset_bottom = -pad
 	else:
 		var emoji_lbl = Label.new()
 		emoji_lbl.text = icon
@@ -1422,32 +1360,35 @@ func _create_app_icon(icon: String, title: String, _color: Color, action: Callab
 		emoji_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		emoji_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		holder.add_child(emoji_lbl)
-		emoji_lbl.add_theme_font_size_override("font_size", 72)
+		emoji_lbl.add_theme_font_size_override("font_size", int(sz * 0.48))
 		emoji_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	var lbl = Label.new()
-	lbl.text = title
-	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.add_theme_color_override("font_color", Color(0.96, 0.96, 1.0))
-	lbl.add_theme_font_size_override("font_size", 22)
-	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if _font:
-		lbl.add_theme_font_override("font", _font)
-	vbox.add_child(lbl)
+	if not is_dock:
+		var lbl = Label.new()
+		lbl.text = title
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.add_theme_color_override("font_color", Color(0.95, 0.96, 0.99, 0.95))
+		lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.55))
+		lbl.add_theme_constant_override("shadow_offset_y", 2)
+		lbl.add_theme_font_size_override("font_size", 20)
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if _font:
+			lbl.add_theme_font_override("font", _font)
+		vbox.add_child(lbl)
 
-	if title == "Soporte":
+	if title == "Soporte" and not is_dock:
 		_home_soporte_badge = PanelContainer.new()
 		_home_soporte_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_home_soporte_badge.custom_minimum_size = Vector2(36, 36)
+		_home_soporte_badge.custom_minimum_size = Vector2(32, 32)
 		var badge_st = StyleBoxFlat.new()
-		badge_st.bg_color = Color(1.0, 0.15, 0.22, 1.0)
+		badge_st.bg_color = Color(1.0, 0.22, 0.25, 1.0)
 		badge_st.border_width_left = 2; badge_st.border_width_top = 2
 		badge_st.border_width_right = 2; badge_st.border_width_bottom = 2
 		badge_st.border_color = Color.WHITE
 		for c in ["top_left", "top_right", "bottom_left", "bottom_right"]:
-			badge_st.set("corner_radius_" + c, 18)
-		badge_st.shadow_color = Color(1.0, 0.1, 0.1, 0.6)
-		badge_st.shadow_size = 10
+			badge_st.set("corner_radius_" + c, 16)
+		badge_st.shadow_color = Color(1.0, 0.15, 0.15, 0.55)
+		badge_st.shadow_size = 8
 		_home_soporte_badge.add_theme_stylebox_override("panel", badge_st)
 		
 		var b_lbl = Label.new()
@@ -1455,27 +1396,214 @@ func _create_app_icon(icon: String, title: String, _color: Color, action: Callab
 		b_lbl.text = str(_soporte_unread_count)
 		b_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		b_lbl.add_theme_font_size_override("font_size", 20)
+		b_lbl.add_theme_font_size_override("font_size", 16)
 		b_lbl.add_theme_color_override("font_color", Color.WHITE)
 		_home_soporte_badge.add_child(b_lbl)
 
 		holder.add_child(_home_soporte_badge)
-		_home_soporte_badge.position = Vector2(home_icon_size - 24, -10)
+		_home_soporte_badge.position = Vector2(sz - 22, -8)
 		_home_soporte_badge.visible = (_soporte_unread_count > 0)
 
 	btn.mouse_entered.connect(func():
 		var tw = btn.create_tween().set_parallel(true)
-		tw.tween_property(btn, "scale", Vector2(1.08, 1.08), 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw.tween_property(btn, "scale", Vector2(1.09, 1.09), 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	)
 	btn.mouse_exited.connect(func():
 		var tw = btn.create_tween().set_parallel(true)
-		tw.tween_property(btn, "scale", Vector2(1.0, 1.0), 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw.tween_property(btn, "scale", Vector2(1.0, 1.0), 0.14).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	)
+	btn.button_down.connect(func():
+		var tw = btn.create_tween()
+		tw.tween_property(btn, "scale", Vector2(0.90, 0.90), 0.08).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	)
+	btn.button_up.connect(func():
+		var tw = btn.create_tween()
+		tw.tween_property(btn, "scale", Vector2(1.04, 1.04), 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	)
 
 	return btn
 
 # ═════════════════════════════════════════════════════════════════════════════
-#  APP: GPS WAZE  (pantalla completa dentro del movil)
+#  CENTRO DE CONTROL ESTILO iPadOS (Deslizar abajo desde arriba-derecha)
+# ═════════════════════════════════════════════════════════════════════════════
+func _setup_control_center(parent_screen: Control) -> void:
+	if is_instance_valid(_control_center):
+		return
+	_control_center = PanelContainer.new()
+	_control_center.name = "ControlCenterOverlay"
+	_control_center.visible = false
+	_control_center.modulate.a = 0.0
+	_control_center.z_index = 92
+	_control_center.anchor_left = 1.0
+	_control_center.anchor_right = 1.0
+	_control_center.anchor_top = 0.0
+	_control_center.anchor_bottom = 0.0
+	_control_center.offset_left = -384.0
+	_control_center.offset_right = -20.0
+	_control_center.offset_top = 18.0
+	_control_center.offset_bottom = 398.0
+
+	var cc_st = StyleBoxFlat.new()
+	cc_st.bg_color = Color(0.08, 0.095, 0.125, 0.92)
+	cc_st.set_border_width_all(1)
+	cc_st.border_color = Color(0.84, 0.88, 0.94, 0.24)
+	cc_st.set_corner_radius_all(28)
+	cc_st.shadow_color = Color(0.0, 0.0, 0.0, 0.58)
+	cc_st.shadow_size = 24
+	cc_st.shadow_offset = Vector2(0, 8)
+	cc_st.set_content_margin_all(20)
+	_control_center.add_theme_stylebox_override("panel", cc_st)
+	parent_screen.add_child(_control_center)
+
+	var vbox = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 14)
+	_control_center.add_child(vbox)
+
+	var hdr = HBoxContainer.new()
+	vbox.add_child(hdr)
+	var title = Label.new()
+	title.text = "Centro de Control"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 19)
+	title.add_theme_color_override("font_color", Color(0.96, 0.97, 0.99, 0.98))
+	if _font: title.add_theme_font_override("font", _font)
+	hdr.add_child(title)
+
+	var close_x = Button.new()
+	close_x.text = "×"
+	close_x.custom_minimum_size = Vector2(34, 34)
+	close_x.add_theme_font_size_override("font_size", 20)
+	close_x.add_theme_color_override("font_color", Color(0.92, 0.94, 0.98, 0.9))
+	var cx_st = StyleBoxFlat.new()
+	cx_st.bg_color = Color(0.18, 0.20, 0.25, 0.85)
+	cx_st.set_corner_radius_all(17)
+	close_x.add_theme_stylebox_override("normal", cx_st)
+	close_x.add_theme_stylebox_override("hover", cx_st)
+	close_x.add_theme_stylebox_override("pressed", cx_st)
+	close_x.pressed.connect(func(): _toggle_control_center(false))
+	hdr.add_child(close_x)
+
+	# Tarjeta de estado (Red y Batería)
+	var status_row = PanelContainer.new()
+	var sr_st = StyleBoxFlat.new()
+	sr_st.bg_color = Color(0.12, 0.14, 0.18, 0.82)
+	sr_st.set_corner_radius_all(18)
+	sr_st.set_content_margin_all(14)
+	status_row.add_theme_stylebox_override("panel", sr_st)
+	vbox.add_child(status_row)
+
+	var s_hbox = HBoxContainer.new()
+	status_row.add_child(s_hbox)
+	_cc_signal_label = Label.new()
+	_cc_signal_label.text = "Red NT-" + signal_type
+	_cc_signal_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cc_signal_label.add_theme_font_size_override("font_size", 14)
+	_cc_signal_label.add_theme_color_override("font_color", Color(0.90, 0.93, 0.97, 0.92))
+	s_hbox.add_child(_cc_signal_label)
+	_cc_battery_label = Label.new()
+	_cc_battery_label.text = "Batería · %d%%" % int(battery_level)
+	_cc_battery_label.add_theme_font_size_override("font_size", 14)
+	_cc_battery_label.add_theme_color_override("font_color", C_GREEN)
+	s_hbox.add_child(_cc_battery_label)
+
+	# Control de brillo
+	var b_lbl = Label.new()
+	b_lbl.text = "Brillo de pantalla"
+	b_lbl.add_theme_font_size_override("font_size", 13)
+	b_lbl.add_theme_color_override("font_color", Color(0.70, 0.75, 0.82, 0.9))
+	vbox.add_child(b_lbl)
+
+	_cc_brightness_slider = HSlider.new()
+	_cc_brightness_slider.min_value = 0.25
+	_cc_brightness_slider.max_value = 1.0
+	_cc_brightness_slider.step = 0.05
+	_cc_brightness_slider.value = 1.0
+	_cc_brightness_slider.value_changed.connect(func(v: float):
+		if is_instance_valid(_brightness_dimmer):
+			_brightness_dimmer.color = Color(0.0, 0.0, 0.0, clamp(1.0 - v, 0.0, 0.72))
+	)
+	vbox.add_child(_cc_brightness_slider)
+
+	# Accesos rápidos 2x2
+	var qgrid = GridContainer.new()
+	qgrid.columns = 2
+	qgrid.add_theme_constant_override("h_separation", 10)
+	qgrid.add_theme_constant_override("v_separation", 10)
+	vbox.add_child(qgrid)
+
+	var make_tile = func(txt: String, col: Color, cb: Callable) -> Button:
+		var b = Button.new()
+		b.text = txt
+		b.custom_minimum_size = Vector2(0, 52)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_font_size_override("font_size", 14)
+		b.add_theme_color_override("font_color", Color(0.96, 0.97, 0.99))
+		var bs = StyleBoxFlat.new()
+		bs.bg_color = Color(col.r, col.g, col.b, 0.22)
+		bs.set_border_width_all(1)
+		bs.border_color = Color(col.r, col.g, col.b, 0.45)
+		bs.set_corner_radius_all(16)
+		var bh = bs.duplicate() as StyleBoxFlat
+		bh.bg_color = Color(col.r, col.g, col.b, 0.36)
+		b.add_theme_stylebox_override("normal", bs)
+		b.add_theme_stylebox_override("hover", bh)
+		b.add_theme_stylebox_override("pressed", bh)
+		b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		b.pressed.connect(cb)
+		return b
+
+	_cc_mute_btn = make_tile.call("Sonido: ON", C_AMBER, func():
+		_cc_muted = not _cc_muted
+		AudioServer.set_bus_mute(0, _cc_muted)
+		_cc_mute_btn.text = "Sonido: OFF" if _cc_muted else "Sonido: ON"
+	)
+	qgrid.add_child(_cc_mute_btn)
+	qgrid.add_child(make_tile.call("Ir a Inicio", C_ACCENT, func():
+		_toggle_control_center(false)
+		_switch_app("home")
+	))
+	qgrid.add_child(make_tile.call("GPS Waze", C_GREEN, func():
+		_toggle_control_center(false)
+		_switch_app("waze")
+	))
+	qgrid.add_child(make_tile.call("Cerrar Tableta", C_RED, func():
+		_toggle_control_center(false)
+		close_phone()
+	))
+
+func _toggle_control_center(force_state = null) -> void:
+	if not is_instance_valid(_control_center):
+		return
+	var next_state: bool = (not _cc_open) if force_state == null else bool(force_state)
+	_cc_open = next_state
+	_control_center.pivot_offset = Vector2(_control_center.size.x, 0.0)
+	if next_state:
+		_control_center.visible = true
+		_control_center.scale = Vector2(0.88, 0.88)
+		_control_center.modulate.a = 0.0
+		var tw = create_tween().set_parallel(true)
+		tw.tween_property(_control_center, "scale", Vector2.ONE, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(_control_center, "modulate:a", 1.0, 0.18).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	else:
+		var tw = create_tween().set_parallel(true)
+		tw.tween_property(_control_center, "scale", Vector2(0.90, 0.90), 0.16).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+		tw.tween_property(_control_center, "modulate:a", 0.0, 0.14).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+		tw.chain().tween_callback(func():
+			if not _cc_open and is_instance_valid(_control_center):
+				_control_center.visible = false
+		)
+
+func _show_gesture_hint(txt: String) -> void:
+	if not is_instance_valid(_gesture_hint_label):
+		return
+	_gesture_hint_label.text = txt
+	_gesture_hint_label.modulate.a = 1.0
+	var tw = create_tween()
+	tw.tween_interval(0.35)
+	tw.tween_property(_gesture_hint_label, "modulate:a", 0.0, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  APP: GPS MAPAS  (Interfaz flotante estilo iPad Pro / Apple Maps Dark)
 # ═════════════════════════════════════════════════════════════════════════════
 func _setup_app_waze(_parent: Control) -> void:
 	if not app_container_waze:
@@ -1483,412 +1611,367 @@ func _setup_app_waze(_parent: Control) -> void:
 	for child in app_container_waze.get_children():
 		child.queue_free()
 
-	# 1. Viewport Container
-	var vp_container = SubViewportContainer.new()
-	vp_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	vp_container.stretch = true
-	app_container_waze.add_child(vp_container)
-	vp_container.gui_input.connect(_on_minimap_gui_input)
+	minimap_viewport = null
+	minimap_camera = null
+	_red_vial_container = null
+	_linea_gps_borde_2d = null
+	linea_gps_2d = null
+	dest_marker_2d = null
+	player_dot_2d = null
 
-	minimap_viewport = SubViewport.new()
-	var es_movil_map := OS.has_feature("mobile") or OS.get_name() in ["Android", "iOS"]
-	minimap_viewport.size    = Vector2i(320, 500) if es_movil_map else Vector2i(500, 780)
-	minimap_viewport.msaa_3d = Viewport.MSAA_DISABLED if es_movil_map else Viewport.MSAA_2X
-	minimap_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	vp_container.add_child(minimap_viewport)
+	# 1. GPSManager2D conectado al TrafficNetworkManager3D del mapa actual
+	var gps_mgr_script = load("res://sistema_trafico_gps/GPSManager2D.gd")
+	var gps_view_script = load("res://sistema_trafico_gps/GPSMapView2D.gd")
+	if gps_mgr_script:
+		_waze_gps_manager = gps_mgr_script.new()
+		_waze_gps_manager.name = "GPSManager2D"
+		if player:
+			_waze_gps_manager.set("tracked_target_3d", player)
+		var tnm = get_tree().get_first_node_in_group("traffic_network_manager") if get_tree() else null
+		if tnm:
+			_waze_gps_manager.set("network_manager", tnm)
+		app_container_waze.add_child(_waze_gps_manager)
 
-	minimap_camera = Camera3D.new()
-	minimap_camera.projection = Camera3D.PROJECTION_PERSPECTIVE
-	minimap_camera.fov        = 55.0
-	minimap_camera.far        = 500.0
-	minimap_camera.rotation   = Vector3(-PI / 2.0, 0.0, 0.0)
-	minimap_camera.cull_mask  = 2 # Corregido: Solo capa 2 para el mapa
-	minimap_viewport.add_child(minimap_camera)
+	# 2. Mapa interactivo 2D a pantalla completa
+	if gps_view_script:
+		_waze_map_view = gps_view_script.new()
+		_waze_map_view.name = "GPSMapView2D"
+		_waze_map_view.set("modo_embebido", true)
+		if is_instance_valid(_waze_gps_manager):
+			_waze_map_view.set("gps_manager", _waze_gps_manager)
+		_waze_map_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		app_container_waze.add_child(_waze_map_view)
+		if is_instance_valid(player) and _waze_map_view.has_method("configurar_objetivo"):
+			_waze_map_view.call("configurar_objetivo", player)
+		if _waze_map_view.has_signal("poi_selected"):
+			_waze_map_view.connect("poi_selected", func(poi: Dictionary):
+				var p_pos: Vector3 = poi.get("pos_3d", Vector3.ZERO)
+				var p_lbl: String = str(poi.get("etiqueta", "Destino"))
+				_fijar_destino_gps(p_lbl, p_pos)
+			)
 
-	# ─── AGREGADO MAGICO: DIBUJAR RED VIAL Y LINEA 2D SOBRE EL VIEWPORT 3D ─────────
-	_red_vial_container = Control.new()
-	_red_vial_container.name = "RedVialContainer"
-	_red_vial_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_red_vial_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	app_container_waze.add_child(_red_vial_container)
-	_red_vial_lines.clear()
+	# 3. Tarjeta lateral flotante de cristal (tamaño amplio y legible en celular)
+	var sheet_panel = PanelContainer.new()
+	sheet_panel.name = "MapsFloatingSheet"
+	sheet_panel.anchor_left = 0.0; sheet_panel.anchor_right = 0.0
+	sheet_panel.anchor_top = 0.0; sheet_panel.anchor_bottom = 1.0
+	sheet_panel.offset_left = 22; sheet_panel.offset_right = 560
+	sheet_panel.offset_top = 22; sheet_panel.offset_bottom = -96
+	sheet_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var sh_st = StyleBoxFlat.new()
+	sh_st.bg_color = Color(0.065, 0.078, 0.102, 0.92)
+	sh_st.set_border_width_all(1)
+	sh_st.border_color = Color(0.84, 0.88, 0.94, 0.22)
+	sh_st.set_corner_radius_all(28)
+	sh_st.shadow_color = Color(0.0, 0.0, 0.0, 0.52)
+	sh_st.shadow_size = 24
+	sh_st.shadow_offset = Vector2(0, 8)
+	sh_st.set_content_margin_all(24)
+	sheet_panel.add_theme_stylebox_override("panel", sh_st)
+	app_container_waze.add_child(sheet_panel)
 
-	_linea_gps_borde_2d = Line2D.new()
-	_linea_gps_borde_2d.width = 16.0
-	_linea_gps_borde_2d.default_color = Color(0.05, 0.08, 0.14, 0.88)
-	_linea_gps_borde_2d.joint_mode = Line2D.LINE_JOINT_ROUND
-	_linea_gps_borde_2d.begin_cap_mode = Line2D.LINE_CAP_ROUND
-	_linea_gps_borde_2d.end_cap_mode = Line2D.LINE_CAP_ROUND
-	_linea_gps_borde_2d.antialiased = true
-	app_container_waze.add_child(_linea_gps_borde_2d)
+	var sheet_vbox = VBoxContainer.new()
+	sheet_vbox.add_theme_constant_override("separation", 16)
+	sheet_panel.add_child(sheet_vbox)
 
-	linea_gps_2d = Line2D.new()
-	linea_gps_2d.width = 9.0
-	linea_gps_2d.default_color = Color(0.22, 0.72, 1.0, 0.98)
-	linea_gps_2d.joint_mode = Line2D.LINE_JOINT_ROUND
-	linea_gps_2d.begin_cap_mode = Line2D.LINE_CAP_ROUND
-	linea_gps_2d.end_cap_mode = Line2D.LINE_CAP_ROUND
-	linea_gps_2d.antialiased = true
-	app_container_waze.add_child(linea_gps_2d)
+	# Cabecera limpia con icono SVG de Mapas + Mapa activo
+	var hdr_hbox = HBoxContainer.new()
+	hdr_hbox.add_theme_constant_override("separation", 16)
+	sheet_vbox.add_child(hdr_hbox)
 
-	dest_marker_2d = Panel.new()
-	dest_marker_2d.custom_minimum_size = Vector2(24, 24)
-	dest_marker_2d.visible = false
-	var dm_style = StyleBoxFlat.new()
-	dm_style.bg_color = Color(0.95, 0.22, 0.22, 1.0) # Rojo
-	dm_style.border_width_left = 3
-	dm_style.border_width_top = 3
-	dm_style.border_width_right = 3
-	dm_style.border_width_bottom = 3
-	dm_style.border_color = Color.WHITE
-	dm_style.corner_radius_top_left = 12
-	dm_style.corner_radius_top_right = 12
-	dm_style.corner_radius_bottom_left = 12
-	dm_style.corner_radius_bottom_right = 12
-	dest_marker_2d.add_theme_stylebox_override("panel", dm_style)
-	app_container_waze.add_child(dest_marker_2d)
+	var map_ico = TextureRect.new()
+	map_ico.texture = load("res://recursos/iconos app/app_mapa.svg") as Texture2D
+	map_ico.custom_minimum_size = Vector2(64, 64)
+	map_ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	map_ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	hdr_hbox.add_child(map_ico)
 
-	# Marcador 2D del jugador (punto azul con borde blanco)
-	player_dot_2d = Panel.new()
-	player_dot_2d.custom_minimum_size = Vector2(20, 20)
-	player_dot_2d.visible = false
-	var pd_style = StyleBoxFlat.new()
-	pd_style.bg_color = Color(0.10, 0.55, 1.0, 1.0)  # Azul GPS
-	pd_style.border_width_left = 3
-	pd_style.border_width_top = 3
-	pd_style.border_width_right = 3
-	pd_style.border_width_bottom = 3
-	pd_style.border_color = Color(1.0, 1.0, 1.0, 0.95)
-	pd_style.corner_radius_top_left = 10
-	pd_style.corner_radius_top_right = 10
-	pd_style.corner_radius_bottom_left = 10
-	pd_style.corner_radius_bottom_right = 10
-	pd_style.shadow_color = Color(0.0, 0.3, 0.9, 0.5)
-	pd_style.shadow_size = 8
-	player_dot_2d.add_theme_stylebox_override("panel", pd_style)
-	player_dot_2d.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	app_container_waze.add_child(player_dot_2d)
-	# ──────────────────────────────────────────────────────────────────────
+	var hdr_titles = VBoxContainer.new()
+	hdr_titles.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr_titles.alignment = BoxContainer.ALIGNMENT_CENTER
+	hdr_titles.add_theme_constant_override("separation", 4)
+	hdr_hbox.add_child(hdr_titles)
 
-	var map_env = Environment.new()
-	map_env.background_mode  = Environment.BG_COLOR
-	map_env.background_color = Color(0.96, 0.97, 0.99, 1.0)
-	map_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	map_env.ambient_light_color  = Color(0.95, 0.95, 1.00)
-	map_env.ambient_light_energy = 1.6
-	map_env.adjustment_enabled    = true
-	map_env.adjustment_brightness = 1.10
-	map_env.adjustment_contrast   = 1.15
-	map_env.adjustment_saturation = 0.90
-	map_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	minimap_camera.environment = map_env
+	var title_lbl = Label.new()
+	title_lbl.text = "Mapas"
+	title_lbl.add_theme_font_size_override("font_size", 38)
+	title_lbl.add_theme_color_override("font_color", Color(0.96, 0.97, 0.99, 0.98))
+	if _font: title_lbl.add_theme_font_override("font", _font)
+	hdr_titles.add_child(title_lbl)
 
-	# 2a. Viñeta suave en los bordes
-	var vignette = Panel.new()
-	vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var vig_style = StyleBoxFlat.new()
-	vig_style.bg_color            = Color(0, 0, 0, 0)
-	vig_style.border_width_left   = 40
-	vig_style.border_width_right  = 40
-	vig_style.border_width_top    = 40
-	vig_style.border_width_bottom = 40
-	vig_style.border_color        = Color(0.90, 0.92, 0.96, 0.40)
-	vig_style.corner_radius_top_left     = 20
-	vig_style.corner_radius_top_right    = 20
-	vig_style.corner_radius_bottom_left  = 20
-	vig_style.corner_radius_bottom_right = 20
-	vignette.add_theme_stylebox_override("panel", vig_style)
-	app_container_waze.add_child(vignette)
+	_waze_map_name_label = Label.new()
+	_waze_map_name_label.text = _obtener_nombre_mapa_actual()
+	_waze_map_name_label.add_theme_font_size_override("font_size", 20)
+	_waze_map_name_label.add_theme_color_override("font_color", C_AMBER)
+	hdr_titles.add_child(_waze_map_name_label)
 
-	# 2b. Grilla sutil
-	var grid_root = Control.new()
-	grid_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	grid_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	app_container_waze.add_child(grid_root)
-	for gx in range(1, 5):
-		var gl = ColorRect.new()
-		gl.color       = Color(0.10, 0.30, 0.60, 0.04)
-		gl.anchor_left = float(gx) / 5.0; gl.anchor_right  = float(gx) / 5.0
-		gl.anchor_top  = 0.0;             gl.anchor_bottom  = 1.0
-		gl.offset_right= 1
-		gl.mouse_filter= Control.MOUSE_FILTER_IGNORE
-		grid_root.add_child(gl)
-	for gy in range(1, 8):
-		var gl = ColorRect.new()
-		gl.color        = Color(0.10, 0.30, 0.60, 0.04)
-		gl.anchor_top   = float(gy) / 8.0; gl.anchor_bottom = float(gy) / 8.0
-		gl.anchor_left  = 0.0;             gl.anchor_right   = 1.0
-		gl.offset_bottom= 1
-		gl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		grid_root.add_child(gl)
-
-	# 2c. Brujula
-	var compass_panel = Panel.new()
-	compass_panel.custom_minimum_size = Vector2(68, 68)
-	compass_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	compass_panel.offset_left   = -86
-	compass_panel.offset_top    = -86
-	compass_panel.offset_right  = -14
-	compass_panel.offset_bottom = -14
-	compass_panel.mouse_filter  = Control.MOUSE_FILTER_IGNORE
-	var comp_st = StyleBoxFlat.new()
-	comp_st.bg_color = Color(0.08, 0.09, 0.12, 0.85)
-	comp_st.corner_radius_top_left=8;comp_st.corner_radius_top_right=8
-	comp_st.corner_radius_bottom_left=8;comp_st.corner_radius_bottom_right=8
-	comp_st.border_width_left=1;comp_st.border_width_top=1
-	comp_st.border_width_right=1;comp_st.border_width_bottom=1
-	comp_st.border_color = Color(0.78, 0.81, 0.85, 0.20)
-	comp_st.shadow_color = Color(0, 0, 0, 0.35); comp_st.shadow_size=8
-	compass_panel.add_theme_stylebox_override("panel", comp_st)
-	app_container_waze.add_child(compass_panel)
-
-	var compass_lbl = Label.new()
-	compass_lbl.text = "N"
-	compass_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	compass_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	compass_lbl.vertical_alignment   = VERTICAL_ALIGNMENT_CENTER
-	compass_lbl.add_theme_font_size_override("font_size", 26)
-	compass_lbl.add_theme_color_override("font_color", Color(0.95, 0.22, 0.22))
-	compass_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	compass_panel.add_child(compass_lbl)
-
-	# 2d. Coordenadas GPS
-	var coords_bg = Panel.new()
-	coords_bg.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	coords_bg.offset_left   = 12
-	coords_bg.offset_top    = -58
-	coords_bg.offset_bottom = -12
-	coords_bg.offset_right  = 185
-	coords_bg.mouse_filter  = Control.MOUSE_FILTER_IGNORE
-	var cb_st = StyleBoxFlat.new()
-	cb_st.bg_color = Color(0.08, 0.09, 0.12, 0.85)
-	cb_st.corner_radius_top_left=8;cb_st.corner_radius_top_right=8
-	cb_st.corner_radius_bottom_left=8;cb_st.corner_radius_bottom_right=8
-	cb_st.border_width_left=1;cb_st.border_width_top=1
-	cb_st.border_width_right=1;cb_st.border_width_bottom=1
-	cb_st.border_color = Color(0.78, 0.81, 0.85, 0.20)
-	cb_st.content_margin_left=10;cb_st.content_margin_top=6
-	cb_st.content_margin_bottom=6;cb_st.content_margin_right=10
-	cb_st.shadow_color = Color(0,0,0,0.35); cb_st.shadow_size=6
-	coords_bg.add_theme_stylebox_override("panel", cb_st)
-	app_container_waze.add_child(coords_bg)
-
-	var coords_label = Label.new()
-	coords_label.name = "CoordsLabel"
-	coords_label.text = "LAT 5.3170\nLON -73.9390"
-	coords_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	coords_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	coords_label.vertical_alignment   = VERTICAL_ALIGNMENT_CENTER
-	coords_label.add_theme_font_size_override("font_size", 20)
-	coords_label.add_theme_color_override("font_color", Color(0.88, 0.90, 0.95))
-	coords_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	coords_bg.add_child(coords_label)
-
-	# 2e. Badge "EN VIVO"
-	var live_badge = Panel.new()
-	live_badge.custom_minimum_size = Vector2(90, 26)
-	live_badge.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	live_badge.offset_left   = -108
-	live_badge.offset_right  = -14
-	live_badge.offset_top    = 14
-	live_badge.offset_bottom = 40
-	live_badge.mouse_filter  = Control.MOUSE_FILTER_IGNORE
-	var lb_st = StyleBoxFlat.new()
-	lb_st.bg_color = Color(0.78, 0.20, 0.20, 0.92)
-	lb_st.border_width_left = 1; lb_st.border_width_top = 1
-	lb_st.border_width_right = 1; lb_st.border_width_bottom = 1
-	lb_st.border_color = Color(0.95, 0.40, 0.40, 0.80)
-	lb_st.corner_radius_top_left=8;lb_st.corner_radius_top_right=8
-	lb_st.corner_radius_bottom_left=8;lb_st.corner_radius_bottom_right=8
-	lb_st.shadow_color = Color(0,0,0,0.3); lb_st.shadow_size=4
-	live_badge.add_theme_stylebox_override("panel", lb_st)
-	app_container_waze.add_child(live_badge)
-
-	var live_lbl = Label.new()
-	live_lbl.text = "● EN VIVO"
-	live_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	live_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	live_lbl.vertical_alignment   = VERTICAL_ALIGNMENT_CENTER
-	live_lbl.add_theme_font_size_override("font_size", 20)
-	live_lbl.add_theme_color_override("font_color", Color.WHITE)
-	live_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	live_badge.add_child(live_lbl)
-
-	# 2f. Banda superior glassmorphic amplia
-	var top_overlay = Panel.new()
-	var to_style = StyleBoxFlat.new()
-	to_style.bg_color = Color(0.06, 0.07, 0.08, 0.85) # Dark glassmorphic background
-	to_style.border_width_bottom = 1
-	to_style.border_color = Color(0.78, 0.81, 0.85, 0.20)
-	top_overlay.add_theme_stylebox_override("panel", to_style)
-	top_overlay.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	top_overlay.offset_bottom = 145
-	top_overlay.mouse_filter  = Control.MOUSE_FILTER_IGNORE
-	app_container_waze.add_child(top_overlay)
-
-	# 3. Buscador
-	var search_margin = MarginContainer.new()
-	search_margin.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	search_margin.offset_left  = 14
-	search_margin.offset_right = -14
-	search_margin.offset_top   = 14
-	search_margin.offset_bottom= 72
-	app_container_waze.add_child(search_margin)
-
+	# Buscador redondeado amplio para toque cómodo en celular
 	search_line_edit = LineEdit.new()
 	search_line_edit.name = "SearchLineEdit"
-	search_line_edit.placeholder_text = "  🔍  Buscar destino en Nuestra Tierra..."
+	search_line_edit.custom_minimum_size = Vector2(0, 68)
+	search_line_edit.placeholder_text = "Buscar lugar o ruta..."
 	if _font: search_line_edit.add_theme_font_override("font", _font)
-	search_line_edit.add_theme_font_size_override("font_size", 22)
-	search_line_edit.add_theme_color_override("font_color", Color(0.95, 0.95, 1.0))
-	search_line_edit.add_theme_color_override("placeholder_color", Color(0.60, 0.62, 0.72, 0.80))
-
+	search_line_edit.add_theme_font_size_override("font_size", 24)
+	search_line_edit.add_theme_color_override("font_color", Color(0.95, 0.96, 0.99))
+	search_line_edit.add_theme_color_override("placeholder_color", Color(0.62, 0.68, 0.76, 0.88))
 	var sl_style = StyleBoxFlat.new()
-	sl_style.bg_color = Color(0.08, 0.09, 0.12, 0.90)
-	sl_style.border_width_left = 1; sl_style.border_width_top = 1
-	sl_style.border_width_right = 1; sl_style.border_width_bottom = 1
-	sl_style.border_color = Color(0.78, 0.81, 0.85, 0.25)
-	sl_style.corner_radius_top_left = 8; sl_style.corner_radius_top_right = 8
-	sl_style.corner_radius_bottom_left = 8; sl_style.corner_radius_bottom_right = 8
-	sl_style.content_margin_left = 18; sl_style.content_margin_top = 10; sl_style.content_margin_bottom = 10
-	sl_style.shadow_color = Color(0, 0, 0, 0.35); sl_style.shadow_size = 8
+	sl_style.bg_color = Color(0.11, 0.13, 0.17, 0.94)
+	sl_style.set_border_width_all(1)
+	sl_style.border_color = Color(0.84, 0.88, 0.94, 0.20)
+	sl_style.set_corner_radius_all(18)
+	sl_style.content_margin_left = 20; sl_style.content_margin_right = 16
+	sl_style.content_margin_top = 10; sl_style.content_margin_bottom = 10
+	var sl_focus = sl_style.duplicate() as StyleBoxFlat
+	sl_focus.border_color = C_AMBER
 	search_line_edit.add_theme_stylebox_override("normal", sl_style)
-	search_line_edit.add_theme_stylebox_override("normal", sl_style)
-	search_margin.add_child(search_line_edit)
-
+	search_line_edit.add_theme_stylebox_override("focus", sl_focus)
+	sheet_vbox.add_child(search_line_edit)
 	search_line_edit.text_changed.connect(_on_search_text_changed)
 	search_line_edit.focus_entered.connect(_show_search_dropdown)
 
-	# 3b. Barra de Filtros de Categoria (Pills horizontal)
-	var filter_scroll = ScrollContainer.new()
-	filter_scroll.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	filter_scroll.offset_left = 14
-	filter_scroll.offset_right = -14
-	filter_scroll.offset_top = 80
-	filter_scroll.offset_bottom = 135
-	filter_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	filter_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	app_container_waze.add_child(filter_scroll)
-
-	var filter_hbox = HBoxContainer.new()
-	filter_hbox.add_theme_constant_override("separation", 10)
-	filter_scroll.add_child(filter_hbox)
+	# Filtros táctiles grandes tipo chip
+	var filter_flow = HFlowContainer.new()
+	filter_flow.add_theme_constant_override("h_separation", 10)
+	filter_flow.add_theme_constant_override("v_separation", 10)
+	sheet_vbox.add_child(filter_flow)
 
 	var categories = [
-		["🌐 TODOS", "TODOS"],
-		["⛽ GASOLINERAS", "GASOLINERA"],
-		["🛠️ TALLERES", "TALLER"],
-		["🏢 SERVICIOS", "SERVICIOS"],
-		["📍 PROPIEDADES", "PROPIEDADES"]
+		["Todos", "TODOS"],
+		["Gasolineras", "GASOLINERA"],
+		["Talleres", "TALLER"],
+		["Logistica", "SERVICIOS"],
+		["Parqueos", "PROPIEDADES"]
 	]
-
 	for cat_info in categories:
 		var pill_btn = Button.new()
 		pill_btn.text = cat_info[0]
-		pill_btn.custom_minimum_size = Vector2(0, 42)
-		if _font: pill_btn.add_theme_font_override("font", _font)
-		pill_btn.add_theme_font_size_override("font_size", 16)
-		
-		var cat_key = cat_info[1]
+		pill_btn.custom_minimum_size = Vector2(0, 50)
+		pill_btn.add_theme_font_size_override("font_size", 20)
+		var cat_key: String = cat_info[1]
 		_aplicar_estilo_pill_filtro(pill_btn, active_waze_category == cat_key)
-		
+		pill_btn.set_meta("cat_key", cat_key)
 		pill_btn.pressed.connect(func():
 			active_waze_category = cat_key
 			search_dropdown_container.visible = true
 			_populate_dropdown(search_line_edit.text)
-			for child in filter_hbox.get_children():
+			for child in filter_flow.get_children():
 				if child is Button:
 					var child_cat = child.get_meta("cat_key") if child.has_meta("cat_key") else ""
 					_aplicar_estilo_pill_filtro(child, child_cat == active_waze_category)
 		)
-		pill_btn.set_meta("cat_key", cat_key)
-		filter_hbox.add_child(pill_btn)
+		filter_flow.add_child(pill_btn)
 
-	# 4. Dropdown
+	# Tarjeta de ruta activa (dentro del panel lateral)
+	var route_card = PanelContainer.new()
+	var rc_bg = StyleBoxFlat.new()
+	rc_bg.bg_color = Color(0.11, 0.13, 0.17, 0.84)
+	rc_bg.set_border_width_all(1)
+	rc_bg.border_color = Color(0.88, 0.68, 0.28, 0.35)
+	rc_bg.set_corner_radius_all(18)
+	rc_bg.set_content_margin_all(16)
+	route_card.add_theme_stylebox_override("panel", rc_bg)
+	sheet_vbox.add_child(route_card)
+
+	var route_hbox = HBoxContainer.new()
+	route_hbox.add_theme_constant_override("separation", 12)
+	route_card.add_child(route_hbox)
+
+	_waze_route_label = Label.new()
+	_waze_route_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_waze_route_label.text = "Toca un icono o busca un destino"
+	_waze_route_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_waze_route_label.add_theme_font_size_override("font_size", 22)
+	_waze_route_label.add_theme_color_override("font_color", Color(0.92, 0.94, 0.97, 0.95))
+	route_hbox.add_child(_waze_route_label)
+
+	_waze_cancel_btn = Button.new()
+	_waze_cancel_btn.text = "×"
+	_waze_cancel_btn.tooltip_text = "Cancelar ruta"
+	_waze_cancel_btn.custom_minimum_size = Vector2(50, 50)
+	_waze_cancel_btn.visible = not ruta_activa_3d.is_empty()
+	_waze_cancel_btn.add_theme_font_size_override("font_size", 28)
+	_waze_cancel_btn.add_theme_color_override("font_color", Color.WHITE)
+	var cl_style = StyleBoxFlat.new()
+	cl_style.bg_color = Color(0.68, 0.22, 0.22, 0.92)
+	cl_style.set_corner_radius_all(25)
+	_waze_cancel_btn.add_theme_stylebox_override("normal", cl_style)
+	_waze_cancel_btn.add_theme_stylebox_override("hover", cl_style)
+	_waze_cancel_btn.add_theme_stylebox_override("pressed", cl_style)
+	_waze_cancel_btn.pressed.connect(func():
+		if gps_line:
+			gps_line.clear_route()
+		if is_instance_valid(search_line_edit):
+			search_line_edit.text = ""
+		limpiar_ruta_mapa()
+	)
+	route_hbox.add_child(_waze_cancel_btn)
+
+	# Lista desplegable de lugares reales del mapa dentro de la tarjeta
 	search_dropdown_container = ScrollContainer.new()
-	search_dropdown_container.visible = false
-	search_dropdown_container.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	search_dropdown_container.offset_left  = 14
-	search_dropdown_container.offset_right = -14
-	search_dropdown_container.offset_top   = 140
-	search_dropdown_container.offset_bottom= 420
-	app_container_waze.add_child(search_dropdown_container)
-
-	var dd_bg = StyleBoxFlat.new()
-	dd_bg.bg_color = Color(0.08, 0.09, 0.12, 0.95)
-	dd_bg.border_width_left = 1; dd_bg.border_width_top = 1
-	dd_bg.border_width_right = 1; dd_bg.border_width_bottom = 1
-	dd_bg.border_color = Color(0.78, 0.81, 0.85, 0.25)
-	dd_bg.corner_radius_bottom_left = 10; dd_bg.corner_radius_bottom_right = 10
-	dd_bg.content_margin_left = 10; dd_bg.content_margin_right = 10
-	dd_bg.content_margin_top = 8; dd_bg.content_margin_bottom = 8
-	dd_bg.shadow_color = Color(0, 0, 0, 0.40); dd_bg.shadow_size = 12
-	search_dropdown_container.add_theme_stylebox_override("panel", dd_bg)
+	search_dropdown_container.visible = true
+	search_dropdown_container.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	search_dropdown_container.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sheet_vbox.add_child(search_dropdown_container)
 
 	search_dropdown_list = VBoxContainer.new()
 	search_dropdown_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	search_dropdown_list.add_theme_constant_override("separation", 6)
+	search_dropdown_list.add_theme_constant_override("separation", 10)
 	search_dropdown_container.add_child(search_dropdown_list)
 
-	# 5. Boton Re-centrar
+	# 4. Controles de zoom grandes en cápsula vertical (abajo derecha)
+	var zoom_card = PanelContainer.new()
+	zoom_card.anchor_left = 1.0; zoom_card.anchor_right = 1.0
+	zoom_card.anchor_top = 1.0; zoom_card.anchor_bottom = 1.0
+	zoom_card.offset_left = -106; zoom_card.offset_right = -22
+	zoom_card.offset_top = -296; zoom_card.offset_bottom = -126
+	var zc_st = StyleBoxFlat.new()
+	zc_st.bg_color = Color(0.065, 0.078, 0.102, 0.90)
+	zc_st.set_border_width_all(1)
+	zc_st.border_color = Color(0.84, 0.88, 0.94, 0.25)
+	zc_st.set_corner_radius_all(30)
+	zc_st.shadow_color = Color(0, 0, 0, 0.48)
+	zc_st.shadow_size = 16
+	zc_st.set_content_margin_all(6)
+	zoom_card.add_theme_stylebox_override("panel", zc_st)
+	app_container_waze.add_child(zoom_card)
+
+	var zoom_vbox = VBoxContainer.new()
+	zoom_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	zoom_vbox.add_theme_constant_override("separation", 4)
+	zoom_card.add_child(zoom_vbox)
+
+	var mk_flat_map_btn = func(txt: String, cb: Callable) -> Button:
+		var b = Button.new()
+		b.text = txt
+		b.custom_minimum_size = Vector2(70, 70)
+		b.flat = true
+		b.add_theme_font_size_override("font_size", 40)
+		b.add_theme_color_override("font_color", Color(0.96, 0.97, 0.99))
+		b.add_theme_color_override("font_hover_color", C_AMBER)
+		b.pressed.connect(cb)
+		return b
+
+	zoom_vbox.add_child(mk_flat_map_btn.call("+", func():
+		if is_instance_valid(_waze_map_view) and _waze_map_view.has_method("zoom_in"):
+			_waze_map_view.call("zoom_in")
+	))
+	var z_div = ColorRect.new()
+	z_div.color = Color(0.84, 0.88, 0.94, 0.20)
+	z_div.custom_minimum_size = Vector2(46, 1)
+	z_div.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	zoom_vbox.add_child(z_div)
+	zoom_vbox.add_child(mk_flat_map_btn.call("−", func():
+		if is_instance_valid(_waze_map_view) and _waze_map_view.has_method("zoom_out"):
+			_waze_map_view.call("zoom_out")
+	))
+
+	# Botón circular grande de centrar justo debajo de la cápsula de zoom
 	recenter_button = Button.new()
-	recenter_button.text    = " 🎯 Centrar "
-	recenter_button.visible = false
-	recenter_button.custom_minimum_size = Vector2(150, 48)
-	app_container_waze.add_child(recenter_button)
-	recenter_button.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	recenter_button.offset_bottom = -28
-	recenter_button.offset_top    = -76
-
-	var rc_style = StyleBoxFlat.new()
-	rc_style.bg_color = Color(0.08, 0.09, 0.11, 0.85)
-	rc_style.border_width_left = 1; rc_style.border_width_top = 1
-	rc_style.border_width_right = 1; rc_style.border_width_bottom = 2
-	rc_style.border_color = C_AMBER
-	rc_style.corner_radius_top_left=8;rc_style.corner_radius_top_right=8
-	rc_style.corner_radius_bottom_left=8;rc_style.corner_radius_bottom_right=8
-	rc_style.shadow_color=Color(0,0,0,0.35);rc_style.shadow_size=6
-	recenter_button.add_theme_stylebox_override("normal",  rc_style)
-	recenter_button.add_theme_stylebox_override("hover",   rc_style)
-	recenter_button.add_theme_stylebox_override("pressed", rc_style)
-	recenter_button.add_theme_font_size_override("font_size", 18)
-	recenter_button.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	recenter_button.text = "◎"
+	recenter_button.tooltip_text = "Centrar en mi ubicacion"
+	recenter_button.visible = true
+	recenter_button.anchor_left = 1.0; recenter_button.anchor_right = 1.0
+	recenter_button.anchor_top = 1.0; recenter_button.anchor_bottom = 1.0
+	recenter_button.offset_left = -106; recenter_button.offset_right = -22
+	recenter_button.offset_top = -106; recenter_button.offset_bottom = -22
+	recenter_button.add_theme_font_size_override("font_size", 38)
+	recenter_button.add_theme_color_override("font_color", C_AMBER)
+	var rc_st = StyleBoxFlat.new()
+	rc_st.bg_color = Color(0.065, 0.078, 0.102, 0.90)
+	rc_st.set_border_width_all(1)
+	rc_st.border_color = Color(0.84, 0.88, 0.94, 0.25)
+	rc_st.set_corner_radius_all(42)
+	rc_st.shadow_color = Color(0, 0, 0, 0.48)
+	rc_st.shadow_size = 16
+	var rc_hover = rc_st.duplicate() as StyleBoxFlat
+	rc_hover.border_color = C_AMBER
+	recenter_button.add_theme_stylebox_override("normal", rc_st)
+	recenter_button.add_theme_stylebox_override("hover", rc_hover)
+	recenter_button.add_theme_stylebox_override("pressed", rc_hover)
+	recenter_button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	recenter_button.pressed.connect(func():
-		follow_player_camera = true
-		recenter_button.visible = false
+		if is_instance_valid(_waze_map_view) and _waze_map_view.has_method("centrar_en_jugador"):
+			_waze_map_view.call("centrar_en_jugador")
 	)
+	app_container_waze.add_child(recenter_button)
 
-	# 6. Boton Cancelar navegacion
-	var cancel_btn = Button.new()
-	cancel_btn.text = " ✕ Cancelar "
-	cancel_btn.custom_minimum_size = Vector2(130, 44)
-	app_container_waze.add_child(cancel_btn)
-	cancel_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	cancel_btn.offset_right = -14
-	cancel_btn.offset_top   = 80
-	cancel_btn.offset_left  = -150
-	cancel_btn.offset_bottom= 124
+	# 5. Cápsula legible de coordenadas abajo a la izquierda (al lado de Atras)
+	var coords_card = PanelContainer.new()
+	coords_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	coords_card.anchor_left = 0.0; coords_card.anchor_right = 0.0
+	coords_card.anchor_top = 1.0; coords_card.anchor_bottom = 1.0
+	coords_card.offset_left = 216; coords_card.offset_right = 560
+	coords_card.offset_top = -74; coords_card.offset_bottom = -18
+	var cc_st = StyleBoxFlat.new()
+	cc_st.bg_color = Color(0.065, 0.078, 0.102, 0.88)
+	cc_st.set_border_width_all(1)
+	cc_st.border_color = Color(0.84, 0.88, 0.94, 0.22)
+	cc_st.set_corner_radius_all(28)
+	cc_st.content_margin_left = 20; cc_st.content_margin_right = 20
+	cc_st.content_margin_top = 8; cc_st.content_margin_bottom = 8
+	coords_card.add_theme_stylebox_override("panel", cc_st)
+	app_container_waze.add_child(coords_card)
 
-	var cl_style = StyleBoxFlat.new()
-	cl_style.bg_color = Color(0.24, 0.11, 0.11, 0.94)
-	cl_style.border_width_left = 1; cl_style.border_width_top = 1
-	cl_style.border_width_right = 1; cl_style.border_width_bottom = 2
-	cl_style.border_color = Color(0.78, 0.28, 0.26, 0.92)
-	cl_style.corner_radius_top_left=8;cl_style.corner_radius_top_right=8
-	cl_style.corner_radius_bottom_left=8;cl_style.corner_radius_bottom_right=8
-	cl_style.shadow_color=Color(0,0,0,0.35);cl_style.shadow_size=6
-	cancel_btn.add_theme_stylebox_override("normal",  cl_style)
-	cancel_btn.add_theme_stylebox_override("hover",   cl_style)
-	cancel_btn.add_theme_stylebox_override("pressed", cl_style)
-	cancel_btn.add_theme_font_size_override("font_size", 16)
-	cancel_btn.add_theme_color_override("font_color", Color.WHITE)
-	cancel_btn.pressed.connect(func():
-		if gps_line:
-			gps_line.clear_route()
-		search_line_edit.text = ""
-		limpiar_ruta_mapa() # Limpiar la línea 2D al cancelar
-	)
+	_waze_coords_label = Label.new()
+	_waze_coords_label.name = "CoordsLabel"
+	_waze_coords_label.text = "X 0 m · Z 0 m"
+	_waze_coords_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_waze_coords_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_waze_coords_label.add_theme_font_size_override("font_size", 22)
+	_waze_coords_label.add_theme_color_override("font_color", Color(0.88, 0.92, 0.96, 0.94))
+	coords_card.add_child(_waze_coords_label)
+
+	# Poblar lugares reales al abrir la app
+	call_deferred("_populate_dropdown", "")
+
+func _obtener_nombre_mapa_actual() -> String:
+	var tree := get_tree()
+	if tree and tree.current_scene:
+		if tree.current_scene == self:
+			return "Vista previa (sin mapa)"
+		var nom := str(tree.current_scene.name).strip_edges()
+		if not nom.is_empty():
+			return "Mapa: " + nom
+	return "Mapa activo"
+
+func _fijar_destino_gps(dest_name: String, coords: Vector3) -> void:
+	var start_pos := player.global_position if is_instance_valid(player) else Vector3.ZERO
+	if is_instance_valid(player) and player.get("_conduciendo") == true and is_instance_valid(player.get("_vehiculo_actual")):
+		var veh = player.get("_vehiculo_actual")
+		if veh is Node3D:
+			start_pos = (veh as Node3D).global_position
+
+	# 1. Intentar ruta real por TrafficNetworkManager3D / GPSManager2D
+	var ruta := PackedVector3Array()
+	var tnm = get_tree().get_first_node_in_group("traffic_network_manager") if get_tree() else null
+	if tnm and tnm.has_method("find_route_points"):
+		ruta = tnm.call("find_route_points", start_pos, coords)
+	# 2. Fallback a GPSRutaLinea (NavigationServer3D / RoadPoints)
+	if ruta.size() < 2 and gps_line and gps_line.has_method("calcular_ruta_inmediata"):
+		ruta = gps_line.call("calcular_ruta_inmediata", start_pos, coords)
+	if ruta.size() < 2:
+		ruta = PackedVector3Array([start_pos, coords])
+
+	if gps_line:
+		gps_line.set_destination(coords)
+	trazar_ruta_mapa(ruta)
+
+	if get_tree() and get_tree().root:
+		get_tree().root.set_meta("destino_gps_mapa", {"nombre": dest_name, "pos": coords})
+
+	if is_instance_valid(search_line_edit):
+		search_line_edit.text = dest_name
+		search_line_edit.release_focus()
+	if is_instance_valid(search_dropdown_container):
+		search_dropdown_container.visible = false
+
+	var dist_m := start_pos.distance_to(coords)
+	var dist_text := ("%.1f km" % (dist_m / 1000.0)) if dist_m >= 1000.0 else ("%d m" % int(dist_m))
+	if is_instance_valid(_waze_route_label):
+		_waze_route_label.text = "%s · %s" % [dest_name, dist_text]
+	if is_instance_valid(_waze_map_view) and _waze_map_view.has_method("enfocar_posicion_3d"):
+		_waze_map_view.call("enfocar_posicion_3d", coords)
+	notificar("Ruta trazada a %s (%s)" % [dest_name, dist_text], "exito")
 
 # ─── API PARA ACTUALIZAR GPS DESDE MENSAJERO.GD ──────────────────────────
 
@@ -1898,6 +1981,10 @@ func trazar_ruta_mapa(ruta_3d: PackedVector3Array) -> void:
 		_linea_gps_borde_2d.visible = true
 	if linea_gps_2d:
 		linea_gps_2d.visible = true
+	if is_instance_valid(_waze_map_view) and _waze_map_view.has_method("establecer_ruta_3d"):
+		_waze_map_view.call("establecer_ruta_3d", ruta_3d)
+	if is_instance_valid(_waze_cancel_btn):
+		_waze_cancel_btn.visible = not ruta_3d.is_empty()
 
 func limpiar_ruta_mapa() -> void:
 	ruta_activa_3d.clear()
@@ -1907,6 +1994,14 @@ func limpiar_ruta_mapa() -> void:
 	if linea_gps_2d:
 		linea_gps_2d.clear_points()
 		linea_gps_2d.visible = false
+	if is_instance_valid(_waze_map_view) and _waze_map_view.has_method("limpiar_ruta"):
+		_waze_map_view.call("limpiar_ruta")
+	if is_instance_valid(_waze_cancel_btn):
+		_waze_cancel_btn.visible = false
+	if is_instance_valid(_waze_route_label):
+		_waze_route_label.text = "Toca un icono o busca un destino"
+	if get_tree() and get_tree().root and get_tree().root.has_meta("destino_gps_mapa"):
+		get_tree().root.remove_meta("destino_gps_mapa")
 
 func _actualizar_red_vial_waze_2d() -> void:
 	if not is_open or current_app != "waze" or not is_instance_valid(minimap_camera) or not is_instance_valid(_red_vial_container):
@@ -1992,105 +2087,114 @@ func _on_search_text_changed(t: String) -> void:
 func _aplicar_estilo_pill_filtro(btn: Button, activo: bool) -> void:
 	if not is_instance_valid(btn):
 		return
-	var bg_col = Color(1.00, 0.45, 0.00, 0.90) if activo else Color(0.12, 0.14, 0.20, 0.90)
-	var text_col = Color(1.0, 1.0, 1.0) if activo else Color(0.70, 0.72, 0.82)
-	var border_col = Color(1.00, 0.60, 0.10, 1.0) if activo else Color(0.25, 0.28, 0.38, 0.60)
+	var bg_col = Color(0.88, 0.68, 0.28, 0.26) if activo else Color(0.11, 0.13, 0.17, 0.86)
+	var text_col = Color(1.0, 0.92, 0.72) if activo else Color(0.76, 0.80, 0.88)
+	var border_col = Color(0.88, 0.68, 0.28, 0.82) if activo else Color(0.84, 0.88, 0.94, 0.14)
 
 	btn.add_theme_color_override("font_color", text_col)
 	btn.add_theme_color_override("font_hover_color", Color.WHITE)
 
 	var st = StyleBoxFlat.new()
 	st.bg_color = bg_col
-	st.border_width_left = 2; st.border_width_top = 2
-	st.border_width_right = 2; st.border_width_bottom = 2
+	st.set_border_width_all(1)
 	st.border_color = border_col
-	st.corner_radius_top_left = 16; st.corner_radius_top_right = 16
-	st.corner_radius_bottom_left = 16; st.corner_radius_bottom_right = 16
-	st.content_margin_left = 14; st.content_margin_right = 14
-	st.content_margin_top = 6; st.content_margin_bottom = 6
+	st.set_corner_radius_all(16)
+	st.content_margin_left = 12; st.content_margin_right = 12
+	st.content_margin_top = 4; st.content_margin_bottom = 4
 	btn.add_theme_stylebox_override("normal", st)
 
 	var h_st = st.duplicate() as StyleBoxFlat
-	h_st.bg_color = Color(1.00, 0.50, 0.10, 1.0) if activo else Color(0.18, 0.22, 0.32, 0.95)
+	h_st.bg_color = Color(0.88, 0.68, 0.28, 0.36) if activo else Color(0.16, 0.19, 0.25, 0.92)
 	btn.add_theme_stylebox_override("hover", h_st)
 	btn.add_theme_stylebox_override("pressed", st)
 	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 
 func _populate_dropdown(filter: String) -> void:
-	# Buscar si existe CasaSpawnPoint en la escena actual para registrar "Casa" en el GPS
-	var spawn_casa = get_tree().current_scene.find_child("CasaSpawnPoint", true, false) if get_tree() and get_tree().current_scene else null
-	if not spawn_casa and get_tree() and get_tree().current_scene:
-		# Fallback por si acaso find_child no la detecta
-		for child in get_tree().current_scene.get_children():
-			if child.name.begins_with("CasaSpawnPoint") or child.get_script() and child.get_script().get_global_name() == "CasaSpawnPoint":
-				spawn_casa = child
-				break
-	if spawn_casa:
-		destinations["📍 Casa / Residencia"] = spawn_casa.global_position
-
 	for c in search_dropdown_list.get_children():
 		c.queue_free()
-	var q = filter.to_lower().strip_edges()
-	for dest_name in destinations.keys():
-		# Filtrado por Categoria activa pill
+
+	# Recolectar los POIs REALES del mapa actual desde GPSMapView2D
+	var items: Array[Dictionary] = []
+	if is_instance_valid(_waze_map_view) and _waze_map_view.has_method("obtener_pois"):
+		for poi in _waze_map_view.call("obtener_pois"):
+			if poi is Dictionary and poi.has("pos_3d"):
+				items.append(poi)
+
+	# Si no hay POIs escaneados aún, forzar reescaneo inmediato
+	if items.is_empty() and is_instance_valid(_waze_map_view) and _waze_map_view.has_method("forzar_reescaneo"):
+		_waze_map_view.call("forzar_reescaneo")
+		for poi in _waze_map_view.call("obtener_pois"):
+			if poi is Dictionary and poi.has("pos_3d"):
+				items.append(poi)
+
+	var ref_pos := player.global_position if is_instance_valid(player) else Vector3.ZERO
+	var q := filter.to_lower().strip_edges()
+
+	# Ordenar por cercanía al jugador
+	items.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return ref_pos.distance_squared_to(a["pos_3d"] as Vector3) < ref_pos.distance_squared_to(b["pos_3d"] as Vector3)
+	)
+
+	var agregados := 0
+	for poi in items:
+		var tipo: String = str(poi.get("tipo", "")).to_lower()
+		var etiqueta: String = str(poi.get("etiqueta", "Destino"))
+		var coords: Vector3 = poi["pos_3d"] as Vector3
+
 		if active_waze_category != "TODOS":
-			var matches_cat = false
-			if active_waze_category == "GASOLINERA" and ("gasolina" in dest_name.to_lower() or "⛽" in dest_name):
+			var matches_cat := false
+			if active_waze_category == "GASOLINERA" and tipo == "gasolinera":
 				matches_cat = true
-			elif active_waze_category == "TALLER" and ("taller" in dest_name.to_lower() or "🛠️" in dest_name or "🛞" in dest_name):
+			elif active_waze_category == "TALLER" and tipo == "mecanico":
 				matches_cat = true
-			elif active_waze_category == "SERVICIOS" and ("hospital" in dest_name.to_lower() or "policia" in dest_name.to_lower() or "banco" in dest_name.to_lower() or "concesionario" in dest_name.to_lower() or "academia" in dest_name.to_lower() or "mensajeria" in dest_name.to_lower() or "mercado" in dest_name.to_lower()):
+			elif active_waze_category == "SERVICIOS" and tipo in ["mensajeria", "carga", "descarga", "alquiler_trailer"]:
 				matches_cat = true
-			elif active_waze_category == "PROPIEDADES" and ("casa" in dest_name.to_lower() or "residencia" in dest_name.to_lower() or "📍" in dest_name):
+			elif active_waze_category == "PROPIEDADES" and tipo == "estacionamiento":
 				matches_cat = true
-				
 			if not matches_cat:
 				continue
 
-		# Filtrado por búsqueda de texto
-		if q != "" and not dest_name.to_lower().contains(q):
+		if q != "" and not etiqueta.to_lower().contains(q) and not tipo.contains(q):
 			continue
+
+		var dist_m := ref_pos.distance_to(coords)
+		var dist_str := ("%.1f km" % (dist_m / 1000.0)) if dist_m >= 1000.0 else ("%d m" % int(dist_m))
+
 		var btn = Button.new()
-		btn.text = dest_name
+		btn.text = "%s   ·   %s" % [etiqueta, dist_str]
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.custom_minimum_size = Vector2(0, 56)
-		btn.add_theme_font_size_override("font_size", 20)
-		btn.add_theme_color_override("font_color", Color(0.95, 0.95, 1.0))
+		btn.custom_minimum_size = Vector2(0, 68)
+		btn.add_theme_font_size_override("font_size", 22)
+		btn.add_theme_color_override("font_color", Color(0.95, 0.96, 0.99))
 		if _font: btn.add_theme_font_override("font", _font)
 
 		var s = StyleBoxFlat.new()
-		s.bg_color = Color(0.10, 0.12, 0.18, 0.95) # Dark glassmorphic surface
-		s.border_width_left = 2; s.border_width_top = 2
-		s.border_width_right = 2; s.border_width_bottom = 2
-		s.border_color = Color(0.20, 0.60, 1.00, 0.40) # Neon blue border
-		s.content_margin_left = 18; s.content_margin_top = 10; s.content_margin_bottom = 10
-		s.corner_radius_top_left = 12; s.corner_radius_top_right = 12
-		s.corner_radius_bottom_left = 12; s.corner_radius_bottom_right = 12
+		s.bg_color = Color(0.10, 0.12, 0.17, 0.94)
+		s.set_border_width_all(1)
+		s.border_color = Color(0.84, 0.88, 0.94, 0.18)
+		s.content_margin_left = 20; s.content_margin_top = 12; s.content_margin_bottom = 12
+		s.set_corner_radius_all(14)
 		btn.add_theme_stylebox_override("normal", s)
 
 		var sh = s.duplicate() as StyleBoxFlat
-		sh.bg_color = Color(0.18, 0.24, 0.38, 0.98)
-		sh.border_color = Color(1.00, 0.45, 0.00, 0.90) # Orange neon hover
+		sh.bg_color = Color(0.16, 0.20, 0.28, 0.98)
+		sh.border_color = C_AMBER
 		btn.add_theme_stylebox_override("hover", sh)
-
-		var coords = destinations[dest_name]
-		btn.pressed.connect(func():
-			if gps_line:
-				gps_line.set_destination(coords)
-			search_line_edit.text = dest_name
-			search_dropdown_container.visible = false
-			search_line_edit.release_focus()
-			
-			# Calcular distancia estimada en metros/km para feedback inmediato
-			var check_pos = player.global_position if is_instance_valid(player) else Vector3.ZERO
-			var dist_m = check_pos.distance_to(coords)
-			var dist_text = " (%.1f km)" % (dist_m / 1000.0) if dist_m >= 1000.0 else " (%d m)" % int(dist_m)
-			notificar("🗺️ Ruta calculada a " + dest_name + dist_text, "exito")
-		)
+		btn.pressed.connect(func(): _fijar_destino_gps(etiqueta, coords))
 		search_dropdown_list.add_child(btn)
+		agregados += 1
+
+	if agregados == 0:
+		var empty_lbl = Label.new()
+		empty_lbl.text = "No se encontraron lugares en este mapa."
+		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		empty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty_lbl.add_theme_font_size_override("font_size", 20)
+		empty_lbl.add_theme_color_override("font_color", Color(0.72, 0.76, 0.84, 0.90))
+		search_dropdown_list.add_child(empty_lbl)
 
 func _input(event: InputEvent) -> void:
-	if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_ESCAPE or event.keycode == KEY_TAB)):
+	if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_ESCAPE or (event.keycode == KEY_TAB and current_app != "videos"))):
 		if not is_open and Time.get_ticks_msec() - _ready_msec < 500:
 			return
 		toggle_phone()
@@ -2101,8 +2205,6 @@ func _input(event: InputEvent) -> void:
 		# Jamás procesar la barra espaciadora en el Celular/Tableta (reservada para el salto del jugador)
 		if is_instance_valid(open_button) and open_button.has_focus():
 			open_button.release_focus()
-		if is_instance_valid(charger_hud_button) and charger_hud_button.has_focus():
-			charger_hud_button.release_focus()
 		return
 
 	if event is InputEventScreenTouch and event.pressed:
@@ -2110,6 +2212,118 @@ func _input(event: InputEvent) -> void:
 			if not search_dropdown_container.get_global_rect().has_point(event.position) and \
 			   not search_line_edit.get_global_rect().has_point(event.position):
 				search_dropdown_container.visible = false
+
+	# ─── Gestos táctiles y de mouse estilo iPad Pro ───────────────────────────
+	if not is_open or Engine.is_editor_hint() or not is_instance_valid(phone_frame):
+		return
+
+	var is_press := false
+	var is_release := false
+	var is_drag := false
+	var ev_pos := Vector2.ZERO
+	if event is InputEventScreenTouch:
+		is_press = event.pressed
+		is_release = not event.pressed
+		ev_pos = event.position
+	elif event is InputEventScreenDrag:
+		is_drag = true
+		ev_pos = event.position
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		is_press = event.pressed
+		is_release = not event.pressed
+		ev_pos = event.position
+	elif event is InputEventMouseMotion and _gesture_active:
+		is_drag = true
+		ev_pos = event.position
+
+	if is_press:
+		# Si se tocó directamente el botón HUD de abrir/cerrar, dejar que el botón maneje su propio toggle
+		if is_instance_valid(open_button) and open_button.visible and open_button.get_global_rect().has_point(ev_pos):
+			return
+
+		var frame_rect: Rect2 = phone_frame.get_global_rect()
+		# 1. Tocar fuera de la tableta → cerrar (salvo misiones en pantalla completa o Play NT/WebView)
+		if current_app != "missions" and current_app != "videos" and not frame_rect.has_point(ev_pos):
+			if _cc_open:
+				_toggle_control_center(false)
+			else:
+				close_phone()
+			get_viewport().set_input_as_handled()
+			return
+
+		# 2. Cerrar Centro de Control al tocar fuera de él
+		if _cc_open and is_instance_valid(_control_center) and not _control_center.get_global_rect().has_point(ev_pos):
+			_toggle_control_center(false)
+
+		# 3. Detectar inicio de gesto en bordes de la pantalla
+		var scr_rect: Rect2 = screen_panel.get_global_rect() if is_instance_valid(screen_panel) else frame_rect
+		_gesture_active = false
+		_gesture_type = ""
+		_gesture_triggered = false
+		_gesture_start_pos = ev_pos
+		_gesture_last_pos = ev_pos
+		_gesture_start_msec = Time.get_ticks_msec()
+		_gesture_base_frame_pos = phone_frame.position
+
+		if ev_pos.y >= frame_rect.end.y - 54.0 and ev_pos.x >= scr_rect.position.x + scr_rect.size.x * 0.22 and ev_pos.x <= scr_rect.end.x - scr_rect.size.x * 0.22:
+			_gesture_active = true
+			_gesture_type = "home_up"
+		elif current_app != "home" and current_app != "missions" and ev_pos.x <= scr_rect.position.x + 48.0 and ev_pos.y >= scr_rect.position.y + 60.0 and ev_pos.y <= scr_rect.end.y - 60.0:
+			_gesture_active = true
+			_gesture_type = "back_right"
+		elif ev_pos.y <= scr_rect.position.y + 52.0 and ev_pos.x >= scr_rect.end.x - scr_rect.size.x * 0.36:
+			_gesture_active = true
+			_gesture_type = "cc_down"
+
+	elif is_drag and _gesture_active:
+		_gesture_last_pos = ev_pos
+		var delta_vec: Vector2 = ev_pos - _gesture_start_pos
+		if _gesture_type == "home_up":
+			# Feedback físico tipo iPadOS al arrastrar el indicador inferior hacia arriba
+			var pull_up: float = clamp(-delta_vec.y, 0.0, 140.0)
+			var ratio: float = pull_up / 140.0
+			phone_frame.position.y = _gesture_base_frame_pos.y - pull_up * 0.28
+			phone_frame.scale = Vector2.ONE * lerp(1.0, 0.94, ratio)
+			if is_instance_valid(_swipe_bar_node):
+				_swipe_bar_node.modulate = Color(1.0, 0.90, 0.65, 0.95) if pull_up > 56.0 else Color.WHITE
+			if pull_up > 68.0 and not _gesture_triggered:
+				_gesture_triggered = true
+				_show_gesture_hint("Inicio" if current_app != "home" else "Cerrar tableta")
+		elif _gesture_type == "cc_down" and delta_vec.y > 46.0 and not _gesture_triggered:
+			_gesture_triggered = true
+			_toggle_control_center(true)
+			_show_gesture_hint("Centro de Control")
+			_gesture_active = false
+		elif _gesture_type == "back_right" and delta_vec.x > 68.0 and not _gesture_triggered:
+			_gesture_triggered = true
+			_show_gesture_hint("‹ Atrás")
+			_on_tablet_back_pressed()
+			_gesture_active = false
+
+	elif is_release and _gesture_active:
+		var delta_vec: Vector2 = _gesture_last_pos - _gesture_start_pos
+		var elapsed_ms: int = Time.get_ticks_msec() - _gesture_start_msec
+		var gtype: String = _gesture_type
+		_gesture_active = false
+		_gesture_type = ""
+		if is_instance_valid(_swipe_bar_node):
+			_swipe_bar_node.modulate = Color.WHITE
+
+		if gtype == "home_up":
+			# Restaurar posición y escala con rebote suave
+			var tw_reset = create_tween().set_parallel(true)
+			tw_reset.tween_property(phone_frame, "position:y", _gesture_base_frame_pos.y, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			tw_reset.tween_property(phone_frame, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+			var es_swipe_arriba: bool = (-delta_vec.y >= 56.0)
+			var es_tap_barra: bool = (abs(delta_vec.y) < 18.0 and abs(delta_vec.x) < 36.0 and elapsed_ms < 280)
+			if es_swipe_arriba:
+				if current_app != "home":
+					_switch_app("home")
+				else:
+					close_phone()
+			elif es_tap_barra and current_app != "home":
+				_switch_app("home")
 
 var bank_transactions: Array = [
 	{"type": "in", "desc": "Bono de Bienvenida Banco", "amount": 150000, "date": "Hoy"},
@@ -4280,7 +4494,7 @@ func _format_time(secs: float) -> String:
 	return "%d:%02d" % [m, s]
 
 # ═════════════════════════════════════════════════════════════════════════════
-#  APP: GARAGE / TALLER
+#  APP: GARAGE -> AUXILIO MECANICO 24/7 (Estilo iPad Pro minimalista)
 # ═════════════════════════════════════════════════════════════════════════════
 func _setup_app_garage(_parent: Control) -> void:
 	if not app_container_garage:
@@ -4288,104 +4502,201 @@ func _setup_app_garage(_parent: Control) -> void:
 	for child in app_container_garage.get_children():
 		child.queue_free()
 
-	var root = VBoxContainer.new()
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.add_theme_constant_override("separation", 0)
-	app_container_garage.add_child(root)
+	# Fondo carbón uniforme y descansado (sin resplandores saturados)
+	var bg := ColorRect.new()
+	bg.color = Color(0.05, 0.055, 0.068, 1.0)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_STOP
+	app_container_garage.add_child(bg)
 
-	var hdr = _make_app_header("Garage 🔧", C_ORANGE, "⬅ Home", func(): _switch_app("home"))
+	var margin := MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 44)
+	margin.add_theme_constant_override("margin_right", 44)
+	margin.add_theme_constant_override("margin_top", 28)
+	margin.add_theme_constant_override("margin_bottom", 92)
+	app_container_garage.add_child(margin)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 26)
+	margin.add_child(root)
+
+	var desc_font: FontFile = load("res://recursos/fonts/creato_display/CreatoDisplay-Medium.otf") as FontFile
+
+	# Cabecera sobria estilo iPadOS
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 20)
 	root.add_child(hdr)
 
-	var scroll = ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	root.add_child(scroll)
+	var ico := TextureRect.new()
+	ico.texture = load("res://recursos/iconos app/app_garaje.svg") as Texture2D
+	ico.custom_minimum_size = Vector2(80, 80)
+	ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	hdr.add_child(ico)
 
-	var vbox = VBoxContainer.new()
-	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vbox.add_theme_constant_override("separation", 12)
-	scroll.add_child(vbox)
+	var title_box := VBoxContainer.new()
+	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_box.add_theme_constant_override("separation", 2)
+	hdr.add_child(title_box)
 
-	var margin = MarginContainer.new()
-	margin.add_theme_constant_override("margin_left",  20)
-	margin.add_theme_constant_override("margin_right", 20)
-	margin.add_theme_constant_override("margin_top",   16)
-	vbox.add_child(margin)
+	var title_lbl := Label.new()
+	title_lbl.text = "Auxilio Mecanico"
+	title_lbl.add_theme_font_size_override("font_size", 40)
+	title_lbl.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 0.98))
+	if _font: title_lbl.add_theme_font_override("font", _font)
+	title_box.add_child(title_lbl)
 
-	var inner = VBoxContainer.new()
-	inner.add_theme_constant_override("separation", 12)
-	margin.add_child(inner)
+	var sub_lbl := Label.new()
+	sub_lbl.text = "Asistencia en carretera 24/7"
+	sub_lbl.add_theme_font_size_override("font_size", 22)
+	sub_lbl.add_theme_color_override("font_color", Color(0.64, 0.69, 0.76, 0.92))
+	if desc_font: sub_lbl.add_theme_font_override("font", desc_font)
+	title_box.add_child(sub_lbl)
 
-	var services = [
-		["🛠️", "Auxilio Vial 24/7",    "Combustible, llantas, grúa y rescate", C_ORANGE, func(): _abrir_panel_asistencia_mecanica()],
-		["🔩", "Mecanico General",     "Motor, inyección, frenos y transmisión", C_ACCENT, func(): _abrir_panel_asistencia_mecanica()],
-		["🚚", "Sacar Trailer",        "Generar remolque detrás de tu camión",  C_AMBER, func(): _sacar_trailer_rapido()],
-		["🎨", "Pintura Custom",       "Color de carrocería y acabado (Online)", C_ACCENT2, func(): _abrir_modal_personalizacion_rapida()],
-		["💡", "Luces y Neon",         "Neones inferiores sincronizados",        C_YELLOW, func(): _abrir_modal_personalizacion_rapida()],
-		["🏠", "Volver al Spawn",      "Devolver jugador y vehículo al inicio",  C_GREEN, func(): _volver_al_spawn_rapido()],
-		["🏎️", "Rendimiento",          "Turbo, escape y suspensión",          C_RED, Callable()],
-		["🧼", "Lavado Premium",       "Detailing completo del vehículo",     C_GREEN, Callable()],
+	# Cuadrícula 2x2 limpia (misma paleta monocromática + acento ámbar único)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 20)
+	grid.add_theme_constant_override("v_separation", 20)
+	root.add_child(grid)
+
+	var opciones := [
+		{
+			"tipo": ServicioMecanicoCarretera.TipoServicio.COMBUSTIBLE,
+			"icono": "res://recursos/iconos app/auxilio/ico_combustible.svg",
+			"titulo": "Combustible 140 L",
+			"desc": "Diesel o gasolina directo al tanque en carretera.",
+			"tarifa": 60000
+		},
+		{
+			"tipo": ServicioMecanicoCarretera.TipoServicio.PINCHAZO,
+			"icono": "res://recursos/iconos app/auxilio/ico_llanta.svg",
+			"titulo": "Cambio de Llanta",
+			"desc": "Montaje con gato hidraulico y calibracion a 110 PSI.",
+			"tarifa": 85000
+		},
+		{
+			"tipo": ServicioMecanicoCarretera.TipoServicio.AVERIA_MECANICA,
+			"icono": "res://recursos/iconos app/auxilio/ico_motor.svg",
+			"titulo": "Averia Mecanica",
+			"desc": "Diagnostico de inyeccion, motor y temperatura.",
+			"tarifa": 120000
+		},
+		{
+			"tipo": ServicioMecanicoCarretera.TipoServicio.DESVOLCAR_RESCATE,
+			"icono": "res://recursos/iconos app/auxilio/ico_grua.svg",
+			"titulo": "Grua y Winche",
+			"desc": "Rescate pesado y desvolcado si saliste de la via.",
+			"tarifa": 150000
+		}
 	]
 
-	for svc in services:
-		var row = _make_garage_item(svc[0], svc[1], svc[2], svc[3], svc[4])
-		inner.add_child(row)
+	for opc in opciones:
+		var tipo_svc = opc["tipo"]
+		grid.add_child(_make_garage_item(
+			str(opc["icono"]),
+			str(opc["titulo"]),
+			str(opc["desc"]),
+			int(opc["tarifa"]),
+			func():
+				close_phone()
+				ServicioMecanicoCarretera.solicitar_servicio(tipo_svc)
+		))
 
-func _make_garage_item(icon: String, name_: String, desc: String, color: Color, action: Callable = Callable()) -> Control:
-	var card = Panel.new()
-	card.custom_minimum_size = Vector2(0, 82)
-	var st = StyleBoxFlat.new()
-	st.bg_color = Color(0.08, 0.09, 0.12, 0.85)
-	st.corner_radius_top_left=8;st.corner_radius_top_right=8
-	st.corner_radius_bottom_left=8;st.corner_radius_bottom_right=8
-	st.border_width_left=3;st.border_width_top=1
-	st.border_width_right=1;st.border_width_bottom=1
-	st.border_color = Color(0.78, 0.81, 0.85, 0.20)
-	st.shadow_color = Color(0, 0, 0, 0.35); st.shadow_size = 5
+func _make_garage_item(icon_path: String, name_: String, desc: String, tarifa: int = 0, action: Callable = Callable()) -> Control:
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.095, 0.105, 0.125, 0.90)
+	st.set_border_width_all(1)
+	st.border_color = Color(0.84, 0.88, 0.94, 0.14)
+	st.set_corner_radius_all(26)
+	st.shadow_color = Color(0, 0, 0, 0.34)
+	st.shadow_size = 14
+	st.shadow_offset = Vector2(0, 4)
+	st.set_content_margin_all(26)
 	card.add_theme_stylebox_override("panel", st)
 
-	var hbox = HBoxContainer.new()
-	hbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	hbox.add_theme_constant_override("separation", 14)
-	card.add_child(hbox)
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 16)
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(vbox)
 
-	var pad = MarginContainer.new()
-	pad.add_theme_constant_override("margin_left",  14)
-	pad.add_theme_constant_override("margin_right", 0)
-	pad.add_theme_constant_override("margin_top",   10)
-	pad.add_theme_constant_override("margin_bottom",10)
-	hbox.add_child(pad)
+	var desc_font: FontFile = load("res://recursos/fonts/creato_display/CreatoDisplay-Medium.otf") as FontFile
 
-	var icon_lbl = Label.new()
-	icon_lbl.text = icon
-	icon_lbl.add_theme_font_size_override("font_size", 34)
-	pad.add_child(icon_lbl)
+	# Fila superior: Icono SVG grande + Título y Precio
+	var top_row := HBoxContainer.new()
+	top_row.add_theme_constant_override("separation", 22)
+	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(top_row)
 
-	var text_vbox = VBoxContainer.new()
-	text_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	text_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	var title_lbl = Label.new()
+	var ico_rect := TextureRect.new()
+	ico_rect.texture = load(icon_path) as Texture2D
+	ico_rect.custom_minimum_size = Vector2(116, 116)
+	ico_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ico_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	ico_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_row.add_child(ico_rect)
+
+	var title_vbox := VBoxContainer.new()
+	title_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_vbox.add_theme_constant_override("separation", 4)
+	title_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_row.add_child(title_vbox)
+
+	var title_lbl := Label.new()
 	title_lbl.text = name_
-	title_lbl.add_theme_font_size_override("font_size", 20)
-	title_lbl.add_theme_color_override("font_color", C_TEXT)
-	var desc_lbl = Label.new()
-	desc_lbl.text = desc
-	desc_lbl.add_theme_font_size_override("font_size", 18)
-	desc_lbl.add_theme_color_override("font_color", C_TEXT_DIM)
-	text_vbox.add_child(title_lbl)
-	text_vbox.add_child(desc_lbl)
-	hbox.add_child(text_vbox)
+	title_lbl.add_theme_font_size_override("font_size", 28)
+	title_lbl.add_theme_color_override("font_color", Color(0.96, 0.97, 0.99, 0.98))
+	if _font: title_lbl.add_theme_font_override("font", _font)
+	title_vbox.add_child(title_lbl)
 
-	var arrow = Label.new()
-	arrow.text = "›"
-	arrow.add_theme_font_size_override("font_size", 32)
-	arrow.add_theme_color_override("font_color", color)
-	var arrow_m = MarginContainer.new()
-	arrow_m.add_theme_constant_override("margin_right", 14)
-	arrow_m.add_child(arrow)
-	hbox.add_child(arrow_m)
+	var price_lbl := Label.new()
+	price_lbl.text = _formatear_pesos_colombianos(tarifa)
+	price_lbl.add_theme_font_size_override("font_size", 22)
+	price_lbl.add_theme_color_override("font_color", C_AMBER)
+	if _font: price_lbl.add_theme_font_override("font", _font)
+	title_vbox.add_child(price_lbl)
+
+	var desc_lbl := Label.new()
+	desc_lbl.text = desc
+	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	desc_lbl.add_theme_font_size_override("font_size", 24)
+	desc_lbl.add_theme_color_override("font_color", Color(0.74, 0.78, 0.84, 0.94))
+	if desc_font: desc_lbl.add_theme_font_override("font", desc_font)
+	vbox.add_child(desc_lbl)
+
+	# Botón pill discreto estilo iPadOS
+	var cta := PanelContainer.new()
+	cta.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	cta.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var cta_st := StyleBoxFlat.new()
+	cta_st.bg_color = Color(0.88, 0.68, 0.28, 0.16)
+	cta_st.set_border_width_all(1)
+	cta_st.border_color = Color(0.88, 0.68, 0.28, 0.50)
+	cta_st.set_corner_radius_all(20)
+	cta_st.content_margin_left = 26; cta_st.content_margin_right = 26
+	cta_st.content_margin_top = 10; cta_st.content_margin_bottom = 10
+	cta.add_theme_stylebox_override("panel", cta_st)
+	vbox.add_child(cta)
+
+	var cta_lbl := Label.new()
+	cta_lbl.text = "Solicitar  ›"
+	cta_lbl.add_theme_font_size_override("font_size", 20)
+	cta_lbl.add_theme_color_override("font_color", Color(0.98, 0.90, 0.72))
+	if _font: cta_lbl.add_theme_font_override("font", _font)
+	cta.add_child(cta_lbl)
 
 	if action.is_valid():
-		var click_btn = Button.new()
+		var click_btn := Button.new()
 		click_btn.flat = true
 		click_btn.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		click_btn.focus_mode = Control.FOCUS_NONE
@@ -4393,9 +4704,9 @@ func _make_garage_item(icon: String, name_: String, desc: String, color: Color, 
 		click_btn.pressed.connect(action)
 		card.add_child(click_btn)
 		click_btn.mouse_entered.connect(func():
-			var sh = st.duplicate() as StyleBoxFlat
-			sh.bg_color = Color(0.12, 0.14, 0.18, 0.95)
-			sh.border_color = color
+			var sh := st.duplicate() as StyleBoxFlat
+			sh.bg_color = Color(0.135, 0.148, 0.175, 0.96)
+			sh.border_color = Color(0.88, 0.68, 0.28, 0.55)
 			card.add_theme_stylebox_override("panel", sh)
 		)
 		click_btn.mouse_exited.connect(func():
@@ -5160,11 +5471,11 @@ func _show_app_splash(app_name: String) -> void:
 		splash_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		
 		var sp_style = StyleBoxFlat.new()
-		sp_style.bg_color = Color(0.98, 0.98, 0.99)
-		sp_style.corner_radius_top_left = 20
-		sp_style.corner_radius_top_right = 20
-		sp_style.corner_radius_bottom_left = 20
-		sp_style.corner_radius_bottom_right = 20
+		sp_style.bg_color = Color(0.055, 0.062, 0.078, 0.96)
+		sp_style.corner_radius_top_left = 24
+		sp_style.corner_radius_top_right = 24
+		sp_style.corner_radius_bottom_left = 24
+		sp_style.corner_radius_bottom_right = 24
 		splash_screen.add_theme_stylebox_override("panel", sp_style)
 		
 		var center = CenterContainer.new()
@@ -5178,7 +5489,7 @@ func _show_app_splash(app_name: String) -> void:
 		
 		logo_rect = TextureRect.new()
 		logo_rect.name = "LogoRect"
-		logo_rect.custom_minimum_size = Vector2(120, 120)
+		logo_rect.custom_minimum_size = Vector2(132, 132)
 		logo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		logo_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		logo_box.add_child(logo_rect)
@@ -5194,14 +5505,18 @@ func _show_app_splash(app_name: String) -> void:
 		app_title.name = "AppTitle"
 		app_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		app_title.add_theme_font_size_override("font_size", 22)
-		app_title.add_theme_color_override("font_color", Color(0.48, 0.50, 0.58))
+		app_title.add_theme_color_override("font_color", Color(0.86, 0.89, 0.94, 0.92))
 		if _font:
 			app_title.add_theme_font_override("font", _font)
 		logo_box.add_child(app_title)
 
 	screen_panel.move_child(splash_screen, screen_panel.get_child_count() - 1)
+	if is_instance_valid(_control_center):
+		screen_panel.move_child(_control_center, screen_panel.get_child_count() - 1)
 	splash_screen.visible = true
 	splash_screen.modulate.a = 1.0
+	splash_screen.pivot_offset = splash_screen.size * 0.5
+	splash_screen.scale = Vector2(0.92, 0.92)
 
 	logo_rect = splash_screen.find_child("LogoRect", true, false) as TextureRect
 	logo_emoji = splash_screen.find_child("LogoEmoji", true, false) as Label
@@ -5216,36 +5531,36 @@ func _show_app_splash(app_name: String) -> void:
 	
 	match app_name:
 		"waze":
-			app_icon = "res://recursos/iconos app/app_mapa.png"
-			app_label = "WAZE GPS"
+			app_icon = "res://recursos/iconos app/app_mapa.svg"
+			app_label = "GPS WAZE"
 		"bank":
-			app_icon = "res://recursos/iconos app/app_banco.png"
-			app_label = "BANCO"
+			app_icon = "res://recursos/iconos app/app_banco.svg"
+			app_label = "BANCO NT"
 		"fletes":
-			app_icon = "🚛"
+			app_icon = "res://recursos/iconos app/app_fletes.svg"
 			app_label = "FLETES NT"
 			emoji_color = NEQUI_BLUE_PRIMARY
 		"music":
-			app_icon = "res://recursos/iconos app/app_musica.png"
+			app_icon = "res://recursos/iconos app/app_musica.svg"
 			app_label = "NT MUSICA"
 		"garage":
-			app_icon = "🔧"
+			app_icon = "res://recursos/iconos app/app_garaje.svg"
 			app_label = "GARAGE"
 			emoji_color = C_ORANGE
 		"jobs":
-			app_icon = "🪪"
+			app_icon = "res://recursos/iconos app/app_fletes.svg"
 			app_label = "TRABAJOS Y LICENCIAS"
 			emoji_color = Color(0.12, 0.64, 0.88)
 		"missions":
-			app_icon = "🎯"
+			app_icon = "res://recursos/iconos app/app_misiones.svg"
 			app_label = "MISIONES"
-			emoji_color = Color(1.0, 0.78, 0.10)
+			emoji_color = C_AMBER
 		"soporte":
-			app_icon = "🎧"
+			app_icon = "res://recursos/iconos app/app_soporte.svg"
 			app_label = "SOPORTE EN VIVO"
 			emoji_color = Color(1.0, 0.45, 0.0)
 		"settings":
-			app_icon = "res://recursos/iconos app/app_ajustes.png"
+			app_icon = "res://recursos/iconos app/app_ajustes.svg"
 			app_label = "AJUSTES"
 		"drone":
 			app_icon = "res://recursos/iconos app/app_dron.svg"
@@ -5253,6 +5568,9 @@ func _show_app_splash(app_name: String) -> void:
 		"gallery":
 			app_icon = "res://recursos/iconos app/app_galeria.svg"
 			app_label = "GALERIA AEREA"
+		"videos":
+			app_icon = "res://recursos/iconos app/app_videos.svg"
+			app_label = "PLAY NT"
 			
 	if app_title: app_title.text = app_label
 	
@@ -5267,8 +5585,9 @@ func _show_app_splash(app_name: String) -> void:
 			logo_emoji.visible = true
 		
 	var tw = create_tween()
-	tw.tween_interval(0.35) 
-	tw.tween_property(splash_screen, "modulate:a", 0.0, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(splash_screen, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(0.12)
+	tw.tween_property(splash_screen, "modulate:a", 0.0, 0.20).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.tween_callback(func(): splash_screen.visible = false)
 
 func _update_app_visibility() -> void:
@@ -5302,12 +5621,24 @@ func _update_app_visibility() -> void:
 		app_container_gallery.mouse_filter = Control.MOUSE_FILTER_STOP if app_container_gallery.visible else Control.MOUSE_FILTER_IGNORE
 		if app_container_gallery.visible and app_container_gallery.has_method("actualizar_galeria"):
 			app_container_gallery.call("actualizar_galeria")
+	if app_container_videos:
+		app_container_videos.visible = tablet_activa and (current_app == "videos")
+		app_container_videos.mouse_filter = Control.MOUSE_FILTER_STOP if app_container_videos.visible else Control.MOUSE_FILTER_IGNORE
 
 	if is_instance_valid(phone_frame):
 		phone_frame.visible = tablet_activa and (current_app != "missions")
+	if is_instance_valid(_back_pill_btn):
+		_back_pill_btn.visible = tablet_activa and (current_app != "home") and (current_app != "missions")
+	if current_app == "home" and is_instance_valid(_home_money_label) and not Engine.is_editor_hint() and DatosUsuario:
+		_home_money_label.text = _formatear_pesos_colombianos(int(DatosUsuario.dinero))
 
 	_actualizar_material_carreteras(current_app == "waze")
 	_actualizar_minimap_viewport_state()
+	if current_app == "waze" and is_instance_valid(_waze_map_view):
+		if _waze_map_view.has_method("forzar_reescaneo"):
+			_waze_map_view.call("forzar_reescaneo")
+		if is_instance_valid(_waze_map_name_label):
+			_waze_map_name_label.text = _obtener_nombre_mapa_actual()
 
 	if current_app == "bank" and DatosUsuario:
 		if bank_money_label:    bank_money_label.text    = _formatear_pesos_colombianos(DatosUsuario.dinero)
@@ -5328,25 +5659,26 @@ func open_phone() -> void:
 	is_open = true
 	get_tree().paused = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if is_instance_valid(_tablet_backdrop):
+		_tablet_backdrop.visible = true
+		_tablet_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+		var tw_bg = create_tween()
+		tw_bg.tween_property(_tablet_backdrop, "modulate:a", 1.0, 0.24).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	if is_instance_valid(phone_frame):
 		phone_frame.mouse_filter = Control.MOUSE_FILTER_STOP
 		phone_frame.visible = true
 		_actualizar_posicion_tableta()
 		phone_frame.pivot_offset = phone_frame.size / 2.0
-		phone_frame.scale = Vector2(0.8, 0.8)
+		phone_frame.scale = Vector2(0.88, 0.88)
 		phone_frame.modulate.a = 0.0
 		var tw = create_tween().set_parallel(true).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		tw.tween_property(phone_frame, "scale", Vector2(1.0, 1.0), 0.35)
-		tw.tween_property(phone_frame, "modulate:a", 1.0, 0.25)
+		tw.tween_property(phone_frame, "scale", Vector2(1.0, 1.0), 0.34)
+		tw.tween_property(phone_frame, "modulate:a", 1.0, 0.24)
 		
 	_switch_app("home")
 	_actualizar_estilo_hud_boton(true)
-	_actualizar_posicion_boton_cargador()
 	_actualizar_minimap_viewport_state()
 	_actualizar_ui_bateria(true)
-
-	if is_battery_dead:
-		_mostrar_pantalla_bateria_agotada()
 
 	var DU = get_node_or_null("/root/DatosUsuario")
 	if DU and not DU.tutorial_celular_completado:
@@ -5385,6 +5717,9 @@ func close_phone() -> void:
 	if is_instance_valid(app_container_gallery):
 		app_container_gallery.visible = false
 		app_container_gallery.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if is_instance_valid(app_container_videos):
+		app_container_videos.visible = false
+		app_container_videos.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if is_instance_valid(splash_screen):
 		splash_screen.visible = false
 		splash_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -5392,19 +5727,26 @@ func close_phone() -> void:
 	
 	if is_horizontal:
 		toggle_phone_orientation(false)
-	if is_instance_valid(charger_cable_container):
-		charger_cable_container.queue_free()
+	if _cc_open:
+		_toggle_control_center(false)
+	if is_instance_valid(_tablet_backdrop):
+		_tablet_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var tw_bg = create_tween()
+		tw_bg.tween_property(_tablet_backdrop, "modulate:a", 0.0, 0.18).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+		tw_bg.chain().tween_callback(func():
+			if not is_open and is_instance_valid(_tablet_backdrop):
+				_tablet_backdrop.visible = false
+		)
 	if is_instance_valid(phone_frame):
 		phone_frame.pivot_offset = phone_frame.size / 2.0
 		var tw = create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
-		tw.tween_property(phone_frame, "scale", Vector2(0.8, 0.8), 0.20)
-		tw.tween_property(phone_frame, "modulate:a", 0.0, 0.15)
+		tw.tween_property(phone_frame, "scale", Vector2(0.88, 0.88), 0.20)
+		tw.tween_property(phone_frame, "modulate:a", 0.0, 0.16)
 		tw.chain().tween_callback(func():
 			if not is_open and is_instance_valid(phone_frame):
 				phone_frame.visible = false
 		)
 	_actualizar_estilo_hud_boton(false)
-	_actualizar_posicion_boton_cargador()
 
 func _lanzar_dron_desde_tableta(config: Dictionary) -> void:
 	if is_instance_valid(_active_drone):
@@ -5460,7 +5802,6 @@ func _actualizar_posicion_tableta() -> void:
 	phone_frame.size = Vector2(target_w, target_h)
 	phone_frame.position = (vp_size - Vector2(target_w, target_h)) / 2.0
 	phone_frame.pivot_offset = Vector2(target_w, target_h) / 2.0
-	_actualizar_posicion_boton_cargador()
 
 # ═════════════════════════════════════════════════════════════════════════════
 #  PROCESS  — animacion + reloj + camara GPS + reposicion HUD
@@ -5473,22 +5814,6 @@ func _process(delta: float) -> void:
 			phone_frame.scale = Vector2.ONE
 			_actualizar_posicion_tableta()
 		return
-
-	# Gestion de descarga / carga de bateria (parametros realistas)
-	if is_charging:
-		battery_level += delta * 4.5 * battery_charge_speed
-		if battery_level >= 100.0:
-			battery_level = 100.0
-			is_charging = false
-			_restaurar_pantalla_bateria()
-	else:
-		# Descarga realista: ~25 min en uso continuo abierta, >2h en reposo cerrada
-		var drain_rate = (0.065 if is_open else 0.012) * battery_discharge_speed
-		battery_level -= delta * drain_rate
-		if battery_level <= 0.0:
-			battery_level = 0.0
-			if not is_battery_dead:
-				_mostrar_pantalla_bateria_agotada()
 
 	_actualizar_ui_bateria()
 
@@ -5516,7 +5841,10 @@ func _process(delta: float) -> void:
 		var t = Time.get_time_dict_from_system()
 		if t.minute != _last_minute:
 			_last_minute = t.minute
-			status_time_label.text = "%02d:%02d" % [t.hour, t.minute]
+			var time_str: String = "%02d:%02d" % [t.hour, t.minute]
+			status_time_label.text = time_str
+			if is_instance_valid(_home_clock_label):
+				_home_clock_label.text = time_str
 
 	# Reproductor de música
 	if music_player:
@@ -5690,14 +6018,20 @@ func _process(delta: float) -> void:
 		if is_instance_valid(player_dot_2d):
 			player_dot_2d.visible = false
 
-	# Coordenadas en pantalla Waze (cacheando referencia a CoordsLabel)
-	if is_open and player and current_app == "waze" and app_container_waze:
-		if not is_instance_valid(_coords_label_cache):
-			_coords_label_cache = app_container_waze.get_node_or_null("CoordsLabel") as Label
-		if is_instance_valid(_coords_label_cache):
-			var lat = 5.317 + player.global_position.z * 0.000009
-			var lon = -73.939 + player.global_position.x * 0.000009
-			_coords_label_cache.text = "LAT %.4f\nLON %.4f" % [lat, lon]
+	# Coordenadas reales y sincronización de ruta en Waze (GPSMapView2D)
+	if is_open and player and current_app == "waze":
+		var ref_pos_w: Vector3 = player.global_position
+		if player.get("_conduciendo") == true and is_instance_valid(player.get("_vehiculo_actual")):
+			var vw = player.get("_vehiculo_actual")
+			if vw is Node3D:
+				ref_pos_w = (vw as Node3D).global_position
+		if is_instance_valid(_waze_coords_label):
+			_waze_coords_label.text = "X %d m · Z %d m" % [int(round(ref_pos_w.x)), int(round(ref_pos_w.z))]
+		if is_instance_valid(_waze_map_view) and gps_line and gps_line.active and not gps_line.last_path.is_empty():
+			if ruta_activa_3d.is_empty():
+				ruta_activa_3d = gps_line.last_path
+				if _waze_map_view.has_method("establecer_ruta_3d"):
+					_waze_map_view.call("establecer_ruta_3d", gps_line.last_path)
 
 	_reposicionar_boton_celular()
 

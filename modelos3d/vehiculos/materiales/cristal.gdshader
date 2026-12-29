@@ -1,105 +1,118 @@
+// ═══════════════════════════════════════════════════════════════════════════════
+// cristal.gdshader — Cristal Automotriz Ultra-Ligero con Reflejo 360°
+// Optimizado para Mobile / OpenGL 3 / Godot 4.8 (sin Clearcoat ni depth_draw_always)
+// ═══════════════════════════════════════════════════════════════════════════════
 shader_type spatial;
-render_mode blend_mix, depth_draw_always, cull_disabled, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_lambert, specular_schlick_ggx;
 
-// --- Color base del vidrio ---
-uniform vec4 glass_color : source_color = vec4(0.55, 0.65, 0.68, 1.0);
-uniform float transparency : hint_range(0.0, 1.0) = 0.12;
-
-// --- Propiedades fisicas ---
-uniform float roughness : hint_range(0.0, 1.0) = 0.04;
+group_uniforms Vidrio_Base;
+uniform vec4 glass_color : source_color = vec4(0.02, 0.035, 0.048, 1.0);
+uniform float transparency : hint_range(0.0, 1.0) = 0.78;
+uniform float roughness : hint_range(0.0, 1.0) = 0.03;
 uniform float specular_strength : hint_range(0.0, 1.0) = 0.95;
 uniform float metallic : hint_range(0.0, 1.0) = 0.0;
 
-// --- Fresnel (angulos rasantes) ---
-uniform float fresnel_power : hint_range(1.0, 8.0) = 4.5;
-uniform float fresnel_intensity : hint_range(0.0, 1.0) = 0.75;
-// Color del reflejo en angulos rasantes (vidrio automotriz real tiene tinte azul-verde)
-uniform vec4 fresnel_tint : source_color = vec4(0.5, 0.62, 0.65, 1.0);
+group_uniforms Reflejo_Entorno_360;
+uniform bool activar_reflejo_entorno = true;
+uniform sampler2D env_map : source_color, filter_linear_mipmap, repeat_enable;
+uniform float intensidad_reflejo : hint_range(0.0, 2.0, 0.05) = 0.80;
+uniform float reflejo_frontal_min : hint_range(0.0, 0.8, 0.01) = 0.12;
+uniform float brillo_sol : hint_range(0.0, 2.0, 0.05) = 0.75;
+uniform vec3 bake_sun_world = vec3(0.25, 0.72, -0.65);
+uniform float bake_sol_intensidad : hint_range(0.0, 1.0) = 0.90;
 
-// --- Micro-textura de superficie (microaranas, polvo atmosferico) ---
-// Rugosidad base que hace que el cristal no sea "espejo perfecto"
-uniform float surface_variation : hint_range(0.0, 0.1) = 0.018;
+group_uniforms Fresnel_Y_Laminado;
+uniform float fresnel_power : hint_range(1.0, 8.0) = 4.2;
+uniform float fresnel_intensity : hint_range(0.0, 1.0) = 0.85;
+uniform vec4 fresnel_tint : source_color = vec4(0.55, 0.72, 0.78, 1.0);
+uniform float surface_variation : hint_range(0.0, 0.1) = 0.008;
 
-// --- Tinte polarizado / ahumado ---
+group_uniforms Polarizado_Y_Suciedad;
 uniform bool tinted_glass = false;
-uniform vec4 tint_color : source_color = vec4(0.18, 0.22, 0.25, 1.0);
-uniform float tint_strength : hint_range(0.0, 1.0) = 0.35;
-
-// --- Suciedad y polvo ---
+uniform vec4 tint_color : source_color = vec4(0.08, 0.11, 0.13, 1.0);
+uniform float tint_strength : hint_range(0.0, 1.0) = 0.25;
 uniform sampler2D dirt_texture : hint_default_white;
 uniform bool use_dirt_texture = false;
 uniform float dirt_intensity : hint_range(0.0, 1.0) = 0.0;
 uniform vec4 dirt_color : source_color = vec4(0.38, 0.32, 0.26, 1.0);
 
-// --- Normal map ---
+group_uniforms Normal_Map;
 uniform sampler2D normal_map_tex : hint_normal;
 uniform bool use_normal_map = false;
-uniform float normal_strength : hint_range(0.0, 2.0) = 0.4;
-
-// Funcion de hash para variacion de superficie
-float hash21(vec2 p) {
-    p = fract(p * vec2(234.34, 435.345));
-    p += dot(p, p + 34.23);
-    return fract(p.x * p.y);
-}
+uniform float normal_strength : hint_range(0.0, 2.0) = 0.35;
 
 void fragment() {
-    // --- Color base del vidrio ---
-    vec3 albedo = glass_color.rgb;
+	if (use_normal_map) {
+		NORMAL_MAP = texture(normal_map_tex, UV).rgb;
+		NORMAL_MAP_DEPTH = normal_strength;
+	}
 
-    // Tinte polarizado / ahumado
-    if (tinted_glass) {
-        albedo = mix(albedo, tint_color.rgb, tint_strength);
-    }
+	vec3 n_view = normalize(NORMAL);
+	vec3 v_view = normalize(VIEW);
+	vec3 n_eff = (dot(n_view, v_view) < 0.0) ? -n_view : n_view;
 
-    // --- Suciedad superficial ---
-    float dirt = 0.0;
-    if (use_dirt_texture && dirt_intensity > 0.0) {
-        dirt = texture(dirt_texture, UV).r * dirt_intensity;
-        albedo = mix(albedo, dirt_color.rgb, dirt * 0.6);
-    }
+	vec3 albedo = glass_color.rgb;
+	if (tinted_glass) {
+		albedo = mix(albedo, tint_color.rgb, tint_strength);
+	}
 
-    // --- Fresnel fisicamente correcto ---
-    float NoV = max(dot(NORMAL, VIEW), 0.0);
-    float fresnel = pow(1.0 - NoV, fresnel_power);
-    float fresnel_factor = fresnel * fresnel_intensity;
+	float dirt = 0.0;
+	if (use_dirt_texture && dirt_intensity > 0.0) {
+		dirt = texture(dirt_texture, UV).r * dirt_intensity;
+		albedo = mix(albedo, dirt_color.rgb, dirt * 0.65);
+	}
 
-    // En los bordes rasantes el cristal refleja y se vuelve casi opaco
-    // (comportamiento real del vidrio laminado automotriz)
-    vec3 final_albedo = mix(albedo, fresnel_tint.rgb, fresnel_factor * 0.45);
+	// Fresnel rápido (sin múltiples pow pesados)
+	float NoV = clamp(dot(n_eff, v_view), 0.0, 1.0);
+	float om = 1.0 - NoV;
+	float om2 = om * om;
+	float fresnel = clamp(om2 * om2 * fresnel_intensity, 0.0, 1.0);
+	float limpieza = 1.0 - dirt * 0.80;
 
-    // --- Variacion de micro-superficie (sin textura, procedimental) ---
-    // Simula aranas microscopicas, polvo y microimperfecciones del vidrio real
-    vec2 uv_scaled = UV * 180.0;
-    float micro_rough = hash21(floor(uv_scaled));
-    float micro_contrib = micro_rough * surface_variation;
+	vec3 final_albedo = mix(albedo, fresnel_tint.rgb, fresnel * 0.28);
+	vec3 emis_refl = vec3(0.0);
+	float refl_opacity_boost = 0.0;
 
-    // Brillo especular con variacion realista
-    float final_roughness = roughness + micro_contrib + dirt * 0.3;
-    final_roughness = clamp(final_roughness, 0.0, 1.0);
+	if (activar_reflejo_entorno) {
+		vec3 view_dir_w = normalize((INV_VIEW_MATRIX * vec4(-v_view, 0.0)).xyz);
+		vec3 norm_w = normalize((INV_VIEW_MATRIX * vec4(n_eff, 0.0)).xyz);
+		vec3 refl_w = reflect(view_dir_w, norm_w);
 
-    // --- Alpha / Transparencia ---
-    // El vidrio es mas transparente al centro, mas opaco en los bordes (Fresnel)
-    float base_alpha = 1.0 - transparency;
-    float edge_opacity = mix(base_alpha, min(base_alpha + 0.55, 1.0), fresnel_factor);
-    float dirt_opacity = mix(edge_opacity, min(edge_opacity + 0.4, 1.0), dirt * 0.7);
-    float final_alpha = clamp(dirt_opacity, 0.05, 1.0);
+		float safe_x = (abs(refl_w.x) < 0.0001 && abs(refl_w.z) < 0.0001) ? 0.0001 : refl_w.x;
+		float u_env = fract(atan(refl_w.z, safe_x) * 0.15915494 + 0.5);
+		float v_env = 0.5 - asin(clamp(refl_w.y, -1.0, 1.0)) * 0.31830989;
+		vec3 env_col = texture(env_map, vec2(u_env, v_env)).rgb;
 
-    // --- Normal map ---
-    if (use_normal_map) {
-        NORMAL_MAP = texture(normal_map_tex, UV).rgb;
-        NORMAL_MAP_DEPTH = normal_strength;
-    }
+		// Contraste rápido (evita efecto lechoso sin usar pow(vec3))
+		vec3 glass_env = env_col * (0.65 + 0.35 * env_col) * mix(vec3(1.0), fresnel_tint.rgb, 0.25);
 
-    // --- Salidas ---
-    ALBEDO = final_albedo;
-    ALPHA = final_alpha;
-    ROUGHNESS = final_roughness;
-    METALLIC = metallic;
-    SPECULAR = specular_strength;
+		float sol_mod = mix(0.28, 1.0, clamp(bake_sol_intensidad, 0.0, 1.0));
+		float refl_wgt = clamp((reflejo_frontal_min + (1.0 - reflejo_frontal_min) * fresnel) * intensidad_reflejo * limpieza, 0.0, 1.0);
 
-    // Emision sutilisima para el rim y la auto-iluminacion del vidrio
-    // Vidrio real emite muy poco, principalmente en los bordes
-    float rim_glow = pow(fresnel, 3.0) * 0.06;
-    EMISSION = final_albedo * rim_glow;
+		final_albedo = mix(final_albedo, glass_env, clamp(refl_wgt * 0.30, 0.0, 0.45));
+		emis_refl += glass_env * (refl_wgt * 0.46 * sol_mod);
+
+		// Destello solar rápido (multiplicaciones sucesivas en lugar de pow alto)
+		vec3 sun_w = normalize(bake_sun_world);
+		float s1 = max(dot(refl_w, sun_w), 0.0);
+		float s2 = s1 * s1;
+		float s4 = s2 * s2;
+		float s16 = s4 * s4;
+		float s64 = s16 * s16;
+		float sun_glint = s64 * s16 * brillo_sol * clamp(bake_sol_intensidad, 0.0, 1.0) * limpieza;
+		emis_refl += vec3(1.0, 0.97, 0.90) * sun_glint;
+
+		refl_opacity_boost = clamp(refl_wgt * 0.20 + sun_glint * 0.22, 0.0, 0.32);
+	}
+
+	float base_alpha = 1.0 - transparency;
+	float edge_opacity = mix(base_alpha, min(base_alpha + 0.40, 0.76), fresnel);
+	float final_alpha = clamp(max(edge_opacity, base_alpha + refl_opacity_boost) + dirt * 0.35, 0.10, 0.80);
+
+	ALBEDO = final_albedo;
+	ALPHA = final_alpha;
+	ROUGHNESS = clamp(roughness + dirt * 0.35, 0.02, 1.0);
+	METALLIC = metallic;
+	SPECULAR = specular_strength;
+	EMISSION = emis_refl;
 }
