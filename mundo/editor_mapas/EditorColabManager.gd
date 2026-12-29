@@ -6,6 +6,7 @@ extends Node
 ## sincronización de estado, código de invitación y cursores 3D en vivo.
 
 signal estado_colab_cambiado(activo: bool, codigo: String, num_editores: int)
+signal colab_chat_no_leidos_cambiado(cantidad: int)
 
 const FONT := preload("res://recursos/fonts/Moderniz.otf")
 const ICON_ESMERALDA := preload("res://recursos/botones/Esmeralda.png")
@@ -77,6 +78,14 @@ var _btn_comprar_slot: Button = null
 var _btn_comprar_slot_sesion: Button = null
 var _lista_salas_vbox: VBoxContainer = null
 var _chat_mensajes: Array = []
+var _chat_no_leidos: int = 0
+var _actividad_reciente: Array[String] = []
+var _baneados_locales: Array[Dictionary] = []
+var _lbl_actividad: Label = null
+var _baneados_hbox: HBoxContainer = null
+var _cursor_timer: float = 0.0
+var _autosave_timer: float = 0.0
+var _cursores_remotos: Dictionary = {} # peer_id -> Node3D
 var _chat_vbox: VBoxContainer = null
 var _scroll_chat: ScrollContainer = null
 var _input_chat_colab: LineEdit = null
@@ -220,6 +229,17 @@ func _process(delta: float) -> void:
 			if _ping_timer <= 0.0:
 				_ping_timer = 4.0
 				_enviar({"type": "collab_ping", "t": Time.get_ticks_msec()})
+
+			_cursor_timer -= delta
+			if _cursor_timer <= 0.0:
+				_cursor_timer = 0.22
+				_enviar_cursor_local()
+
+			_autosave_timer += delta
+			if _autosave_timer >= 120.0:
+				_autosave_timer = 0.0
+				_respaldar_copia_local()
+				_registrar_actividad("Respaldo automático guardado")
 
 	elif st == WebSocketPeer.STATE_CLOSED:
 		_ws = null
@@ -444,6 +464,10 @@ func salir_sesion_online() -> void:
 	edicion_bloqueada = false
 	peers_conectados.clear()
 	_chat_mensajes.clear()
+	_chat_no_leidos = 0
+	colab_chat_no_leidos_cambiado.emit(0)
+	_limpiar_cursores_3d()
+	_actividad_reciente.clear()
 	_categorias_pendientes.clear()
 	_sync_pendiente = false
 	set_process(false)
@@ -479,7 +503,145 @@ func expulsar_editor(target_peer_id: int) -> void:
 func banear_editor(target_peer_id: int) -> void:
 	if not sesion_activa or not es_host_actual():
 		return
+	var nom_t := "Editor"
+	for p in peers_conectados:
+		if p is Dictionary and int(p.get("peer_id", 0)) == target_peer_id:
+			nom_t = str(p.get("name", "Editor"))
+			break
+	var key := nom_t.strip_edges().to_lower()
+	if not key.is_empty():
+		var ya := false
+		for b in _baneados_locales:
+			if str(b.get("key", "")) == key:
+				ya = true
+				break
+		if not ya:
+			_baneados_locales.append({"key": key, "name": nom_t})
 	_enviar({"type": "collab_ban", "target_peer_id": target_peer_id})
+	_registrar_actividad("Baneaste a %s" % nom_t)
+	_refrescar_baneados_ui()
+
+
+func desbanear_editor(key: String) -> void:
+	if not sesion_activa or not es_host_actual():
+		return
+	_enviar({"type": "collab_unban", "key": key})
+	for i in range(_baneados_locales.size() - 1, -1, -1):
+		if str(_baneados_locales[i].get("key", "")) == key:
+			_baneados_locales.remove_at(i)
+	_registrar_actividad("Desbaneaste a %s" % key.to_upper())
+	_refrescar_baneados_ui()
+
+
+func _registrar_actividad(texto: String) -> void:
+	var limpio := texto.strip_edges()
+	if limpio.is_empty():
+		return
+	_actividad_reciente.push_front(limpio)
+	if _actividad_reciente.size() > 6:
+		_actividad_reciente.resize(6)
+	if is_instance_valid(_lbl_actividad):
+		_lbl_actividad.text = "\n".join(_actividad_reciente)
+
+
+func _enviar_cursor_local() -> void:
+	var cam := get_viewport().get_camera_3d() if get_viewport() else null
+	if not is_instance_valid(cam):
+		return
+	var pos: Vector3 = cam.global_position
+	_enviar({
+		"type": "collab_cursor",
+		"x": snappedf(pos.x, 0.1),
+		"y": snappedf(pos.y, 0.1),
+		"z": snappedf(pos.z, 0.1)
+	})
+
+
+func _actualizar_cursor_remoto(pid: int, nombre: String, color_hex: String, pos: Vector3) -> void:
+	if pid <= 0 or pid == mi_peer_id or not is_instance_valid(_editor):
+		return
+	var marker: Node3D = _cursores_remotos.get(pid, null)
+	if not is_instance_valid(marker):
+		marker = Node3D.new()
+		marker.name = "CursorColab_%d" % pid
+		var col := Color.html(color_hex) if color_hex.begins_with("#") else C_AMBER
+		var mesh_i := MeshInstance3D.new()
+		var sph := SphereMesh.new()
+		sph.radius = 0.7
+		sph.height = 1.4
+		mesh_i.mesh = sph
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = col
+		mesh_i.material_override = mat
+		marker.add_child(mesh_i)
+
+		var lbl := Label3D.new()
+		lbl.text = nombre.to_upper()
+		lbl.position = Vector3(0, 1.8, 0)
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.font_size = 28
+		lbl.pixel_size = 0.008
+		lbl.outline_size = 8
+		lbl.modulate = col
+		if FONT:
+			lbl.font = FONT
+		marker.add_child(lbl)
+
+		_editor.add_child(marker)
+		_cursores_remotos[pid] = marker
+		marker.global_position = pos
+	else:
+		marker.global_position = marker.global_position.lerp(pos, 0.45)
+
+
+func _limpiar_cursores_3d(solo_pid: int = -1) -> void:
+	if solo_pid > 0:
+		var m = _cursores_remotos.get(solo_pid, null)
+		if is_instance_valid(m):
+			m.queue_free()
+		_cursores_remotos.erase(solo_pid)
+		return
+	for k in _cursores_remotos.keys():
+		var m2 = _cursores_remotos[k]
+		if is_instance_valid(m2):
+			m2.queue_free()
+	_cursores_remotos.clear()
+
+
+func revisar_mapa_prepublicacion() -> void:
+	if not is_instance_valid(_editor):
+		return
+	var faltantes: Array[String] = []
+	var tiene_spawn := false
+	if "controlador_spawn" in _editor and _editor.controlador_spawn:
+		var sp = _editor.controlador_spawn
+		if sp.get_child_count() > 0 or (sp.has_method("tiene_spawn") and bool(sp.call("tiene_spawn"))):
+			tiene_spawn = true
+	if not tiene_spawn:
+		faltantes.append("Spawn")
+	var vias_cnt := 0
+	if "controlador_carreteras" in _editor and _editor.controlador_carreteras:
+		vias_cnt = _editor.controlador_carreteras.get_child_count()
+	if vias_cnt <= 0:
+		faltantes.append("Carreteras")
+	var zonas_cnt := _editor.find_children("*", "ZonaCargaInteractiva", true, false).size()
+	if zonas_cnt <= 0:
+		var scr_nodes := 0
+		for n in _editor.find_children("*", "Node3D", true, false):
+			var sc = n.get_script()
+			if sc and str(sc.resource_path).ends_with("ZonaCargaInteractiva.gd"):
+				scr_nodes += 1
+		zonas_cnt = scr_nodes
+	if zonas_cnt <= 0:
+		faltantes.append("Carga/Descarga")
+
+	if faltantes.is_empty():
+		_actualizar_estado_ui("MAPA VALIDO: SPAWN, VIAS Y ZONAS LISTOS", C_ONLINE)
+		_registrar_actividad("Revisión OK: mapa listo")
+	else:
+		_actualizar_estado_ui("FALTAN ELEMENTOS: " + ", ".join(faltantes).to_upper(), C_AMBER_BRIGHT)
+		_registrar_actividad("Revisión: falta " + ", ".join(faltantes))
 
 
 func enviar_chat_colab(texto: String) -> void:
@@ -635,15 +797,28 @@ func _procesar_mensaje(raw: String) -> void:
 			peers_conectados = data.get("peers", []) if data.get("peers") is Array else []
 			var nom := str(data.get("name", "Editor"))
 			estado_colab_cambiado.emit(true, codigo_sala, peers_conectados.size())
+			_registrar_actividad("%s se unió" % nom)
 			_notificar_editor("%s se unió al proyecto online" % nom)
 			_refrescar_modal_ui()
 
 		"collab_peer_left":
 			peers_conectados = data.get("peers", []) if data.get("peers") is Array else []
+			var pid_left := int(data.get("peer_id", 0))
+			if pid_left > 0:
+				_limpiar_cursores_3d(pid_left)
 			var nom := str(data.get("name", "Editor"))
 			estado_colab_cambiado.emit(true, codigo_sala, peers_conectados.size())
+			_registrar_actividad("%s salió" % nom)
 			_notificar_editor("%s salió del proyecto" % nom)
 			_refrescar_modal_ui()
+
+		"collab_cursor_updated":
+			_actualizar_cursor_remoto(
+				int(data.get("peer_id", 0)),
+				str(data.get("name", "Editor")),
+				str(data.get("color", "#FFC52E")),
+				Vector3(float(data.get("x", 0.0)), float(data.get("y", 0.0)), float(data.get("z", 0.0)))
+			)
 
 		"collab_state_updated":
 			revision_actual = int(data.get("revision", revision_actual + 1))
@@ -672,6 +847,7 @@ func _procesar_mensaje(raw: String) -> void:
 			var cat := str(data.get("category", ""))
 			var summary := str(data.get("summary", "editó " + cat))
 			_aplicar_parche_remoto(cat, data.get("payload", null))
+			_registrar_actividad("%s: %s" % [from_name, summary])
 			_notificar_editor("%s: %s" % [from_name, summary])
 			_refrescar_modal_ui()
 
@@ -681,7 +857,13 @@ func _procesar_mensaje(raw: String) -> void:
 				_chat_mensajes.append(msg_c)
 				if _chat_mensajes.size() > 35:
 					_chat_mensajes.pop_front()
+				if not is_instance_valid(_capa_modal) or not _capa_modal.visible:
+					_chat_no_leidos += 1
+					colab_chat_no_leidos_cambiado.emit(_chat_no_leidos)
 				_refrescar_chat_colab_ui()
+		_refrescar_baneados_ui()
+		if is_instance_valid(_lbl_actividad) and not _actividad_reciente.is_empty():
+			_lbl_actividad.text = "\n".join(_actividad_reciente)
 
 		"collab_banned_list":
 			var bname := str(data.get("banned_name", ""))
@@ -703,6 +885,10 @@ func _procesar_mensaje(raw: String) -> void:
 			codigo_sala = ""
 			peers_conectados.clear()
 			_chat_mensajes.clear()
+	_chat_no_leidos = 0
+	colab_chat_no_leidos_cambiado.emit(0)
+	_limpiar_cursores_3d()
+	_actividad_reciente.clear()
 			estado_colab_cambiado.emit(false, "", 0)
 			var motivo := str(data.get("reason", "La sala colaborativa fue cerrada."))
 			_notificar_editor(motivo)
@@ -787,6 +973,9 @@ func abrir_modal_colab() -> void:
 	if not is_instance_valid(_capa_modal):
 		_construir_modal()
 	_capa_modal.visible = true
+	if _chat_no_leidos > 0:
+		_chat_no_leidos = 0
+		colab_chat_no_leidos_cambiado.emit(0)
 	_refrescar_modal_ui()
 
 	if is_instance_valid(_panel_modal):
@@ -968,11 +1157,15 @@ func _construir_modal() -> void:
 	)
 	h_info.add_child(btn_sync)
 
-	_btn_lock_host = _crear_boton("PAUSAR", C_AMBER, 160, 56, 18, false)
+	_btn_lock_host = _crear_boton("PAUSAR", C_AMBER, 145, 56, 17, false)
 	_btn_lock_host.pressed.connect(alternar_bloqueo_edicion)
 	h_info.add_child(_btn_lock_host)
 
-	var btn_salir := _crear_boton("SALIR", C_CRIMSON, 150, 56, 20, false)
+	var btn_rev := _crear_boton("REVISAR", C_AMBER, 145, 56, 17, false)
+	btn_rev.pressed.connect(revisar_mapa_prepublicacion)
+	h_info.add_child(btn_rev)
+
+	var btn_salir := _crear_boton("SALIR", C_CRIMSON, 140, 56, 19, false)
 	btn_salir.pressed.connect(salir_sesion_online)
 	h_info.add_child(btn_salir)
 
@@ -1054,6 +1247,25 @@ func _construir_modal() -> void:
 	)
 	row_chat_in.add_child(btn_env_c)
 
+	var lbl_act_t := Label.new()
+	lbl_act_t.text = "ACTIVIDAD RECIENTE"
+	lbl_act_t.add_theme_font_override("font", FONT)
+	lbl_act_t.add_theme_font_size_override("font_size", 15)
+	lbl_act_t.add_theme_color_override("font_color", C_ONLINE)
+	vb_chat.add_child(lbl_act_t)
+
+	_lbl_actividad = Label.new()
+	_lbl_actividad.text = "Sin actividad reciente."
+	_lbl_actividad.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_actividad.add_theme_font_override("font", FONT)
+	_lbl_actividad.add_theme_font_size_override("font_size", 14)
+	_lbl_actividad.add_theme_color_override("font_color", C_TEXT_MUTED)
+	vb_chat.add_child(_lbl_actividad)
+
+	_baneados_hbox = HBoxContainer.new()
+	_baneados_hbox.add_theme_constant_override("separation", 8)
+	_vbox_en_sesion.add_child(_baneados_hbox)
+
 	_btn_comprar_slot_sesion = _crear_boton("+ COMPRAR SLOT DE JUGADOR (%d)" % PRECIO_STOCK_ESMERALDAS, C_AMBER, 0, 70, 23, true)
 	_estilizar_boton_compra_slot(_btn_comprar_slot_sesion)
 	_btn_comprar_slot_sesion.pressed.connect(comprar_stock_online)
@@ -1111,6 +1323,9 @@ func _refrescar_modal_ui() -> void:
 		for i in range(libres):
 			_lista_peers_vbox.add_child(_crear_tarjeta_casilla_vacia(ocupados + i + 1))
 		_refrescar_chat_colab_ui()
+		_refrescar_baneados_ui()
+		if is_instance_valid(_lbl_actividad) and not _actividad_reciente.is_empty():
+			_lbl_actividad.text = "\n".join(_actividad_reciente)
 	else:
 		if is_instance_valid(_input_proyecto) and _input_proyecto.text.is_empty() and _editor and "_nombre_mapa_actual" in _editor:
 			_input_proyecto.text = str(_editor._nombre_mapa_actual)
@@ -1446,6 +1661,27 @@ func _refrescar_chat_colab_ui() -> void:
 		_chat_vbox.add_child(lbl)
 	if is_instance_valid(_scroll_chat) and is_inside_tree():
 		call_deferred("_bajar_scroll_chat_colab")
+
+
+func _refrescar_baneados_ui() -> void:
+	if not is_instance_valid(_baneados_hbox):
+		return
+	for c in _baneados_hbox.get_children():
+		c.queue_free()
+	if not es_host_actual() or _baneados_locales.is_empty():
+		return
+	var lbl := Label.new()
+	lbl.text = "BANEADOS:"
+	lbl.add_theme_font_override("font", FONT)
+	lbl.add_theme_font_size_override("font_size", 14)
+	lbl.add_theme_color_override("font_color", C_CRIMSON)
+	_baneados_hbox.add_child(lbl)
+	for b in _baneados_locales:
+		var k := str(b.get("key", ""))
+		var nm := str(b.get("name", k))
+		var btn_u := _crear_boton("DESBANEAR %s" % nm.to_upper(), C_AMBER, 0, 36, 13, false)
+		btn_u.pressed.connect(func() -> void: desbanear_editor(k))
+		_baneados_hbox.add_child(btn_u)
 
 
 func _bajar_scroll_chat_colab() -> void:
