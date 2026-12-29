@@ -76,6 +76,17 @@ var _lbl_stocks_titulo: Label = null
 var _btn_comprar_slot: Button = null
 var _btn_comprar_slot_sesion: Button = null
 var _lista_salas_vbox: VBoxContainer = null
+var _chat_mensajes: Array = []
+var _chat_vbox: VBoxContainer = null
+var _scroll_chat: ScrollContainer = null
+var _input_chat_colab: LineEdit = null
+var _auto_reconnect_intentos: int = 0
+var _auto_reconnect_timer: float = 0.0
+var _reconectando: bool = false
+var _ultimo_fue_host: bool = false
+var _ultimo_codigo_sala: String = ""
+var _ultimo_proyecto_nombre: String = ""
+var _cierre_explicito_colab: bool = false
 
 
 func _ready() -> void:
@@ -94,6 +105,55 @@ func _obtener_codigo_guardado(proyecto: String) -> String:
 	if cfg.load(COLAB_CODES_SAVE_PATH) == OK:
 		return str(cfg.get_value("codes", key, "")).strip_edges().to_upper()
 	return ""
+
+
+func _obtener_user_id_local() -> String:
+	var sb := get_node_or_null("/root/SupabaseManager")
+	if sb and not str(sb.user_id).strip_edges().is_empty():
+		return str(sb.user_id).strip_edges()
+	var du := get_node_or_null("/root/DatosUsuario")
+	if du and not str(du.id_usuario).strip_edges().is_empty():
+		return str(du.id_usuario).strip_edges()
+	return _nombre_usuario_actual()
+
+
+func _intentar_reconectar_colab() -> void:
+	if not _asegurar_conexion():
+		if _auto_reconnect_intentos < 5:
+			_auto_reconnect_intentos += 1
+			_auto_reconnect_timer = 3.0
+		else:
+			_reconectando = false
+			_auto_reconnect_intentos = 0
+			_respaldar_copia_local()
+			sesion_activa = false
+			codigo_sala = ""
+			peers_conectados.clear()
+			estado_colab_cambiado.emit(false, "", 0)
+			_actualizar_estado_ui("NO SE PUDO RECONECTAR A LA SALA", C_CRIMSON)
+			_refrescar_modal_ui()
+		return
+	var perf := _datos_perfil_local()
+	if _ultimo_fue_host:
+		_enviar({
+			"type": "collab_create",
+			"user_id": _obtener_user_id_local(),
+			"player_name": _nombre_usuario_actual(),
+			"discord": perf["discord"],
+			"avatar_url": perf["avatar_url"],
+			"project_name": _ultimo_proyecto_nombre,
+			"preferred_code": _ultimo_codigo_sala,
+			"snapshot": {}
+		})
+	else:
+		_enviar({
+			"type": "collab_join",
+			"code": _ultimo_codigo_sala,
+			"user_id": _obtener_user_id_local(),
+			"player_name": _nombre_usuario_actual(),
+			"discord": perf["discord"],
+			"avatar_url": perf["avatar_url"]
+		})
 
 
 func _guardar_codigo_proyecto(proyecto: String, code: String) -> void:
@@ -119,6 +179,11 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	if _ws == null:
+		if _reconectando:
+			_auto_reconnect_timer -= delta
+			if _auto_reconnect_timer <= 0.0:
+				_intentar_reconectar_colab()
+			return
 		set_process(false)
 		return
 
@@ -160,6 +225,16 @@ func _process(delta: float) -> void:
 		_ws = null
 		_ws_abierto = false
 		_pendiente_consumir_stock = false
+		if sesion_activa and not _cierre_explicito_colab and _auto_reconnect_intentos < 5:
+			_ultimo_fue_host = es_host_actual()
+			_ultimo_codigo_sala = codigo_sala
+			_ultimo_proyecto_nombre = nombre_proyecto
+			_reconectando = true
+			_auto_reconnect_intentos += 1
+			_auto_reconnect_timer = 3.0
+			_actualizar_estado_ui("RECONECTANDO (%d/5)..." % _auto_reconnect_intentos, C_AMBER_BRIGHT)
+			_notificar_editor("Conexión perdida. Reintentando (%d/5)..." % _auto_reconnect_intentos)
+			return
 		if sesion_activa:
 			_respaldar_copia_local()
 			sesion_activa = false
@@ -168,6 +243,8 @@ func _process(delta: float) -> void:
 			peers_conectados.clear()
 			estado_colab_cambiado.emit(false, "", 0)
 			_notificar_editor("Conexión cerrada. Se guardó una copia local.")
+		_reconectando = false
+		_auto_reconnect_intentos = 0
 		_actualizar_estado_ui("DESCONECTADO DEL SERVIDOR", C_CRIMSON)
 		_refrescar_modal_ui()
 		set_process(false)
@@ -308,9 +385,13 @@ func crear_sesion_online(proyecto: String = "") -> void:
 
 	var perf := _datos_perfil_local()
 	_pendiente_consumir_stock = false
+	_cierre_explicito_colab = false
+	_reconectando = false
+	_auto_reconnect_intentos = 0
 	_esperando_respuesta_timer = 8.0
 	_enviar({
 		"type": "collab_create",
+		"user_id": _obtener_user_id_local(),
 		"player_name": _nombre_usuario_actual(),
 		"discord": perf["discord"],
 		"avatar_url": perf["avatar_url"],
@@ -327,10 +408,14 @@ func unirse_sesion_online(codigo: String) -> void:
 		_actualizar_estado_ui("INGRESA UN CODIGO VALIDO (6 CARACTERES)", C_CRIMSON)
 		return
 	var perf := _datos_perfil_local()
+	_cierre_explicito_colab = false
+	_reconectando = false
+	_auto_reconnect_intentos = 0
 	_esperando_respuesta_timer = 8.0
 	_enviar({
 		"type": "collab_join",
 		"code": c,
+		"user_id": _obtener_user_id_local(),
 		"player_name": _nombre_usuario_actual(),
 		"discord": perf["discord"],
 		"avatar_url": perf["avatar_url"]
@@ -345,6 +430,9 @@ func solicitar_proyectos_abiertos() -> void:
 func salir_sesion_online() -> void:
 	if sesion_activa:
 		_respaldar_copia_local()
+	_cierre_explicito_colab = true
+	_reconectando = false
+	_auto_reconnect_intentos = 0
 	if _ws and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		_ws.send_text(JSON.stringify({"type": "collab_leave"}))
 		_ws.close()
@@ -355,6 +443,7 @@ func salir_sesion_online() -> void:
 	codigo_sala = ""
 	edicion_bloqueada = false
 	peers_conectados.clear()
+	_chat_mensajes.clear()
 	_categorias_pendientes.clear()
 	_sync_pendiente = false
 	set_process(false)
@@ -385,6 +474,23 @@ func expulsar_editor(target_peer_id: int) -> void:
 	if not sesion_activa or not es_host_actual():
 		return
 	_enviar({"type": "collab_kick", "target_peer_id": target_peer_id})
+
+
+func banear_editor(target_peer_id: int) -> void:
+	if not sesion_activa or not es_host_actual():
+		return
+	_enviar({"type": "collab_ban", "target_peer_id": target_peer_id})
+
+
+func enviar_chat_colab(texto: String) -> void:
+	if not sesion_activa:
+		return
+	var limpio := texto.strip_edges()
+	if limpio.is_empty():
+		return
+	if limpio.length() > 180:
+		limpio = limpio.substr(0, 180)
+	_enviar({"type": "collab_chat", "text": limpio})
 
 
 func notificar_cambio_categoria(categoria: String, resumen: String = "Editó el mapa") -> void:
@@ -483,6 +589,8 @@ func _procesar_mensaje(raw: String) -> void:
 
 		"collab_created":
 			_esperando_respuesta_timer = 0.0
+			_reconectando = false
+			_auto_reconnect_intentos = 0
 			if _pendiente_consumir_stock:
 				_pendiente_consumir_stock = false
 				var du := get_node_or_null("/root/DatosUsuario")
@@ -495,22 +603,29 @@ func _procesar_mensaje(raw: String) -> void:
 			_guardar_codigo_proyecto(nombre_proyecto, codigo_sala)
 			revision_actual = int(data.get("revision", 1))
 			peers_conectados = data.get("peers", []) if data.get("peers") is Array else []
+			var ch_c = data.get("chat_history", [])
+			_chat_mensajes = ch_c if ch_c is Array else []
 			estado_colab_cambiado.emit(true, codigo_sala, peers_conectados.size())
-			_notificar_editor("Proyecto online creado · Código: %s (1 Stock usado)" % codigo_sala)
+			_notificar_editor("Proyecto online creado · Código: %s" % codigo_sala)
 			_actualizar_estado_ui("SESION ACTIVA · COMPARTE EL CODIGO %s" % codigo_sala, C_ONLINE)
 			_refrescar_modal_ui()
 
 		"collab_joined":
 			_esperando_respuesta_timer = 0.0
+			_reconectando = false
+			_auto_reconnect_intentos = 0
 			sesion_activa = true
 			codigo_sala = str(data.get("code", ""))
 			mi_peer_id = int(data.get("peer_id", 0))
 			nombre_proyecto = str(data.get("project_name", "Proyecto Online"))
 			revision_actual = int(data.get("revision", 1))
 			peers_conectados = data.get("peers", []) if data.get("peers") is Array else []
+			var ch_j = data.get("chat_history", [])
+			_chat_mensajes = ch_j if ch_j is Array else []
 			var snap = data.get("snapshot", {})
 			if snap is Dictionary and not snap.is_empty():
 				_aplicar_snapshot_con_carga(snap)
+			_aplicar_parches_terreno_lista(data.get("terrain_patches", []))
 			estado_colab_cambiado.emit(true, codigo_sala, peers_conectados.size())
 			_notificar_editor("Unido al proyecto '%s' (%s)" % [nombre_proyecto, codigo_sala])
 			_actualizar_estado_ui("CONECTADO AL PROYECTO %s" % codigo_sala, C_ONLINE)
@@ -537,6 +652,7 @@ func _procesar_mensaje(raw: String) -> void:
 			var snap = data.get("snapshot", {})
 			if snap is Dictionary and not snap.is_empty():
 				_aplicar_snapshot_remoto(snap)
+			_aplicar_parches_terreno_lista(data.get("terrain_patches", []))
 			_notificar_editor("%s: %s (rev #%d)" % [from_name, summary, revision_actual])
 			_refrescar_modal_ui()
 
@@ -546,7 +662,12 @@ func _procesar_mensaje(raw: String) -> void:
 				_lbl_revision.text = "REVISION #%d · SINCRONIZADO" % revision_actual
 
 		"collab_patch_received":
-			revision_actual = int(data.get("revision", revision_actual + 1))
+			var nueva_rev := int(data.get("revision", revision_actual + 1))
+			if nueva_rev > revision_actual + 1:
+				_enviar({"type": "collab_resync"})
+				revision_actual = nueva_rev
+				return
+			revision_actual = nueva_rev
 			var from_name := str(data.get("from_name", "Editor"))
 			var cat := str(data.get("category", ""))
 			var summary := str(data.get("summary", "editó " + cat))
@@ -554,17 +675,34 @@ func _procesar_mensaje(raw: String) -> void:
 			_notificar_editor("%s: %s" % [from_name, summary])
 			_refrescar_modal_ui()
 
+		"collab_chat_msg":
+			var msg_c = data.get("message", {})
+			if msg_c is Dictionary:
+				_chat_mensajes.append(msg_c)
+				if _chat_mensajes.size() > 35:
+					_chat_mensajes.pop_front()
+				_refrescar_chat_colab_ui()
+
+		"collab_banned_list":
+			var bname := str(data.get("banned_name", ""))
+			if not bname.is_empty():
+				_notificar_editor("%s fue baneado de esta sala." % bname)
+
 		"collab_lock_changed":
 			edicion_bloqueada = bool(data.get("locked", false))
 			_notificar_editor("Edición pausada por el anfitrión" if edicion_bloqueada else "Edición habilitada")
 			_refrescar_modal_ui()
 
 		"collab_kicked", "collab_closed":
+			_cierre_explicito_colab = true
+			_reconectando = false
+			_auto_reconnect_intentos = 0
 			if t == "collab_kicked":
 				_respaldar_copia_local()
 			sesion_activa = false
 			codigo_sala = ""
 			peers_conectados.clear()
+			_chat_mensajes.clear()
 			estado_colab_cambiado.emit(false, "", 0)
 			var motivo := str(data.get("reason", "La sala colaborativa fue cerrada."))
 			_notificar_editor(motivo)
@@ -590,6 +728,14 @@ func _procesar_mensaje(raw: String) -> void:
 			var msg := str(data.get("message", "Error en sesión colaborativa"))
 			_actualizar_estado_ui(msg.to_upper(), C_CRIMSON)
 			_notificar_editor(msg)
+
+
+func _aplicar_parches_terreno_lista(lista) -> void:
+	if not (lista is Array) or lista.is_empty():
+		return
+	for patch in lista:
+		if patch is Array:
+			_aplicar_parche_remoto("terreno", patch)
 
 
 func _aplicar_parche_remoto(cat: String, payload) -> void:
@@ -830,20 +976,83 @@ func _construir_modal() -> void:
 	btn_salir.pressed.connect(salir_sesion_online)
 	h_info.add_child(btn_salir)
 
+	var split_sesion := HBoxContainer.new()
+	split_sesion.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split_sesion.add_theme_constant_override("separation", 18)
+	_vbox_en_sesion.add_child(split_sesion)
+
+	var col_peers := VBoxContainer.new()
+	col_peers.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col_peers.size_flags_stretch_ratio = 1.25
+	col_peers.add_theme_constant_override("separation", 10)
+	split_sesion.add_child(col_peers)
+
 	var lbl_ed := Label.new()
 	lbl_ed.text = "EDITORES CONECTADOS EN ESTE PROYECTO"
 	lbl_ed.add_theme_font_override("font", FONT)
 	lbl_ed.add_theme_font_size_override("font_size", 20)
 	lbl_ed.add_theme_color_override("font_color", C_TEXT_MAIN)
-	_vbox_en_sesion.add_child(lbl_ed)
+	col_peers.add_child(lbl_ed)
 
 	var scroll_peers := ScrollContainer.new()
 	scroll_peers.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_vbox_en_sesion.add_child(scroll_peers)
+	col_peers.add_child(scroll_peers)
 	_lista_peers_vbox = VBoxContainer.new()
 	_lista_peers_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lista_peers_vbox.add_theme_constant_override("separation", 10)
 	scroll_peers.add_child(_lista_peers_vbox)
+
+	# Panel derecho: Chat en vivo de la sala colaborativa
+	var card_chat := _crear_tarjeta()
+	card_chat.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card_chat.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	card_chat.size_flags_stretch_ratio = 1.0
+	split_sesion.add_child(card_chat)
+
+	var vb_chat := VBoxContainer.new()
+	vb_chat.add_theme_constant_override("separation", 10)
+	card_chat.add_child(vb_chat)
+
+	var lbl_chat_t := Label.new()
+	lbl_chat_t.text = "CHAT DE SALA COLAB"
+	lbl_chat_t.add_theme_font_override("font", FONT)
+	lbl_chat_t.add_theme_font_size_override("font_size", 19)
+	lbl_chat_t.add_theme_color_override("font_color", C_AMBER)
+	vb_chat.add_child(lbl_chat_t)
+
+	_scroll_chat = ScrollContainer.new()
+	_scroll_chat.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll_chat.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb_chat.add_child(_scroll_chat)
+
+	_chat_vbox = VBoxContainer.new()
+	_chat_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chat_vbox.add_theme_constant_override("separation", 6)
+	_scroll_chat.add_child(_chat_vbox)
+
+	var row_chat_in := HBoxContainer.new()
+	row_chat_in.add_theme_constant_override("separation", 8)
+	vb_chat.add_child(row_chat_in)
+
+	_input_chat_colab = LineEdit.new()
+	_input_chat_colab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_input_chat_colab.custom_minimum_size = Vector2(0, 50)
+	_input_chat_colab.max_length = 180
+	_input_chat_colab.placeholder_text = "Mensaje al equipo..."
+	_input_chat_colab.add_theme_font_override("font", FONT)
+	_input_chat_colab.add_theme_font_size_override("font_size", 17)
+	_input_chat_colab.text_submitted.connect(func(txt: String) -> void:
+		enviar_chat_colab(txt)
+		_input_chat_colab.text = ""
+	)
+	row_chat_in.add_child(_input_chat_colab)
+
+	var btn_env_c := _crear_boton("ENVIAR", C_AMBER, 130, 50, 17, false)
+	btn_env_c.pressed.connect(func() -> void:
+		enviar_chat_colab(_input_chat_colab.text)
+		_input_chat_colab.text = ""
+	)
+	row_chat_in.add_child(btn_env_c)
 
 	_btn_comprar_slot_sesion = _crear_boton("+ COMPRAR SLOT DE JUGADOR (%d)" % PRECIO_STOCK_ESMERALDAS, C_AMBER, 0, 70, 23, true)
 	_estilizar_boton_compra_slot(_btn_comprar_slot_sesion)
@@ -901,6 +1110,7 @@ func _refrescar_modal_ui() -> void:
 		var libres := maxi(0, stocks - ocupados)
 		for i in range(libres):
 			_lista_peers_vbox.add_child(_crear_tarjeta_casilla_vacia(ocupados + i + 1))
+		_refrescar_chat_colab_ui()
 	else:
 		if is_instance_valid(_input_proyecto) and _input_proyecto.text.is_empty() and _editor and "_nombre_mapa_actual" in _editor:
 			_input_proyecto.text = str(_editor._nombre_mapa_actual)
@@ -1195,12 +1405,52 @@ func _crear_tarjeta_colaborador(p: Dictionary, soy_host: bool) -> PanelContainer
 	pill_ping.add_child(lbl_ping)
 
 	if soy_host and not es_local and pid > 0:
-		var btn_k := _crear_boton("EXPULSAR", C_CRIMSON, 150, 48, 17, false)
+		var btn_k := _crear_boton("EXPULSAR", C_AMBER, 135, 48, 16, false)
 		btn_k.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		btn_k.pressed.connect(func() -> void: expulsar_editor(pid))
 		hbox.add_child(btn_k)
 
+		var btn_b := _crear_boton("BANEAR", C_CRIMSON, 120, 48, 16, false)
+		btn_b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		btn_b.pressed.connect(func() -> void: banear_editor(pid))
+		hbox.add_child(btn_b)
+
 	return card
+
+
+func _refrescar_chat_colab_ui() -> void:
+	if not is_instance_valid(_chat_vbox):
+		return
+	for c in _chat_vbox.get_children():
+		c.queue_free()
+	if _chat_mensajes.is_empty():
+		var lv := Label.new()
+		lv.text = "Sin mensajes aún. Escribe para coordinar."
+		lv.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lv.add_theme_font_override("font", FONT)
+		lv.add_theme_font_size_override("font_size", 15)
+		lv.add_theme_color_override("font_color", C_TEXT_MUTED)
+		_chat_vbox.add_child(lv)
+		return
+	for m in _chat_mensajes:
+		if not (m is Dictionary):
+			continue
+		var col_str := str(m.get("color", "#FFC52E"))
+		var col_m := Color.html(col_str) if col_str.begins_with("#") else C_AMBER
+		var lbl := Label.new()
+		lbl.text = "%s: %s" % [str(m.get("from_name", "Editor")).to_upper(), str(m.get("text", ""))]
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl.add_theme_font_override("font", FONT)
+		lbl.add_theme_font_size_override("font_size", 16)
+		lbl.add_theme_color_override("font_color", col_m if int(m.get("peer_id", 0)) != mi_peer_id else C_TEXT_MAIN)
+		_chat_vbox.add_child(lbl)
+	if is_instance_valid(_scroll_chat) and is_inside_tree():
+		call_deferred("_bajar_scroll_chat_colab")
+
+
+func _bajar_scroll_chat_colab() -> void:
+	if is_instance_valid(_scroll_chat):
+		_scroll_chat.scroll_vertical = int(_scroll_chat.get_v_scroll_bar().max_value)
 
 
 func _obtener_material_circular() -> ShaderMaterial:
