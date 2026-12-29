@@ -11,7 +11,7 @@ const FONT := preload("res://recursos/fonts/Moderniz.otf")
 const ICON_ESMERALDA := preload("res://recursos/botones/Esmeralda.png")
 const UIEditorHelpers := preload("res://mundo/editor_mapas/ui/UIEditorHelpers.gd")
 const WS_BUFFER_BYTES := 4 * 1024 * 1024 # 4 MB para snapshots de mapas grandes
-const SYNC_DEBOUNCE_SEC := 0.85
+const SYNC_DEBOUNCE_SEC := 0.40
 const PRECIO_STOCK_ESMERALDAS := 100
 const MAX_JUGADORES_COLAB := 6
 
@@ -116,8 +116,8 @@ func _process(delta: float) -> void:
 			_esperando_respuesta_timer -= delta
 			if _esperando_respuesta_timer <= 0.0:
 				_pendiente_consumir_stock = false
-				_actualizar_estado_ui("EL SERVIDOR NO SOPORTA COLAB AUN · DESPLIEGA server.js EN RENDER", C_CRIMSON)
-				_notificar_editor("Sin respuesta del servidor: sube los cambios de server.js a Render.")
+				_actualizar_estado_ui("EL SERVIDOR NO SOPORTA COLAB AUN · VERIFICA server.js EN LA VPS", C_CRIMSON)
+				_notificar_editor("Sin respuesta del servidor: verifica server.js en la VPS.")
 
 		if sesion_activa and _sync_pendiente:
 			_sync_timer -= delta
@@ -159,7 +159,7 @@ func _obtener_ws_url() -> String:
 		var u := str(net.vps_signaling_url).strip_edges()
 		if not u.is_empty():
 			return u
-	return "wss://nuestra-tierra-signaling.onrender.com"
+	return "wss://panterstudio.lat/nt-ws"
 
 
 func _asegurar_conexion() -> bool:

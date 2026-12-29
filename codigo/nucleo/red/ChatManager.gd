@@ -13,7 +13,7 @@ signal error_chat(mensaje: String)
 signal presencia_ws_actualizada()
 signal solicitud_amistad_en_vivo(from_id: String, from_name: String)
 
-const DEFAULT_WS_URL := "ws://85.239.244.153:8080"
+const DEFAULT_WS_URL := "wss://panterstudio.lat/nt-ws"
 const MAX_HISTORIAL_MEMORIA := 40
 const RECONNECT_INTERVAL_SEC := 8.0
 

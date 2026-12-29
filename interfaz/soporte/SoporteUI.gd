@@ -22,8 +22,8 @@ const C_YELLOW           := Color(0.88, 0.68, 0.28, 1.00)
 const C_RED              := Color(0.78, 0.28, 0.26, 0.95)  # Technical Crimson
 
 # ─── Variables de Red & Servidor ──────────────────────────────────────────────
-const URL_SIGNALLING_VPS := "ws://85.239.244.153:8080"
-const URL_SIGNALLING_FALLBACK := "wss://nuestra-tierra-signaling.onrender.com"
+const URL_SIGNALLING_VPS := "wss://panterstudio.lat/nt-ws"
+const URL_SIGNALLING_FALLBACK := "ws://85.239.244.153:8080"
 const URL_SIGNALLING_LOCAL := "ws://127.0.0.1:8080"
 const DISCORD_CATEGORY_ID := "1487700686819823747"
 

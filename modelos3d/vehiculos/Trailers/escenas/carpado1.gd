@@ -28,6 +28,7 @@ extends RigidBody3D
 @export var snap_clamp_max: float = 2.0
 @export var patas_subida_y: float = 0.65
 @export var patas_velocidad_subida: float = 1.0
+@export var largo_reposo_suspension: float = 0.20
 
 @export_group("Carga y Peso")
 ## Peso de prueba de la carga en kg (configurable en el Inspector para pruebas; luego será asignado por el sistema de carga).
@@ -89,6 +90,7 @@ var _anim_player: AnimationPlayer = null
 var _compuerta_izq: Node3D = null
 var _compuerta_der: Node3D = null
 var _viento_activo: bool = false
+var _tiene_sistema_carpa: bool = false
 
 func tiene_patas_abajo() -> bool:
 	return patas_abajo
@@ -171,6 +173,15 @@ func _ready() -> void:
 				print("  raycast:", rc.name, " enabled=", rc.enabled, " target=", rc.target_position, " colliding=", rc.is_colliding())
 
 
+func _obtener_z_ejes_real(ruedas: Array[RuedaTrailer]) -> float:
+	if ruedas.is_empty():
+		return 4.90
+	var suma_z := 0.0
+	for r in ruedas:
+		suma_z += r.position.z
+	return suma_z / float(ruedas.size())
+
+
 func _configurar_ruedas() -> void:
 	var ruedas: Array[RuedaTrailer] = []
 	_gather_ruedas(self, ruedas)
@@ -178,20 +189,21 @@ func _configurar_ruedas() -> void:
 		return
 
 	# Calcular la porción exacta de peso que soportan las ruedas del trailer
-	# según la distribución del centro de masa entre el enganche (Z=-5.61) y los ejes (Z=+4.90)
+	# según la distribución real entre el enganche (Z=-5.61) y los ejes traseros
 	var z_hitch: float = -5.61
-	var z_axles: float = 4.90
-	var distancia_apoyos: float = z_axles - z_hitch
+	var z_axles: float = _obtener_z_ejes_real(ruedas)
+	var distancia_apoyos: float = maxf(z_axles - z_hitch, 1.0)
 	var fraccion_ejes: float = clampf((center_of_mass.z - z_hitch) / distancia_apoyos, 0.25, 0.85)
 	var masa_sobre_ejes: float = mass * fraccion_ejes
 
 	for r in ruedas:
 		r.configurar_desde_masa(masa_sobre_ejes, ruedas.size())
-		# Suspensión firme (20cm recorrido, 18% sag en reposo) para altura equilibrada sobre el suelo
-		r.largo_reposo = 0.20
+		# Suspensión firme (recorrido configurable por tráiler, 18% sag en reposo) para altura equilibrada sobre el suelo
+		r.largo_reposo = maxf(largo_reposo_suspension, 0.12)
 		var peso_por_rueda: float = masa_sobre_ejes * 9.81 / max(ruedas.size(), 1)
 		r.rigidez_muelle = maxf(peso_por_rueda / maxf(0.18 * r.largo_reposo, 0.001), 115000.0)
-		r.amortiguacion = r.rigidez_muelle * 0.085
+		r.amortiguacion = r.rigidez_muelle * 0.11
+		r.fuerza_suspension_max = maxf(peso_por_rueda * 8.0, 500000.0)
 		r.target_position = Vector3(0, -(r.largo_reposo + r.radio_rueda + 0.45), 0)
 
 ## Aplica un tipo de rueda del catálogo a todas las ruedas del trailer
@@ -648,6 +660,11 @@ func _aplicar_peso_carga(peso_carga_actual: float) -> void:
 	# Recalcular dinámicamente la suspensión de las ruedas para la fracción de peso que soportan
 	_configurar_ruedas()
 
+	# Evitar hundimiento brusco o giro fantasma si la carga cambia mientras el tráiler está quieto
+	if linear_velocity.length() < 2.0:
+		linear_velocity.y = maxf(linear_velocity.y, 0.0)
+		angular_velocity *= 0.25
+
 ## Calcula el centro de masa de forma físicamente distribuida entre el enganche y los ejes traseros
 func _calcular_centro_de_masa(peso_carga_actual: float) -> Vector3:
 	if not balance_automatico_distribuido:
@@ -655,8 +672,10 @@ func _calcular_centro_de_masa(peso_carga_actual: float) -> Vector3:
 
 	# Puntos de apoyo longitudinales del trailer
 	var z_hitch: float = -5.61 # Pivote del enganche con la quinta rueda
-	var z_axles: float = 4.90 # Centro geométrico de los 3 ejes traseros
-	var largo_apoyos: float = z_axles - z_hitch # 10.51 m
+	var ruedas_cm: Array[RuedaTrailer] = []
+	_gather_ruedas(self, ruedas_cm)
+	var z_axles: float = _obtener_z_ejes_real(ruedas_cm)
+	var largo_apoyos: float = maxf(z_axles - z_hitch, 1.0)
 	
 	# Posición longitudinal del centro de masa de la carga
 	# Con porcentaje_carga_a_ruedas = 0.50 -> Z = -5.61 + 0.50 * 10.51 = -0.355 m (equilibrio 50% / 50%)
@@ -788,7 +807,15 @@ func _crear_ui_tactil_patas() -> void:
 	_actualizar_aspecto_flecha()
 
 
+func _soy_dueno_red() -> bool:
+	if not is_inside_tree() or not multiplayer or not multiplayer.has_multiplayer_peer():
+		return true
+	return is_multiplayer_authority()
+
+
 func _input(event: InputEvent) -> void:
+	if not _soy_dueno_red():
+		return
 	if not _sprite_patas_visible or not is_instance_valid(_sprite_patas) or not _sprite_patas.visible:
 		return
 
@@ -802,6 +829,8 @@ func _input(event: InputEvent) -> void:
 
 
 func _interactuar_patas() -> void:
+	if not _soy_dueno_red():
+		return
 	# Debounce riguroso para evitar que toques rápidos o disparos dobles alternen el estado en el mismo frame
 	var ahora_ms: int = Time.get_ticks_msec()
 	if ahora_ms - _ultimo_tiempo_interaccion_ms < 600:
@@ -852,6 +881,10 @@ func _actualizar_aspecto_flecha() -> void:
 
 func _actualizar_presencia_jugador_patas(_delta: float) -> void:
 	if not is_instance_valid(_sprite_patas) or not is_instance_valid(_nodo_patas):
+		return
+	if not _soy_dueno_red():
+		if _sprite_patas_visible:
+			_mostrar_ocultar_sprite_patas(false)
 		return
 
 	var tree = get_tree()
@@ -957,6 +990,22 @@ func _configurar_sistemas_carpa_y_compuertas() -> void:
 	_compuerta_izq = find_child("Compuerta_Trasera_Izq", true, false) as Node3D
 	_compuerta_der = find_child("Compuerta_Trasera_Der", true, false) as Node3D
 
+	var tiene_carpa := is_instance_valid(_anim_player) or find_child("Carpa", true, false) != null
+	var tiene_compuertas := is_instance_valid(_compuerta_izq) or is_instance_valid(_compuerta_der)
+	_tiene_sistema_carpa = tiene_carpa or tiene_compuertas
+
+	# En trailers sin carpa ni compuertas (ej. Portacontenedores), NO crear zona ni botones de carpa
+	if not _tiene_sistema_carpa:
+		return
+
+	# Activar loop continuo en las animaciones ambientales de la carpa (en el GLB vienen con loop=0)
+	if is_instance_valid(_anim_player):
+		for nombre_loop in ["Anim_Broches_Sueltos", "Anim_Viento_Trasero"]:
+			if _anim_player.has_animation(nombre_loop):
+				var anim_res := _anim_player.get_animation(nombre_loop)
+				if anim_res:
+					anim_res.loop_mode = Animation.LOOP_LINEAR
+
 	if _compuerta_izq:
 		_crear_hitbox_interaccion(_compuerta_izq, "HitboxCompuertaIzq", Vector3(0.60, 0.90, 0.0), Vector3(1.15, 1.80, 0.22), Callable(self, "_interactuar_puerta_izq"))
 	if _compuerta_der:
@@ -996,9 +1045,16 @@ func interactuar() -> void:
 func _reproducir_anim(nombre: String, reversa: bool = false) -> void:
 	if not is_instance_valid(_anim_player) or not _anim_player.has_animation(nombre):
 		return
+	var anim_len := _anim_player.get_animation(nombre).length
 	if reversa:
+		if _anim_player.current_animation != nombre:
+			_anim_player.play(nombre, -1, 0.0)
+			_anim_player.seek(anim_len, true)
 		_anim_player.play_backwards(nombre)
 	else:
+		if _anim_player.current_animation != nombre:
+			_anim_player.play(nombre, -1, 0.0)
+			_anim_player.seek(0.0, true)
 		_anim_player.play(nombre)
 
 
@@ -1051,7 +1107,10 @@ func alternar_varillas() -> void:
 
 
 func _actualizar_animacion_viento_o_broches() -> void:
-	if not is_instance_valid(_anim_player) or carpa_recogida:
+	if not _tiene_sistema_carpa or not is_instance_valid(_anim_player) or carpa_recogida:
+		return
+	# No interrumpir jamás la animación de recoger/extender carpa o varillas mientras se reproduce
+	if _anim_player.is_playing() and (_anim_player.current_animation == "Anim_Recoger_Carpa" or _anim_player.current_animation == "Anim_Recoger_Varillas"):
 		return
 	if broches_sueltos:
 		if _anim_player.current_animation != "Anim_Broches_Sueltos" and _anim_player.has_animation("Anim_Broches_Sueltos"):
@@ -1455,6 +1514,8 @@ func _interactuar_puerta(id: String) -> void:
 
 
 func _actualizar_ui_carpa_y_puertas(_delta: float) -> void:
+	if not _tiene_sistema_carpa:
+		return
 	var tree := get_tree()
 	if not tree:
 		return

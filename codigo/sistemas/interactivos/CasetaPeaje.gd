@@ -115,6 +115,8 @@ func _on_area_cobro_body_entered(body: Node) -> void:
 	var vehiculo = _obtener_raiz_vehiculo(body)
 	if not vehiculo:
 		return
+	if multiplayer and multiplayer.has_multiplayer_peer() and not vehiculo.is_multiplayer_authority():
+		return
 
 	_vehiculo_en_caseta = vehiculo
 	if estado_actual == EstadoPeaje.CERRADO_ESPERANDO:

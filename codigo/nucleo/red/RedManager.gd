@@ -15,9 +15,9 @@ signal host_desconectado()
 const MAX_JUGADORES_SALA: int = 5
 const MULTIJUGADOR_SCENE: String = "res://mundo/principal/PrincipalMultijugador.tscn"
 
-var signaling_url_pc: String = "wss://nuestra-tierra-signaling.onrender.com"
-var signaling_url_mobile: String = "wss://nuestra-tierra-signaling.onrender.com"
-var vps_ip: String = "2.25.71.102"
+var signaling_url_pc: String = "wss://panterstudio.lat/nt-ws"
+var signaling_url_mobile: String = "wss://panterstudio.lat/nt-ws"
+var vps_ip: String = "85.239.244.153"
 
 var ws_peer: WebSocketPeer = WebSocketPeer.new()
 var upnp: UPNP = null

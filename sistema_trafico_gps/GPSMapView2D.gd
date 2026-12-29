@@ -60,8 +60,9 @@ var destination_pos_2d: Vector2 = Vector2.ZERO
 var has_active_destination: bool = false
 var current_route_2d: PackedVector2Array = PackedVector2Array()
 
-# Paneo y Zoom interactivo
+# Paneo y Zoom interactivo (camera_center_2d mantiene fija la vista aunque hagas zoom o te muevas)
 var offset_paneo: Vector2 = Vector2.ZERO
+var camera_center_2d: Vector2 = Vector2.ZERO
 var zoom_factor: float = 0.75
 var siguiendo_jugador: bool = true
 
@@ -80,6 +81,8 @@ var _anim_time: float = 0.0
 var _poi_scan_timer: float = 0.0
 var _road_scan_timer: float = 0.0
 var _last_scene_ref: Node = null
+var _tnm_connected: Node = null
+var _last_road_count: int = -1
 
 var _iconos_poi: Dictionary = {}
 var _pois_cacheados: Array[Dictionary] = []
@@ -107,6 +110,7 @@ func _ready() -> void:
 		if target_3d == null and is_instance_valid(gps_manager.tracked_target_3d):
 			target_3d = gps_manager.tracked_target_3d
 
+	_last_scene_ref = get_tree().current_scene if get_tree() else null
 	_escanear_pois_mundo()
 	_escanear_red_vial()
 	_escanear_jugadores_remotos()
@@ -138,6 +142,7 @@ func centrar_en_jugador() -> void:
 	offset_paneo = Vector2.ZERO
 	siguiendo_jugador = true
 	_actualizar_posicion_local()
+	camera_center_2d = player_pos_2d
 	if map_viewport_container:
 		map_viewport_container.queue_redraw()
 
@@ -177,7 +182,8 @@ func forzar_reescaneo() -> void:
 func enfocar_posicion_3d(pos_3d: Vector3) -> void:
 	var target_2d := _world_to_map(pos_3d)
 	siguiendo_jugador = false
-	offset_paneo = (player_pos_2d - target_2d) * zoom_factor
+	camera_center_2d = target_2d
+	offset_paneo = Vector2.ZERO
 	if map_viewport_container:
 		map_viewport_container.queue_redraw()
 
@@ -362,7 +368,7 @@ func _on_map_gui_input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag:
 		var drag := event as InputEventScreenDrag
 		_press_moved_dist += drag.relative.length()
-		offset_paneo += drag.relative
+		camera_center_2d -= drag.relative / maxf(zoom_factor, 0.01)
 		siguiendo_jugador = false
 		map_viewport_container.queue_redraw()
 	elif event is InputEventMouseButton:
@@ -381,7 +387,7 @@ func _on_map_gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and _arrastrando:
 		var mm := event as InputEventMouseMotion
 		_press_moved_dist += mm.relative.length()
-		offset_paneo += mm.relative
+		camera_center_2d -= mm.relative / maxf(zoom_factor, 0.01)
 		siguiendo_jugador = false
 		map_viewport_container.queue_redraw()
 	elif event is InputEventMagnifyGesture:
@@ -392,7 +398,7 @@ func _on_map_gui_input(event: InputEvent) -> void:
 func _procesar_tap_mapa(tap_pos: Vector2) -> void:
 	if not map_viewport_container:
 		return
-	var origin := map_viewport_container.size * 0.5 + offset_paneo
+	var origin := map_viewport_container.size * 0.5
 	var mejor_poi: Dictionary = {}
 	var mejor_dist: float = 34.0
 	for poi in _pois_cacheados:
@@ -423,7 +429,7 @@ func _process(delta: float) -> void:
 		_escanear_pois_mundo()
 
 	_road_scan_timer += delta
-	if _road_scan_timer >= 4.0 and _rutas_viales_cacheadas.is_empty():
+	if visible and _road_scan_timer >= 3.0:
 		_road_scan_timer = 0.0
 		_escanear_red_vial()
 
@@ -448,7 +454,7 @@ func _process(delta: float) -> void:
 			_last_draw_pos = player_pos_2d
 			_last_draw_rot = player_rotation_rad
 			_last_draw_zoom = zoom_factor
-			_last_draw_pan = offset_paneo
+			_last_draw_pan = camera_center_2d
 			map_viewport_container.queue_redraw()
 
 
@@ -458,16 +464,17 @@ func _world_to_map(pos_3d: Vector3) -> Vector2:
 	return Vector2(pos_3d.x, pos_3d.z) * MAP_SCALE_DEFAULT
 
 
-func _map_to_screen(pos_2d: Vector2, origin_screen: Vector2) -> Vector2:
-	return origin_screen + (pos_2d - player_pos_2d) * zoom_factor
+func _map_to_screen(pos_2d: Vector2, center_screen: Vector2) -> Vector2:
+	return center_screen + (pos_2d - camera_center_2d) * zoom_factor
 
 
 func _actualizar_posicion_local() -> void:
 	if not is_instance_valid(target_3d):
 		target_3d = _buscar_objetivo_local()
 	if is_instance_valid(target_3d):
-		if siguiendo_jugador or player_pos_2d == Vector2.ZERO:
-			player_pos_2d = _world_to_map(target_3d.global_position)
+		player_pos_2d = _world_to_map(target_3d.global_position)
+		if siguiendo_jugador:
+			camera_center_2d = player_pos_2d
 		var fwd := -target_3d.global_transform.basis.z
 		fwd.y = 0.0
 		if fwd.length_squared() > 0.0001:
@@ -488,76 +495,98 @@ func _buscar_objetivo_local() -> Node3D:
 
 
 func _escanear_red_vial() -> void:
-	_rutas_viales_cacheadas.clear()
-	if gps_manager:
+	var nuevas_rutas: Array[PackedVector2Array] = []
+	var nodos_vistos: Dictionary = {}
+	var tree := get_tree()
+
+	if gps_manager and gps_manager.network_manager == null:
 		for lane_pts in gps_manager.get_lanes_2d_polylines():
 			if lane_pts.size() >= 2:
-				_rutas_viales_cacheadas.append(lane_pts)
-		if not _rutas_viales_cacheadas.is_empty():
-			return
+				nuevas_rutas.append(lane_pts)
 
-	var tree := get_tree()
-	if not tree:
-		return
-	var tnm := tree.get_first_node_in_group("traffic_network_manager")
-	if tnm:
-		var lista_carriles: Array = []
-		if tnm.has_method("get_all_lanes"):
-			lista_carriles = tnm.call("get_all_lanes")
-		elif "lanes" in tnm and tnm.lanes is Array and not tnm.lanes.is_empty():
-			lista_carriles = tnm.lanes
-		elif "all_paths" in tnm and tnm.all_paths is Array:
-			lista_carriles = tnm.all_paths
-		for lane in lista_carriles:
-			if not is_instance_valid(lane):
-				continue
-			if lane.has_method("get_sampled_points"):
-				var pts_3d: PackedVector3Array = lane.get_sampled_points(6.0)
-				var pts_2d := PackedVector2Array()
-				for p in pts_3d:
-					pts_2d.append(_world_to_map(p))
-				if pts_2d.size() >= 2:
-					_rutas_viales_cacheadas.append(pts_2d)
-			elif lane is Path3D and (lane as Path3D).curve != null:
-				var p3 := lane as Path3D
-				var clen_p := p3.curve.get_baked_length()
-				if clen_p > 1.0:
+	if tree:
+		var tnm := tree.get_first_node_in_group("traffic_network_manager")
+		if is_instance_valid(tnm):
+			if _tnm_connected != tnm and tnm.has_signal("network_rebuilt"):
+				if not tnm.network_rebuilt.is_connected(_on_traffic_network_rebuilt):
+					tnm.network_rebuilt.connect(_on_traffic_network_rebuilt)
+				_tnm_connected = tnm
+			var lista_carriles: Array = []
+			if tnm.has_method("get_all_lanes"):
+				var gl = tnm.call("get_all_lanes")
+				if gl is Array:
+					lista_carriles.append_array(gl)
+			if "lanes" in tnm and tnm.lanes is Array:
+				lista_carriles.append_array(tnm.lanes)
+			if "all_paths" in tnm and tnm.all_paths is Array:
+				lista_carriles.append_array(tnm.all_paths)
+			for lane in lista_carriles:
+				if not is_instance_valid(lane):
+					continue
+				var lid := lane.get_instance_id()
+				if nodos_vistos.has(lid):
+					continue
+				nodos_vistos[lid] = true
+				if lane.has_method("get_sampled_points"):
+					var pts_3d: PackedVector3Array = lane.get_sampled_points(6.0)
 					var pts_2d := PackedVector2Array()
-					var pasos_p := clampi(int(ceil(clen_p / 8.0)), 2, 48)
-					for i in range(pasos_p + 1):
-						var pt_w := p3.to_global(p3.curve.sample_baked(clen_p * float(i) / float(pasos_p)))
-						pts_2d.append(_world_to_map(pt_w))
-					_rutas_viales_cacheadas.append(pts_2d)
-		if not _rutas_viales_cacheadas.is_empty():
-			return
+					for p in pts_3d:
+						pts_2d.append(_world_to_map(p))
+					if pts_2d.size() >= 2:
+						nuevas_rutas.append(pts_2d)
+				elif lane is Path3D and (lane as Path3D).curve != null:
+					var p3 := lane as Path3D
+					var clen_p := p3.curve.get_baked_length()
+					if clen_p > 1.0:
+						var pts_2d := PackedVector2Array()
+						var pasos_p := clampi(int(ceil(clen_p / 8.0)), 2, 48)
+						for i in range(pasos_p + 1):
+							var pt_w := p3.to_global(p3.curve.sample_baked(clen_p * float(i) / float(pasos_p)))
+							pts_2d.append(_world_to_map(pt_w))
+						nuevas_rutas.append(pts_2d)
 
-	if tree.current_scene:
-		var ctrl_carr := tree.current_scene.find_child("ControladorCarreteras", true, false)
-		if ctrl_carr and "road_container" in ctrl_carr and is_instance_valid(ctrl_carr.road_container):
-			for seg in ctrl_carr.road_container.get_segments():
-				if seg and "curve" in seg and seg.curve:
-					var c: Curve3D = seg.curve
-					var clen := c.get_baked_length()
-					if clen > 0.5:
-						var pts_seg := PackedVector2Array()
-						var pasos := clampi(int(ceil(clen / 8.0)), 2, 32)
-						for i in range(pasos + 1):
-							var pt_l: Vector3 = c.sample_baked(clen * float(i) / float(pasos))
-							var pt_w: Vector3 = seg.to_global(pt_l)
-							pts_seg.append(_world_to_map(pt_w))
-						_rutas_viales_cacheadas.append(pts_seg)
-		if _rutas_viales_cacheadas.is_empty():
-			# Fallback universal: cualquier Path3D o segmento RoadPoint en el mapa actual
-			for node in tree.current_scene.find_children("*", "Path3D", true, false):
-				var p3f := node as Path3D
-				if p3f and p3f.curve != null and p3f.curve.get_baked_length() > 4.0:
-					var clen_f := p3f.curve.get_baked_length()
-					var pts_f := PackedVector2Array()
-					var pasos_f := clampi(int(ceil(clen_f / 10.0)), 2, 48)
-					for i in range(pasos_f + 1):
-						var pw := p3f.to_global(p3f.curve.sample_baked(clen_f * float(i) / float(pasos_f)))
-						pts_f.append(_world_to_map(pw))
-					_rutas_viales_cacheadas.append(pts_f)
+		if tree.current_scene:
+			var ctrl_carr := tree.current_scene.find_child("ControladorCarreteras", true, false)
+			if ctrl_carr and "road_container" in ctrl_carr and is_instance_valid(ctrl_carr.road_container):
+				for seg in ctrl_carr.road_container.get_segments():
+					if seg and is_instance_valid(seg) and "curve" in seg and seg.curve:
+						var sid := seg.get_instance_id()
+						if nodos_vistos.has(sid):
+							continue
+						nodos_vistos[sid] = true
+						var c: Curve3D = seg.curve
+						var clen := c.get_baked_length()
+						if clen > 0.5:
+							var pts_seg := PackedVector2Array()
+							var pasos := clampi(int(ceil(clen / 8.0)), 2, 32)
+							for i in range(pasos + 1):
+								var pt_l: Vector3 = c.sample_baked(clen * float(i) / float(pasos))
+								var pt_w: Vector3 = seg.to_global(pt_l)
+								pts_seg.append(_world_to_map(pt_w))
+							nuevas_rutas.append(pts_seg)
+
+			if nuevas_rutas.is_empty():
+				# Fallback universal: cualquier Path3D con longitud > 4m en el mapa actual
+				for node in tree.current_scene.find_children("*", "Path3D", true, false):
+					var p3f := node as Path3D
+					if p3f and is_instance_valid(p3f) and p3f.curve != null and p3f.curve.get_baked_length() > 4.0:
+						var clen_f := p3f.curve.get_baked_length()
+						var pts_f := PackedVector2Array()
+						var pasos_f := clampi(int(ceil(clen_f / 10.0)), 2, 48)
+						for i in range(pasos_f + 1):
+							var pw := p3f.to_global(p3f.curve.sample_baked(clen_f * float(i) / float(pasos_f)))
+							pts_f.append(_world_to_map(pw))
+						nuevas_rutas.append(pts_f)
+
+	var cambio := (nuevas_rutas.size() != _last_road_count) or (nuevas_rutas.is_empty() != _rutas_viales_cacheadas.is_empty())
+	_rutas_viales_cacheadas = nuevas_rutas
+	_last_road_count = nuevas_rutas.size()
+	if cambio and map_viewport_container:
+		map_viewport_container.queue_redraw()
+
+
+func _on_traffic_network_rebuilt() -> void:
+	_escanear_red_vial()
 
 
 func _escanear_pois_mundo() -> void:
@@ -646,36 +675,52 @@ func _escanear_jugadores_remotos() -> void:
 	var mp_mgr := tree.current_scene.find_child("MultiplayerManager", true, false)
 	var net := get_node_or_null("/root/Network")
 	var nombres_net: Dictionary = net.nombres_jugadores if (net and "nombres_jugadores" in net and net.nombres_jugadores is Dictionary) else {}
+	var mi_peer_id: int = multiplayer.get_unique_id() if (multiplayer and multiplayer.has_multiplayer_peer()) else -1
 	var vistos_pids: Dictionary = {}
 
-	if mp_mgr:
-		for cont_name in ["VehiculosRemotos", "JugadoresRemotos"]:
-			var cont := mp_mgr.get_node_or_null(cont_name)
-			if cont:
-				for ch in cont.get_children():
-					if not (ch is Node3D) or not is_instance_valid(ch):
-						continue
-					var n3 := ch as Node3D
-					if not n3.visible:
-						continue
-					var pid := _extraer_peer_id(n3.name)
-					if pid > 0 and vistos_pids.has(pid):
-						continue
-					var nombre_p := ""
-					var lbl3d := n3.get_node_or_null("NombreJugador3D") as Label3D
-					if lbl3d and not lbl3d.text.strip_edges().is_empty():
-						nombre_p = lbl3d.text.strip_edges()
-					elif pid > 0 and nombres_net.has(pid):
-						nombre_p = str(nombres_net[pid]).strip_edges()
-					if nombre_p.is_empty():
-						nombre_p = "Jugador %d" % pid if pid > 0 else "Conductor"
-					if pid > 0:
-						vistos_pids[pid] = true
-					_remote_players_cache.append({
-						"nombre": nombre_p,
-						"pos_2d": _world_to_map(n3.global_position),
-						"es_vehiculo": cont_name == "VehiculosRemotos"
-					})
+	# Contenedores reales de MultiplayerManager.gd (hijos de current_scene) + fallback legado
+	var contenedores: Array[Dictionary] = []
+	for spec in [
+		{"root": tree.current_scene, "name": "ContenedorVehiculos", "veh": true},
+		{"root": tree.current_scene, "name": "ContenedorJugadores", "veh": false},
+		{"root": mp_mgr, "name": "VehiculosRemotos", "veh": true},
+		{"root": mp_mgr, "name": "JugadoresRemotos", "veh": false},
+	]:
+		var r_node: Node = spec["root"]
+		if is_instance_valid(r_node):
+			var c_node := r_node.get_node_or_null(str(spec["name"]))
+			if c_node:
+				contenedores.append({"node": c_node, "veh": bool(spec["veh"])})
+
+	for entry in contenedores:
+		var cont: Node = entry["node"]
+		var es_veh: bool = bool(entry["veh"])
+		for ch in cont.get_children():
+			if not (ch is Node3D) or not is_instance_valid(ch):
+				continue
+			var n3 := ch as Node3D
+			if not n3.visible:
+				continue
+			var pid := _extraer_peer_id(n3.name)
+			if pid > 0 and pid == mi_peer_id:
+				continue
+			if pid > 0 and vistos_pids.has(pid):
+				continue
+			var nombre_p := ""
+			var lbl3d := n3.get_node_or_null("NombreJugador3D") as Label3D
+			if lbl3d and not lbl3d.text.strip_edges().is_empty():
+				nombre_p = lbl3d.text.strip_edges()
+			elif pid > 0 and nombres_net.has(pid):
+				nombre_p = str(nombres_net[pid]).strip_edges()
+			if nombre_p.is_empty():
+				nombre_p = "Jugador %d" % pid if pid > 0 else "Conductor"
+			if pid > 0:
+				vistos_pids[pid] = true
+			_remote_players_cache.append({
+				"nombre": nombre_p,
+				"pos_2d": _world_to_map(n3.global_position),
+				"es_vehiculo": es_veh
+			})
 
 
 func _extraer_peer_id(nombre_nodo: String) -> int:
@@ -765,14 +810,14 @@ func _on_map_draw() -> void:
 		return
 
 	var sz := map_viewport_container.size
-	var origin := sz * 0.5 + offset_paneo
+	var origin := sz * 0.5
 
 	# Fondo oscuro suave estilo iPad Pro Maps (cómodo a la vista)
 	map_viewport_container.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.055, 0.068, 0.092, 1.0), true)
 
 	# Cuadrícula ultra sutil alineada al mundo
 	var step := maxf(32.0, 72.0 * zoom_factor)
-	var off_grid := Vector2(fmod(origin.x - player_pos_2d.x * zoom_factor, step), fmod(origin.y - player_pos_2d.y * zoom_factor, step))
+	var off_grid := Vector2(fmod(origin.x - camera_center_2d.x * zoom_factor, step), fmod(origin.y - camera_center_2d.y * zoom_factor, step))
 	var gx := off_grid.x
 	while gx < sz.x:
 		map_viewport_container.draw_line(Vector2(gx, 0), Vector2(gx, sz.y), Color(0.32, 0.38, 0.48, 0.14), 1.0)
@@ -880,8 +925,9 @@ func _dibujar_etiqueta(pos_centro: Vector2, texto: String, color_txt: Color, tam
 
 
 func _on_vehicle_position_updated(_vehicle_id: String, pos_2d: Vector2, rotation_rad: float) -> void:
+	player_pos_2d = pos_2d
 	if siguiendo_jugador:
-		player_pos_2d = pos_2d
+		camera_center_2d = pos_2d
 	player_rotation_rad = rotation_rad
 
 

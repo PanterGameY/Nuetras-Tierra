@@ -60,6 +60,8 @@ func _on_area_surtidor_body_entered(body: Node) -> void:
 	var v = _obtener_raiz_vehiculo(body)
 	if not v:
 		return
+	if multiplayer and multiplayer.has_multiplayer_peer() and not v.is_multiplayer_authority():
+		return
 
 	_vehiculo_en_bahia = v
 	_mostrar_ui_tanqueo(true)

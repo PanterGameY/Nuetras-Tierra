@@ -43,17 +43,16 @@ const ICE_SERVERS := [
 	},
 	{
 		"urls": [
-			"turn:openrelay.metered.ca:80",
-			"turn:openrelay.metered.ca:443",
-			"turn:openrelay.metered.ca:443?transport=tcp"
+			"turn:85.239.244.153:3478?transport=udp",
+			"turn:85.239.244.153:3478?transport=tcp"
 		],
-		"username": "openrelayproject",
-		"credential": "openrelayproject"
+		"username": "nt_turn",
+		"credential": "59985d5990e43615faab0d384e6d9d8f"
 	}
 ]
 
 var vps_ip: String = "85.239.244.153"
-var vps_signaling_url: String = "ws://85.239.244.153:8080"
+var vps_signaling_url: String = "wss://panterstudio.lat/nt-ws"
 var modo_actual: ModoRed = ModoRed.VPS_SENALIZACION
 
 var webrtc_peer: WebRTCMultiplayerPeer = null

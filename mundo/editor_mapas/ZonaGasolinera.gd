@@ -126,6 +126,8 @@ func _on_vehiculo_entered(body: Node, idx: int) -> void:
 	var veh := _obtener_raiz_vehiculo(body)
 	if not veh:
 		return
+	if multiplayer and multiplayer.has_multiplayer_peer() and not veh.is_multiplayer_authority():
+		return
 	_vehiculo_actual = veh
 	_surtidor_activo_idx = idx
 	_asegurar_hud()
@@ -145,6 +147,8 @@ func _on_vehiculo_exited(body: Node, idx: int) -> void:
 
 func _on_jugador_surtidor_entered(body: Node, idx: int) -> void:
 	if _es_jugador(body):
+		if multiplayer and multiplayer.has_multiplayer_peer() and not body.is_multiplayer_authority():
+			return
 		_jugador_actual = body as Node3D
 		_jugador_en_rango_surtidor = true
 		if not _pistola_agarrada:

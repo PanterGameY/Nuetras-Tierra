@@ -146,6 +146,8 @@ func _en_modo_juego() -> bool:
 func _es_entidad_jugador(body: Node) -> bool:
 	if not is_instance_valid(body):
 		return false
+	if multiplayer and multiplayer.has_multiplayer_peer() and not body.is_multiplayer_authority():
+		return false
 	if body.is_in_group("jugador") or "jugador" in body.name.to_lower():
 		return true
 	if body is RigidBody3D and "activo" in body and bool(body.get("activo")):

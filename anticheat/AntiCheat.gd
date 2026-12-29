@@ -36,6 +36,13 @@ func _ensure_integrity() -> AntiCheatIntegrity:
 
 
 func _ready() -> void:
+	# Desactivar anticheat de cliente (sondeos VPN/anuncios, velocidad, memoria) en servidor dedicado headless
+	if ("--server" in OS.get_cmdline_args()) or DisplayServer.get_name() == "headless":
+		set_process(false)
+		set_physics_process(false)
+		print("[AntiCheat] Desactivado en modo servidor dedicado/headless.")
+		return
+
 	_ensure_integrity()
 	network_ads = AntiCheatNetworkAndAds.new()
 	network_ads.name = "AntiCheatNetworkAndAds"

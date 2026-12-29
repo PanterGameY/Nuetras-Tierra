@@ -457,6 +457,11 @@ func _asegurar_carreteras_en_capa_gps() -> void:
 		for m in rc.find_children("*", "MeshInstance3D", true, false):
 			if m is MeshInstance3D:
 				(m as MeshInstance3D).layers |= 2
+	var ctrl_carr := escena.find_child("ControladorCarreteras", true, false)
+	if is_instance_valid(ctrl_carr):
+		for m in ctrl_carr.find_children("*", "MeshInstance3D", true, false):
+			if m is MeshInstance3D:
+				(m as MeshInstance3D).layers |= 2
 
 	if _panel_gps:
 		var overlay = _panel_gps.get_node_or_null("Overlay")

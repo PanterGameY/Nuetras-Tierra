@@ -2012,13 +2012,23 @@ func _actualizar_red_vial_waze_2d() -> void:
 	if _cached_waze_lanes.is_empty() or _waze_lane_scan_timer >= 3.0:
 		_waze_lane_scan_timer = 0.0
 		_cached_waze_lanes.clear()
+		var vistos_l: Dictionary = {}
 		var group_lanes = get_tree().get_nodes_in_group("traffic_lanes")
-		if not group_lanes.is_empty():
-			_cached_waze_lanes.append_array(group_lanes)
-		else:
-			for node in get_tree().get_nodes_in_group("traffic_network_manager"):
-				if node and "lanes" in node:
-					_cached_waze_lanes.append_array(node.lanes)
+		for gl in group_lanes:
+			if is_instance_valid(gl) and not vistos_l.has(gl.get_instance_id()):
+				vistos_l[gl.get_instance_id()] = true
+				_cached_waze_lanes.append(gl)
+		for node in get_tree().get_nodes_in_group("traffic_network_manager"):
+			if node and "lanes" in node and node.lanes is Array:
+				for ln in node.lanes:
+					if is_instance_valid(ln) and not vistos_l.has(ln.get_instance_id()):
+						vistos_l[ln.get_instance_id()] = true
+						_cached_waze_lanes.append(ln)
+			if node and "all_paths" in node and node.all_paths is Array:
+				for ap in node.all_paths:
+					if is_instance_valid(ap) and not vistos_l.has(ap.get_instance_id()):
+						vistos_l[ap.get_instance_id()] = true
+						_cached_waze_lanes.append(ap)
 
 	var cam_pos = minimap_camera.global_position
 

@@ -43,6 +43,9 @@ var _favs_vbox: VBoxContainer = null
 
 var _wry_webview: Control = null
 var _wry_disponible: bool = false
+var _tiene_nt_webview: bool = false
+var _nt_webview: Object = null
+var _nt_webview_creado: bool = false
 var _tiene_webview_singleton: bool = false
 var _webview_holder: Control = null
 var _last_os_rect: Rect2 = Rect2()
@@ -51,7 +54,10 @@ var _last_os_rect: Rect2 = Rect2()
 func _ready() -> void:
 	_font = load(FONT_PATH) as FontFile
 	_wry_disponible = ClassDB.class_exists("WebView")
-	_tiene_webview_singleton = Engine.has_singleton("WebView") or Engine.has_singleton("GodotWebView")
+	_tiene_nt_webview = Engine.has_singleton("NTWebView")
+	if _tiene_nt_webview:
+		_nt_webview = Engine.get_singleton("NTWebView")
+	_tiene_webview_singleton = _tiene_nt_webview or Engine.has_singleton("WebView") or Engine.has_singleton("GodotWebView")
 	_cargar_datos()
 	_construir_ui()
 	visibility_changed.connect(_on_visibility_changed)
@@ -59,16 +65,19 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if is_instance_valid(_wry_webview) and is_instance_valid(_webview_holder) and is_visible_in_tree():
-		_sincronizar_rect_webview()
-		_zoom_timer += delta
-		if _zoom_timer >= 0.4:
-			_zoom_timer = 0.0
-			_aplicar_zoom_youtube()
+	if is_instance_valid(_webview_holder) and is_visible_in_tree():
+		if is_instance_valid(_wry_webview):
+			_sincronizar_rect_webview()
+			_zoom_timer += delta
+			if _zoom_timer >= 0.4:
+				_zoom_timer = 0.0
+				_aplicar_zoom_youtube()
+		elif _tiene_nt_webview and _nt_webview_creado:
+			_sincronizar_rect_webview()
 
 
 func _sincronizar_rect_webview(forzar: bool = false) -> void:
-	if not is_instance_valid(_wry_webview) or not is_instance_valid(_webview_holder):
+	if not is_instance_valid(_webview_holder):
 		return
 	var vp := get_viewport()
 	if not vp:
@@ -89,14 +98,35 @@ func _sincronizar_rect_webview(forzar: bool = false) -> void:
 
 	# Inset mínimo de 2px para no tapar el borde fino del contenedor
 	var pad := Vector2(2, 2)
-	_wry_webview.position = os_rect.position + pad
-	_wry_webview.size = (os_rect.size - pad * 2.0).max(Vector2(64, 64))
-	if _wry_webview.has_method("resize"):
-		_wry_webview.call("resize")
+	var final_pos := os_rect.position + pad
+	var final_size := (os_rect.size - pad * 2.0).max(Vector2(64, 64))
+
+	if is_instance_valid(_wry_webview):
+		_wry_webview.position = final_pos
+		_wry_webview.size = final_size
+		if _wry_webview.has_method("resize"):
+			_wry_webview.call("resize")
+	elif _tiene_nt_webview and _nt_webview != null:
+		if not _nt_webview_creado:
+			_nt_webview_creado = true
+			_nt_webview.call("open", "https://m.youtube.com", int(final_pos.x), int(final_pos.y), int(final_size.x), int(final_size.y))
+		else:
+			_nt_webview.call("setRect", int(final_pos.x), int(final_pos.y), int(final_size.x), int(final_size.y))
 
 
 func _on_visibility_changed() -> void:
 	var vis := is_visible_in_tree()
+	if _tiene_nt_webview and _nt_webview != null and not Engine.is_editor_hint():
+		if vis:
+			_last_os_rect = Rect2()
+			if _nt_webview_creado:
+				_nt_webview.call("setVisible", true)
+			call_deferred("_sincronizar_rect_webview", true)
+		else:
+			# Ocultar sin pausar ni destruir para que YouTube siga reproduciendose con la tableta cerrada
+			if _nt_webview_creado:
+				_nt_webview.call("setVisible", false)
+		return
 	if _wry_disponible and not Engine.is_editor_hint():
 		if vis:
 			_asegurar_webview_instanciado()
@@ -144,7 +174,7 @@ func _construir_ui() -> void:
 	bg.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(bg)
 
-	if _wry_disponible and not Engine.is_editor_hint():
+	if (_wry_disponible or _tiene_nt_webview) and not Engine.is_editor_hint():
 		_construir_ui_webview_embebido()
 	else:
 		_construir_ui_launcher_movil()
@@ -491,6 +521,12 @@ func _refrescar_listas() -> void:
 func _abrir_url(url: String, msg: String) -> void:
 	if is_instance_valid(_status_label):
 		_status_label.text = msg
+	if _tiene_nt_webview and _nt_webview != null and _nt_webview.has_method("loadUrl"):
+		_nt_webview.call("loadUrl", url)
+		if is_visible_in_tree():
+			_nt_webview.call("setVisible", true)
+			call_deferred("_sincronizar_rect_webview", true)
+		return
 	if is_instance_valid(_wry_webview) and _wry_webview.has_method("load_url"):
 		_wry_webview.call("load_url", url)
 		return
