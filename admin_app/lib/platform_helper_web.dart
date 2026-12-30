@@ -1,4 +1,5 @@
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'package:web/web.dart' as web;
 
 Future<void> openExternalUrl(String url) async {
@@ -67,10 +68,11 @@ Future<web.ServiceWorkerRegistration?> _asegurarNotifSw() async {
   }
 }
 
-void showWebNotification(String title, String body, {String iconUrl = ''}) {
+void showWebNotification(String title, String body, {String iconUrl = '', String imageUrl = ''}) {
   try {
     if (web.Notification.permission != 'granted') return;
     final resolvedIcon = iconUrl.isNotEmpty ? iconUrl : 'icons/ps_notif_icon.png';
+    final resolvedImage = imageUrl.isNotEmpty ? imageUrl : 'icons/ps_notif_banner.png';
     final opts = web.NotificationOptions(
       body: body,
       icon: resolvedIcon,
@@ -78,6 +80,10 @@ void showWebNotification(String title, String body, {String iconUrl = ''}) {
       tag: 'panter-admin-alert',
       renotify: true,
     );
+    // Attach rich banner image & vibration via JS interop (supported on Chrome Android/Desktop).
+    final jsOpts = opts as JSObject;
+    jsOpts.setProperty('image'.toJS, resolvedImage.toJS);
+    jsOpts.setProperty('vibrate'.toJS, [160, 70, 160].jsify());
     _asegurarNotifSw().then((reg) {
       if (reg != null) {
         try {
@@ -100,6 +106,7 @@ void showWebNotification(String title, String body, {String iconUrl = ''}) {
         icon: 'icons/ps_notif_icon.png',
         badge: 'icons/ps_notif_badge.png',
       );
+      (opts as JSObject).setProperty('image'.toJS, 'icons/ps_notif_banner.png'.toJS);
       web.Notification(title, opts);
     } catch (_) {}
   }
