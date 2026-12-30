@@ -16,6 +16,129 @@ const {
 const TICKET_PANEL_CHANNEL_ID = process.env.DISCORD_PANEL_CHANNEL_ID || "1393794120710885376";
 const TICKET_CATEGORY_ID = process.env.DISCORD_SUPPORT_CATEGORY_ID || "1480385700216967168";
 const TICKET_LOGS_CHANNEL_ID = process.env.DISCORD_LOGS_CHANNEL_ID || "1524183790442778655";
+const SUGGESTION_CHANNEL_IDS = new Set(
+  (process.env.DISCORD_SUGGESTION_CHANNELS || "1474516682809671801,1574623778946814063,1534002888282476544")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
+const SUPABASE_REST_URL = "https://hndlwmvezampajbmpqae.supabase.co/rest/v1/web_colecciones";
+const SUPABASE_PUB_KEY = "sb_publishable_Cw95N8YDQNhc4zDGTE__Yg_C_Xj0IP4";
+
+async function syncSuggestionToForum(msg, botUserId) {
+  try {
+    if (!msg || !SUGGESTION_CHANNEL_IDS.has(msg.channelId)) return false;
+    if (botUserId && msg.author && msg.author.id === botUserId) return false;
+
+    const embed = Array.isArray(msg.embeds) && msg.embeds.length ? msg.embeds[0] : null;
+    const rawContent = String(msg.content || "").trim();
+    const embedTitle = embed && embed.title ? String(embed.title).trim() : "";
+    const embedDesc = embed && embed.description ? String(embed.description).trim() : "";
+    const bodyText = rawContent || embedDesc;
+
+    const images = [];
+    if (msg.attachments && typeof msg.attachments.values === "function") {
+      for (const att of msg.attachments.values()) {
+        const u = String(att.url || "").trim();
+        const ct = String(att.contentType || "").toLowerCase();
+        if (u && (ct.startsWith("image/") || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(u))) {
+          images.push(u);
+        }
+      }
+    }
+    if (embed && embed.image && embed.image.url) images.push(String(embed.image.url));
+    if (embed && embed.thumbnail && embed.thumbnail.url && !images.length) {
+      const tu = String(embed.thumbnail.url);
+      if (!/cdn\.discordapp\.com\/avatars\//i.test(tu)) images.push(tu);
+    }
+
+    if (!bodyText && !images.length && !embedTitle) return false;
+
+    const firstLine = (embedTitle || bodyText.split(/\r?\n/)[0] || "Sugerencia de la comunidad")
+      .replace(/\s+/g, " ")
+      .trim();
+    const titulo = firstLine.length > 90 ? firstLine.slice(0, 87) + "..." : firstLine;
+
+    let cuerpo = bodyText || titulo;
+    if (embed && Array.isArray(embed.fields) && embed.fields.length) {
+      const extra = embed.fields
+        .filter((f) => f && f.name && f.value)
+        .map((f) => `**${f.name}**: ${f.value}`)
+        .join("\n");
+      if (extra) cuerpo += "\n\n" + extra;
+    }
+    const uniqueImages = [...new Set(images)];
+    if (uniqueImages.length) {
+      cuerpo += "\n\n" + uniqueImages.map((u) => `[img]${u}[/img]`).join("\n");
+    }
+
+    const isCargas = msg.channelId === "1534002888282476544";
+    const seccion = isCargas ? "nuestra-tierra" : "sugerencias";
+    const prefijo = isCargas ? "MAPA" : "IDEA";
+
+    let autorNombre = msg.member?.displayName || msg.author?.globalName || msg.author?.username || "Jugador Discord";
+    let autorAvatar = msg.author && typeof msg.author.displayAvatarURL === "function"
+      ? msg.author.displayAvatarURL({ size: 256 })
+      : "";
+    if (msg.author && msg.author.bot && embed && embed.author && embed.author.name) {
+      autorNombre = String(embed.author.name).trim() || autorNombre;
+      if (embed.author.iconURL) autorAvatar = String(embed.author.iconURL);
+    }
+
+    const nowIso = new Date(msg.createdTimestamp || Date.now()).toISOString();
+    const topicId = `t_dc_${msg.id}`;
+    const payload = {
+      coleccion: "foro_temas",
+      id: topicId,
+      datos: {
+        id: topicId,
+        titulo,
+        cuerpo,
+        imagenes: uniqueImages,
+        fijado: false,
+        cerrado: false,
+        vistas: 1,
+        prefijo,
+        seccion,
+        origen: "discord",
+        discordMessageId: msg.id,
+        discordChannelId: msg.channelId,
+        autorRol: "usuario",
+        autorUid: `discord_${msg.author?.id || "bot"}`,
+        autorNombre,
+        autorAvatar,
+        creadoEn: nowIso,
+        actualizadoEn: nowIso,
+        etiquetas: ["discord", isCargas ? "cargas" : "sugerencia"],
+        reacciones: 0,
+        respuestas: 0,
+        autorMensajes: 1,
+        ultimaRespuestaEn: nowIso,
+        ultimaRespuestaAutor: autorNombre,
+      },
+    };
+
+    const res = await fetch(SUPABASE_REST_URL, {
+      method: "POST",
+      headers: {
+        apikey: SUPABASE_PUB_KEY,
+        Authorization: `Bearer ${SUPABASE_PUB_KEY}`,
+        "Content-Type": "application/json",
+        Prefer: "resolution=merge-duplicates,return=minimal",
+      },
+      body: JSON.stringify(payload),
+    });
+    if (res.ok) {
+      console.log(`[ForoSync] Sugerencia sincronizada: ${topicId} (${titulo}) · imgs=${uniqueImages.length}`);
+      if (typeof msg.react === "function") msg.react("🌐").catch(() => null);
+      return true;
+    }
+    return false;
+  } catch (err) {
+    console.warn("[ForoSync] Error sincronizando sugerencia:", err.message);
+    return false;
+  }
+}
 const GUILD_ID = process.env.DISCORD_GUILD_ID || "1391998991108935772";
 
 const CATEGORIES = {
@@ -224,6 +347,11 @@ function createDiscordTicketBot({ token, store, saveStore, addLog }) {
   });
 
   client.on("messageCreate", (msg) => {
+    // Sincroniza sugerencias/ideas (incluye embeds de otros bots e imágenes adjuntas) al Foro Web
+    if (SUGGESTION_CHANNEL_IDS.has(msg.channelId)) {
+      syncSuggestionToForum(msg, client.user?.id).catch(() => null);
+      return;
+    }
     if (msg.author.bot) return;
     const t = findTicketByChannel(msg.channelId);
     if (!t) return;
@@ -235,6 +363,20 @@ function createDiscordTicketBot({ token, store, saveStore, addLog }) {
     });
     t.updated_at = Date.now();
     saveStore();
+  });
+
+  // Backfill único de las últimas sugerencias al iniciar el bot
+  client.once("ready", async () => {
+    for (const chId of SUGGESTION_CHANNEL_IDS) {
+      try {
+        const ch = await client.channels.fetch(chId);
+        if (!ch || !ch.messages) continue;
+        const recent = await ch.messages.fetch({ limit: 8 });
+        for (const m of recent.values()) {
+          await syncSuggestionToForum(m, client.user?.id);
+        }
+      } catch (_) {}
+    }
   });
 
   async function sendCleanReply(ch, persona, text) {
