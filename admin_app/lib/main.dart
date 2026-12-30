@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'api_client.dart';
@@ -10,14 +11,14 @@ void main() {
   runApp(const NtAdminApp());
 }
 
-const _bgDark = Color(0xFF0E1014);
-const _cardDark = Color(0xFF161920);
-const _panelDark = Color(0xFF111318);
-const _amber = Color(0xFFE0AD47);
-const _crimson = Color(0xFFC74742);
-const _green = Color(0xFF24E07A);
-const _blue = Color(0xFF38BDF8);
-const _frostBorder = Color(0x38C7CFD9);
+const _bgDark = kBgDeep;
+const _cardDark = Color(0x99161C2A);
+const _panelDark = Color(0x14FFFFFF);
+const _amber = kAmber;
+const _crimson = kCrimson;
+const _green = kGreen;
+const _blue = kBlue;
+const _frostBorder = kFrostBorder;
 
 class _GlassButton extends StatefulWidget {
   final Widget child;
@@ -53,30 +54,44 @@ class _GlassButtonState extends State<_GlassButton> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(12),
             gradient: widget.outlined
-                ? LinearGradient(colors: [widget.color.withAlpha(_hover ? 45 : 22), widget.color.withAlpha(10)])
-                : LinearGradient(colors: [widget.color, Color.lerp(widget.color, Colors.white, _hover ? 0.18 : 0.05)!]),
-            border: Border.all(color: widget.color.withAlpha(widget.outlined ? 180 : 255), width: 1),
+                ? LinearGradient(colors: [widget.color.withAlpha(_hover ? 54 : 26), widget.color.withAlpha(12)])
+                : LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      Color.lerp(widget.color, Colors.white, _hover ? 0.16 : 0.08)!,
+                      widget.color,
+                    ],
+                  ),
+            border: Border.all(
+              color: widget.outlined ? widget.color.withAlpha(155) : Colors.white.withAlpha(65),
+              width: 0.9,
+            ),
             boxShadow: _hover && active
-                ? [BoxShadow(color: widget.color.withAlpha(75), blurRadius: 14, offset: const Offset(0, 3))]
-                : [BoxShadow(color: Colors.black.withAlpha(60), blurRadius: 6, offset: const Offset(0, 2))],
+                ? [BoxShadow(color: widget.color.withAlpha(90), blurRadius: 18, offset: const Offset(0, 4))]
+                : [BoxShadow(color: Colors.black.withAlpha(65), blurRadius: 8, offset: const Offset(0, 3))],
           ),
           child: Material(
             color: Colors.transparent,
             child: InkWell(
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(12),
               onTap: widget.onPressed,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9.5),
                 child: DefaultTextStyle(
                   style: TextStyle(
-                    color: widget.outlined ? widget.color : widget.textColor,
-                    fontWeight: FontWeight.bold,
+                    color: widget.outlined ? Color.lerp(widget.color, Colors.white, 0.18) : widget.textColor,
+                    fontWeight: FontWeight.w600,
                     fontSize: 13,
+                    letterSpacing: -0.1,
                   ),
                   child: IconTheme(
-                    data: IconThemeData(color: widget.outlined ? widget.color : widget.textColor, size: 17),
+                    data: IconThemeData(
+                      color: widget.outlined ? Color.lerp(widget.color, Colors.white, 0.18) : widget.textColor,
+                      size: 16.5,
+                    ),
                     child: widget.child,
                   ),
                 ),
@@ -121,19 +136,62 @@ class _NtAdminAppState extends State<NtAdminApp> {
     return MaterialApp(
       title: 'Nuestra Tierra Admin',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
+      theme: ThemeData.dark(useMaterial3: true).copyWith(
         scaffoldBackgroundColor: _bgDark,
         colorScheme: const ColorScheme.dark(
           primary: _amber,
-          secondary: _amber,
+          secondary: _blue,
+          tertiary: kPurple,
           error: _crimson,
-          surface: _cardDark,
+          surface: Color(0xFF121826),
+        ),
+        textTheme: ThemeData.dark(useMaterial3: true).textTheme.apply(
+          fontFamily: 'Inter',
+          fontFamilyFallback: const [
+            'Plus Jakarta Sans',
+            '-apple-system',
+            'BlinkMacSystemFont',
+            'SF Pro Display',
+            'Segoe UI',
+            'sans-serif',
+          ],
+          bodyColor: const Color(0xF0FFFFFF),
+          displayColor: const Color(0xFAFFFFFF),
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xB80B101B),
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+        ),
+        dividerTheme: const DividerThemeData(
+          color: Color(0x1CFFFFFF),
+          thickness: 1,
+          space: 1,
         ),
         cardTheme: CardThemeData(
           color: _cardDark,
+          surfaceTintColor: Colors.transparent,
           elevation: 0,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(18),
+            side: const BorderSide(color: _frostBorder, width: 1),
+          ),
+        ),
+        dialogTheme: DialogThemeData(
+          backgroundColor: const Color(0xE8131A29),
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: const BorderSide(color: _frostBorder, width: 1),
+          ),
+        ),
+        snackBarTheme: SnackBarThemeData(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xE6182032),
+          contentTextStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
             side: const BorderSide(color: _frostBorder, width: 1),
           ),
         ),
@@ -141,17 +199,18 @@ class _NtAdminAppState extends State<NtAdminApp> {
           filled: true,
           fillColor: _panelDark,
           isDense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(12),
             borderSide: const BorderSide(color: _frostBorder),
           ),
           enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(12),
             borderSide: const BorderSide(color: _frostBorder),
           ),
           focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: _amber, width: 1.5),
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: _blue, width: 1.4),
           ),
         ),
       ),
@@ -402,6 +461,12 @@ class AdminHomeScreen extends StatefulWidget {
 
 class _AdminHomeScreenState extends State<AdminHomeScreen> {
   int _tab = 0;
+  final Set<String> _expandedGroups = {
+    'Soporte & Comunidad',
+    'Jugadores',
+    'Contenido & LiveOps',
+    'Administración',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -409,40 +474,172 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     final perms = ((widget.user['permissions'] as List?) ?? []).map((e) => e.toString()).toSet();
     final isFounder = widget.user['is_owner'] == true || widget.user['rank_id'] == 'fundador';
 
-    final allTabs = <(String, IconData, String, Widget)>[
-      ('tickets', Icons.confirmation_number_outlined, 'Tickets & Reportes', TicketsTab(api: widget.api)),
-      ('jugadores', Icons.account_balance_wallet_outlined, 'Jugadores & Fondos', PlayersTab(api: widget.api)),
-      ('jugadores', Icons.verified_user_outlined, 'Beta Testers', BetaTestersTab(api: widget.api)),
-      ('comunidad', Icons.campaign_outlined, 'Servidor & Anuncios', ServerTab(api: widget.api)),
-      ('comunidad', Icons.gavel_outlined, 'Baneos', BansTab(api: widget.api)),
-      ('liveops', Icons.card_giftcard_outlined, 'LiveOps & Eventos', LiveOpsTab(api: widget.api)),
-      ('liveops', Icons.notifications_active_outlined, 'Notificaciones', NotificationsTab(api: widget.api)),
-      ('liveops', Icons.auto_awesome_outlined, 'Novedades & IA', UpdatesAiTab(api: widget.api)),
-      ('infra', Icons.dns_outlined, 'VPS & Seguridad', InfraTab(api: widget.api)),
-      ('webadmin', Icons.public_outlined, 'Web & Galería', WebMediaTab(api: widget.api)),
-      ('staff', Icons.admin_panel_settings_outlined, 'Staff & Roles', StaffTab(api: widget.api)),
+    // (requiredPerms, groupName, groupIcon, groupColor, itemIcon, itemTitle, page)
+    final allTabs = <(List<String>, String, IconData, Color, IconData, String, Widget)>[
+      (['tickets'], 'Soporte & Comunidad', Icons.forum_outlined, kBlue, Icons.confirmation_number_outlined, 'Tickets & Reportes', TicketsTab(api: widget.api)),
+      (['comunidad', 'anuncios'], 'Soporte & Comunidad', Icons.forum_outlined, kBlue, Icons.campaign_outlined, 'Servidor & Anuncios', ServerTab(api: widget.api)),
+      (['comunidad'], 'Soporte & Comunidad', Icons.forum_outlined, kBlue, Icons.gavel_outlined, 'Baneos', BansTab(api: widget.api)),
+      (['jugadores'], 'Jugadores', Icons.people_outline_rounded, kAmber, Icons.account_balance_wallet_outlined, 'Jugadores & Fondos', PlayersTab(api: widget.api)),
+      (['jugadores'], 'Jugadores', Icons.people_outline_rounded, kAmber, Icons.verified_user_outlined, 'Beta Testers', BetaTestersTab(api: widget.api)),
+      (['liveops'], 'Contenido & LiveOps', Icons.auto_awesome_outlined, kPurple, Icons.card_giftcard_outlined, 'LiveOps & Eventos', LiveOpsTab(api: widget.api)),
+      (['liveops'], 'Contenido & LiveOps', Icons.auto_awesome_outlined, kPurple, Icons.notifications_active_outlined, 'Notificaciones', NotificationsTab(api: widget.api)),
+      (['liveops'], 'Contenido & LiveOps', Icons.auto_awesome_outlined, kPurple, Icons.auto_awesome_outlined, 'Novedades & IA', UpdatesAiTab(api: widget.api)),
+      (['webadmin', 'medios'], 'Contenido & LiveOps', Icons.auto_awesome_outlined, kPurple, Icons.public_outlined, 'Web & Galería', WebMediaTab(api: widget.api)),
+      (['infra'], 'Administración', Icons.admin_panel_settings_outlined, kGreen, Icons.dns_outlined, 'VPS & Seguridad', InfraTab(api: widget.api)),
+      (['staff'], 'Administración', Icons.admin_panel_settings_outlined, kGreen, Icons.admin_panel_settings_outlined, 'Staff & Roles', StaffTab(api: widget.api)),
     ];
 
-    final visibleTabs = allTabs.where((t) => isFounder || perms.contains(t.$1)).toList();
+    final visibleTabs = allTabs.where((t) => isFounder || t.$1.any(perms.contains)).toList();
     if (visibleTabs.isEmpty) visibleTabs.add(allTabs.first);
     final safeIdx = _tab.clamp(0, visibleTabs.length - 1);
+
+    final groupedIndices = <String, List<int>>{};
+    final groupMeta = <String, (IconData, Color)>{};
+    for (int i = 0; i < visibleTabs.length; i++) {
+      final t = visibleTabs[i];
+      groupedIndices.putIfAbsent(t.$2, () => []).add(i);
+      groupMeta[t.$2] = (t.$3, t.$4);
+    }
+
+    Widget buildGroupedNav({required bool closeDrawerOnTap}) {
+      return ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        children: [
+          for (final entry in groupedIndices.entries) ...[
+            Builder(builder: (ctx) {
+              final groupName = entry.key;
+              final indices = entry.value;
+              final meta = groupMeta[groupName]!;
+              final expanded = _expandedGroups.contains(groupName);
+              final hasActiveChild = indices.contains(safeIdx);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => setState(() {
+                        if (expanded) {
+                          _expandedGroups.remove(groupName);
+                        } else {
+                          _expandedGroups.add(groupName);
+                        }
+                      }),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 10, 8, 6),
+                        child: Row(
+                          children: [
+                            Icon(meta.$1, size: 14, color: hasActiveChild ? meta.$2 : Colors.white38),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                groupName.toUpperCase(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.8,
+                                  color: hasActiveChild ? Colors.white70 : Colors.white38,
+                                ),
+                              ),
+                            ),
+                            AnimatedRotation(
+                              turns: expanded ? 0.0 : -0.25,
+                              duration: const Duration(milliseconds: 160),
+                              child: const Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: Colors.white38),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  AnimatedCrossFade(
+                    duration: const Duration(milliseconds: 180),
+                    crossFadeState: expanded ? CrossFadeState.showFirst : CrossFadeState.showSecond,
+                    secondChild: const SizedBox.shrink(),
+                    firstChild: Column(
+                      children: [
+                        for (final idx in indices)
+                          Builder(builder: (itemCtx) {
+                            final item = visibleTabs[idx];
+                            final active = idx == safeIdx;
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 3, left: 6),
+                              child: Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(11),
+                                  onTap: () {
+                                    setState(() => _tab = idx);
+                                    if (closeDrawerOnTap) Navigator.of(itemCtx).pop();
+                                  },
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 180),
+                                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9.5),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(11),
+                                      color: active ? Colors.white.withAlpha(24) : Colors.transparent,
+                                      border: Border.all(color: active ? Colors.white.withAlpha(42) : Colors.transparent),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(item.$5, size: 18, color: active ? meta.$2 : Colors.white60),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            item.$6,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                                              color: active ? Colors.white : Colors.white70,
+                                            ),
+                                          ),
+                                        ),
+                                        if (active)
+                                          Container(
+                                            width: 6,
+                                            height: 6,
+                                            decoration: BoxDecoration(color: meta.$2, shape: BoxShape.circle),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                ],
+              );
+            }),
+          ],
+        ],
+      );
+    }
 
     return Scaffold(
       appBar: wide
           ? null
           : AppBar(
-              backgroundColor: const Color(0xEB0E1219),
+              backgroundColor: const Color(0xA60B101B),
               elevation: 0,
               iconTheme: const IconThemeData(color: kAmber),
               title: Row(
                 children: [
-                  Icon(visibleTabs[safeIdx].$2, color: kAmber, size: 19),
+                  Icon(visibleTabs[safeIdx].$5, color: visibleTabs[safeIdx].$4, size: 19),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      visibleTabs[safeIdx].$3,
+                      visibleTabs[safeIdx].$6,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: -0.2, color: Colors.white),
                     ),
                   ),
                 ],
@@ -450,7 +647,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
               actions: [
                 IconButton(
                   tooltip: 'Cerrar sesión',
-                  icon: const Icon(Icons.logout, color: kCrimson),
+                  icon: const Icon(Icons.logout_rounded, color: kCrimson),
                   onPressed: widget.onLogout,
                 ),
               ],
@@ -458,7 +655,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
       drawer: wide
           ? null
           : Drawer(
-              backgroundColor: const Color(0xF50B0E14),
+              backgroundColor: const Color(0xE60B101B),
               child: SafeArea(
                 child: Column(
                   children: [
@@ -491,33 +688,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                     ),
                     const Divider(height: 1, color: kFrostBorder),
                     Expanded(
-                      child: ListView.builder(
-                        padding: const EdgeInsets.all(10),
-                        itemCount: visibleTabs.length,
-                        itemBuilder: (ctx, i) {
-                          final item = visibleTabs[i];
-                          final active = i == safeIdx;
-                          return ListTile(
-                            dense: true,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                            selected: active,
-                            selectedTileColor: kAmber.withAlpha(32),
-                            leading: Icon(item.$2, size: 20, color: active ? kAmber : Colors.white60),
-                            title: Text(
-                              item.$3,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                                color: active ? Colors.white : Colors.white70,
-                              ),
-                            ),
-                            onTap: () {
-                              setState(() => _tab = i);
-                              Navigator.of(ctx).pop();
-                            },
-                          );
-                        },
-                      ),
+                      child: buildGroupedNav(closeDrawerOnTap: true),
                     ),
                     Padding(
                       padding: const EdgeInsets.all(12),
@@ -550,91 +721,55 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
         child: Row(
           children: [
             if (wide)
-              Container(
-                width: 248,
-                decoration: const BoxDecoration(
-                  color: Color(0xEB0E1219),
-                  border: Border(right: BorderSide(color: kFrostBorder)),
-                ),
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(18, 20, 18, 16),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 38,
-                            height: 38,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(colors: [kAmber, Color(0xFFF3C969)]),
-                              borderRadius: BorderRadius.circular(10),
-                              boxShadow: [BoxShadow(color: kAmber.withAlpha(70), blurRadius: 12)],
-                            ),
-                            child: const Text('NT', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 16)),
-                          ),
-                          const SizedBox(width: 10),
-                          const Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('NUESTRA TIERRA', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Colors.white)),
-                                Text('PANEL ADMIN 2.0', style: TextStyle(fontSize: 10, color: kAmber, fontWeight: FontWeight.w700, letterSpacing: 1)),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
+              ClipRect(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                  child: Container(
+                    width: 252,
+                    decoration: const BoxDecoration(
+                      color: Color(0x880C111E),
+                      border: Border(right: BorderSide(color: kFrostBorder)),
                     ),
-                    const Divider(height: 1, color: kFrostBorder),
-                    const SizedBox(height: 10),
-                    Expanded(
-                      child: ListView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        itemCount: visibleTabs.length,
-                        itemBuilder: (_, i) {
-                          final item = visibleTabs[i];
-                          final active = i == safeIdx;
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Material(
-                              color: Colors.transparent,
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(10),
-                                onTap: () => setState(() => _tab = i),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 180),
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(10),
-                                    color: active ? kAmber.withAlpha(32) : Colors.transparent,
-                                    border: Border.all(color: active ? kAmber.withAlpha(140) : Colors.transparent),
+                    child: Column(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 20, 18, 16),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 40,
+                                height: 40,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  gradient: const LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [Color(0xFFFFC866), Color(0xFFFF9F43)],
                                   ),
-                                  child: Row(
-                                    children: [
-                                      Icon(item.$2, size: 19, color: active ? kAmber : Colors.white60),
-                                      const SizedBox(width: 11),
-                                      Expanded(
-                                        child: Text(
-                                          item.$3,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                                            color: active ? Colors.white : Colors.white70,
-                                          ),
-                                        ),
-                                      ),
-                                      if (active)
-                                        Container(width: 6, height: 6, decoration: const BoxDecoration(color: kAmber, shape: BoxShape.circle)),
-                                    ],
-                                  ),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: Colors.white.withAlpha(90), width: 0.9),
+                                  boxShadow: [BoxShadow(color: kAmber.withAlpha(70), blurRadius: 16, offset: const Offset(0, 4))],
+                                ),
+                                child: const Text('NT', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: -0.5)),
+                              ),
+                              const SizedBox(width: 11),
+                              const Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('NUESTRA TIERRA', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, letterSpacing: -0.2, color: Colors.white)),
+                                    Text('PANEL ADMIN 2.0', style: TextStyle(fontSize: 10, color: kAmber, fontWeight: FontWeight.w600, letterSpacing: 1.0)),
+                                  ],
                                 ),
                               ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
+                            ],
+                          ),
+                        ),
+                        const Divider(height: 1, color: kFrostBorder),
+                        const SizedBox(height: 10),
+                        Expanded(
+                          child: buildGroupedNav(closeDrawerOnTap: false),
+                        ),
                     Padding(
                       padding: const EdgeInsets.all(12),
                       child: GlassCard(
@@ -676,81 +811,115 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                       ),
                     ),
                   ],
+                    ),
+                  ),
                 ),
               ),
             Expanded(
               child: Column(
                 children: [
                   if (wide)
-                    Container(
-                      height: 58,
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      decoration: const BoxDecoration(
-                        color: Color(0xCC0D1016),
-                        border: Border(bottom: BorderSide(color: kFrostBorder)),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(visibleTabs[safeIdx].$2, color: kAmber, size: 20),
-                          const SizedBox(width: 10),
-                          Text(
-                            visibleTabs[safeIdx].$3.toUpperCase(),
-                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: 0.8),
+                    ClipRect(
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                        child: Container(
+                          height: 60,
+                          padding: const EdgeInsets.symmetric(horizontal: 22),
+                          decoration: const BoxDecoration(
+                            color: Color(0x6E0C1220),
+                            border: Border(bottom: BorderSide(color: kFrostBorder)),
                           ),
-                          const Spacer(),
-                          const StatusPill(label: 'VPS Conectado', color: kGreen, icon: Icons.shield_outlined),
-                        ],
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 30,
+                                height: 30,
+                                decoration: BoxDecoration(
+                                  color: visibleTabs[safeIdx].$4.withAlpha(32),
+                                  borderRadius: BorderRadius.circular(9),
+                                  border: Border.all(color: visibleTabs[safeIdx].$4.withAlpha(90), width: 0.9),
+                                ),
+                                child: Icon(visibleTabs[safeIdx].$5, color: visibleTabs[safeIdx].$4, size: 17),
+                              ),
+                              const SizedBox(width: 12),
+                              Text(
+                                visibleTabs[safeIdx].$2,
+                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: Colors.white54),
+                              ),
+                              const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 6),
+                                child: Text('/', style: TextStyle(fontSize: 13, color: Colors.white30)),
+                              ),
+                              Text(
+                                visibleTabs[safeIdx].$6,
+                                style: const TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.3,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              const Spacer(),
+                              const StatusPill(label: 'VPS Conectado', color: kGreen, icon: Icons.shield_outlined),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   if (!wide)
-                    Container(
-                      height: 48,
-                      decoration: const BoxDecoration(
-                        color: Color(0xCC0D1016),
-                        border: Border(bottom: BorderSide(color: kFrostBorder)),
-                      ),
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                        itemCount: visibleTabs.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 8),
-                        itemBuilder: (_, i) {
-                          final item = visibleTabs[i];
-                          final active = i == safeIdx;
-                          return InkWell(
-                            borderRadius: BorderRadius.circular(20),
-                            onTap: () => setState(() => _tab = i),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(20),
-                                color: active ? kAmber.withAlpha(38) : const Color(0xFF151922),
-                                border: Border.all(color: active ? kAmber : kFrostBorder),
+                    ClipRect(
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                        child: Container(
+                          height: 48,
+                          decoration: const BoxDecoration(
+                            color: Color(0x700C1220),
+                            border: Border(bottom: BorderSide(color: kFrostBorder)),
+                          ),
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                            itemCount: visibleTabs.length,
+                            separatorBuilder: (_, _) => const SizedBox(width: 8),
+                            itemBuilder: (_, i) {
+                              final item = visibleTabs[i];
+                              final active = i == safeIdx;
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: () => setState(() => _tab = i),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(999),
+                                    color: active ? Colors.white.withAlpha(28) : Colors.white.withAlpha(10),
+                                    border: Border.all(color: active ? kAmber.withAlpha(150) : kFrostBorder),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(item.$2, size: 15, color: active ? kAmber : Colors.white60),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    item.$3,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: active ? FontWeight.bold : FontWeight.w500,
-                                      color: active ? kAmber : Colors.white70,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(item.$5, size: 15, color: active ? item.$4 : Colors.white60),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      item.$6,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: active ? FontWeight.bold : FontWeight.w500,
+                                        color: active ? Colors.white : Colors.white70,
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              ),
+                                  ],
+                                ),
                             ),
                           );
                         },
                       ),
                     ),
+                  ),
+                ),
                   Expanded(
                     child: AnimatedSwitcher(
                       duration: const Duration(milliseconds: 220),
-                      child: KeyedSubtree(key: ValueKey(safeIdx), child: visibleTabs[safeIdx].$4),
+                      child: KeyedSubtree(key: ValueKey(safeIdx), child: visibleTabs[safeIdx].$7),
                     ),
                   ),
                 ],
@@ -999,6 +1168,12 @@ class _TicketsTabState extends State<TicketsTab> {
                                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                                       child: Row(
                                         children: [
+                                          PlayerAvatar(
+                                            avatarUrl: (t['avatar_url'] ?? '').toString(),
+                                            size: 38,
+                                            accentColor: srcColor,
+                                          ),
+                                          const SizedBox(width: 12),
                                           Expanded(
                                             child: Column(
                                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1007,6 +1182,8 @@ class _TicketsTabState extends State<TicketsTab> {
                                                 const SizedBox(height: 5),
                                                 Text(
                                                   '${t['player_name']} • ${t['sourceLabel']}${(t['assigned_to'] != null && t['assigned_to'].toString().isNotEmpty) ? ' • 👤 ${t['assigned_to']}' : ''}',
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
                                                   style: const TextStyle(color: Colors.white70, fontSize: 12),
                                                 ),
                                               ],
@@ -1069,6 +1246,12 @@ class _TicketsTabState extends State<TicketsTab> {
             children: [
               Row(
                 children: [
+                  PlayerAvatar(
+                    avatarUrl: (t['avatar_url'] ?? '').toString(),
+                    size: 42,
+                    accentColor: _amber,
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1494,55 +1677,94 @@ class _PlayersTabState extends State<PlayersTab> {
                         final initial = nombre.isNotEmpty ? nombre[0].toUpperCase() : '?';
                         final vehCount = (p['vehiculos_comprados'] is Map) ? (p['vehiculos_comprados'] as Map).length : 0;
                         final mapCount = (p['mapas_comprados'] is List) ? (p['mapas_comprados'] as List).length : 0;
+                        final avatar = PlayerAvatar(
+                          avatarUrl: (p['avatar_url'] ?? '').toString(),
+                          fallbackText: initial,
+                          size: 42,
+                          accentColor: kAmber,
+                        );
+                        final pills = Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            StatusPill(label: '🪙 ${p['monedas'] ?? 0}', color: kAmber),
+                            StatusPill(label: '💎 ${p['esmeraldas'] ?? 0}', color: kGreen),
+                            StatusPill(label: '🚛 $vehCount', color: Colors.white70),
+                            StatusPill(label: '🗺️ $mapCount', color: Colors.white70),
+                          ],
+                        );
+                        final editBtn = GlassButton(
+                          onPressed: () => _openPlayerEditor(p),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [Icon(Icons.tune), SizedBox(width: 6), Text('Fondos / Inv.')],
+                          ),
+                        );
                         return GlassCard(
                           margin: const EdgeInsets.only(bottom: 10),
                           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                           child: InkWell(
                             onTap: () => _openPlayerEditor(p),
-                            child: Row(
-                              children: [
-                                CircleAvatar(
-                                  radius: 21,
-                                  backgroundColor: kAmber.withAlpha(35),
-                                  child: Text(initial, style: const TextStyle(color: kAmber, fontWeight: FontWeight.w800, fontSize: 16)),
-                                ),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final isCompact = constraints.maxWidth < 560;
+                                final headerInfo = Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            nombre,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        if (p['pase_elite_activo'] == true) ...[
+                                          const StatusPill(label: 'ÉLITE', color: kAmber),
+                                          const SizedBox(width: 6),
+                                        ],
+                                        StatusPill(label: 'Nv.${p['nivel'] ?? 0}', color: kBlue),
+                                      ],
+                                    ),
+                                    if (!isCompact) ...[
+                                      const SizedBox(height: 6),
+                                      pills,
+                                    ],
+                                  ],
+                                );
+
+                                if (isCompact) {
+                                  return Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
                                     children: [
                                       Row(
                                         children: [
-                                          Text(nombre, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                                          const SizedBox(width: 8),
-                                          if (p['pase_elite_activo'] == true) const StatusPill(label: 'ÉLITE', color: kAmber),
-                                          const SizedBox(width: 6),
-                                          StatusPill(label: 'Nv.${p['nivel'] ?? 0}', color: kBlue),
+                                          avatar,
+                                          const SizedBox(width: 12),
+                                          Expanded(child: headerInfo),
                                         ],
                                       ),
-                                      const SizedBox(height: 6),
-                                      Wrap(
-                                        spacing: 8,
-                                        runSpacing: 4,
-                                        children: [
-                                          StatusPill(label: '🪙 ${p['monedas'] ?? 0}', color: kAmber),
-                                          StatusPill(label: '💎 ${p['esmeraldas'] ?? 0}', color: kGreen),
-                                          StatusPill(label: '🚛 $vehCount', color: Colors.white70),
-                                          StatusPill(label: '🗺️ $mapCount', color: Colors.white70),
-                                        ],
-                                      ),
+                                      const SizedBox(height: 10),
+                                      pills,
+                                      const SizedBox(height: 10),
+                                      Align(alignment: Alignment.centerRight, child: editBtn),
                                     ],
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                GlassButton(
-                                  onPressed: () => _openPlayerEditor(p),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [Icon(Icons.tune), SizedBox(width: 6), Text('Fondos / Inv.')],
-                                  ),
-                                ),
-                              ],
+                                  );
+                                }
+
+                                return Row(
+                                  children: [
+                                    avatar,
+                                    const SizedBox(width: 14),
+                                    Expanded(child: headerInfo),
+                                    const SizedBox(width: 10),
+                                    editBtn,
+                                  ],
+                                );
+                              },
                             ),
                           ),
                         );
@@ -1551,6 +1773,40 @@ class _PlayersTabState extends State<PlayersTab> {
         ),
       ],
     );
+  }
+
+  String _formatLastSeen(dynamic raw) {
+    final s = (raw ?? '').toString().trim();
+    if (s.isEmpty) return 'Sin registro';
+    DateTime? dt = DateTime.tryParse(s);
+    if (dt == null) {
+      final numVal = int.tryParse(s);
+      if (numVal != null) {
+        dt = DateTime.fromMillisecondsSinceEpoch(numVal > 1000000000000 ? numVal : numVal * 1000);
+      }
+    }
+    if (dt == null) return s;
+    final local = dt.toLocal();
+    final diff = DateTime.now().difference(local);
+    String rel;
+    if (diff.inSeconds < 60) {
+      rel = 'Justo ahora';
+    } else if (diff.inMinutes < 60) {
+      rel = 'Hace ${diff.inMinutes} min';
+    } else if (diff.inHours < 24) {
+      rel = 'Hace ${diff.inHours} h';
+    } else if (diff.inDays == 1) {
+      rel = 'Ayer';
+    } else if (diff.inDays < 30) {
+      rel = 'Hace ${diff.inDays} días';
+    } else {
+      rel = 'Hace ${(diff.inDays / 30).floor()} mes(es)';
+    }
+    final dd = local.day.toString().padLeft(2, '0');
+    final mm = local.month.toString().padLeft(2, '0');
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mi = local.minute.toString().padLeft(2, '0');
+    return '$rel • $dd/$mm/${local.year} $hh:$mi';
   }
 
   Future<void> _openPlayerEditor(Map<String, dynamic> p) async {
@@ -1569,7 +1825,16 @@ class _PlayersTabState extends State<PlayersTab> {
     final webData = Map<String, dynamic>.from((p['web_data'] as Map?) ?? {});
     final items = List<dynamic>.from((webData['items'] as List?) ?? []);
     bool elite = p['pase_elite_activo'] == true;
+    bool saving = false;
     String betaStatus = (p['beta_tester_status'] ?? '').toString();
+
+    final nombre = (p['nombre'] ?? p['id'] ?? 'Jugador').toString();
+    final initial = nombre.isNotEmpty ? nombre[0].toUpperCase() : '?';
+    final discord = (p['discord_usuario'] ?? '').toString().trim();
+    final correo = (p['correo'] ?? '').toString().trim();
+    final proveedor = (p['proveedor'] ?? '').toString().trim();
+    final playerId = (p['id'] ?? '').toString();
+    final lastSeen = _formatLastSeen(p['ultima_conexion'] ?? p['actualizado_en'] ?? p['creado_en']);
 
     const licLabels = [
       ('automovil', 'Automóvil'),
@@ -1581,6 +1846,180 @@ class _PlayersTabState extends State<PlayersTab> {
       ('c3', 'C3'),
     ];
 
+    const vehicleCatalog = <(String, String)>[
+      ('T800_A', 'Kenworth T800 Alargada'),
+      ('T800_Grua', 'Kenworth T800 Grúa'),
+      ('T680', 'Kenworth T680'),
+      ('Kodiak', 'Chevrolet Kodiak'),
+      ('NPR', 'Chevrolet NPR'),
+      ('Duster', 'Renault Duster'),
+      ('Mespark', 'Chevrolet Spark (Mespark)'),
+      ('ToyotaHiace', 'Toyota Hiace'),
+      ('Pardo', 'Toyota Prado (Pardo)'),
+      ('Sprinter', 'Mercedes Sprinter Repartidor'),
+    ];
+
+    const clothingCatalog = <(String, String)>[
+      ('Camisa_Urbana', 'Camisa Urbana'),
+      ('Camiseta_Clasica', 'Camiseta Clásica (Modular)'),
+      ('Chaqueta_Chaleco_Mensajero', 'Chaleco Mensajero'),
+      ('Chaqueta_Maleta_Pantera', 'Maleta Pantera (Pase Élite)'),
+      ('Sombrero_Clasico', 'Sombrero Clásico'),
+      ('Pantalon_Jean', 'Jean Clásico'),
+      ('Jean_Clasico', 'Jean Clásico (Modular)'),
+      ('Pantalon_Pantera', 'Pantalón Pantera (Pase Élite)'),
+      ('Zapatilla', 'Zapatillas Retro'),
+      ('Zapatilla_NT', 'Zapatillas NT (Pase Élite)'),
+    ];
+
+    const mapCatalog = <(String, String)>[
+      ('842.map', 'Mapa Oficial (842.map)'),
+    ];
+
+    String labelFor(String id, List<(String, String)> catalog) {
+      for (final entry in catalog) {
+        if (entry.$1.toLowerCase() == id.toLowerCase()) return entry.$2;
+      }
+      return id;
+    }
+
+    Future<void> openCatalogPicker({
+      required String title,
+      required IconData icon,
+      required Color color,
+      required List<(String, String)> catalog,
+      required bool Function(String id) hasItem,
+      required void Function(String id) onToggle,
+    }) async {
+      String query = '';
+      await showDialog(
+        context: context,
+        barrierColor: Colors.black.withAlpha(140),
+        builder: (pCtx) => StatefulBuilder(
+          builder: (pCtx, setP) {
+            final filtered = catalog.where((e) {
+              if (query.isEmpty) return true;
+              final q = query.toLowerCase();
+              return e.$2.toLowerCase().contains(q) || e.$1.toLowerCase().contains(q);
+            }).toList();
+            return Dialog(
+              backgroundColor: Colors.transparent,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                  child: Container(
+                    width: 420,
+                    constraints: const BoxConstraints(maxHeight: 500),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(20),
+                      gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xE8161E2E), Color(0xE00E1422)],
+                      ),
+                      border: Border.all(color: Colors.white.withAlpha(36)),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 10, 10),
+                          child: Row(
+                            children: [
+                              Icon(icon, color: color, size: 19),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: Colors.white)),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 19),
+                                onPressed: () => Navigator.pop(pCtx),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          child: TextField(
+                            onChanged: (v) => setP(() => query = v),
+                            decoration: const InputDecoration(
+                              hintText: 'Buscar por nombre...',
+                              prefixIcon: Icon(Icons.search_rounded, size: 18),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Flexible(
+                          child: filtered.isEmpty
+                              ? const Padding(
+                                  padding: EdgeInsets.all(20),
+                                  child: Text('Sin resultados.', style: TextStyle(color: Colors.white54)),
+                                )
+                              : ListView.builder(
+                                  shrinkWrap: true,
+                                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                                  itemCount: filtered.length,
+                                  itemBuilder: (_, i) {
+                                    final entry = filtered[i];
+                                    final selected = hasItem(entry.$1);
+                                    return Container(
+                                      margin: const EdgeInsets.only(bottom: 6),
+                                      decoration: BoxDecoration(
+                                        color: selected ? color.withAlpha(30) : Colors.white.withAlpha(10),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: selected ? color.withAlpha(130) : Colors.white.withAlpha(18),
+                                        ),
+                                      ),
+                                      child: ListTile(
+                                        dense: true,
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                        leading: Icon(
+                                          selected ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded,
+                                          color: selected ? color : Colors.white54,
+                                          size: 20,
+                                        ),
+                                        title: Text(
+                                          entry.$2,
+                                          style: TextStyle(
+                                            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                                            color: Colors.white,
+                                            fontSize: 13.5,
+                                          ),
+                                        ),
+                                        subtitle: Text(entry.$1, style: const TextStyle(fontSize: 11, color: Colors.white38)),
+                                        onTap: () {
+                                          onToggle(entry.$1);
+                                          setP(() {});
+                                        },
+                                      ),
+                                    );
+                                  },
+                                ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: GlassButton(
+                              color: color,
+                              onPressed: () => Navigator.pop(pCtx),
+                              child: const Text('Listo'),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
     void addCoins(int delta) {
       final cur = int.tryParse(coinsCtrl.text) ?? 0;
       coinsCtrl.text = '${(cur + delta).clamp(0, 999999999)}';
@@ -1591,189 +2030,660 @@ class _PlayersTabState extends State<PlayersTab> {
       gemsCtrl.text = '${(cur + delta).clamp(0, 999999999)}';
     }
 
+    Widget sectionCard({required String title, required IconData icon, Color color = kAmber, required Widget child, int? count}) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white.withAlpha(10),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withAlpha(24), width: 0.9),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 17, color: color),
+                const SizedBox(width: 8),
+                Text(title, style: TextStyle(color: Color.lerp(color, Colors.white, 0.2), fontWeight: FontWeight.w700, fontSize: 13.5)),
+                if (count != null) ...[
+                  const SizedBox(width: 8),
+                  StatusPill(label: '$count', color: color),
+                ],
+              ],
+            ),
+            const SizedBox(height: 12),
+            child,
+          ],
+        ),
+      );
+    }
+
     await showDialog(
       context: context,
+      barrierColor: Colors.black.withAlpha(165),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSt) => DefaultTabController(
-          length: 3,
-          child: AlertDialog(
-            backgroundColor: _cardDark,
-            title: Text('${p['nombre'] ?? p['id']}', style: const TextStyle(color: _amber, fontWeight: FontWeight.bold)),
-            content: SizedBox(
-              width: 540,
-              height: 430,
-              child: Column(
-                children: [
-                  const TabBar(
-                    labelColor: _amber,
-                    unselectedLabelColor: Colors.white60,
-                    indicatorColor: _amber,
-                    tabs: [
-                      Tab(text: '💰 Fondos'),
-                      Tab(text: '⭐ Progreso'),
-                      Tab(text: '🎒 Inventario'),
+        builder: (ctx, setSt) {
+          final size = MediaQuery.of(ctx).size;
+          final isMobile = size.width < 600;
+          final dialogWidth = isMobile ? size.width * 0.95 : 620.0;
+          final dialogHeight = (size.height * (isMobile ? 0.88 : 0.82)).clamp(500.0, 720.0);
+
+          return Dialog(
+            backgroundColor: Colors.transparent,
+            insetPadding: EdgeInsets.symmetric(horizontal: isMobile ? 10 : 24, vertical: 16),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                child: Container(
+                  width: dialogWidth,
+                  height: dialogHeight,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(24),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xDC161E2E), Color(0xD80E1422)],
+                    ),
+                    border: Border.all(color: Colors.white.withAlpha(38), width: 1),
+                    boxShadow: [
+                      BoxShadow(color: Colors.black.withAlpha(140), blurRadius: 42, offset: const Offset(0, 16)),
                     ],
                   ),
-                  const SizedBox(height: 14),
-                  Expanded(
-                    child: TabBarView(
+                  child: DefaultTabController(
+                    length: 3,
+                    child: Column(
                       children: [
-                        SingleChildScrollView(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                        // ── Header translúcido estilo Apple ──
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 18, 12, 12),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              TextField(controller: coinsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Monedas (🪙)')),
-                              const SizedBox(height: 10),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  for (final d in [10000, 50000, 100000, -10000])
-                                    ActionChip(
-                                      label: Text(d > 0 ? '+${d ~/ 1000}k' : '${d ~/ 1000}k'),
-                                      onPressed: () => setSt(() => addCoins(d)),
-                                    ),
-                                ],
+                              PlayerAvatar(
+                                avatarUrl: (p['avatar_url'] ?? '').toString(),
+                                fallbackText: initial,
+                                size: 54,
+                                accentColor: kAmber,
                               ),
-                              const SizedBox(height: 20),
-                              TextField(controller: gemsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Esmeraldas (💎)')),
-                              const SizedBox(height: 10),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  for (final d in [10, 50, 100, -10])
-                                    ActionChip(
-                                      label: Text(d > 0 ? '+$d 💎' : '$d 💎'),
-                                      onPressed: () => setSt(() => addGems(d)),
-                                    ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        SingleChildScrollView(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(child: TextField(controller: levelCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Nivel'))),
-                                  const SizedBox(width: 10),
-                                  Expanded(child: TextField(controller: expCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Experiencia'))),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              Row(
-                                children: [
-                                  Expanded(child: TextField(controller: roleCtrl, decoration: const InputDecoration(labelText: 'Rol'))),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: DropdownButtonFormField<String>(
-                                      value: ['pendiente', 'aprobado', 'rechazado'].contains(betaStatus) ? betaStatus : '',
-                                      decoration: const InputDecoration(labelText: 'Beta Tester'),
-                                      items: const [
-                                        DropdownMenuItem(value: '', child: Text('Ninguno')),
-                                        DropdownMenuItem(value: 'pendiente', child: Text('Pendiente')),
-                                        DropdownMenuItem(value: 'aprobado', child: Text('Aprobado')),
-                                        DropdownMenuItem(value: 'rechazado', child: Text('Rechazado')),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      children: [
+                                        Text(
+                                          nombre,
+                                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: Colors.white),
+                                        ),
+                                        if (elite) const StatusPill(label: 'ÉLITE', color: kAmber),
+                                        StatusPill(label: 'Nv.${levelCtrl.text}', color: kBlue),
+                                        if (proveedor.isNotEmpty) StatusPill(label: proveedor, color: kPurple),
                                       ],
-                                      onChanged: (v) => setSt(() => betaStatus = v ?? ''),
                                     ),
+                                    const SizedBox(height: 6),
+                                    Wrap(
+                                      spacing: 12,
+                                      runSpacing: 4,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      children: [
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.schedule_rounded, size: 13.5, color: kGreen),
+                                            const SizedBox(width: 4),
+                                            Text('Última conexión: $lastSeen', style: const TextStyle(fontSize: 12, color: Colors.white70, fontWeight: FontWeight.w500)),
+                                          ],
+                                        ),
+                                        if (discord.isNotEmpty)
+                                          Text('@$discord', style: const TextStyle(fontSize: 12, color: kBlue, fontWeight: FontWeight.w500)),
+                                        if (correo.isNotEmpty)
+                                          Text(correo, style: const TextStyle(fontSize: 12, color: Colors.white54)),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    InkWell(
+                                      borderRadius: BorderRadius.circular(6),
+                                      onTap: () {
+                                        Clipboard.setData(ClipboardData(text: playerId));
+                                        ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('ID copiado al portapapeles')));
+                                      },
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(vertical: 2),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.copy_rounded, size: 12, color: Colors.white38),
+                                            const SizedBox(width: 5),
+                                            Flexible(
+                                              child: Text(
+                                                'ID: $playerId',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(fontSize: 11, color: Colors.white38),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Cerrar',
+                                onPressed: () => Navigator.pop(ctx),
+                                icon: Container(
+                                  width: 30,
+                                  height: 30,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withAlpha(18),
+                                    shape: BoxShape.circle,
                                   ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text('Pase Élite Activo'),
-                                value: elite,
-                                onChanged: (v) => setSt(() => elite = v),
-                              ),
-                              const Divider(height: 20),
-                              const Text('Licencias', style: TextStyle(color: _amber, fontWeight: FontWeight.bold)),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 6,
-                                children: licLabels.map((e) {
-                                  final active = licenses[e.$1] == true;
-                                  return FilterChip(
-                                    label: Text(e.$2),
-                                    selected: active,
-                                    selectedColor: _amber.withAlpha(70),
-                                    onSelected: (v) => setSt(() => licenses[e.$1] = v),
-                                  );
-                                }).toList(),
+                                  child: const Icon(Icons.close_rounded, size: 17, color: Colors.white70),
+                                ),
                               ),
                             ],
                           ),
                         ),
-                        SingleChildScrollView(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                        // ── Segmented TabBar estilo iOS/macOS ──
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          child: Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withAlpha(14),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: Colors.white.withAlpha(20), width: 0.8),
+                            ),
+                            child: TabBar(
+                              indicator: BoxDecoration(
+                                color: Colors.white.withAlpha(32),
+                                borderRadius: BorderRadius.circular(9),
+                                border: Border.all(color: Colors.white.withAlpha(42), width: 0.8),
+                              ),
+                              indicatorSize: TabBarIndicatorSize.tab,
+                              dividerColor: Colors.transparent,
+                              labelColor: Colors.white,
+                              unselectedLabelColor: Colors.white60,
+                              labelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
+                              tabs: const [
+                                Tab(height: 34, text: '💰 Fondos'),
+                                Tab(height: 34, text: '⭐ Progreso'),
+                                Tab(height: 34, text: '🎒 Inventario'),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        // ── Contenido con scroll ──
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 18),
+                            child: TabBarView(
+                              children: [
+                                // TAB 1: Fondos
+                                SingleChildScrollView(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [
+                                      sectionCard(
+                                        title: 'Monedas',
+                                        icon: Icons.monetization_on_rounded,
+                                        color: kAmber,
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                                          children: [
+                                            TextField(
+                                              controller: coinsCtrl,
+                                              keyboardType: TextInputType.number,
+                                              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: kAmber),
+                                              decoration: const InputDecoration(
+                                                labelText: 'Saldo de monedas',
+                                                prefixIcon: Icon(Icons.toll_rounded, color: kAmber, size: 20),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 10),
+                                            Wrap(
+                                              spacing: 8,
+                                              runSpacing: 8,
+                                              children: [
+                                                for (final d in [10000, 50000, 100000, -10000])
+                                                  ActionChip(
+                                                    backgroundColor: (d > 0 ? kAmber : kCrimson).withAlpha(26),
+                                                    side: BorderSide(color: (d > 0 ? kAmber : kCrimson).withAlpha(90)),
+                                                    label: Text(
+                                                      d > 0 ? '+${d ~/ 1000}k' : '${d ~/ 1000}k',
+                                                      style: TextStyle(color: d > 0 ? kAmber : kCrimson, fontWeight: FontWeight.w600, fontSize: 12),
+                                                    ),
+                                                    onPressed: () => setSt(() => addCoins(d)),
+                                                  ),
+                                                ActionChip(
+                                                  backgroundColor: Colors.white.withAlpha(14),
+                                                  side: BorderSide(color: Colors.white.withAlpha(35)),
+                                                  label: const Text('Poner en 0', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                                                  onPressed: () => setSt(() => coinsCtrl.text = '0'),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      sectionCard(
+                                        title: 'Esmeraldas',
+                                        icon: Icons.diamond_rounded,
+                                        color: kGreen,
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                                          children: [
+                                            TextField(
+                                              controller: gemsCtrl,
+                                              keyboardType: TextInputType.number,
+                                              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: kGreen),
+                                              decoration: const InputDecoration(
+                                                labelText: 'Saldo de esmeraldas',
+                                                prefixIcon: Icon(Icons.diamond_outlined, color: kGreen, size: 20),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 10),
+                                            Wrap(
+                                              spacing: 8,
+                                              runSpacing: 8,
+                                              children: [
+                                                for (final d in [10, 50, 100, -10])
+                                                  ActionChip(
+                                                    backgroundColor: (d > 0 ? kGreen : kCrimson).withAlpha(26),
+                                                    side: BorderSide(color: (d > 0 ? kGreen : kCrimson).withAlpha(90)),
+                                                    label: Text(
+                                                      d > 0 ? '+$d 💎' : '$d 💎',
+                                                      style: TextStyle(color: d > 0 ? kGreen : kCrimson, fontWeight: FontWeight.w600, fontSize: 12),
+                                                    ),
+                                                    onPressed: () => setSt(() => addGems(d)),
+                                                  ),
+                                                ActionChip(
+                                                  backgroundColor: Colors.white.withAlpha(14),
+                                                  side: BorderSide(color: Colors.white.withAlpha(35)),
+                                                  label: const Text('Poner en 0', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                                                  onPressed: () => setSt(() => gemsCtrl.text = '0'),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                // TAB 2: Progreso
+                                SingleChildScrollView(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [
+                                      sectionCard(
+                                        title: 'Nivel y Experiencia',
+                                        icon: Icons.trending_up_rounded,
+                                        color: kBlue,
+                                        child: Row(
+                                          children: [
+                                            Expanded(
+                                              child: TextField(
+                                                controller: levelCtrl,
+                                                keyboardType: TextInputType.number,
+                                                onChanged: (_) => setSt(() {}),
+                                                decoration: const InputDecoration(labelText: 'Nivel'),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: TextField(
+                                                controller: expCtrl,
+                                                keyboardType: TextInputType.number,
+                                                decoration: const InputDecoration(labelText: 'Experiencia (XP)'),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      sectionCard(
+                                        title: 'Cuenta y Privilegios',
+                                        icon: Icons.verified_user_rounded,
+                                        color: kPurple,
+                                        child: Column(
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Expanded(child: TextField(controller: roleCtrl, decoration: const InputDecoration(labelText: 'Rol'))),
+                                                const SizedBox(width: 10),
+                                                Expanded(
+                                                  child: DropdownButtonFormField<String>(
+                                                    initialValue: ['pendiente', 'aprobado', 'rechazado'].contains(betaStatus) ? betaStatus : '',
+                                                    decoration: const InputDecoration(labelText: 'Beta Tester'),
+                                                    items: const [
+                                                      DropdownMenuItem(value: '', child: Text('Ninguno')),
+                                                      DropdownMenuItem(value: 'pendiente', child: Text('Pendiente')),
+                                                      DropdownMenuItem(value: 'aprobado', child: Text('Aprobado')),
+                                                      DropdownMenuItem(value: 'rechazado', child: Text('Rechazado')),
+                                                    ],
+                                                    onChanged: (v) => setSt(() => betaStatus = v ?? ''),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 10),
+                                            Container(
+                                              decoration: BoxDecoration(
+                                                color: elite ? kAmber.withAlpha(24) : Colors.white.withAlpha(8),
+                                                borderRadius: BorderRadius.circular(12),
+                                                border: Border.all(color: elite ? kAmber.withAlpha(110) : Colors.white.withAlpha(20)),
+                                              ),
+                                              child: SwitchListTile(
+                                                dense: true,
+                                                activeThumbColor: kAmber,
+                                                title: const Text('Pase Élite Activo', style: TextStyle(fontWeight: FontWeight.w600)),
+                                                subtitle: const Text('Desbloquea recompensas premium del jugador', style: TextStyle(fontSize: 11.5, color: Colors.white54)),
+                                                value: elite,
+                                                onChanged: (v) => setSt(() => elite = v),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      sectionCard(
+                                        title: 'Licencias de Conducción',
+                                        icon: Icons.badge_rounded,
+                                        color: kAmber,
+                                        child: Wrap(
+                                          spacing: 8,
+                                          runSpacing: 8,
+                                          children: licLabels.map((e) {
+                                            final active = licenses[e.$1] == true;
+                                            return FilterChip(
+                                              label: Text(e.$2, style: TextStyle(fontWeight: active ? FontWeight.w600 : FontWeight.w500)),
+                                              selected: active,
+                                              selectedColor: kAmber.withAlpha(56),
+                                              checkmarkColor: kAmber,
+                                              side: BorderSide(color: active ? kAmber.withAlpha(160) : Colors.white.withAlpha(32)),
+                                              onSelected: (v) => setSt(() => licenses[e.$1] = v),
+                                            );
+                                          }).toList(),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                // TAB 3: Inventario
+                                SingleChildScrollView(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [
+                                      sectionCard(
+                                        title: 'Vehículos',
+                                        icon: Icons.local_shipping_rounded,
+                                        color: kAmber,
+                                        count: vehicles.length,
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                                          children: [
+                                            if (vehicles.isEmpty)
+                                              const Text('Sin vehículos registrados.', style: TextStyle(color: Colors.white54, fontSize: 12))
+                                            else
+                                              Wrap(
+                                                spacing: 6,
+                                                runSpacing: 6,
+                                                children: vehicles.keys
+                                                    .map((k) => Chip(
+                                                          label: Text(labelFor(k, vehicleCatalog), style: const TextStyle(fontSize: 12)),
+                                                          onDeleted: () => setSt(() => vehicles.remove(k)),
+                                                        ))
+                                                    .toList(),
+                                              ),
+                                            const SizedBox(height: 10),
+                                            GlassButton(
+                                              color: kAmber,
+                                              outlined: true,
+                                              onPressed: () => openCatalogPicker(
+                                                title: 'Seleccionar Vehículos',
+                                                icon: Icons.local_shipping_rounded,
+                                                color: kAmber,
+                                                catalog: vehicleCatalog,
+                                                hasItem: (id) => vehicles.containsKey(id),
+                                                onToggle: (id) => setSt(() {
+                                                  if (vehicles.containsKey(id)) {
+                                                    vehicles.remove(id);
+                                                  } else {
+                                                    vehicles[id] = true;
+                                                  }
+                                                }),
+                                              ),
+                                              child: const Row(
+                                                mainAxisAlignment: MainAxisAlignment.center,
+                                                children: [Icon(Icons.format_list_bulleted_rounded), SizedBox(width: 6), Text('Elegir vehículo de la lista')],
+                                              ),
+                                            ),
+                                            const SizedBox(height: 8),
+                                            Row(
+                                              children: [
+                                                Expanded(child: TextField(controller: vehCtrl, decoration: const InputDecoration(hintText: 'Otro ID manual (opcional)'))),
+                                                const SizedBox(width: 8),
+                                                IconButton.filledTonal(
+                                                  style: IconButton.styleFrom(backgroundColor: kAmber.withAlpha(38), foregroundColor: kAmber),
+                                                  icon: const Icon(Icons.add_rounded),
+                                                  onPressed: () {
+                                                    final v = vehCtrl.text.trim();
+                                                    if (v.isEmpty) return;
+                                                    setSt(() => vehicles[v] = true);
+                                                    vehCtrl.clear();
+                                                  },
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      sectionCard(
+                                        title: 'Ropa / Accesorios',
+                                        icon: Icons.checkroom_rounded,
+                                        color: kPurple,
+                                        count: items.length,
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                                          children: [
+                                            if (items.isEmpty)
+                                              const Text('Sin ropa ni accesorios asignados.', style: TextStyle(color: Colors.white54, fontSize: 12))
+                                            else
+                                              Wrap(
+                                                spacing: 6,
+                                                runSpacing: 6,
+                                                children: items
+                                                    .map((it) => Chip(
+                                                          label: Text(labelFor('$it', clothingCatalog), style: const TextStyle(fontSize: 12)),
+                                                          onDeleted: () => setSt(() => items.remove(it)),
+                                                        ))
+                                                    .toList(),
+                                              ),
+                                            const SizedBox(height: 10),
+                                            GlassButton(
+                                              color: kPurple,
+                                              outlined: true,
+                                              onPressed: () => openCatalogPicker(
+                                                title: 'Seleccionar Ropa / Accesorios',
+                                                icon: Icons.checkroom_rounded,
+                                                color: kPurple,
+                                                catalog: clothingCatalog,
+                                                hasItem: (id) => items.contains(id),
+                                                onToggle: (id) => setSt(() {
+                                                  if (items.contains(id)) {
+                                                    items.remove(id);
+                                                  } else {
+                                                    items.add(id);
+                                                  }
+                                                }),
+                                              ),
+                                              child: const Row(
+                                                mainAxisAlignment: MainAxisAlignment.center,
+                                                children: [Icon(Icons.format_list_bulleted_rounded), SizedBox(width: 6), Text('Elegir ropa de la lista')],
+                                              ),
+                                            ),
+                                            const SizedBox(height: 8),
+                                            Row(
+                                              children: [
+                                                Expanded(child: TextField(controller: itemCtrl, decoration: const InputDecoration(hintText: 'Otro ID manual (opcional)'))),
+                                                const SizedBox(width: 8),
+                                                IconButton.filledTonal(
+                                                  style: IconButton.styleFrom(backgroundColor: kPurple.withAlpha(38), foregroundColor: kPurple),
+                                                  icon: const Icon(Icons.add_rounded),
+                                                  onPressed: () {
+                                                    final v = itemCtrl.text.trim();
+                                                    if (v.isEmpty) return;
+                                                    if (!items.contains(v)) setSt(() => items.add(v));
+                                                    itemCtrl.clear();
+                                                  },
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      sectionCard(
+                                        title: 'Mapas',
+                                        icon: Icons.map_rounded,
+                                        color: kBlue,
+                                        count: maps.length,
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                                          children: [
+                                            if (maps.isEmpty)
+                                              const Text('Sin mapas registrados.', style: TextStyle(color: Colors.white54, fontSize: 12))
+                                            else
+                                              Wrap(
+                                                spacing: 6,
+                                                runSpacing: 6,
+                                                children: maps
+                                                    .map((m) => Chip(
+                                                          label: Text(labelFor('$m', mapCatalog), style: const TextStyle(fontSize: 12)),
+                                                          onDeleted: () => setSt(() => maps.remove(m)),
+                                                        ))
+                                                    .toList(),
+                                              ),
+                                            const SizedBox(height: 10),
+                                            GlassButton(
+                                              color: kBlue,
+                                              outlined: true,
+                                              onPressed: () => openCatalogPicker(
+                                                title: 'Seleccionar Mapas',
+                                                icon: Icons.map_rounded,
+                                                color: kBlue,
+                                                catalog: mapCatalog,
+                                                hasItem: (id) => maps.contains(id),
+                                                onToggle: (id) => setSt(() {
+                                                  if (maps.contains(id)) {
+                                                    maps.remove(id);
+                                                  } else {
+                                                    maps.add(id);
+                                                  }
+                                                }),
+                                              ),
+                                              child: const Row(
+                                                mainAxisAlignment: MainAxisAlignment.center,
+                                                children: [Icon(Icons.format_list_bulleted_rounded), SizedBox(width: 6), Text('Elegir mapa de la lista')],
+                                              ),
+                                            ),
+                                            const SizedBox(height: 8),
+                                            Row(
+                                              children: [
+                                                Expanded(child: TextField(controller: mapCtrl, decoration: const InputDecoration(hintText: 'Otro ID manual (opcional)'))),
+                                                const SizedBox(width: 8),
+                                                IconButton.filledTonal(
+                                                  style: IconButton.styleFrom(backgroundColor: kBlue.withAlpha(38), foregroundColor: kBlue),
+                                                  icon: const Icon(Icons.add_rounded),
+                                                  onPressed: () {
+                                                    final v = mapCtrl.text.trim();
+                                                    if (v.isEmpty) return;
+                                                    if (!maps.contains(v)) setSt(() => maps.add(v));
+                                                    mapCtrl.clear();
+                                                  },
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        // ── Footer translúcido ──
+                        Container(
+                          padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withAlpha(45),
+                            border: Border(top: BorderSide(color: Colors.white.withAlpha(20), width: 0.9)),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.end,
                             children: [
-                              const Text('Vehículos', style: TextStyle(color: _amber, fontWeight: FontWeight.bold)),
-                              const SizedBox(height: 6),
-                              Wrap(
-                                spacing: 6,
-                                children: vehicles.keys.map((k) => Chip(label: Text(k), onDeleted: () => setSt(() => vehicles.remove(k)))).toList(),
+                              TextButton(
+                                onPressed: saving ? null : () => Navigator.pop(ctx),
+                                child: const Text('Cancelar', style: TextStyle(color: Colors.white70)),
                               ),
-                              Row(
-                                children: [
-                                  Expanded(child: TextField(controller: vehCtrl, decoration: const InputDecoration(hintText: 'ID de vehículo'))),
-                                  IconButton(
-                                    icon: const Icon(Icons.add_circle, color: _amber),
-                                    onPressed: () {
-                                      final v = vehCtrl.text.trim();
-                                      if (v.isEmpty) return;
-                                      setSt(() => vehicles[v] = true);
-                                      vehCtrl.clear();
-                                    },
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 14),
-                              const Text('Mapas', style: TextStyle(color: _amber, fontWeight: FontWeight.bold)),
-                              const SizedBox(height: 6),
-                              Wrap(
-                                spacing: 6,
-                                children: maps.map((m) => Chip(label: Text('$m'), onDeleted: () => setSt(() => maps.remove(m)))).toList(),
-                              ),
-                              Row(
-                                children: [
-                                  Expanded(child: TextField(controller: mapCtrl, decoration: const InputDecoration(hintText: 'ID de mapa'))),
-                                  IconButton(
-                                    icon: const Icon(Icons.add_circle, color: _amber),
-                                    onPressed: () {
-                                      final v = mapCtrl.text.trim();
-                                      if (v.isEmpty) return;
-                                      setSt(() => maps.add(v));
-                                      mapCtrl.clear();
-                                    },
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 14),
-                              const Text('Items / Accesorios', style: TextStyle(color: _amber, fontWeight: FontWeight.bold)),
-                              const SizedBox(height: 6),
-                              Wrap(
-                                spacing: 6,
-                                children: items.map((it) => Chip(label: Text('$it'), onDeleted: () => setSt(() => items.remove(it)))).toList(),
-                              ),
-                              Row(
-                                children: [
-                                  Expanded(child: TextField(controller: itemCtrl, decoration: const InputDecoration(hintText: 'ID de item'))),
-                                  IconButton(
-                                    icon: const Icon(Icons.add_circle, color: _amber),
-                                    onPressed: () {
-                                      final v = itemCtrl.text.trim();
-                                      if (v.isEmpty) return;
-                                      setSt(() => items.add(v));
-                                      itemCtrl.clear();
-                                    },
-                                  ),
-                                ],
+                              const SizedBox(width: 10),
+                              GlassButton(
+                                color: kAmber,
+                                onPressed: saving
+                                    ? null
+                                    : () async {
+                                        setSt(() => saving = true);
+                                        try {
+                                          webData['items'] = items;
+                                          await widget.api.updatePlayer(playerId, {
+                                            'monedas': int.tryParse(coinsCtrl.text) ?? 0,
+                                            'esmeraldas': int.tryParse(gemsCtrl.text) ?? 0,
+                                            'nivel': int.tryParse(levelCtrl.text) ?? 0,
+                                            'experiencia': int.tryParse(expCtrl.text) ?? 0,
+                                            'role': roleCtrl.text.trim(),
+                                            'beta_tester_status': betaStatus,
+                                            'pase_elite_activo': elite,
+                                            'licencias': licenses,
+                                            'vehiculos_comprados': vehicles,
+                                            'mapas_comprados': maps,
+                                            'web_data': webData,
+                                          });
+                                          if (ctx.mounted) Navigator.pop(ctx);
+                                          if (mounted) {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              const SnackBar(content: Text('Perfil, fondos e inventario guardados')),
+                                            );
+                                          }
+                                          _load();
+                                        } catch (e) {
+                                          setSt(() => saving = false);
+                                          if (mounted) {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(content: Text('Error al guardar: $e')),
+                                            );
+                                          }
+                                        }
+                                      },
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (saving)
+                                      const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
+                                    else
+                                      const Icon(Icons.check_rounded, size: 17),
+                                    const SizedBox(width: 6),
+                                    Text(saving ? 'Guardando...' : 'Guardar Cambios'),
+                                  ],
+                                ),
                               ),
                             ],
                           ),
@@ -1781,39 +2691,11 @@ class _PlayersTabState extends State<PlayersTab> {
                       ],
                     ),
                   ),
-                ],
+                ),
               ),
             ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: _amber, foregroundColor: Colors.black),
-                onPressed: () async {
-                  webData['items'] = items;
-                  await widget.api.updatePlayer(p['id'].toString(), {
-                    'monedas': int.tryParse(coinsCtrl.text) ?? 0,
-                    'esmeraldas': int.tryParse(gemsCtrl.text) ?? 0,
-                    'nivel': int.tryParse(levelCtrl.text) ?? 0,
-                    'experiencia': int.tryParse(expCtrl.text) ?? 0,
-                    'role': roleCtrl.text.trim(),
-                    'beta_tester_status': betaStatus,
-                    'pase_elite_activo': elite,
-                    'licencias': licenses,
-                    'vehiculos_comprados': vehicles,
-                    'mapas_comprados': maps,
-                    'web_data': webData,
-                  });
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Fondos e inventario guardados')));
-                  }
-                  _load();
-                },
-                child: const Text('Guardar Cambios', style: TextStyle(fontWeight: FontWeight.bold)),
-              ),
-            ],
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -1854,6 +2736,123 @@ class _ServerTabState extends State<ServerTab> {
     } catch (_) {}
   }
 
+  Widget _buildOnlinePlayerAvatar(Map p) {
+    return PlayerAvatar(
+      avatarUrl: (p['avatar_url'] ?? '').toString(),
+      size: 40,
+      online: true,
+      accentColor: _amber,
+    );
+  }
+
+  Widget _buildOnlinePlayerTile(Map p, bool isCompact) {
+    final name = (p['name'] ?? 'Conductor').toString();
+    final discord = (p['discord'] ?? '').toString().trim();
+    final provider = (p['provider'] ?? '').toString().trim();
+    final status = (p['status'] ?? 'En línea').toString();
+    final level = p['level'] ?? 0;
+    final subtitle = 'Nv.$level • $status${discord.isNotEmpty ? ' • @$discord' : ''}';
+
+    final infoColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          subtitle,
+          maxLines: isCompact ? 2 : 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(color: Colors.white70, fontSize: 12),
+        ),
+      ],
+    );
+
+    final providerBadge = provider.isNotEmpty
+        ? StatusPill(label: provider, color: _blue)
+        : null;
+
+    final actionButtons = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Advertir en pantalla',
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          padding: const EdgeInsets.all(6),
+          icon: const Icon(Icons.warning_amber_rounded, color: _amber, size: 20),
+          onPressed: () => _openModDialog(p, 'warn'),
+        ),
+        IconButton(
+          tooltip: 'Expulsar (Kick)',
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          padding: const EdgeInsets.all(6),
+          icon: const Icon(Icons.exit_to_app, color: _blue, size: 20),
+          onPressed: () => _openModDialog(p, 'kick'),
+        ),
+        IconButton(
+          tooltip: 'Banear',
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          padding: const EdgeInsets.all(6),
+          icon: const Icon(Icons.block, color: _crimson, size: 20),
+          onPressed: () => _openModDialog(p, 'ban'),
+        ),
+      ],
+    );
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: _panelDark,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _frostBorder),
+      ),
+      child: isCompact
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    _buildOnlinePlayerAvatar(p),
+                    const SizedBox(width: 10),
+                    Expanded(child: infoColumn),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Divider(height: 1, color: _frostBorder.withAlpha(80)),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    ?providerBadge,
+                    const Spacer(),
+                    actionButtons,
+                  ],
+                ),
+              ],
+            )
+          : Row(
+              children: [
+                _buildOnlinePlayerAvatar(p),
+                const SizedBox(width: 12),
+                Expanded(child: infoColumn),
+                if (providerBadge != null) ...[
+                  const SizedBox(width: 8),
+                  providerBadge,
+                ],
+                const SizedBox(width: 8),
+                actionButtons,
+              ],
+            ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final liveMap = (_live?['live'] as Map?) ?? {};
@@ -1891,55 +2890,17 @@ class _ServerTabState extends State<ServerTab> {
                 if (online.isEmpty)
                   const Text('No hay jugadores conectados en este momento.', style: TextStyle(color: Colors.white60))
                 else
-                  for (final raw in online)
-                    Builder(builder: (_) {
-                      final p = (raw as Map?) ?? {};
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: _panelDark,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: _frostBorder),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.circle, color: _green, size: 10),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('${p['name'] ?? 'Conductor'}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                                  Text(
-                                    'Nv.${p['level'] ?? 0} • ${p['status'] ?? 'En línea'}${(p['discord'] != null && p['discord'].toString().isNotEmpty) ? ' • @${p['discord']}' : ''}',
-                                    style: const TextStyle(color: Colors.white70, fontSize: 12),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if ((p['provider'] ?? '').toString().isNotEmpty)
-                              Chip(label: Text('${p['provider']}', style: const TextStyle(fontSize: 11))),
-                            const SizedBox(width: 6),
-                            IconButton(
-                              tooltip: 'Advertir en pantalla',
-                              icon: const Icon(Icons.warning_amber_rounded, color: _amber, size: 20),
-                              onPressed: () => _openModDialog(p, 'warn'),
-                            ),
-                            IconButton(
-                              tooltip: 'Expulsar (Kick)',
-                              icon: const Icon(Icons.exit_to_app, color: _blue, size: 20),
-                              onPressed: () => _openModDialog(p, 'kick'),
-                            ),
-                            IconButton(
-                              tooltip: 'Banear',
-                              icon: const Icon(Icons.block, color: _crimson, size: 20),
-                              onPressed: () => _openModDialog(p, 'ban'),
-                            ),
-                          ],
-                        ),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final isCompact = constraints.maxWidth < 560;
+                      return Column(
+                        children: [
+                          for (final raw in online)
+                            _buildOnlinePlayerTile((raw as Map?) ?? {}, isCompact),
+                        ],
                       );
-                    }),
+                    },
+                  ),
               ],
             ),
           ),
@@ -2545,10 +3506,15 @@ class _StaffTabState extends State<StaffTab> {
     ('tickets_discord', 'Tickets: Discord'),
     ('tickets_reportes', 'Tickets: Reportes Update'),
     ('tickets_web', 'Tickets: Web'),
-    ('jugadores', 'Jugadores & Fondos'),
-    ('comunidad', 'Servidor & Anuncios'),
+    ('comunidad', 'Servidor & Baneos'),
+    ('anuncios', 'Publicar Anuncios'),
+    ('jugadores', 'Jugadores & Beta Testers'),
+    ('liveops', 'LiveOps, Eventos & IA'),
     ('webadmin', 'Web & Galería'),
-    ('staff', 'Gestionar Staff'),
+    ('medios', 'Medios & Galería'),
+    ('infra', 'VPS & Seguridad'),
+    ('staff', 'Gestionar Staff & Roles'),
+    ('ajustes', 'Ajustes del Panel'),
   ];
 
   @override

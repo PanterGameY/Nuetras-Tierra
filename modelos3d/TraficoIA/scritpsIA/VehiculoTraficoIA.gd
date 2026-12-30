@@ -986,7 +986,10 @@ func _physics_process(delta: float) -> void:
 		var cam_v := get_viewport().get_camera_3d() if get_viewport() else null
 		var en_camara := (cam_v != null and is_instance_valid(cam_v) and cam_v.is_position_in_frustum(global_position + Vector3.UP))
 		var visible_para_jugador := (distancia_al_jugador <= radio_persistente) or en_camara
-		if _tiempo_detenido > 6.5 and not bloqueado_por_jugador and not visible_para_jugador:
+		var en_rotonda := false
+		if network_manager != null and network_manager.has_method("_vehiculo_en_rotonda"):
+			en_rotonda = bool(network_manager._vehiculo_en_rotonda(self, path_follow))
+		if _tiempo_detenido > 6.5 and not bloqueado_por_jugador and not visible_para_jugador and not en_rotonda:
 			_tiempo_detenido = 0.0
 			_cooldown_reintento_arranque = 0.0
 			if network_manager != null and network_manager.has_method("_reciclar_vehiculo_atascado"):

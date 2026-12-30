@@ -142,8 +142,82 @@ func _asegurar_jugador_ref() -> Node:
 		jugador = get_tree().get_first_node_in_group("jugador")
 	return jugador
 
+var _barra_teclas_pie_pc: Control = null
+
+func _actualizar_hud_pie_pc(activo: bool) -> void:
+	if not activo:
+		if is_instance_valid(_barra_teclas_pie_pc):
+			_barra_teclas_pie_pc.visible = false
+		return
+
+	if not is_instance_valid(_barra_teclas_pie_pc):
+		var root_pc := Control.new()
+		root_pc.name = "HudPiePC"
+		root_pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		root_pc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+		# Retícula central sutil (estilo FPS/simulador en PC)
+		var dot := ColorRect.new()
+		dot.name = "ReticulaPC"
+		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		dot.color = Color(0.92, 0.94, 0.96, 0.72)
+		dot.anchor_left = 0.5
+		dot.anchor_right = 0.5
+		dot.anchor_top = 0.5
+		dot.anchor_bottom = 0.5
+		dot.offset_left = -2.5
+		dot.offset_right = 2.5
+		dot.offset_top = -2.5
+		dot.offset_bottom = 2.5
+		root_pc.add_child(dot)
+
+		# Barra compacta inferior de controles a pie
+		var panel := PanelContainer.new()
+		panel.name = "BarraTeclasPiePC"
+		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		panel.anchor_left = 0.5
+		panel.anchor_right = 0.5
+		panel.anchor_top = 1.0
+		panel.anchor_bottom = 1.0
+		panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		panel.offset_bottom = -22.0
+		panel.offset_top = -54.0
+
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(0.06, 0.07, 0.08, 0.82)
+		style.border_color = Color(0.78, 0.81, 0.85, 0.22)
+		style.set_border_width_all(1)
+		style.set_corner_radius_all(9)
+		style.content_margin_left = 16.0
+		style.content_margin_right = 16.0
+		style.content_margin_top = 5.0
+		style.content_margin_bottom = 5.0
+		style.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
+		style.shadow_size = 4
+		panel.add_theme_stylebox_override("panel", style)
+
+		var lbl := Label.new()
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl.text = "WASD Mover · SHIFT Correr · ESPACIO Saltar · C Agachar · F Interactuar · P Celular · I Inv. · T Tienda · E Usar · G Guardar · ALT Cursor"
+		var fuente := load("res://recursos/fonts/Moderniz.otf") as Font
+		if fuente:
+			lbl.add_theme_font_override("font", fuente)
+		lbl.add_theme_font_size_override("font_size", 11)
+		lbl.add_theme_color_override("font_color", Color(0.92, 0.94, 0.96, 0.92))
+		panel.add_child(lbl)
+
+		root_pc.add_child(panel)
+		add_child(root_pc)
+		_barra_teclas_pie_pc = root_pc
+
+	_barra_teclas_pie_pc.visible = visible
+
 func aplicar_modo_pc(activo: bool) -> void:
 	if not controles:
+		_actualizar_hud_pie_pc(activo)
 		return
 	if activo:
 		controles.visible = false
@@ -153,6 +227,7 @@ func aplicar_modo_pc(activo: bool) -> void:
 		controles.process_mode = Node.PROCESS_MODE_INHERIT
 		if visible:
 			controles.visible = true
+	_actualizar_hud_pie_pc(activo)
 
 func _on_visibility_changed() -> void:
 	var sm := get_node_or_null("/root/SettingsManager")
@@ -161,7 +236,9 @@ func _on_visibility_changed() -> void:
 			controles.visible = false
 			controles.process_mode = Node.PROCESS_MODE_DISABLED
 		_limpiar_estados_tactiles()
+		_actualizar_hud_pie_pc(visible)
 		return
+	_actualizar_hud_pie_pc(false)
 	if not visible or (controles and not controles.visible):
 		_limpiar_estados_tactiles()
 		return

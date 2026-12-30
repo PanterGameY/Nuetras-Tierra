@@ -53,6 +53,7 @@ var _btn_d: Button = null
 var _btn_r: Button = null
 
 # Estado táctil / ratón (incluye dedo independiente para órbita de cámara)
+var _panel_vol: Control = null
 var _volante_tex: TextureRect = null
 var _vol_dedo: int = -1
 var _vol_ang_prev: float = 0.0
@@ -222,6 +223,7 @@ func _construir_ui() -> void:
 	panel_vol.offset_top = -542; panel_vol.offset_bottom = -52
 	panel_vol.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_grupo_conduccion.add_child(panel_vol)
+	_panel_vol = panel_vol
 
 	_volante_tex = TextureRect.new()
 	_volante_tex.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -230,6 +232,10 @@ func _construir_ui() -> void:
 	_volante_tex.pivot_offset = Vector2(245, 245)
 	_volante_tex.self_modulate = Color(1, 1, 1, 0.92)
 	_volante_tex.mouse_filter = Control.MOUSE_FILTER_STOP
+	_volante_tex.resized.connect(func():
+		if is_instance_valid(_volante_tex):
+			_volante_tex.pivot_offset = _volante_tex.size * 0.5
+	)
 	if ResourceLoader.exists(TEX_VOLANTE):
 		_volante_tex.texture = load(TEX_VOLANTE) as Texture2D
 	panel_vol.add_child(_volante_tex)
@@ -443,8 +449,8 @@ func _punto_sobre_ui(pos: Vector2) -> bool:
 	for c in _zonas_ui_bloqueo:
 		if is_instance_valid(c) and c.is_visible_in_tree() and c.get_global_rect().has_point(pos):
 			return true
-	# Incluir siempre volante, pedales y joysticks para que NUNCA roten la cámara
-	for ctrl in [_volante_tex, _panel_gas, _panel_freno, _ji_rect, _jd_rect]:
+	# Incluir siempre volante (contenedor fijo sin rotar), pedales y joysticks para que NUNCA roten la cámara
+	for ctrl in [_panel_vol, _panel_gas, _panel_freno, _ji_rect, _jd_rect]:
 		if is_instance_valid(ctrl) and ctrl.is_visible_in_tree():
 			if ctrl.get_global_rect().grow(24.0).has_point(pos):
 				return true
@@ -480,10 +486,11 @@ func _manejar_toque(id: int, pos: Vector2, pressed: bool) -> void:
 			return
 		var capturado := false
 		if not modo_gancho:
-			if _volante_tex.get_global_rect().has_point(pos):
+			var rect_vol := _panel_vol.get_global_rect() if is_instance_valid(_panel_vol) else _volante_tex.get_global_rect()
+			if rect_vol.has_point(pos):
 				if _vol_dedo == -1:
 					_vol_dedo = id
-					var c := _volante_tex.get_global_rect().get_center()
+					var c := rect_vol.get_center()
 					_vol_ang_prev = (pos - c).angle()
 				capturado = true
 			elif _panel_gas.get_global_rect().has_point(pos):
@@ -543,12 +550,19 @@ func _manejar_arrastre(id: int, pos: Vector2) -> void:
 		return
 	if not modo_gancho:
 		if id == _vol_dedo:
-			var c := _volante_tex.get_global_rect().get_center()
-			var ang := (pos - c).angle()
+			var rect_vol := _panel_vol.get_global_rect() if is_instance_valid(_panel_vol) else _volante_tex.get_global_rect()
+			var c := rect_vol.get_center()
+			var v_dedo := pos - c
+			# Zona muerta central para evitar saltos de 180° al pasar el dedo sobre el eje
+			if v_dedo.length() < 28.0:
+				return
+			var ang := v_dedo.angle()
 			var delta_a := wrapf(ang - _vol_ang_prev, -PI, PI)
 			_vol_ang_prev = ang
 			direccion_volante = clampf(direccion_volante + delta_a / 2.2, -1.0, 1.0)
-			_volante_tex.rotation = direccion_volante * 2.2
+			if is_instance_valid(_volante_tex):
+				_volante_tex.pivot_offset = _volante_tex.size * 0.5
+				_volante_tex.rotation = direccion_volante * 2.2
 		elif id == _gas_dedo:
 			pedal_gas = _calc_pedal(_panel_gas, pos)
 			_set_pedal_amount(_panel_gas, pedal_gas)

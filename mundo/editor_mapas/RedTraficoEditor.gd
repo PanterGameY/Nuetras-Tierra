@@ -75,10 +75,21 @@ static func construir_red_trafico(road_container: RoadContainer, traffic_mgr: Tr
 		if not l_cruce.is_empty():
 			lista_intersecciones.append(res_inter["info"])
 
-	# 3. Anillos circulares antihorarios para rotondas del editor (IslaRotonda_*)
+	# 2b. Carriles internos y prioridades para cruces procedurales (CruceProcedural_*)
+	for cp_node in _obtener_nodos_cruce_procedural(road_container):
+		var res_cp := _construir_carriles_cruce_procedural(cp_node, traffic_mgr)
+		var l_cp: Array[TrafficLane3D] = res_cp["lanes"]
+		for ln in l_cp:
+			inter_lanes.append(ln)
+			metros_totales += ln.get_total_length()
+			stats["carriles_cruce"] += 1
+		if not l_cp.is_empty():
+			lista_intersecciones.append(res_cp["info"])
+
+	# 3. Anillos circulares antihorarios multicarril para rotondas del editor (IslaRotonda_*)
 	for rot_node in _obtener_nodos_rotonda(road_container):
-		var rot_lane := _construir_carril_rotonda(rot_node, traffic_mgr)
-		if rot_lane:
+		var rot_lista := _construir_carriles_rotonda(rot_node, traffic_mgr)
+		for rot_lane in rot_lista:
 			rotonda_lanes.append(rot_lane)
 			metros_totales += rot_lane.get_total_length()
 			stats["carriles_rotonda"] += 1
@@ -508,27 +519,160 @@ static func _obtener_nodos_rotonda(road_container: Node) -> Array[Node3D]:
 	return res
 
 
-static func _construir_carril_rotonda(isla: Node3D, traffic_mgr: TrafficNetworkManager3D) -> TrafficLane3D:
-	var r_anillo := float(isla.get_meta("radio_anillo", 18.0))
-	var centro := isla.global_position
-	var pts := PackedVector3Array()
-	var n_pts := 48
-	# Sentido antihorario alrededor de +Y (circulación derecha)
-	for i in range(n_pts + 1):
-		var ang := -float(i) * (TAU / float(n_pts))
-		pts.append(centro + Vector3(cos(ang) * r_anillo, 0.05, sin(ang) * r_anillo))
+static func _obtener_nodos_cruce_procedural(road_container: Node) -> Array[Node3D]:
+	var res: Array[Node3D] = []
+	if road_container == null:
+		return res
+	for child in road_container.get_children():
+		if child is Node3D and child.is_in_group("cruces_procedurales") and not child.is_queued_for_deletion():
+			res.append(child as Node3D)
+	return res
 
-	var lane := TrafficLane3DSc.new()
-	lane.name = "RotondaRing_%s" % isla.name
-	lane.curve = _crear_curva_suave_desde_puntos(pts, false)
-	lane.speed_limit = 30.0
-	lane.lane_width = 4.0
-	lane.lane_type = TrafficLane3DSc.LaneType.RETORNO
-	lane.set_meta("es_rotonda_editor", true)
-	traffic_mgr.add_child(lane)
-	traffic_mgr.lanes.append(lane)
-	traffic_mgr.all_paths.append(lane)
-	return lane
+
+static func _construir_carriles_cruce_procedural(nodo: Node3D, traffic_mgr: TrafficNetworkManager3D) -> Dictionary:
+	var cfg_raw: Dictionary = nodo.get_meta("cruce_proc_config", {}) if nodo.has_meta("cruce_proc_config") else {}
+	if cfg_raw.is_empty():
+		return {"lanes": [], "info": {}}
+	var gen_cruce = preload("res://mundo/editor_mapas/GeneradorCruceProcedural.gd")
+	var cfg: Dictionary = gen_cruce.normalizar_config(cfg_raw)
+	var ramales: Array = cfg["ramales"]
+	if ramales.size() < 2:
+		return {"lanes": [], "info": {}}
+
+	var centro: Vector3 = nodo.global_position
+	var r_nuc: float = float(cfg["radio_nucleo"])
+	var ctrl_global: String = str(cfg.get("control_trafico", "pare"))
+	var cruce_id: int = nodo.get_instance_id()
+	var lanes_out: Array[TrafficLane3D] = []
+
+	var entradas: Array[Dictionary] = []
+	var salidas: Array[Dictionary] = []
+	for i in range(ramales.size()):
+		var r_d: Dictionary = ramales[i]
+		var ang: float = float(r_d["angulo"])
+		var ancho: float = float(r_d["ancho"])
+		var half_w: float = ancho * 0.5
+		var long_r: float = float(r_d.get("longitud", 11.0))
+		var ne: int = int(r_d.get("carriles_entrada", 1))
+		var ns: int = int(r_d.get("carriles_salida", 1))
+		var n_tot: int = maxi(1, ne + ns)
+		var w_lane: float = ancho / float(n_tot)
+		var rad := Vector3(cos(ang), 0.0, -sin(ang))
+		var right := Vector3(sin(ang), 0.0, cos(ang))
+		var prio_r: String = str(r_d.get("prioridad", ctrl_global))
+		if not (prio_r in ["ninguno", "pare", "ceda", "semaforo"]):
+			prio_r = ctrl_global
+		var d_ext: float = r_nuc + long_r - 0.5
+		var y_lane: float = centro.y + 0.06
+		for c in range(ne):
+			var lat: float = -half_w + (float(c) + 0.5) * w_lane
+			var p_in := Vector3(centro.x + rad.x * d_ext + right.x * lat, y_lane, centro.z + rad.z * d_ext + right.z * lat)
+			entradas.append({
+				"ramal": i,
+				"lane": c,
+				"clave": "e_%d_%d" % [i, c],
+				"pos": p_in,
+				"dir_in": -rad,
+				"arm_dir": Vector2(rad.x, rad.z),
+				"prioridad": prio_r
+			})
+		for c in range(ns):
+			var lat_s: float = -half_w + (float(ne) + float(c) + 0.5) * w_lane
+			var p_out := Vector3(centro.x + rad.x * d_ext + right.x * lat_s, y_lane, centro.z + rad.z * d_ext + right.z * lat_s)
+			salidas.append({
+				"ramal": i,
+				"lane": c,
+				"clave": "s_%d_%d" % [i, c],
+				"pos": p_out,
+				"dir_out": rad
+			})
+
+	var mapa_con: Dictionary = nodo.get_meta("conexiones_trafico", {}) if (nodo.has_meta("conexiones_trafico") and nodo.get_meta("conexiones_trafico") is Dictionary) else {}
+	var idx_l := 0
+	for ent in entradas:
+		var r_i: int = int(ent["ramal"])
+		var ke_ent := str(ent["clave"])
+		var dest_filtro: Array = mapa_con.get(ke_ent, []) if mapa_con.has(ke_ent) else []
+		var usar_filtro: bool = mapa_con.has(ke_ent)
+		var p0: Vector3 = ent["pos"]
+		var d_in: Vector3 = ent["dir_in"]
+		for sal in salidas:
+			if int(sal["ramal"]) == r_i:
+				continue
+			if usar_filtro and not (str(sal["clave"]) in dest_filtro):
+				continue
+			var p2: Vector3 = sal["pos"]
+			var d_out: Vector3 = sal["dir_out"]
+			if p0.distance_squared_to(p2) < 9.0:
+				continue
+			var p_mid := Vector3(centro.x, p0.y, centro.z) + (d_in * 0.25 - d_out * 0.25) * r_nuc
+			var curve := Curve3D.new()
+			curve.bake_interval = 1.5
+			var pasos := 8
+			for s in range(pasos + 1):
+				var t := float(s) / float(pasos)
+				var u := 1.0 - t
+				var pt := (u * u) * p0 + (2.0 * u * t) * p_mid + (t * t) * p2
+				curve.add_point(pt)
+			var lane := TrafficLane3D.new()
+			lane.name = "CruceProcLane_%s_%d" % [nodo.name, idx_l]
+			idx_l += 1
+			lane.curve = curve
+			lane.speed_limit_kmh = 30.0
+			lane.is_active = true
+			lane.set_meta("es_interseccion", true)
+			lane.set_meta("es_cruce_procedural", true)
+			lane.set_meta("cruce_id", cruce_id)
+			lane.set_meta("control_trafico", ctrl_global)
+			lane.set_meta("prioridad_brazo", str(ent["prioridad"]))
+			lane.set_meta("arm_dir", ent["arm_dir"])
+			traffic_mgr.add_child(lane)
+			lanes_out.append(lane)
+
+	var info := {
+		"cruce_id": cruce_id,
+		"centro": centro,
+		"control": ctrl_global,
+		"radio": r_nuc,
+		"es_procedural": true
+	}
+	return {"lanes": lanes_out, "info": info}
+
+
+static func _construir_carriles_rotonda(isla: Node3D, traffic_mgr: TrafficNetworkManager3D) -> Array[TrafficLane3D]:
+	var resultado: Array[TrafficLane3D] = []
+	var cfg: Dictionary = isla.get_meta("rotonda_config", {}) if isla.has_meta("rotonda_config") else {}
+	var r_anillo := float(cfg.get("radio_anillo", isla.get_meta("radio_anillo", 18.0)))
+	var carriles: int = clampi(int(cfg.get("carriles_anillo", isla.get_meta("carriles_anillo", 1))), 1, 4)
+	var ancho_carril: float = clampf(float(cfg.get("ancho_carril", isla.get_meta("ancho_carril", 3.8))), 3.0, 4.8)
+	var r_in: float = float(cfg.get("radio_in", r_anillo - (float(carriles) * ancho_carril) * 0.5))
+	var r_out: float = float(cfg.get("radio_out", r_anillo + (float(carriles) * ancho_carril) * 0.5))
+	var ancho_total: float = maxf(3.0, r_out - r_in)
+	var centro := isla.global_position
+	var n_pts := clampi(int(round(TAU * r_out / 2.8)), 48, 80)
+
+	for c in range(carriles):
+		var t_c: float = (float(c) + 0.5) / float(carriles)
+		var r_carril: float = r_in + ancho_total * t_c
+		var pts := PackedVector3Array()
+		# Sentido antihorario alrededor de +Y (circulación por la derecha)
+		for i in range(n_pts + 1):
+			var ang := -float(i) * (TAU / float(n_pts))
+			pts.append(centro + Vector3(cos(ang) * r_carril, 0.05, sin(ang) * r_carril))
+
+		var lane := TrafficLane3DSc.new()
+		lane.name = "RotondaRing_%s_C%d" % [isla.name, c + 1]
+		lane.curve = _crear_curva_suave_desde_puntos(pts, false)
+		lane.speed_limit = 30.0 if c == 0 else 25.0
+		lane.lane_width = ancho_carril
+		lane.lane_type = TrafficLane3DSc.LaneType.RETORNO
+		lane.set_meta("es_rotonda_editor", true)
+		lane.set_meta("carril_rotonda_idx", c)
+		traffic_mgr.add_child(lane)
+		traffic_mgr.lanes.append(lane)
+		traffic_mgr.all_paths.append(lane)
+		resultado.append(lane)
+	return resultado
 
 
 static func _conectar_red_direccional(
@@ -575,11 +719,44 @@ static func _conectar_red_direccional(
 			if dir_a.dot(dir_b) >= 0.45:
 				lane_a.connect_to_lane(lane_b)
 
-	# 2. Rotondas: las entradas/salidas se resuelven en TrafficNetworkManager3D._inicializar_salidas_rotonda,
-	#    y garantizamos que _entradas_rotonda encuentre el anillo correctamente
+	# 2. Rotondas procedurales: conectar explícitamente entradas y salidas radiales
+	#    con el anillo correspondiente (además de la detección en TrafficNetworkManager3D)
 	if not rotonda_lanes.is_empty():
 		for rot in rotonda_lanes:
 			rot.set_meta("es_rotonda_editor", true)
+			var rot_len := rot.get_total_length()
+			if rot_len < 10.0:
+				continue
+			for lane in todos_abiertos:
+				var l_len := lane.get_total_length()
+				if l_len < 3.0:
+					continue
+				# Entrada: fin del carril cerca del anillo apuntando hacia él
+				var fin_l := lane.to_global(lane.curve.sample_baked(l_len))
+				var off_e := rot.curve.get_closest_offset(rot.to_local(fin_l))
+				var pt_e := rot.to_global(rot.curve.sample_baked(off_e))
+				var d_e := fin_l.distance_to(pt_e)
+				if d_e <= 26.0:
+					var dir_fin := fin_l - lane.to_global(lane.curve.sample_baked(maxf(l_len - 2.5, 0.0)))
+					dir_fin.y = 0.0
+					var to_ring := pt_e - fin_l
+					to_ring.y = 0.0
+					if dir_fin.length_squared() > 0.001 and to_ring.length_squared() > 0.001:
+						if dir_fin.normalized().dot(to_ring.normalized()) >= 0.35:
+							lane.connect_to_lane(rot)
+				# Salida: inicio del carril cerca del anillo apuntando hacia afuera
+				var ini_l := lane.to_global(lane.curve.sample_baked(0.0))
+				var off_s := rot.curve.get_closest_offset(rot.to_local(ini_l))
+				var pt_s := rot.to_global(rot.curve.sample_baked(off_s))
+				var d_s := ini_l.distance_to(pt_s)
+				if d_s <= 26.0:
+					var dir_ini := lane.to_global(lane.curve.sample_baked(minf(2.5, l_len))) - ini_l
+					dir_ini.y = 0.0
+					var from_ring := ini_l - pt_s
+					from_ring.y = 0.0
+					if dir_ini.length_squared() > 0.001 and from_ring.length_squared() > 0.001:
+						if dir_ini.normalized().dot(from_ring.normalized()) >= 0.35:
+							rot.connect_to_lane(lane)
 
 
 static func _crear_curva_suave_desde_puntos(puntos_mundo: PackedVector3Array, invertir: bool) -> Curve3D:

@@ -6,6 +6,10 @@ extends Node3D
 ## Si es verdadero, creará las luces por código en la posición de cada Marker3D asignado.
 @export var crear_luces_automaticas: bool = true
 
+## Si es verdadero, creará quads de brillo billboard frente a los marcadores.
+## Desactívalo en vehículos cuyas mallas ya tienen la forma exacta de la óptica.
+@export var usar_glow_billboard: bool = true
+
 ## Color de la luz trasera / stop (Rojo puro)
 @export var color_luz: Color = Color(1.0, 0.04, 0.02, 1.0)
 
@@ -37,12 +41,20 @@ extends Node3D
 ## Asigna aquí las mallas MeshInstance3D de los stops traseros para iluminarlas por emisión
 @export var mallas_emision: Array[NodePath] = []
 
-var _luces_stop: Array[Light3D] = []
-var _cocullot_lights: Array[Light3D] = []
+const SHADER_GLOW_PATH := "res://shaders/vehiculos/luz_brillo_direccional.gdshader"
+const TEX_GLOW_MASK := "res://modelos3d/vehiculos/texturas_luces/turn_signal_glow_mask.jpg"
+
+var _glows_stop: Array[MeshInstance3D] = []
+var _glows_strobe: Array[MeshInstance3D] = []
 var _materiales_emision: Array[StandardMaterial3D] = []
+var _del_node_cache: Node = null
+var _forzar_estado: int = -1 # -1 = auto, 0 = off, 1 = on
 
 var _energia_actual: float = 0.0
 var _strobe_timer: float = 0.0
+var _ultimo_em: float = -1.0
+var _ultimo_vis_stop: bool = false
+var _ultimo_vis_strobe: bool = false
 
 func _ready() -> void:
 	if Engine.is_editor_hint():
@@ -50,7 +62,18 @@ func _ready() -> void:
 	if crear_luces_automaticas:
 		_crear_luces_por_codigo()
 	_preparar_mallas_emision()
-	_actualizar_luces(0.0, 0.0)
+	_del_node_cache = _buscar_nodo_delanteras()
+	_actualizar_luces(0.0, 0.0, true)
+
+func _buscar_nodo_delanteras() -> Node:
+	var n: Node = get_node_or_null("../Luces delanteras")
+	if n == null:
+		n = get_node_or_null("../luces delanteras")
+	if n == null and get_parent():
+		n = get_parent().find_child("*delanteras*", true, false)
+	if n == null and get_parent():
+		n = get_parent().find_child("*Delanteras*", true, false)
+	return n
 
 
 func _preparar_mallas_emision() -> void:
@@ -69,16 +92,19 @@ func _preparar_mallas_emision() -> void:
 		var mat_em := (base_mat.duplicate() as StandardMaterial3D) if base_mat is StandardMaterial3D else StandardMaterial3D.new()
 		mat_em.emission_enabled = true
 		mat_em.emission = color_luz
+		if mat_em.albedo_texture != null:
+			mat_em.emission_texture = mat_em.albedo_texture
+			mat_em.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
 		mat_em.emission_energy_multiplier = 0.0
 		mi.set_surface_override_material(0, mat_em)
 		_materiales_emision.append(mat_em)
 
 func _limpiar_luces_existentes() -> void:
-	for s in _luces_stop: if is_instance_valid(s): s.queue_free()
-	for cs in _cocullot_lights: if is_instance_valid(cs): cs.queue_free()
-		
-	_luces_stop.clear()
-	_cocullot_lights.clear()
+	for s in _glows_stop: if is_instance_valid(s): s.queue_free()
+	for cs in _glows_strobe: if is_instance_valid(cs): cs.queue_free()
+
+	_glows_stop.clear()
+	_glows_strobe.clear()
 
 func _resolver_marker(path: NodePath) -> Marker3D:
 	var nodo := get_node_or_null(path)
@@ -126,130 +152,146 @@ func _crear_luces_por_codigo() -> void:
 			else:
 				stop_markers.append(m)
 
-	# 3. Instanciar composición de luces en los marcadores de stop
-	for m in stop_markers:
-		var spot := SpotLight3D.new()
-		spot.name = "LuzStop_" + m.name
-		spot.rotation_degrees = Vector3(0.0, 180.0, 0.0)
-		spot.position = Vector3(0.0, 0.0, 0.05)
-		spot.light_color = color_luz
-		spot.light_energy = 0.0
-		spot.spot_range = rango_luz
-		spot.spot_angle = 65.0
-		spot.shadow_enabled = false
-		spot.distance_fade_enabled = true
-		spot.distance_fade_begin = 25.0
-		spot.distance_fade_length = 10.0
-		
-		var omni := OmniLight3D.new()
-		omni.name = "Resplandor_" + m.name
-		omni.position = Vector3(0.0, 0.0, 0.05)
-		omni.light_color = color_luz
-		omni.light_energy = 0.0
-		omni.omni_range = 1.0
-		omni.shadow_enabled = false
+	var mat_glow: ShaderMaterial = null
+	if ResourceLoader.exists(SHADER_GLOW_PATH):
+		mat_glow = ShaderMaterial.new()
+		mat_glow.shader = load(SHADER_GLOW_PATH) as Shader
+		mat_glow.render_priority = 5
+		mat_glow.set_shader_parameter("color_luz", color_luz)
+		mat_glow.set_shader_parameter("color_nucleo", Color(1.0, 0.45, 0.25, 1.0))
+		mat_glow.set_shader_parameter("intensidad", 1.85)
+		mat_glow.set_shader_parameter("contraste", 1.15)
+		mat_glow.set_shader_parameter("modo_billboard", true)
+		mat_glow.set_shader_parameter("direccional_frente", false)
+		if ResourceLoader.exists(TEX_GLOW_MASK):
+			mat_glow.set_shader_parameter("usar_textura_mask", true)
+			mat_glow.set_shader_parameter("textura_mask", load(TEX_GLOW_MASK) as Texture2D)
 
-		m.add_child(spot)
-		m.add_child(omni)
+	var quad_stop := QuadMesh.new()
+	quad_stop.size = Vector2(0.42, 0.42)
+	var quad_strobe := QuadMesh.new()
+	quad_strobe.size = Vector2(0.32, 0.32)
 
-		_luces_stop.append(spot)
-		_luces_stop.append(omni)
+	# 3. Quads glow mask en los marcadores de stop (0 SpotLight3D / 0 OmniLight3D)
+	if usar_glow_billboard and mat_glow != null:
+		for m in stop_markers:
+			var mi := MeshInstance3D.new()
+			mi.name = "luz_cono_stop_" + m.name
+			mi.position = Vector3(0.0, 0.0, 0.04)
+			mi.mesh = quad_stop
+			mi.material_override = mat_glow
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.visible = false
+			m.add_child(mi)
+			_glows_stop.append(mi)
 
-	# 4. Instanciar composición de luces en los cocullos traseros
-	for m in cocullo_markers:
-		var spot_strobe := SpotLight3D.new()
-		spot_strobe.name = "LuzStrobe_" + m.name
-		spot_strobe.rotation_degrees = Vector3(0.0, 180.0, 0.0)
-		spot_strobe.position = Vector3(0.0, 0.0, 0.05)
-		spot_strobe.light_color = color_luz
-		spot_strobe.light_energy = 0.0
-		spot_strobe.spot_range = 4.0
-		spot_strobe.spot_angle = 65.0
-		spot_strobe.shadow_enabled = false
-
-		var omni_strobe := OmniLight3D.new()
-		omni_strobe.name = "ResplandorStrobe_" + m.name
-		omni_strobe.position = Vector3(0.0, 0.0, 0.05)
-		omni_strobe.light_color = color_luz
-		omni_strobe.light_energy = 0.0
-		omni_strobe.omni_range = 1.2
-		omni_strobe.shadow_enabled = false
-
-		m.add_child(spot_strobe)
-		m.add_child(omni_strobe)
-
-		_cocullot_lights.append(spot_strobe)
-		_cocullot_lights.append(omni_strobe)
+	# 4. Quads glow mask en los cocullos traseros estroboscópicos (0 luces 3D)
+	if usar_glow_billboard and mat_glow != null:
+		for m in cocullo_markers:
+			var mi_c := MeshInstance3D.new()
+			mi_c.name = "luz_cono_strobe_" + m.name
+			mi_c.position = Vector3(0.0, 0.0, 0.04)
+			mi_c.mesh = quad_strobe
+			mi_c.material_override = mat_glow
+			mi_c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi_c.visible = false
+			m.add_child(mi_c)
+			_glows_strobe.append(mi_c)
 
 func _physics_process(delta: float) -> void:
 	if Engine.is_editor_hint():
 		return
 
 	var frenando: bool = false
-	var iv = get_node_or_null("/root/InputVehiculo")
-	
-	if conductor_presente and is_instance_valid(iv):
-		var val_freno: float = iv.get("freno") if "freno" in iv else 0.0
-		var val_freno_mano: bool = iv.get("freno_mano") if "freno_mano" in iv else false
-		frenando = val_freno > umbral_freno or val_freno_mano
+	if _forzar_estado == 1:
+		frenando = true
+	elif _forzar_estado == 0:
+		frenando = false
+	elif conductor_presente:
+		var iv = get_node_or_null("/root/InputVehiculo")
+		if is_instance_valid(iv):
+			var val_freno: float = iv.get("freno") if "freno" in iv else 0.0
+			var val_freno_mano: bool = iv.get("freno_mano") if "freno_mano" in iv else false
+			frenando = val_freno > umbral_freno or val_freno_mano
 
-	# Comprobar si los faros delanteros están encendidos
 	var faros_delanteros_on: bool = false
-	var del_node: Node = get_node_or_null("../Luces delanteras")
-	if del_node == null:
-		del_node = get_node_or_null("../luces delanteras")
-	if del_node == null and get_parent():
-		del_node = get_parent().find_child("*delanteras*", true, false)
-	if del_node == null and get_parent():
-		del_node = get_parent().find_child("*Delanteras*", true, false)
-	if is_instance_valid(del_node) and "modo_luces" in del_node:
-		faros_delanteros_on = (del_node.modo_luces > 0)
+	if is_instance_valid(_del_node_cache) and "modo_luces" in _del_node_cache:
+		faros_delanteros_on = (_del_node_cache.modo_luces > 0)
 
-	# 1. Energía de posición / stop estático
 	var reposo_efectivo: float = (energia_posicion if faros_delanteros_on else 0.0)
 	var energia_objetivo: float = 0.0
-	if conductor_presente:
-		energia_objetivo = energia_freno if frenando else reposo_efectivo
-	else:
+	if _forzar_estado == 1:
+		energia_objetivo = energia_freno
+	elif _forzar_estado == 0:
 		energia_objetivo = 0.0
+	elif conductor_presente:
+		energia_objetivo = energia_freno if frenando else reposo_efectivo
 
-	_energia_actual = lerpf(_energia_actual, energia_objetivo, delta * 18.0)
+	# Early-exit real en CPU cuando no frena ni cambia el estado
+	if not frenando and absf(_energia_actual - energia_objetivo) < 0.01 and not _ultimo_vis_strobe:
+		if energia_objetivo <= 0.01 and not _ultimo_vis_stop:
+			return
+		_energia_actual = energia_objetivo
+		_actualizar_luces(_energia_actual, 0.0, false)
+		return
 
-	# 2. Parpadeo estroboscópico sincronizado para coculloT
+	_energia_actual = lerpf(_energia_actual, energia_objetivo, minf(delta * 18.0, 1.0))
+
 	var energia_strobe: float = 0.0
-	if conductor_presente and frenando:
+	if (conductor_presente or _forzar_estado == 1) and frenando:
 		_strobe_timer += delta * velocidad_estroboscopica
 		var fase := fmod(_strobe_timer, 1.0)
-		var flash_activo := (fase < 0.5)
-		energia_strobe = (energia_freno * 1.25) if flash_activo else 0.0
+		energia_strobe = (energia_freno * 1.25) if (fase < 0.5) else 0.0
 	else:
 		_strobe_timer = 0.0
-		energia_strobe = 0.0
 
-	_actualizar_luces(_energia_actual, energia_strobe)
+	_actualizar_luces(_energia_actual, energia_strobe, false)
 
-func _actualizar_luces(energia_stop: float, energia_strobe: float) -> void:
-	for luz in _luces_stop:
-		if is_instance_valid(luz):
-			luz.visible = (energia_stop > 0.01)
-			if luz is SpotLight3D: luz.light_energy = energia_stop
-			elif luz is OmniLight3D: luz.light_energy = energia_stop * 0.40
+func _actualizar_luces(energia_stop: float, energia_strobe: float, forzar: bool) -> void:
+	var vis_stop := energia_stop > 0.02
+	var int_norm := clampf(energia_stop / maxf(energia_freno, 0.1), 0.0, 1.2)
+	if forzar or vis_stop != _ultimo_vis_stop or vis_stop:
+		for g in _glows_stop:
+			if is_instance_valid(g):
+				if g.visible != vis_stop:
+					g.visible = vis_stop
+				if vis_stop:
+					g.set_instance_shader_parameter("inst_intensidad", int_norm)
+		_ultimo_vis_stop = vis_stop
 
-	for luz_c in _cocullot_lights:
-		if is_instance_valid(luz_c):
-			luz_c.visible = (energia_strobe > 0.01)
-			if luz_c is SpotLight3D: luz_c.light_energy = energia_strobe
-			elif luz_c is OmniLight3D: luz_c.light_energy = energia_strobe * 0.35
+	var vis_strobe := energia_strobe > 0.02
+	if forzar or vis_strobe != _ultimo_vis_strobe:
+		for gc in _glows_strobe:
+			if is_instance_valid(gc):
+				gc.visible = vis_strobe
+		_ultimo_vis_strobe = vis_strobe
 
-	var em_energy: float = clampf(energia_stop * 0.65, 0.0, 10.0) if energia_stop > 0.01 else 0.0
-	for mat_em in _materiales_emision:
-		if is_instance_valid(mat_em):
-			mat_em.emission = color_luz
-			mat_em.emission_energy_multiplier = em_energy
+	var em_energy: float = clampf(energia_stop * 0.28, 0.0, 3.4) if vis_stop else 0.0
+	if forzar or absf(em_energy - _ultimo_em) > 0.02:
+		_ultimo_em = em_energy
+		for mat_em in _materiales_emision:
+			if is_instance_valid(mat_em):
+				mat_em.emission = color_luz
+				mat_em.emission_energy_multiplier = em_energy
 
 func set_conductor_presente(presente: bool) -> void:
 	conductor_presente = presente
 	if not conductor_presente:
+		_forzar_estado = -1
 		_energia_actual = 0.0
 		_strobe_timer = 0.0
-		_actualizar_luces(0.0, 0.0)
+		_actualizar_luces(0.0, 0.0, true)
+
+func forzar_encendido() -> void:
+	_forzar_estado = 1
+	_energia_actual = energia_freno
+	_actualizar_luces(energia_freno, energia_freno, true)
+
+func forzar_apagado() -> void:
+	_forzar_estado = 0
+	_energia_actual = 0.0
+	_strobe_timer = 0.0
+	_actualizar_luces(0.0, 0.0, true)
+
+func modo_automatico() -> void:
+	_forzar_estado = -1

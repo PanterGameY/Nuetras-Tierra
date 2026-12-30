@@ -3,6 +3,7 @@ extends Node3D
 
 const RoadSegment = preload("res://addons/road-generator/nodes/road_segment.gd")
 const RedTraficoEditorSc = preload("res://mundo/editor_mapas/RedTraficoEditor.gd")
+const GeneradorCruceProcSc = preload("res://mundo/editor_mapas/GeneradorCruceProcedural.gd")
 
 ## ControladorCarreteras.gd — Generador y editor interactivo de carreteras (Road Generator)
 ## Permite trazar calles, avenidas y autopistas con mallas 3D, colisiones automáticas
@@ -12,6 +13,8 @@ signal carretera_actualizada()
 signal tramo_finalizado()
 signal cruce_seleccionado_cambiado(cruce: RoadIntersection)
 signal ramal_cruce_seleccionado_cambiado(ramal: RoadPoint)
+signal rotonda_seleccionada_cambiada(isla: Node3D, cfg: Dictionary)
+signal cruce_procedural_seleccionado_cambiado(nodo: Node3D, cfg: Dictionary)
 signal herramientas_cruce_actualizadas(datos_cruce: Dictionary)
 signal punto_carretera_seleccionado_cambiado(rp: RoadPoint)
 signal telemetria_trazo_actualizada(activa: bool, distancia_m: float, pendiente_pct: float)
@@ -103,9 +106,24 @@ var _punto_origen_conexion: RoadPoint = null
 var rotacion_cruce_grados: float = 0.0
 var subherramienta_via_actual: String = "calle_2"
 var rotonda_salidas: int = 4
+var rotonda_carriles: int = 2
+var rotonda_estilo_isla: String = "cesped"
+var rotonda_islas_divisorias: bool = true
+var rotonda_pasos_peatonales: bool = true
+var rotonda_aceras: bool = false
+var rotonda_rotacion_grados: float = 0.0
 var _marcador_preview_cruce: Node3D = null
 var _marcador_preview_rotonda: Node3D = null
 var _salidas_preview_rotonda: int = 0
+var _firma_preview_rotonda: String = ""
+var rotonda_seleccionada: Node3D = null
+var _marcador_rotonda_seleccionada: MeshInstance3D = null
+var _nodo_labels_salidas_rotonda: Node3D = null
+var _contador_rotonda_id: int = 0
+var cruce_procedural_seleccionado: Node3D = null
+var _marcador_cruce_proc_sel: MeshInstance3D = null
+var _nodo_labels_cruce_proc: Node3D = null
+var _contador_cruce_proc_id: int = 0
 var cruce_seleccionado: RoadIntersection = null
 var ramal_cruce_seleccionado: RoadPoint = null
 var modo_edicion_cruce: String = "general" # "general", "conectores", "prioridad"
@@ -149,6 +167,9 @@ var _alerta_trazo_actual: String = ""
 var vista_alturas_activa: bool = false
 var _rotonda_preview_radio: float = 18.0
 var _rotonda_preview_fija: bool = false
+var _cruce_preview_fija: bool = false
+var _salida_rotonda_destino_union: Dictionary = {}
+var _ramal_cruce_destino_union: Dictionary = {}
 var punto_destino_union: RoadPoint = null
 var preview_fija_activa: bool = false
 var pos_preview_fija: Vector3 = Vector3.ZERO
@@ -332,45 +353,73 @@ func _crear_marcador_preview_cruce() -> void:
 	_marcador_preview_cruce.visible = false
 	add_child(_marcador_preview_cruce)
 
+func obtener_config_rotonda_actual(radio: float = -1.0, num_salidas: int = -1, config_extra: Dictionary = {}) -> Dictionary:
+	var r: float = radio if radio > 0.0 else _rotonda_preview_radio
+	var n_sal: int = clampi(num_salidas if num_salidas >= 3 else rotonda_salidas, 3, 12)
+	var ancho_via: float = maxf(6.0, _obtener_ancho_total_via(tipo_via_actual))
+	var cfg: Dictionary = {
+		"radio_anillo": r,
+		"num_salidas": n_sal,
+		"carriles_anillo": clampi(rotonda_carriles, 1, 4),
+		"ancho_carril": 4.6,
+		"ancho_acceso_default": ancho_via,
+		"estilo_isla": rotonda_estilo_isla,
+		"superficie": superficie_via_actual,
+		"demarcacion": true,
+		"pasos_peatonales": rotonda_pasos_peatonales,
+		"islas_divisorias": rotonda_islas_divisorias,
+		"aceras": rotonda_aceras,
+		"rotacion_y": deg_to_rad(rotonda_rotacion_grados)
+	}
+	for k in config_extra.keys():
+		cfg[k] = config_extra[k]
+	return GeneradorRotondaProcedural.normalizar_config(cfg)
+
+func _firma_config_rotonda(cfg: Dictionary) -> String:
+	return "%s|%.1f|%d|%d|%s|%d|%s|%s|%s|%.1f" % [
+		str(cfg.get("num_salidas", 4)),
+		float(cfg.get("radio_anillo", 18.0)),
+		int(cfg.get("carriles_anillo", 2)),
+		int(cfg.get("superficie", 0)),
+		str(cfg.get("estilo_isla", "cesped")),
+		int(round(float(cfg.get("ancho_acceso_default", 8.0)))),
+		str(bool(cfg.get("islas_divisorias", true))),
+		str(bool(cfg.get("pasos_peatonales", true))),
+		str(bool(cfg.get("aceras", false))),
+		float(cfg.get("rotacion_y", 0.0))
+	]
+
 func _crear_marcador_preview_rotonda() -> void:
 	if _marcador_preview_rotonda and is_instance_valid(_marcador_preview_rotonda):
 		_marcador_preview_rotonda.queue_free()
 	_marcador_preview_rotonda = Node3D.new()
 	_marcador_preview_rotonda.name = "MarcadorPreviewRotonda"
 
-	var n_sal: int = clampi(rotonda_salidas, 3, 6)
-	_salidas_preview_rotonda = n_sal
+	var cfg := obtener_config_rotonda_actual(_rotonda_preview_radio)
+	_salidas_preview_rotonda = int(cfg["num_salidas"])
+	_firma_preview_rotonda = _firma_config_rotonda(cfg)
 
-	var mat_ghost := StandardMaterial3D.new()
-	mat_ghost.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat_ghost.albedo_color = Color(0.88, 0.68, 0.28, 0.45)
-	mat_ghost.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat_ghost.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat_ghost.no_depth_test = true
-	mat_ghost.render_priority = 10
+	var preview_malla := GeneradorRotondaProcedural.construir_rotonda(cfg, true, false)
+	_marcador_preview_rotonda.add_child(preview_malla)
 
-	var ruta_glb := "res://mundo/editor_mapas/modelos/rotonda_%d_salidas.glb" % n_sal
-	if ResourceLoader.exists(ruta_glb):
-		var esc_rot := load(ruta_glb) as PackedScene
-		if esc_rot:
-			var inst := esc_rot.instantiate()
-			_aplicar_material_fantasma_recursivo(inst, mat_ghost)
-			_marcador_preview_rotonda.add_child(inst)
+	var mat_acc := StandardMaterial3D.new()
+	mat_acc.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat_acc.albedo_color = Color(0.88, 0.68, 0.28, 0.78)
+	mat_acc.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat_acc.no_depth_test = true
+	mat_acc.render_priority = 11
 
-	# Indicadores de acceso radiales para ver dónde quedarán los puntos de conexión
-	var ancho_via: float = _obtener_ancho_total_via(tipo_via_actual)
-	var r_outer: float = 18.0 + ancho_via * 0.5
-	for i in range(n_sal):
-		var ang: float = float(i) * (TAU / float(n_sal))
-		var rad := Vector3(cos(ang), 0.0, -sin(ang))
+	# Indicadores de acceso radiales exactamente en los extremos de cada brazo
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 1.4
+	cyl.bottom_radius = 1.4
+	cyl.height = 0.28
+	for s in cfg["salidas"]:
+		var info := GeneradorRotondaProcedural.obtener_info_salida(cfg, s)
 		var mi_acc := MeshInstance3D.new()
-		var cyl := CylinderMesh.new()
-		cyl.top_radius = 1.6
-		cyl.bottom_radius = 1.6
-		cyl.height = 0.25
 		mi_acc.mesh = cyl
-		mi_acc.material_override = mat_ghost
-		mi_acc.position = rad * (r_outer + 11.5)
+		mi_acc.material_override = mat_acc
+		mi_acc.position = info["pos_ext"]
 		_marcador_preview_rotonda.add_child(mi_acc)
 
 	_marcador_preview_rotonda.visible = false
@@ -935,7 +984,7 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 		y_base = (controlador_terreno as ControladorTerreno).obtener_altura(pos_mundo)
 	var offset_vis: float = (maxf(elevacion_sobre_terreno, 0.25) + 0.15) if elevacion_sobre_terreno >= 0.0 else elevacion_sobre_terreno
 	var target_pos := Vector3(pos_mundo.x, y_base + offset_vis, pos_mundo.z)
-	var es_cruce = subherramienta_via_actual in ["cruce_4", "cruce_t"]
+	var es_cruce = subherramienta_via_actual in ["cruce_4", "cruce_t", "cruce_y", "cruce_5", "cruce_6"]
 	var es_rotonda = (subherramienta_via_actual == "rotonda")
 	
 	if not visible_en_pantalla:
@@ -947,7 +996,7 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 			_malla_ghost_separador.visible = false
 		if _marcador_preview:
 			_marcador_preview.visible = false
-		if _marcador_preview_cruce:
+		if _marcador_preview_cruce and not _cruce_preview_fija:
 			_marcador_preview_cruce.visible = false
 		if _marcador_preview_rotonda and not _rotonda_preview_fija:
 			_marcador_preview_rotonda.visible = false
@@ -968,15 +1017,17 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 			_malla_ghost_calzada.visible = false
 		if _malla_ghost_separador:
 			_malla_ghost_separador.visible = false
-		if _marcador_preview_cruce:
+		if _marcador_preview_cruce and not _cruce_preview_fija:
 			_marcador_preview_cruce.visible = false
-		if _salidas_preview_rotonda != clampi(rotonda_salidas, 3, 6) or not is_instance_valid(_marcador_preview_rotonda):
+		var cfg_prev := obtener_config_rotonda_actual(_rotonda_preview_radio)
+		var firma_act := _firma_config_rotonda(cfg_prev)
+		if _firma_preview_rotonda != firma_act or not is_instance_valid(_marcador_preview_rotonda):
 			_crear_marcador_preview_rotonda()
 		if _marcador_preview_rotonda:
 			_marcador_preview_rotonda.visible = true
 			if not _rotonda_preview_fija:
-				_marcador_preview_rotonda.global_position = target_pos + Vector3(0.0, 0.25, 0.0)
-				_marcador_preview_rotonda.scale = Vector3.ONE * (_rotonda_preview_radio / 18.0)
+				_marcador_preview_rotonda.global_position = target_pos + Vector3(0.0, 0.20, 0.0)
+				_marcador_preview_rotonda.scale = Vector3.ONE
 		if not _rotonda_preview_fija:
 			telemetria_trazo_actualizada.emit(false, 0.0, 0.0)
 			telemetria_trazo_extendida.emit(false, 0.0, 0.0, _rotonda_preview_radio, "")
@@ -996,11 +1047,12 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 			_malla_ghost_separador.visible = false
 		if _marcador_preview_cruce:
 			_marcador_preview_cruce.visible = true
-			_marcador_preview_cruce.global_position = target_pos
-			_marcador_preview_cruce.rotation_degrees.y = rotacion_cruce_grados
+			if not _cruce_preview_fija:
+				_marcador_preview_cruce.global_position = target_pos
+				_marcador_preview_cruce.rotation_degrees.y = rotacion_cruce_grados
 			var b_sur = _marcador_preview_cruce.get_node_or_null("BrazoSur")
 			if b_sur:
-				b_sur.visible = (subherramienta_via_actual == "cruce_4")
+				b_sur.visible = (subherramienta_via_actual != "cruce_t")
 		return
 		
 	if _marcador_preview_cruce:
@@ -1016,13 +1068,23 @@ func actualizar_cursor_via(pos_mundo: Vector3, visible_en_pantalla: bool) -> voi
 	
 	var es_snap_valido = (punto_snap != null and punto_snap != _ultimo_road_point and punto_snap != _punto_origen_conexion)
 	var ref_pt: RoadPoint = _punto_origen_conexion if modo_conectar_activo else _ultimo_road_point
+	var pos_snap_virtual: Vector3 = Vector3.ZERO
+	var hay_snap_virtual: bool = false
 	if is_instance_valid(punto_destino_union) and is_instance_valid(ref_pt):
 		punto_snap = punto_destino_union
 		punto_snap_detectado = punto_destino_union
 		es_snap_valido = true
-	
+	elif is_instance_valid(ref_pt) and not _ramal_cruce_destino_union.is_empty():
+		pos_snap_virtual = _ramal_cruce_destino_union.get("pos", Vector3.ZERO) + Vector3(0, 0.1, 0)
+		hay_snap_virtual = true
+		es_snap_valido = true
+	elif is_instance_valid(ref_pt) and not _salida_rotonda_destino_union.is_empty():
+		pos_snap_virtual = _salida_rotonda_destino_union.get("pos", Vector3.ZERO) + Vector3(0, 0.1, 0)
+		hay_snap_virtual = true
+		es_snap_valido = true
+
 	if es_snap_valido:
-		target_pos = punto_snap.global_position + Vector3(0, 0.1, 0)
+		target_pos = pos_snap_virtual if hay_snap_virtual else (punto_snap.global_position + Vector3(0, 0.1, 0))
 		# Feedback visual de acople / snap (Cian brillante)
 		if _marcador_preview.material_override:
 			_marcador_preview.material_override.albedo_color = Color(0.2, 0.85, 1.0, 0.95)
@@ -1301,21 +1363,50 @@ func _actualizar_malla_ghost_calzada(p_inicio: Vector3, p_fin: Vector3, ancho: f
 
 func actualizar_preview_rotonda_radio(centro: Vector3, radio: float, activo: bool) -> void:
 	_rotonda_preview_fija = activo
-	_rotonda_preview_radio = clampf(radio, 14.0, 40.0)
-	if not is_instance_valid(_marcador_preview_rotonda):
+	var r_min: float = 8.0 if rotonda_estilo_isla == "mini" else 12.0
+	_rotonda_preview_radio = clampf(radio, r_min, 50.0)
+	var cfg_prev := obtener_config_rotonda_actual(_rotonda_preview_radio)
+	if _firma_preview_rotonda != _firma_config_rotonda(cfg_prev) or not is_instance_valid(_marcador_preview_rotonda):
 		_crear_marcador_preview_rotonda()
 	if is_instance_valid(_marcador_preview_rotonda):
 		_marcador_preview_rotonda.visible = true
-		_marcador_preview_rotonda.global_position = centro + Vector3(0.0, 0.25, 0.0)
-		var esc: float = _rotonda_preview_radio / 18.0
-		_marcador_preview_rotonda.scale = Vector3(esc, 1.0, esc)
-	telemetria_trazo_extendida.emit(activo, _rotonda_preview_radio, 0.0, _rotonda_preview_radio, "Radio rotonda: %.0fm" % _rotonda_preview_radio if activo else "")
+		_marcador_preview_rotonda.global_position = centro + Vector3(0.0, 0.20, 0.0)
+		_marcador_preview_rotonda.scale = Vector3.ONE
+	telemetria_trazo_extendida.emit(activo, _rotonda_preview_radio, 0.0, _rotonda_preview_radio, "Radio rotonda: %.0fm (%d salidas, %d carr.)" % [_rotonda_preview_radio, int(cfg_prev["num_salidas"]), int(cfg_prev["carriles_anillo"])] if activo else "")
 
 func finalizar_preview_rotonda() -> void:
 	_rotonda_preview_fija = false
 	_rotonda_preview_radio = 18.0
+	_firma_preview_rotonda = ""
 	if is_instance_valid(_marcador_preview_rotonda):
 		_marcador_preview_rotonda.scale = Vector3.ONE
+		_marcador_preview_rotonda.visible = false
+
+func invalidar_preview_rotonda() -> void:
+	_firma_preview_rotonda = ""
+	if subherramienta_via_actual == "rotonda" and is_instance_valid(_marcador_preview_rotonda):
+		var era_vis := _marcador_preview_rotonda.visible
+		var pos_prev := _marcador_preview_rotonda.global_position
+		_crear_marcador_preview_rotonda()
+		_marcador_preview_rotonda.visible = era_vis
+		_marcador_preview_rotonda.global_position = pos_prev
+
+func actualizar_preview_cruce(centro: Vector3, tipo: String, activo: bool) -> void:
+	_cruce_preview_fija = activo
+	if is_instance_valid(_marcador_preview_cruce):
+		_marcador_preview_cruce.visible = true
+		_marcador_preview_cruce.global_position = _ajustar_altura_a_terreno(centro) + Vector3(0.0, 0.20, 0.0)
+		_marcador_preview_cruce.rotation_degrees.y = rotacion_cruce_grados
+		var b_sur = _marcador_preview_cruce.get_node_or_null("BrazoSur")
+		if b_sur:
+			b_sur.visible = (tipo != "cruce_t")
+	telemetria_trazo_extendida.emit(activo, 0.0, 0.0, 0.0, "Cruce: %s · Pulsa '+ CRUCE'" % tipo.replace("_", " ").to_upper() if activo else "")
+
+func finalizar_preview_cruce() -> void:
+	_cruce_preview_fija = false
+	if is_instance_valid(_marcador_preview_cruce):
+		_marcador_preview_cruce.visible = false
+	telemetria_trazo_extendida.emit(false, 0.0, 0.0, 0.0, "")
 
 func alternar_vista_alturas(activa: bool) -> void:
 	vista_alturas_activa = activa
@@ -1862,6 +1953,7 @@ func crear_cruce_automatico_en_interseccion(p_origen: RoadPoint, pos_destino_mun
 	_actualizar_orientaciones_vecindario_lista(puntos_afectados)
 	road_container.rebuild_segments(false)
 	nivelar_terreno_para_puntos(puntos_afectados)
+	sincronizar_cruce_procedural_desde_interseccion(inter)
 	carretera_actualizada.emit()
 	actualizar_seleccionadores_puntos()
 	return inter
@@ -1951,6 +2043,7 @@ func crear_cruce_t_en_punto_medio(rp_medio: RoadPoint, pos_destino_mundo: Vector
 	_actualizar_orientaciones_vecindario_lista(puntos_afectados)
 	road_container.rebuild_segments(false)
 	nivelar_terreno_para_puntos(puntos_afectados)
+	sincronizar_cruce_procedural_desde_interseccion(inter)
 	carretera_actualizada.emit()
 	actualizar_seleccionadores_puntos()
 	return inter
@@ -2017,6 +2110,7 @@ func fijar_preview_en_posicion(pos_mundo: Vector3) -> void:
 	preview_fija_activa = true
 	pos_preview_fija = pos_mundo
 	punto_destino_union = null
+	_salida_rotonda_destino_union = {}
 	_ultima_pos_ghost = Vector3(1e9, 1e9, 1e9)
 	actualizar_cursor_via(pos_mundo, true)
 
@@ -2024,17 +2118,223 @@ func limpiar_preview_fija() -> void:
 	preview_fija_activa = false
 	_ultima_pos_ghost = Vector3(1e9, 1e9, 1e9)
 
+func buscar_salida_rotonda_cercana(pos_mundo: Vector3, radio_max: float = 8.5) -> Dictionary:
+	if not road_container or not is_instance_valid(road_container):
+		return {}
+	var mejor: Dictionary = {}
+	var mejor_dist: float = radio_max
+	for child in road_container.get_children():
+		if not (child is Node3D) or not child.is_in_group("rotonda_islas") or child.is_queued_for_deletion():
+			continue
+		var cfg: Dictionary = child.get_meta("rotonda_config", {})
+		if cfg.is_empty():
+			continue
+		var rot_id := str(child.get_meta("rotonda_id", ""))
+		var centro: Vector3 = (child as Node3D).global_position
+		var salidas: Array = cfg.get("salidas", [])
+		for i in range(salidas.size()):
+			var s_dict: Dictionary = salidas[i]
+			var info := GeneradorRotondaProcedural.obtener_info_salida(cfg, s_dict)
+			var pos_sal: Vector3 = centro + info["pos_ext"]
+			var d := Vector2(pos_mundo.x - pos_sal.x, pos_mundo.z - pos_sal.z).length()
+			if d < mejor_dist:
+				mejor_dist = d
+				mejor = {
+					"isla": child as Node3D,
+					"rot_id": rot_id,
+					"idx": i,
+					"salida": s_dict,
+					"pos": pos_sal,
+					"rad": info["rad"]
+				}
+	return mejor
+
+func asegurar_punto_en_salida_rotonda(info_sal: Dictionary) -> RoadPoint:
+	if info_sal.is_empty() or not road_container:
+		return null
+	var rot_id := str(info_sal.get("rot_id", ""))
+	var idx := int(info_sal.get("idx", 0))
+	var s_dict: Dictionary = info_sal.get("salida", {})
+	var pos_sal: Vector3 = info_sal.get("pos", Vector3.ZERO)
+	# Igualar la altura de la calzada procedural (ALTURA_CALZADA = 0.025) para que no haya escalón
+	pos_sal.y += 0.025
+	var rad: Vector3 = info_sal.get("rad", Vector3.FORWARD)
+	# Reutilizar si ya existe un RoadPoint para esa salida
+	var existentes := _obtener_puntos_de_rotonda(rot_id, idx)
+	for rp_e in existentes:
+		if not bool(rp_e.get_meta("rotonda_es_in", false)):
+			rp_e.global_position = pos_sal
+			rp_e.global_transform.basis = Basis.looking_at(-rad, Vector3.UP)
+			_configurar_roadpoint_salida_rotonda(rp_e, s_dict)
+			return rp_e
+	var rp := RoadPoint.new()
+	rp.name = "Rotonda_%s_Salida_%d" % [rot_id, idx + 1]
+	rp.container = road_container
+	road_container.add_child(rp)
+	rp.global_position = pos_sal
+	rp.global_transform.basis = Basis.looking_at(-rad, Vector3.UP)
+	_configurar_roadpoint_salida_rotonda(rp, s_dict)
+	rp.set_meta("es_rotonda", true)
+	rp.set_meta("rotonda_id", rot_id)
+	rp.set_meta("rotonda_salida_idx", idx)
+	rp.set_meta("rotonda_es_in", false)
+	rp.set_meta("rotacion_manual", true)
+	rp.set_meta("angulo_manual_y", rp.rotation.y)
+	_puntos_creados.append(rp)
+	return rp
+
+func fijar_destino_union_rotonda(info_sal: Dictionary) -> bool:
+	if not is_instance_valid(_ultimo_road_point) or info_sal.is_empty():
+		return false
+	preview_fija_activa = false
+	punto_destino_union = null
+	_ramal_cruce_destino_union = {}
+	_salida_rotonda_destino_union = info_sal
+	_ultima_pos_ghost = Vector3(1e9, 1e9, 1e9)
+	actualizar_cursor_via(info_sal["pos"], true)
+	return true
+
+func buscar_ramal_cruce_proc_cercano(pos_mundo: Vector3, radio_max: float = 9.0) -> Dictionary:
+	if not road_container or not is_instance_valid(road_container):
+		return {}
+	var mejor: Dictionary = {}
+	var mejor_dist: float = radio_max
+	for child in road_container.get_children():
+		if not (child is Node3D) or not child.is_in_group("cruces_procedurales") or child.is_queued_for_deletion():
+			continue
+		var cfg: Dictionary = child.get_meta("cruce_proc_config", {})
+		if cfg.is_empty():
+			continue
+		var cp_id := str(child.get_meta("cruce_proc_id", ""))
+		var centro: Vector3 = (child as Node3D).global_position
+		var ramales: Array = cfg.get("ramales", [])
+		for i in range(ramales.size()):
+			var r_dict: Dictionary = ramales[i]
+			var info: Dictionary = GeneradorCruceProcSc.obtener_info_ramal(cfg, r_dict)
+			var pos_ext: Vector3 = centro + info["pos_ext"]
+			var d := Vector2(pos_mundo.x - pos_ext.x, pos_mundo.z - pos_ext.z).length()
+			if d < mejor_dist:
+				mejor_dist = d
+				mejor = {
+					"nodo": child as Node3D,
+					"cruce_proc_id": cp_id,
+					"idx": i,
+					"ramal": r_dict,
+					"pos": pos_ext,
+					"rad": info["rad"]
+				}
+	return mejor
+
+func asegurar_punto_en_ramal_cruce(info_ramal: Dictionary) -> RoadPoint:
+	if info_ramal.is_empty() or not road_container:
+		return null
+	var cp_id := str(info_ramal.get("cruce_proc_id", ""))
+	var idx := int(info_ramal.get("idx", 0))
+	var r_dict: Dictionary = info_ramal.get("ramal", {})
+	var pos_ext: Vector3 = info_ramal.get("pos", Vector3.ZERO)
+	# Igualar la altura de la calzada procedural (ALTURA_CALZADA = 0.025) respecto al nodo del cruce
+	var nodo_cp: Node3D = info_ramal.get("nodo") as Node3D
+	if is_instance_valid(nodo_cp):
+		pos_ext.y = nodo_cp.global_position.y + 0.025
+	else:
+		pos_ext.y += 0.025
+	var rad: Vector3 = info_ramal.get("rad", Vector3.FORWARD)
+	var ne: int = maxi(0, int(r_dict.get("carriles_entrada", 1)))
+	var ns: int = maxi(0, int(r_dict.get("carriles_salida", 1)))
+	var n_tot: int = maxi(1, ne + ns)
+	var ancho: float = float(r_dict.get("ancho", maxf(4.8, float(n_tot) * 4.2)))
+
+	# Reutilizar si ya existe un RoadPoint libre para ese ramal del cruce
+	for rp_e in _puntos_creados:
+		if is_instance_valid(rp_e) and str(rp_e.get_meta("cruce_proc_id", "")) == cp_id and int(rp_e.get_meta("cruce_proc_ramal_idx", -1)) == idx:
+			if not rp_e.is_bare_edge(RoadPoint.PointInit.PRIOR) and rp_e.get_node_or_null(rp_e.prior_pt_init) == null:
+				rp_e.prior_pt_init = ^""
+			if not rp_e.is_bare_edge(RoadPoint.PointInit.NEXT) and rp_e.get_node_or_null(rp_e.next_pt_init) == null:
+				rp_e.next_pt_init = ^""
+			rp_e.global_position = pos_ext
+			rp_e.global_transform.basis = Basis.looking_at(-rad, Vector3.UP)
+			_configurar_roadpoint_ramal_cruce(rp_e, ne, ns, ancho)
+			return rp_e
+
+	var rp := RoadPoint.new()
+	rp.name = "CruceProc_%s_Ramal_%d" % [cp_id, idx + 1]
+	rp.container = road_container
+	road_container.add_child(rp)
+	rp.global_position = pos_ext
+	rp.global_transform.basis = Basis.looking_at(-rad, Vector3.UP)
+	_configurar_roadpoint_ramal_cruce(rp, ne, ns, ancho)
+	rp.set_meta("es_ramal_cruce_proc", true)
+	rp.set_meta("cruce_proc_id", cp_id)
+	rp.set_meta("cruce_proc_ramal_idx", idx)
+	rp.set_meta("rotacion_manual", true)
+	rp.set_meta("angulo_manual_y", rp.rotation.y)
+	_puntos_creados.append(rp)
+	return rp
+
+func _configurar_roadpoint_ramal_cruce(rp: RoadPoint, ne: int, ns: int, ancho: float) -> void:
+	var n_tot: int = maxi(1, ne + ns)
+	var dirs: Array[RoadPoint.LaneDir] = []
+	# Orden estándar del editor (RoadGenerator): REVERSE primero, FORWARD después
+	for _s in range(ns):
+		dirs.append(RoadPoint.LaneDir.REVERSE)
+	for _e in range(ne):
+		dirs.append(RoadPoint.LaneDir.FORWARD)
+	if dirs.is_empty():
+		dirs.append(RoadPoint.LaneDir.FORWARD)
+	rp.traffic_dir = dirs
+	rp.lane_width = maxf(3.2, ancho / float(n_tot))
+	# Sin hombros ni cuneta extra para unir al ras con el asfalto del ramal
+	rp.shoulder_width_l = 0.0
+	rp.shoulder_width_r = 0.0
+	rp.gutter_profile = Vector2.ZERO
+	rp.prior_mag = 4.0
+	rp.next_mag = 4.0
+
+func fijar_destino_union_cruce(info_ramal: Dictionary) -> bool:
+	if not is_instance_valid(_ultimo_road_point) or info_ramal.is_empty():
+		return false
+	preview_fija_activa = false
+	punto_destino_union = null
+	_salida_rotonda_destino_union = {}
+	_ramal_cruce_destino_union = info_ramal
+	_ultima_pos_ghost = Vector3(1e9, 1e9, 1e9)
+	actualizar_cursor_via(info_ramal["pos"], true)
+	return true
+
 func fijar_destino_union(rp_destino: RoadPoint) -> bool:
 	if not is_instance_valid(_ultimo_road_point) or not is_instance_valid(rp_destino) or rp_destino == _ultimo_road_point:
 		return false
 	preview_fija_activa = false
+	_salida_rotonda_destino_union = {}
+	_ramal_cruce_destino_union = {}
 	punto_destino_union = rp_destino
 	_ultima_pos_ghost = Vector3(1e9, 1e9, 1e9)
 	actualizar_cursor_via(rp_destino.global_position, true)
 	return true
 
 func confirmar_union_pendiente() -> Dictionary:
-	if not is_instance_valid(_ultimo_road_point) or not is_instance_valid(punto_destino_union):
+	if not is_instance_valid(_ultimo_road_point):
+		punto_destino_union = null
+		_salida_rotonda_destino_union = {}
+		_ramal_cruce_destino_union = {}
+		return {"exito": false, "mensaje": "Selecciona dos puntos válidos para conectar."}
+	var rad_dest_lock: Vector3 = Vector3.ZERO
+	var bloquear_rot_dest: bool = false
+	if not is_instance_valid(punto_destino_union) and not _salida_rotonda_destino_union.is_empty():
+		rad_dest_lock = _salida_rotonda_destino_union.get("rad", Vector3.ZERO)
+		bloquear_rot_dest = (rad_dest_lock.length_squared() > 0.01)
+		var rp_rot := asegurar_punto_en_salida_rotonda(_salida_rotonda_destino_union)
+		_salida_rotonda_destino_union = {}
+		if is_instance_valid(rp_rot):
+			punto_destino_union = rp_rot
+	elif not is_instance_valid(punto_destino_union) and not _ramal_cruce_destino_union.is_empty():
+		rad_dest_lock = _ramal_cruce_destino_union.get("rad", Vector3.ZERO)
+		bloquear_rot_dest = (rad_dest_lock.length_squared() > 0.01)
+		var rp_cp := asegurar_punto_en_ramal_cruce(_ramal_cruce_destino_union)
+		_ramal_cruce_destino_union = {}
+		if is_instance_valid(rp_cp):
+			punto_destino_union = rp_cp
+	if not is_instance_valid(punto_destino_union):
 		punto_destino_union = null
 		return {"exito": false, "mensaje": "Selecciona dos puntos válidos para conectar."}
 	var rp_origen := _ultimo_road_point
@@ -2057,17 +2357,50 @@ func confirmar_union_pendiente() -> Dictionary:
 		var inter_d := crear_cruce_t_en_punto_medio(rp_dest, rp_origen.global_position, rp_origen)
 		exito = (inter_d != null)
 	else:
-		var datos_cruce := buscar_cruce_entre_tramos(rp_origen.global_position, rp_dest.global_position, rp_origen, rp_dest)
+		var es_union_procedural := bool(rp_dest.get_meta("es_ramal_cruce_proc", false)) or bool(rp_dest.get_meta("es_rotonda", false))
+		if es_union_procedural and rp_origen.traffic_dir.size() == rp_dest.traffic_dir.size():
+			# Igualar exactamente el orden de carriles para que RoadSegment._match_lanes() nunca deje el segmento vacío
+			rp_dest.traffic_dir = rp_origen.traffic_dir.duplicate()
+		var datos_cruce := {} if es_union_procedural else buscar_cruce_entre_tramos(rp_origen.global_position, rp_dest.global_position, rp_origen, rp_dest)
 		if datos_cruce.get("hay_cruce", false):
 			var inter := crear_cruce_automatico_en_interseccion(rp_origen, rp_dest.global_position, datos_cruce, rp_dest)
 			exito = (inter != null)
 		else:
-			exito = conectar_dos_puntos(rp_origen, rp_dest)
+			exito = conectar_dos_puntos(rp_origen, rp_dest, true)
+			if not exito and es_union_procedural:
+				# Respaldo forzado si el ramal procedural tenía un extremo con dirección invertida o referencia obsoleta
+				if rp_dest.get_node_or_null(rp_dest.prior_pt_init) == null:
+					rp_dest.prior_pt_init = ^""
+				if rp_dest.get_node_or_null(rp_dest.next_pt_init) == null:
+					rp_dest.next_pt_init = ^""
+				var da: int = RoadPoint.PointInit.NEXT if rp_origen.is_bare_edge(RoadPoint.PointInit.NEXT) else (RoadPoint.PointInit.PRIOR if rp_origen.is_bare_edge(RoadPoint.PointInit.PRIOR) else -1)
+				var db: int = RoadPoint.PointInit.PRIOR if rp_dest.is_bare_edge(RoadPoint.PointInit.PRIOR) else (RoadPoint.PointInit.NEXT if rp_dest.is_bare_edge(RoadPoint.PointInit.NEXT) else -1)
+				if da != -1 and db != -1:
+					exito = rp_origen.connect_roadpoint(da, rp_dest, db)
 			if exito:
+				if bloquear_rot_dest and is_instance_valid(rp_dest):
+					rp_dest.global_transform.basis = Basis.looking_at(-rad_dest_lock.normalized(), Vector3.UP)
+					rp_dest.set_meta("rotacion_manual", true)
+					rp_dest.set_meta("angulo_manual_y", rp_dest.rotation.y)
 				_ultimo_road_point = rp_dest
+				if road_container:
+					road_container.update_edges()
+					road_container.rebuild_segments(true)
+				actualizar_seleccionadores_puntos()
+				carretera_actualizada.emit()
+			else:
+				push_warning("[Conectar] Falló unión entre %s y %s (bare A: next=%s prior=%s | bare B: next=%s prior=%s)" % [
+					rp_origen.name, rp_dest.name,
+					str(rp_origen.is_bare_edge(RoadPoint.PointInit.NEXT)),
+					str(rp_origen.is_bare_edge(RoadPoint.PointInit.PRIOR)),
+					str(rp_dest.is_bare_edge(RoadPoint.PointInit.NEXT)),
+					str(rp_dest.is_bare_edge(RoadPoint.PointInit.PRIOR))
+				])
 
 	if _malla_ghost_calzada:
 		_malla_ghost_calzada.visible = false
+	if _malla_ghost_separador:
+		_malla_ghost_separador.visible = false
 	if _linea_instance:
 		_linea_instance.visible = false
 	return {
@@ -2214,6 +2547,7 @@ func crear_cruce(pos_mundo: Vector3, tipo: String = "cruce_4", rotacion_grados: 
 	_actualizar_orientaciones_y_curvaturas()
 	road_container.rebuild_segments(true)
 	nivelar_terreno_bajo_carreteras()
+	sincronizar_cruce_procedural_desde_interseccion(inter)
 	carretera_actualizada.emit()
 	actualizar_seleccionadores_puntos()
 	return inter
@@ -2243,8 +2577,9 @@ func actualizar_seleccionadores_puntos() -> void:
 			
 		marker.global_position = rp.global_position + Vector3(0, 0.15, 0)
 		
-		# Si este punto está actualmente seleccionado, el marcador dedicado lo resalta
-		if rp == punto_carretera_seleccionado:
+		# Si este punto está actualmente seleccionado o es un acceso de rotonda sin vía conectada, ocultar el marcador
+		var es_rot_huerfano: bool = bool(rp.get_meta("es_rotonda", false)) and rp.prior_pt_init.is_empty() and rp.next_pt_init.is_empty()
+		if rp == punto_carretera_seleccionado or es_rot_huerfano:
 			marker.visible = false
 		else:
 			marker.visible = true
@@ -5978,288 +6313,593 @@ func limpiar_todas_las_carreteras() -> void:
 	actualizar_seleccionadores_puntos()
 	carretera_actualizada.emit()
 
-func crear_rotonda(pos_mundo: Vector3, radio: float = 18.0, num_salidas: int = -1) -> Dictionary:
+func crear_rotonda(pos_mundo: Vector3, radio: float = 18.0, num_salidas: int = -1, config_extra: Dictionary = {}) -> Dictionary:
 	if not road_container:
 		return {"exito": false}
 	var centro := _ajustar_altura_a_terreno(pos_mundo)
-	var r: float = clampf(radio, 14.0, 40.0)
-	var n_sal: int = clampi(num_salidas if num_salidas >= 3 else rotonda_salidas, 3, 6)
-	var ancho_via: float = _obtener_ancho_total_via(tipo_via_actual)
-	var r_outer: float = r + ancho_via * 0.5
+	var cfg := obtener_config_rotonda_actual(radio, num_salidas, config_extra)
+	var salidas: Array = cfg["salidas"]
 	var rps_ext: Array[RoadPoint] = []
 	var todos_rps: Array[RoadPoint] = []
+	_contador_rotonda_id += 1
+	var rot_id := "rot_%d_%d" % [_contador_rotonda_id, Time.get_ticks_msec() % 10000]
 	var base_idx := _puntos_creados.size() + 1
 
-	for i in range(n_sal):
-		var ang: float = float(i) * (TAU / float(n_sal))
-		# Mapeo exacto Blender (X, Y) -> Godot (X, -Z) tras export_yup=True
-		var rad := Vector3(cos(ang), 0.0, -sin(ang))
-		var rp_in := RoadPoint.new()
-		rp_in.name = "Rotonda_%d_In_%d" % [base_idx, i + 1]
-		rp_in.container = road_container
-		road_container.add_child(rp_in)
-		rp_in.global_position = centro + rad * (r_outer + 3.8)
-		rp_in.global_transform.basis = Basis.looking_at(-rad, Vector3.UP)
-		_configurar_tipo_via(rp_in)
-		rp_in.set_meta("es_rotonda", true)
-		_puntos_creados.append(rp_in)
-		todos_rps.append(rp_in)
-
-		var rp_out := RoadPoint.new()
-		rp_out.name = "Rotonda_%d_Acceso_%d" % [base_idx, i + 1]
-		rp_out.container = road_container
-		road_container.add_child(rp_out)
-		rp_out.global_position = centro + rad * (r_outer + 11.5)
-		rp_out.global_transform.basis = Basis.looking_at(-rad, Vector3.UP)
-		_configurar_tipo_via(rp_out)
-		rp_out.set_meta("es_rotonda", true)
-		_puntos_creados.append(rp_out)
-		todos_rps.append(rp_out)
-		rps_ext.append(rp_out)
-
-		rp_in.connect_roadpoint(RoadPoint.PointInit.NEXT, rp_out, RoadPoint.PointInit.PRIOR)
-
-	_crear_isla_rotonda(centro, r, n_sal)
+	# No crear RoadPoints huérfanos ("vía invisible") en las salidas: la rotonda queda limpia
+	# y los puntos se crean únicamente cuando el usuario conecta una carretera a una salida.
+	var isla := _crear_isla_rotonda_procedural(centro, cfg, rot_id)
 	_actualizar_orientaciones_y_curvaturas()
 	road_container.rebuild_segments(true)
-	if auto_nivelar_al_trazar:
-		for rp in todos_rps:
-			adaptar_terreno_en_tramo(obtener_segmentos_de_punto(rp))
-	elif equipamiento_controller and equipamiento_controller.has_method("actualizar_puentes_y_tuneles_automaticos"):
+	if equipamiento_controller and equipamiento_controller.has_method("actualizar_puentes_y_tuneles_automaticos"):
 		equipamiento_controller.actualizar_puentes_y_tuneles_automaticos()
 	actualizar_seleccionadores_puntos()
 	carretera_actualizada.emit()
-	return {"exito": true, "centro": centro, "puntos": todos_rps, "accesos": rps_ext}
+	return {"exito": true, "centro": centro, "isla": isla, "puntos": todos_rps, "accesos": rps_ext, "config": cfg}
 
-func _crear_isla_rotonda(centro: Vector3, radio_anillo: float, num_salidas: int = 4) -> void:
+func _configurar_roadpoint_salida_rotonda(rp: RoadPoint, s_dict: Dictionary) -> void:
+	var n_ent: int = clampi(int(s_dict.get("carriles_entrada", 1)), 0, 4)
+	var n_sal: int = clampi(int(s_dict.get("carriles_salida", 1)), 0, 4)
+	if n_ent + n_sal <= 0:
+		n_sal = 1
+	var n_tot: int = n_ent + n_sal
+	var ancho_s: float = float(s_dict.get("ancho", maxf(4.4, float(n_tot) * 3.8 + 0.6)))
+	var dirs: Array[RoadPoint.LaneDir] = []
+	for _k in range(n_ent):
+		dirs.append(RoadPoint.LaneDir.REVERSE)
+	for _k in range(n_sal):
+		dirs.append(RoadPoint.LaneDir.FORWARD)
+	rp.traffic_dir = dirs
+	rp.lane_width = maxf(3.5, ancho_s / float(n_tot))
+	# Sin bermas/hombros extra en la boca de la rotonda para que el ancho calce exacto con el brazo
+	rp.shoulder_width_l = 0.0
+	rp.shoulder_width_r = 0.0
+	rp.gutter_profile = Vector2(0.0, 0.0)
+	rp.assign_lanes()
+
+func _crear_isla_rotonda_procedural(centro: Vector3, config_raw: Dictionary, rot_id: String = "") -> Node3D:
 	if not road_container:
-		return
-	var ancho_via: float = maxf(8.0, _obtener_ancho_total_via(tipo_via_actual))
-	var r_in: float = maxf(6.0, radio_anillo - ancho_via * 0.5)
-	var r_out: float = radio_anillo + ancho_via * 0.5
-	var n_sal: int = clampi(num_salidas, 3, 6)
-
-	var isla := StaticBody3D.new()
+		return null
+	var cfg := GeneradorRotondaProcedural.normalizar_config(config_raw)
+	if rot_id.is_empty():
+		_contador_rotonda_id += 1
+		rot_id = "rot_%d_%d" % [_contador_rotonda_id, Time.get_ticks_msec() % 10000]
+	var isla := Node3D.new()
 	isla.name = "IslaRotonda_%d" % (_puntos_creados.size())
 	isla.add_to_group("rotonda_islas")
-	isla.set_meta("radio_anillo", radio_anillo)
-	isla.set_meta("salidas", n_sal)
+	isla.set_meta("rotonda_id", rot_id)
+	isla.set_meta("radio_anillo", float(cfg["radio_anillo"]))
+	isla.set_meta("salidas", int(cfg["num_salidas"]))
+	isla.set_meta("carriles_anillo", int(cfg["carriles_anillo"]))
+	isla.set_meta("ancho_carril", float(cfg["ancho_carril"]))
+	isla.set_meta("rotonda_config", cfg.duplicate(true))
 	road_container.add_child(isla)
 	isla.global_position = centro
 
-	# Usar modelo procedural de alta calidad creado en Blender (3, 4, 5 o 6 salidas)
-	var ruta_glb := "res://mundo/editor_mapas/modelos/rotonda_%d_salidas.glb" % n_sal
-	if not ResourceLoader.exists(ruta_glb):
-		ruta_glb = "res://mundo/editor_mapas/modelos/rotonda_procedural.glb"
-	if ResourceLoader.exists(ruta_glb):
-		var escena_rotonda := load(ruta_glb) as PackedScene
-		if escena_rotonda:
-			var modelo := escena_rotonda.instantiate()
-			var esc: float = radio_anillo / 18.0
-			if modelo is Node3D:
-				(modelo as Node3D).scale = Vector3(esc, 1.0, esc)
-			isla.add_child(modelo)
-			# Colisión de calzada + isla central para conducción vehicular
-			var col_calzada := CollisionShape3D.new()
-			var shp_calzada := CylinderShape3D.new()
-			shp_calzada.radius = 23.0 * esc
-			shp_calzada.height = 0.08
-			col_calzada.shape = shp_calzada
-			col_calzada.position = Vector3(0.0, 0.0, 0.0)
-			isla.add_child(col_calzada)
+	var malla := GeneradorRotondaProcedural.construir_rotonda(cfg, false, true)
+	isla.add_child(malla)
+	return isla
 
-			var col_isla := CollisionShape3D.new()
-			var shp_isla := CylinderShape3D.new()
-			shp_isla.radius = 12.6 * esc
-			shp_isla.height = 1.2
-			col_isla.shape = shp_isla
-			col_isla.position = Vector3(0.0, 0.6, 0.0)
-			isla.add_child(col_isla)
-			return
-
-	# 1. Anillo circular perfecto de asfalto (48 segmentos)
-	var st_asf := SurfaceTool.new()
-	st_asf.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var segs: int = 48
-	for i in range(segs):
-		var a0: float = (float(i) / float(segs)) * TAU
-		var a1: float = (float(i + 1) / float(segs)) * TAU
-		var p_in0 := Vector3(cos(a0) * r_in, 0.04, sin(a0) * r_in)
-		var p_in1 := Vector3(cos(a1) * r_in, 0.04, sin(a1) * r_in)
-		var p_out0 := Vector3(cos(a0) * r_out, 0.04, sin(a0) * r_out)
-		var p_out1 := Vector3(cos(a1) * r_out, 0.04, sin(a1) * r_out)
-		st_asf.set_normal(Vector3.UP)
-		st_asf.add_vertex(p_in0); st_asf.add_vertex(p_out0); st_asf.add_vertex(p_out1)
-		st_asf.set_normal(Vector3.UP)
-		st_asf.add_vertex(p_in0); st_asf.add_vertex(p_out1); st_asf.add_vertex(p_in1)
-	var mesh_asf := st_asf.commit()
-	var mi_asf := MeshInstance3D.new()
-	mi_asf.mesh = mesh_asf
-	var mat_asf := StandardMaterial3D.new()
-	mat_asf.albedo_color = Color(0.39, 0.40, 0.42)
-	mat_asf.roughness = 0.88
-	mi_asf.material_override = mat_asf
-	isla.add_child(mi_asf)
-
-	# 1b. Empalmes abocinados curvos en las 4 entradas (N, E, S, O) para transición suave sin cortes rectangulares
-	var st_apr := SurfaceTool.new()
-	st_apr.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var half_w: float = ancho_via * 0.5
-	var angs_ent := [-PI * 0.5, 0.0, PI * 0.5, PI]
-	for ang_c: float in angs_ent:
-		var fwd := Vector3(cos(ang_c), 0.0, sin(ang_c))
-		var lat := Vector3(-fwd.z, 0.0, fwd.x)
-		var pasos_f: int = 8
-		for k in range(pasos_f):
-			var t0: float = float(k) / float(pasos_f)
-			var t1: float = float(k + 1) / float(pasos_f)
-			var dist0: float = lerpf(r_out - 0.5, r_out + 4.1, t0)
-			var dist1: float = lerpf(r_out - 0.5, r_out + 4.1, t1)
-			var w0: float = lerpf(half_w + 5.2, half_w + 0.05, pow(t0, 0.55))
-			var w1: float = lerpf(half_w + 5.2, half_w + 0.05, pow(t1, 0.55))
-			var a0 := fwd * dist0 - lat * w0 + Vector3(0, 0.042, 0)
-			var b0 := fwd * dist0 + lat * w0 + Vector3(0, 0.042, 0)
-			var a1 := fwd * dist1 - lat * w1 + Vector3(0, 0.042, 0)
-			var b1 := fwd * dist1 + lat * w1 + Vector3(0, 0.042, 0)
-			st_apr.set_normal(Vector3.UP)
-			st_apr.add_vertex(a0); st_apr.add_vertex(b0); st_apr.add_vertex(b1)
-			st_apr.set_normal(Vector3.UP)
-			st_apr.add_vertex(a0); st_apr.add_vertex(b1); st_apr.add_vertex(a1)
-	var mi_apr := MeshInstance3D.new()
-	mi_apr.mesh = st_apr.commit()
-	mi_apr.material_override = mat_asf
-	isla.add_child(mi_apr)
-
-	# Colisión del anillo para conducir encima
-	var col_asf := CollisionShape3D.new()
-	var cyl_col := CylinderShape3D.new()
-	cyl_col.radius = r_out
-	cyl_col.height = 0.16
-	col_asf.shape = cyl_col
-	col_asf.position.y = -0.02
-	isla.add_child(col_asf)
-
-	# 2. Línea amarilla interior y trazos blancos discontinuos del carril
-	var mat_amarillo := StandardMaterial3D.new()
-	mat_amarillo.albedo_color = Color(0.95, 0.78, 0.18)
-	mat_amarillo.roughness = 0.6
-	var mat_blanco := StandardMaterial3D.new()
-	mat_blanco.albedo_color = Color(0.94, 0.95, 0.96)
-	mat_blanco.roughness = 0.65
-
-	var st_lin := SurfaceTool.new()
-	st_lin.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var r_l0: float = r_in + 0.35
-	var r_l1: float = r_in + 0.55
-	for i in range(segs):
-		var a0: float = (float(i) / float(segs)) * TAU
-		var a1: float = (float(i + 1) / float(segs)) * TAU
-		st_lin.set_normal(Vector3.UP)
-		st_lin.add_vertex(Vector3(cos(a0) * r_l0, 0.055, sin(a0) * r_l0))
-		st_lin.add_vertex(Vector3(cos(a0) * r_l1, 0.055, sin(a0) * r_l1))
-		st_lin.add_vertex(Vector3(cos(a1) * r_l1, 0.055, sin(a1) * r_l1))
-		st_lin.set_normal(Vector3.UP)
-		st_lin.add_vertex(Vector3(cos(a0) * r_l0, 0.055, sin(a0) * r_l0))
-		st_lin.add_vertex(Vector3(cos(a1) * r_l1, 0.055, sin(a1) * r_l1))
-		st_lin.add_vertex(Vector3(cos(a1) * r_l0, 0.055, sin(a1) * r_l0))
-	var mi_lin := MeshInstance3D.new()
-	mi_lin.mesh = st_lin.commit()
-	mi_lin.material_override = mat_amarillo
-	isla.add_child(mi_lin)
-
-	# Línea discontinua central del anillo
-	var st_dash := SurfaceTool.new()
-	st_dash.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var r_d0: float = radio_anillo - 0.12
-	var r_d1: float = radio_anillo + 0.12
-	for i in range(segs):
-		if i % 2 == 1:
+func buscar_rotonda_cercana(pos_mundo: Vector3, radio_extra: float = 4.0) -> Node3D:
+	if not road_container or not is_instance_valid(road_container):
+		return null
+	var mejor: Node3D = null
+	var mejor_dist := INF
+	for child in road_container.get_children():
+		if not (child is Node3D) or not child.is_in_group("rotonda_islas") or child.is_queued_for_deletion():
 			continue
-		var a0: float = (float(i) / float(segs)) * TAU
-		var a1: float = (float(i + 0.65) / float(segs)) * TAU
-		st_dash.set_normal(Vector3.UP)
-		st_dash.add_vertex(Vector3(cos(a0) * r_d0, 0.055, sin(a0) * r_d0))
-		st_dash.add_vertex(Vector3(cos(a0) * r_d1, 0.055, sin(a0) * r_d1))
-		st_dash.add_vertex(Vector3(cos(a1) * r_d1, 0.055, sin(a1) * r_d1))
-		st_dash.set_normal(Vector3.UP)
-		st_dash.add_vertex(Vector3(cos(a0) * r_d0, 0.055, sin(a0) * r_d0))
-		st_dash.add_vertex(Vector3(cos(a1) * r_d1, 0.055, sin(a1) * r_d1))
-		st_dash.add_vertex(Vector3(cos(a1) * r_d0, 0.055, sin(a1) * r_d0))
-	var mi_dash := MeshInstance3D.new()
-	mi_dash.mesh = st_dash.commit()
-	mi_dash.material_override = mat_blanco
-	isla.add_child(mi_dash)
+		var r_out := float((child.get_meta("rotonda_config", {}) as Dictionary).get("radio_out", float(child.get_meta("radio_anillo", 18.0)) + 5.0))
+		var d := Vector2(pos_mundo.x - child.global_position.x, pos_mundo.z - child.global_position.z).length()
+		if d <= r_out + radio_extra and d < mejor_dist:
+			mejor_dist = d
+			mejor = child as Node3D
+	return mejor
 
-	# Líneas blancas de Ceda el Paso en cada una de las 4 entradas
-	var st_ceda := SurfaceTool.new()
-	st_ceda.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for ang_c: float in [-PI * 0.5, 0.0, PI * 0.5, PI]:
-		var fwd := Vector3(cos(ang_c), 0.0, sin(ang_c))
-		var lat := Vector3(-fwd.z, 0.0, fwd.x)
-		var base_c := fwd * (r_out + 0.6) + Vector3(0, 0.058, 0)
-		var num_c := 5
-		for ci in range(num_c):
-			var u := -half_w * 0.85 + (float(ci) / float(num_c - 1)) * (half_w * 1.7)
-			var p_c := base_c + lat * u
-			var c0 := p_c - lat * 0.35 - fwd * 0.18
-			var c1 := p_c + lat * 0.35 - fwd * 0.18
-			var c2 := p_c + lat * 0.35 + fwd * 0.18
-			var c3 := p_c - lat * 0.35 + fwd * 0.18
-			st_ceda.set_normal(Vector3.UP)
-			st_ceda.add_vertex(c0); st_ceda.add_vertex(c1); st_ceda.add_vertex(c2)
-			st_ceda.set_normal(Vector3.UP)
-			st_ceda.add_vertex(c0); st_ceda.add_vertex(c2); st_ceda.add_vertex(c3)
-	var mi_ceda := MeshInstance3D.new()
-	mi_ceda.mesh = st_ceda.commit()
-	mi_ceda.material_override = mat_blanco
-	isla.add_child(mi_ceda)
+func seleccionar_rotonda(isla: Node3D) -> void:
+	if not is_instance_valid(isla) or not isla.is_in_group("rotonda_islas"):
+		deseleccionar_rotonda()
+		return
+	rotonda_seleccionada = isla
+	_actualizar_marcador_rotonda_seleccionada()
+	var cfg: Dictionary = isla.get_meta("rotonda_config", {}) if isla.has_meta("rotonda_config") else obtener_config_rotonda_actual(float(isla.get_meta("radio_anillo", 18.0)), int(isla.get_meta("salidas", 4)))
+	rotonda_seleccionada_cambiada.emit(isla, cfg.duplicate(true))
 
-	# 3. Bordillo elevado e isla central con textura realista de césped
-	var bordillo := MeshInstance3D.new()
-	var cyl_b := CylinderMesh.new()
-	cyl_b.top_radius = r_in - 0.1
-	cyl_b.bottom_radius = r_in + 0.25
-	cyl_b.height = 0.28
-	cyl_b.radial_segments = 48
-	bordillo.mesh = cyl_b
-	var mat_b := StandardMaterial3D.new()
-	mat_b.albedo_color = Color(0.68, 0.70, 0.72)
-	mat_b.roughness = 0.85
-	bordillo.material_override = mat_b
-	bordillo.position.y = 0.14
-	isla.add_child(bordillo)
+func deseleccionar_rotonda() -> void:
+	rotonda_seleccionada = null
+	if is_instance_valid(_marcador_rotonda_seleccionada):
+		_marcador_rotonda_seleccionada.visible = false
+	if is_instance_valid(_nodo_labels_salidas_rotonda):
+		_nodo_labels_salidas_rotonda.visible = false
+	rotonda_seleccionada_cambiada.emit(null, {})
 
-	var cesped := MeshInstance3D.new()
-	var cyl_c := CylinderMesh.new()
-	cyl_c.top_radius = maxf(3.0, r_in - 0.55)
-	cyl_c.bottom_radius = maxf(3.0, r_in - 0.45)
-	cyl_c.height = 0.22
-	cyl_c.radial_segments = 48
-	cesped.mesh = cyl_c
-	var mat_c := StandardMaterial3D.new()
-	var tex_cesped := "res://recursos/texturas/mapas/01_terrenos/pincel_pbr/cesped_verde.png"
-	if ResourceLoader.exists(tex_cesped):
-		mat_c.albedo_texture = load(tex_cesped)
-		mat_c.albedo_color = Color(0.76, 0.82, 0.72)
-		mat_c.uv1_scale = Vector3(3.0, 3.0, 3.0)
-	else:
-		mat_c.albedo_color = Color(0.22, 0.42, 0.17)
-	mat_c.roughness = 0.95
-	cesped.material_override = mat_c
-	cesped.position.y = 0.20
-	isla.add_child(cesped)
+func _actualizar_marcador_rotonda_seleccionada() -> void:
+	if not is_instance_valid(rotonda_seleccionada):
+		if is_instance_valid(_marcador_rotonda_seleccionada):
+			_marcador_rotonda_seleccionada.visible = false
+		if is_instance_valid(_nodo_labels_salidas_rotonda):
+			_nodo_labels_salidas_rotonda.visible = false
+		return
+	if not is_instance_valid(_marcador_rotonda_seleccionada):
+		_marcador_rotonda_seleccionada = MeshInstance3D.new()
+		_marcador_rotonda_seleccionada.name = "MarcadorRotondaSeleccionada"
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = Color(0.95, 0.72, 0.22, 0.85)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.no_depth_test = true
+		mat.render_priority = 12
+		_marcador_rotonda_seleccionada.material_override = mat
+		add_child(_marcador_rotonda_seleccionada)
+	var cfg: Dictionary = rotonda_seleccionada.get_meta("rotonda_config", {})
+	var r_out := float(cfg.get("radio_out", float(rotonda_seleccionada.get_meta("radio_anillo", 18.0)) + 4.5))
+	var torus := TorusMesh.new()
+	torus.inner_radius = maxf(2.0, r_out - 0.35)
+	torus.outer_radius = r_out + 0.55
+	torus.rings = 48
+	torus.ring_segments = 6
+	_marcador_rotonda_seleccionada.mesh = torus
+	_marcador_rotonda_seleccionada.global_position = rotonda_seleccionada.global_position + Vector3(0.0, 0.35, 0.0)
+	_marcador_rotonda_seleccionada.visible = true
 
-	# Monumento / jardinera central sutil para darle carácter urbano
-	var base_mon := MeshInstance3D.new()
-	var cyl_m := CylinderMesh.new()
-	cyl_m.top_radius = 2.2
-	cyl_m.bottom_radius = 2.6
-	cyl_m.height = 0.55
-	cyl_m.radial_segments = 24
-	base_mon.mesh = cyl_m
-	base_mon.material_override = mat_b
-	base_mon.position.y = 0.48
-	isla.add_child(base_mon)
+	# Labels 3D numerados en cada salida para identificarlas fácilmente al editar
+	if is_instance_valid(_nodo_labels_salidas_rotonda):
+		_nodo_labels_salidas_rotonda.queue_free()
+	_nodo_labels_salidas_rotonda = Node3D.new()
+	_nodo_labels_salidas_rotonda.name = "LabelsSalidasRotonda"
+	add_child(_nodo_labels_salidas_rotonda)
+	var fuente_lbl: Font = null
+	if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf"):
+		fuente_lbl = load("res://recursos/fonts/Moderniz.otf") as Font
+	var salidas: Array = cfg.get("salidas", [])
+	var centro_rot := rotonda_seleccionada.global_position
+	for i in range(salidas.size()):
+		var s_dict: Dictionary = salidas[i]
+		var info := GeneradorRotondaProcedural.obtener_info_salida(cfg, s_dict)
+		var rad: Vector3 = info["rad"]
+		var long_acc: float = float(s_dict.get("longitud_acceso", 11.5))
+		var lbl := Label3D.new()
+		lbl.text = "%d" % (i + 1)
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.no_depth_test = true
+		lbl.render_priority = 15
+		lbl.font_size = 76
+		lbl.outline_size = 18
+		lbl.pixel_size = 0.045
+		lbl.modulate = Color(1.0, 0.80, 0.28, 1.0)
+		lbl.outline_modulate = Color(0.05, 0.06, 0.08, 0.96)
+		if fuente_lbl:
+			lbl.font = fuente_lbl
+		_nodo_labels_salidas_rotonda.add_child(lbl)
+		lbl.global_position = centro_rot + rad * (r_out + long_acc * 0.52) + Vector3(0.0, 2.4, 0.0)
+
+func _obtener_puntos_de_rotonda(rot_id: String, idx_salida: int = -1) -> Array[RoadPoint]:
+	var res: Array[RoadPoint] = []
+	for rp in _puntos_creados:
+		if not is_instance_valid(rp) or rp.is_queued_for_deletion():
+			continue
+		if str(rp.get_meta("rotonda_id", "")) != rot_id:
+			continue
+		if idx_salida >= 0 and int(rp.get_meta("rotonda_salida_idx", -1)) != idx_salida:
+			continue
+		res.append(rp)
+	return res
+
+func actualizar_rotonda_seleccionada(config_nueva: Dictionary) -> Dictionary:
+	if not is_instance_valid(rotonda_seleccionada) or not road_container:
+		return {}
+	var isla := rotonda_seleccionada
+	var centro := isla.global_position
+	var rot_id := str(isla.get_meta("rotonda_id", ""))
+	var cfg := GeneradorRotondaProcedural.normalizar_config(config_nueva)
+
+	for hijo in isla.get_children():
+		hijo.queue_free()
+	var malla := GeneradorRotondaProcedural.construir_rotonda(cfg, false, true)
+	isla.add_child(malla)
+	isla.set_meta("radio_anillo", float(cfg["radio_anillo"]))
+	isla.set_meta("salidas", int(cfg["num_salidas"]))
+	isla.set_meta("carriles_anillo", int(cfg["carriles_anillo"]))
+	isla.set_meta("ancho_carril", float(cfg["ancho_carril"]))
+	isla.set_meta("rotonda_config", cfg.duplicate(true))
+
+	if not rot_id.is_empty():
+		var salidas: Array = cfg["salidas"]
+		# Solo sincronizar RoadPoints que YA tengan una vía conectada; eliminar los huérfanos
+		for i in range(salidas.size()):
+			var s_dict: Dictionary = salidas[i]
+			var info := GeneradorRotondaProcedural.obtener_info_salida(cfg, s_dict)
+			var rad: Vector3 = info["rad"]
+			var par := _obtener_puntos_de_rotonda(rot_id, i)
+			for rp in par:
+				var esta_conectado: bool = not rp.prior_pt_init.is_empty() or not rp.next_pt_init.is_empty()
+				if bool(rp.get_meta("rotonda_es_in", false)) or not esta_conectado:
+					_puntos_creados.erase(rp)
+					rp.queue_free()
+				else:
+					rp.global_position = centro + info["pos_ext"]
+					rp.global_transform.basis = Basis.looking_at(-rad, Vector3.UP)
+					_configurar_roadpoint_salida_rotonda(rp, s_dict)
+
+		var todos := _obtener_puntos_de_rotonda(rot_id)
+		for rp in todos:
+			if int(rp.get_meta("rotonda_salida_idx", 0)) >= salidas.size():
+				_puntos_creados.erase(rp)
+				rp.queue_free()
+
+	_actualizar_orientaciones_y_curvaturas()
+	road_container.rebuild_segments(true)
+	_actualizar_marcador_rotonda_seleccionada()
+	actualizar_seleccionadores_puntos()
+	carretera_actualizada.emit()
+	rotonda_seleccionada_cambiada.emit(isla, cfg.duplicate(true))
+	return cfg
+
+func mover_rotonda_seleccionada(nueva_pos_mundo: Vector3, reconstruir_ahora: bool = true) -> void:
+	if not is_instance_valid(rotonda_seleccionada) or not road_container:
+		return
+	var isla := rotonda_seleccionada
+	var pos_dest := _ajustar_altura_a_terreno(nueva_pos_mundo)
+	var delta := pos_dest - isla.global_position
+	if delta.length_squared() < 0.0001 and not reconstruir_ahora:
+		return
+	isla.global_position = pos_dest
+	var rot_id := str(isla.get_meta("rotonda_id", ""))
+	if not rot_id.is_empty():
+		var pts := _obtener_puntos_de_rotonda(rot_id)
+		for rp in pts:
+			rp.global_position += delta
+	_actualizar_marcador_rotonda_seleccionada()
+	if reconstruir_ahora:
+		_actualizar_orientaciones_y_curvaturas()
+		road_container.rebuild_segments(true)
+		actualizar_seleccionadores_puntos()
+		carretera_actualizada.emit()
+
+func eliminar_rotonda_seleccionada() -> bool:
+	if not is_instance_valid(rotonda_seleccionada):
+		return false
+	var isla := rotonda_seleccionada
+	var rot_id := str(isla.get_meta("rotonda_id", ""))
+	if not rot_id.is_empty():
+		var pts := _obtener_puntos_de_rotonda(rot_id)
+		for rp in pts:
+			_puntos_creados.erase(rp)
+			rp.queue_free()
+	deseleccionar_rotonda()
+	isla.queue_free()
+	if road_container:
+		road_container.rebuild_segments(true)
+	actualizar_seleccionadores_puntos()
+	carretera_actualizada.emit()
+	return true
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# CRUCES PROCEDURALES (misma arquitectura limpia que rotondas)
+# ──────────────────────────────────────────────────────────────────────────────
+
+func sincronizar_cruce_procedural_desde_interseccion(inter: RoadIntersection) -> Node3D:
+	if not is_instance_valid(inter) or not road_container:
+		return null
+	var cid := "auto_%s" % String(inter.name)
+	var centro := inter.global_position
+	var ramales: Array[Dictionary] = []
+	for ep in inter.edge_points:
+		if not is_instance_valid(ep):
+			continue
+		var diff := ep.global_position - centro
+		var ang: float = wrapf(atan2(-diff.z, diff.x), 0.0, TAU)
+		var n_ent: int = 0
+		var n_sal: int = 0
+		for td in ep.traffic_dir:
+			if td == RoadPoint.LaneDir.REVERSE:
+				n_ent += 1
+			elif td == RoadPoint.LaneDir.FORWARD:
+				n_sal += 1
+		if n_ent + n_sal <= 0:
+			n_ent = 1
+			n_sal = 1
+		var ancho_r: float = maxf(4.6, float(n_ent + n_sal) * maxf(3.6, ep.lane_width))
+		ramales.append({
+			"angulo": ang,
+			"carriles_entrada": clampi(n_ent, 0, 4),
+			"carriles_salida": clampi(n_sal, 0, 4),
+			"ancho": ancho_r,
+			"longitud": clampf(Vector2(diff.x, diff.z).length(), 8.0, 14.0)
+		})
+	# Un cruce real requiere al menos 3 ramales; nunca convertir una unión recta de 2 vías en cruce circular
+	if ramales.size() < 3:
+		return null
+	var tipo_auto: String = "cruce_t" if ramales.size() == 3 else ("cruce_4" if ramales.size() == 4 else "cruce_%d" % clampi(ramales.size(), 5, 6))
+	var control_def: String = str(inter.get_meta("control_trafico", "pare" if ramales.size() == 3 else "semaforo"))
+	var cfg: Dictionary = GeneradorCruceProcSc.normalizar_config({
+		"tipo": tipo_auto,
+		"ramales": ramales,
+		"superficie": superficie_via_actual,
+		"control_trafico": control_def,
+		"aceras": true,
+		"pasos_peatonales": true,
+		"demarcacion": true
+	})
+	# Reutilizar nodo procedural existente si ya fue creado para este RoadIntersection
+	for child in road_container.get_children():
+		if child is Node3D and child.is_in_group("cruces_procedurales") and str(child.get_meta("cruce_proc_id", "")) == cid:
+			var nodo_ex := child as Node3D
+			for h in nodo_ex.get_children():
+				h.queue_free()
+			nodo_ex.global_position = centro
+			nodo_ex.set_meta("cruce_proc_config", cfg.duplicate(true))
+			nodo_ex.add_child(GeneradorCruceProcSc.construir_cruce(cfg, false, true))
+			inter.set_meta("cruce_proc_id", cid)
+			return nodo_ex
+	var nodo := _crear_nodo_cruce_procedural(centro, cfg, cid)
+	inter.set_meta("cruce_proc_id", cid)
+	return nodo
+
+func crear_cruce_procedural(pos_mundo: Vector3, tipo: String = "cruce_4", config_extra: Dictionary = {}) -> Dictionary:
+	if not road_container:
+		return {"exito": false}
+	var centro := _ajustar_altura_a_terreno(pos_mundo)
+	var base_cfg: Dictionary = {
+		"tipo": tipo,
+		"superficie": superficie_via_actual,
+		"control_trafico": "pare",
+		"aceras": true,
+		"pasos_peatonales": true,
+		"demarcacion": true,
+		"rotacion_y": deg_to_rad(rotacion_cruce_grados)
+	}
+	for k in config_extra.keys():
+		base_cfg[k] = config_extra[k]
+	var cfg: Dictionary = GeneradorCruceProcSc.normalizar_config(base_cfg)
+	_contador_cruce_proc_id += 1
+	var cid := "crucep_%d_%d" % [_contador_cruce_proc_id, Time.get_ticks_msec() % 10000]
+	var nodo := _crear_nodo_cruce_procedural(centro, cfg, cid)
+	carretera_actualizada.emit()
+	return {"exito": true, "centro": centro, "nodo": nodo, "config": cfg}
+
+func _crear_nodo_cruce_procedural(centro: Vector3, config_raw: Dictionary, cid: String = "") -> Node3D:
+	if not road_container:
+		return null
+	var cfg: Dictionary = GeneradorCruceProcSc.normalizar_config(config_raw)
+	if cid.is_empty():
+		_contador_cruce_proc_id += 1
+		cid = "crucep_%d_%d" % [_contador_cruce_proc_id, Time.get_ticks_msec() % 10000]
+	var nodo := Node3D.new()
+	nodo.name = "CruceProcedural_%s" % cid
+	nodo.add_to_group("cruces_procedurales")
+	nodo.set_meta("cruce_proc_id", cid)
+	nodo.set_meta("cruce_proc_config", cfg.duplicate(true))
+	road_container.add_child(nodo)
+	nodo.global_position = centro
+	var malla: Node3D = GeneradorCruceProcSc.construir_cruce(cfg, false, true)
+	nodo.add_child(malla)
+	return nodo
+
+func buscar_cruce_procedural_cercano(pos_mundo: Vector3, radio_extra: float = 3.0) -> Node3D:
+	if not road_container or not is_instance_valid(road_container):
+		return null
+	var mejor: Node3D = null
+	var mejor_dist := INF
+	for child in road_container.get_children():
+		if not (child is Node3D) or not child.is_in_group("cruces_procedurales") or child.is_queued_for_deletion():
+			continue
+		var cfg: Dictionary = child.get_meta("cruce_proc_config", {})
+		var r_nuc: float = float(cfg.get("radio_nucleo", 7.0))
+		var d := Vector2(pos_mundo.x - (child as Node3D).global_position.x, pos_mundo.z - (child as Node3D).global_position.z).length()
+		if d <= r_nuc + 5.0 + radio_extra and d < mejor_dist:
+			mejor_dist = d
+			mejor = child as Node3D
+	return mejor
+
+func seleccionar_cruce_procedural(nodo: Node3D) -> void:
+	if not is_instance_valid(nodo) or not nodo.is_in_group("cruces_procedurales"):
+		deseleccionar_cruce_procedural()
+		return
+	if is_instance_valid(rotonda_seleccionada):
+		deseleccionar_rotonda()
+	cruce_procedural_seleccionado = nodo
+	_actualizar_marcador_cruce_proc_sel()
+	var cfg: Dictionary = nodo.get_meta("cruce_proc_config", {})
+	cruce_procedural_seleccionado_cambiado.emit(nodo, cfg.duplicate(true))
+
+func deseleccionar_cruce_procedural() -> void:
+	cruce_procedural_seleccionado = null
+	if is_instance_valid(_marcador_cruce_proc_sel):
+		_marcador_cruce_proc_sel.visible = false
+	if is_instance_valid(_nodo_labels_cruce_proc):
+		_nodo_labels_cruce_proc.visible = false
+	cruce_procedural_seleccionado_cambiado.emit(null, {})
+
+func _actualizar_marcador_cruce_proc_sel() -> void:
+	if not is_instance_valid(cruce_procedural_seleccionado):
+		if is_instance_valid(_marcador_cruce_proc_sel):
+			_marcador_cruce_proc_sel.visible = false
+		if is_instance_valid(_nodo_labels_cruce_proc):
+			_nodo_labels_cruce_proc.visible = false
+		return
+	if not is_instance_valid(_marcador_cruce_proc_sel):
+		_marcador_cruce_proc_sel = MeshInstance3D.new()
+		_marcador_cruce_proc_sel.name = "MarcadorCruceProcSel"
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = Color(0.95, 0.72, 0.22, 0.85)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.no_depth_test = true
+		mat.render_priority = 12
+		_marcador_cruce_proc_sel.material_override = mat
+		add_child(_marcador_cruce_proc_sel)
+	var cfg: Dictionary = cruce_procedural_seleccionado.get_meta("cruce_proc_config", {})
+	var r_nuc: float = float(cfg.get("radio_nucleo", 7.0))
+	var torus := TorusMesh.new()
+	torus.inner_radius = maxf(2.0, r_nuc - 0.3)
+	torus.outer_radius = r_nuc + 0.5
+	torus.rings = 36
+	torus.ring_segments = 6
+	_marcador_cruce_proc_sel.mesh = torus
+	_marcador_cruce_proc_sel.global_position = cruce_procedural_seleccionado.global_position + Vector3(0.0, 0.35, 0.0)
+	_marcador_cruce_proc_sel.visible = true
+
+	if is_instance_valid(_nodo_labels_cruce_proc):
+		_nodo_labels_cruce_proc.queue_free()
+	_nodo_labels_cruce_proc = Node3D.new()
+	_nodo_labels_cruce_proc.name = "LabelsRamalesCruceProc"
+	add_child(_nodo_labels_cruce_proc)
+	var fuente_lbl: Font = load("res://recursos/fonts/Moderniz.otf") as Font if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf") else null
+	var ramales: Array = cfg.get("ramales", [])
+	var ctrl_global: String = str(cfg.get("control_trafico", "pare"))
+	var centro_c := cruce_procedural_seleccionado.global_position
+	var tex_pare: Texture2D = load("res://recursos/iconos/editor_trafico/prio_pare.png") as Texture2D if ResourceLoader.exists("res://recursos/iconos/editor_trafico/prio_pare.png") else null
+	var tex_ceda: Texture2D = load("res://recursos/iconos/editor_trafico/prio_ceda.png") as Texture2D if ResourceLoader.exists("res://recursos/iconos/editor_trafico/prio_ceda.png") else null
+	var tex_prio: Texture2D = load("res://recursos/iconos/editor_trafico/prio_prioridad.png") as Texture2D if ResourceLoader.exists("res://recursos/iconos/editor_trafico/prio_prioridad.png") else null
+	var tex_sem: Texture2D = _obtener_textura_semaforo_3d()
+	var tex_por_prio := {
+		"pare": tex_pare,
+		"ceda": tex_ceda,
+		"ninguno": tex_prio,
+		"semaforo": tex_sem
+	}
+	for i in range(ramales.size()):
+		var r_d: Dictionary = ramales[i]
+		var info: Dictionary = GeneradorCruceProcSc.obtener_info_ramal(cfg, r_d)
+		var rad: Vector3 = info["rad"]
+		var long_r: float = float(r_d.get("longitud", 11.0))
+
+		# Número de ramal en el extremo exterior para no mezclarse con la señal
+		var lbl := Label3D.new()
+		lbl.text = "%d" % (i + 1)
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.no_depth_test = true
+		lbl.render_priority = 15
+		lbl.font_size = 64
+		lbl.outline_size = 16
+		lbl.pixel_size = 0.036
+		lbl.modulate = Color(1.0, 0.80, 0.28, 1.0)
+		lbl.outline_modulate = Color(0.05, 0.06, 0.08, 0.96)
+		if fuente_lbl:
+			lbl.font = fuente_lbl
+		_nodo_labels_cruce_proc.add_child(lbl)
+		lbl.global_position = centro_c + rad * (r_nuc + long_r * 0.82) + Vector3(0.0, 2.2, 0.0)
+
+		# Señal 3D interactiva de prioridad (Sprite3D) cerca de la línea de parada
+		var prio_r: String = str(r_d.get("prioridad", ctrl_global))
+		if not tex_por_prio.has(prio_r):
+			prio_r = "pare"
+		var spr := Sprite3D.new()
+		spr.name = "IconoPrioRamal_%d" % i
+		spr.texture = tex_por_prio[prio_r]
+		spr.pixel_size = 0.025
+		spr.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		spr.no_depth_test = true
+		spr.transparent = true
+		spr.render_priority = 17
+		spr.set_meta("cruce_proc_ramal_idx", i)
+		_nodo_labels_cruce_proc.add_child(spr)
+		spr.global_position = centro_c + rad * (r_nuc + 3.2) + Vector3(0.0, 3.0, 0.0)
+
+var _tex_semaforo_3d_cache: Texture2D = null
+func _obtener_textura_semaforo_3d() -> Texture2D:
+	if _tex_semaforo_3d_cache != null:
+		return _tex_semaforo_3d_cache
+	var sz := 128
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var cx := sz * 0.5
+	for y in range(10, sz - 10):
+		for x in range(34, sz - 34):
+			var dx := maxf(0.0, maxf(46.0 - float(x), float(x) - (sz - 46.0)))
+			var dy := maxf(0.0, maxf(22.0 - float(y), float(y) - (sz - 22.0)))
+			var d := sqrt(dx * dx + dy * dy)
+			if d <= 12.0:
+				var col_bg := Color(0.08, 0.09, 0.11, 0.96) if d <= 9.5 else Color(0.78, 0.82, 0.86, 0.96)
+				img.set_pixel(x, y, col_bg)
+	var luces := [
+		{"y": 34.0, "c": Color(0.95, 0.24, 0.22, 1.0)},
+		{"y": 64.0, "c": Color(0.98, 0.78, 0.20, 1.0)},
+		{"y": 94.0, "c": Color(0.22, 0.88, 0.45, 1.0)}
+	]
+	for l in luces:
+		var ly: float = float(l["y"])
+		var lc: Color = l["c"]
+		for y in range(int(ly - 13), int(ly + 14)):
+			for x in range(int(cx - 13), int(cx + 14)):
+				if x >= 0 and x < sz and y >= 0 and y < sz:
+					var dist := Vector2(float(x) - cx, float(y) - ly).length()
+					if dist <= 12.0:
+						img.set_pixel(x, y, lc)
+	_tex_semaforo_3d_cache = ImageTexture.create_from_image(img)
+	return _tex_semaforo_3d_cache
+
+func buscar_label_prioridad_cruce_proc_en_pantalla(pos_pantalla: Vector2, camara: Camera3D, max_dist_px: float = 64.0) -> int:
+	if not is_instance_valid(cruce_procedural_seleccionado) or not is_instance_valid(_nodo_labels_cruce_proc) or not is_instance_valid(camara):
+		return -1
+	var mejor_idx: int = -1
+	var mejor_dist: float = max_dist_px
+	for hijo in _nodo_labels_cruce_proc.get_children():
+		if not (hijo is Node3D) or not hijo.has_meta("cruce_proc_ramal_idx"):
+			continue
+		var pos_w: Vector3 = (hijo as Node3D).global_position
+		if camara.is_position_behind(pos_w):
+			continue
+		var pos_2d: Vector2 = camara.unproject_position(pos_w)
+		var d: float = pos_2d.distance_to(pos_pantalla)
+		if d <= mejor_dist:
+			mejor_dist = d
+			mejor_idx = int(hijo.get_meta("cruce_proc_ramal_idx", -1))
+	return mejor_idx
+
+func ciclar_prioridad_ramal_cruce_proc(ramal_idx: int) -> String:
+	if not is_instance_valid(cruce_procedural_seleccionado):
+		return ""
+	var cfg: Dictionary = cruce_procedural_seleccionado.get_meta("cruce_proc_config", {}).duplicate(true)
+	var ramales: Array = cfg.get("ramales", [])
+	if ramal_idx < 0 or ramal_idx >= ramales.size():
+		return ""
+	var ciclo := ["pare", "ceda", "ninguno", "semaforo"]
+	var r_act: Dictionary = ramales[ramal_idx]
+	var p_act: String = str(r_act.get("prioridad", cfg.get("control_trafico", "pare")))
+	var idx_c: int = ciclo.find(p_act)
+	var next_p: String = ciclo[(idx_c + 1) % ciclo.size()]
+	r_act["prioridad"] = next_p
+	ramales[ramal_idx] = r_act
+	cfg["ramales"] = ramales
+	actualizar_cruce_procedural_seleccionado(cfg)
+	return next_p
+
+func actualizar_cruce_procedural_seleccionado(config_nueva: Dictionary) -> Dictionary:
+	if not is_instance_valid(cruce_procedural_seleccionado) or not road_container:
+		return {}
+	var nodo := cruce_procedural_seleccionado
+	var cfg: Dictionary = GeneradorCruceProcSc.normalizar_config(config_nueva)
+	for hijo in nodo.get_children():
+		hijo.queue_free()
+	var malla: Node3D = GeneradorCruceProcSc.construir_cruce(cfg, false, true)
+	nodo.add_child(malla)
+	nodo.set_meta("cruce_proc_config", cfg.duplicate(true))
+	_actualizar_marcador_cruce_proc_sel()
+	carretera_actualizada.emit()
+	cruce_procedural_seleccionado_cambiado.emit(nodo, cfg.duplicate(true))
+	return cfg
+
+func mover_cruce_procedural_seleccionado(nueva_pos_mundo: Vector3) -> void:
+	if not is_instance_valid(cruce_procedural_seleccionado):
+		return
+	var pos_dest := _ajustar_altura_a_terreno(nueva_pos_mundo)
+	cruce_procedural_seleccionado.global_position = pos_dest
+	_actualizar_marcador_cruce_proc_sel()
+
+func eliminar_cruce_procedural_seleccionado() -> bool:
+	if not is_instance_valid(cruce_procedural_seleccionado):
+		return false
+	var nodo := cruce_procedural_seleccionado
+	deseleccionar_cruce_procedural()
+	nodo.queue_free()
+	carretera_actualizada.emit()
+	return true
+
+func _crear_isla_rotonda(centro: Vector3, radio_anillo: float, num_salidas: int = 4) -> void:
+	var cfg := obtener_config_rotonda_actual(radio_anillo, num_salidas)
+	_crear_isla_rotonda_procedural(centro, cfg)
+
 
 func buscar_segmento_cercano(pos_mundo: Vector3, radio_max: float = 9.0) -> Dictionary:
 	if not road_container or not is_instance_valid(road_container):
@@ -6377,6 +7017,9 @@ func serializar_carreteras() -> Array:
 		if tr_dir != 0: d_rp["transicion_dir"] = tr_dir
 		if bool(rp.get_meta("trazo_recto", false)): d_rp["trazo_recto"] = true
 		if bool(rp.get_meta("es_rotonda", false)): d_rp["es_rotonda"] = true
+		if rp.has_meta("rotonda_id"): d_rp["rotonda_id"] = str(rp.get_meta("rotonda_id"))
+		if rp.has_meta("rotonda_salida_idx"): d_rp["rotonda_salida_idx"] = int(rp.get_meta("rotonda_salida_idx"))
+		if rp.has_meta("rotonda_es_in"): d_rp["rotonda_es_in"] = bool(rp.get_meta("rotonda_es_in"))
 		if bool(rp.get_meta("rotacion_manual", false)):
 			d_rp["rotacion_manual"] = true
 			d_rp["angulo_manual_y"] = _r3(float(rp.get_meta("angulo_manual_y", rp.rotation.y)))
@@ -6389,6 +7032,7 @@ func serializar_carreteras() -> Array:
 
 	var inter_data: Array = []
 	var islas_data: Array = []
+	var cruces_proc_data: Array = []
 	var nombres_inter_usados: Dictionary = {}
 	if road_container and is_instance_valid(road_container):
 		for child in road_container.get_children():
@@ -6420,17 +7064,33 @@ func serializar_carreteras() -> Array:
 				if not con_t.is_empty(): d_in["conexiones_trafico"] = con_t.duplicate(true)
 				inter_data.append(d_in)
 			elif child.is_in_group("rotonda_islas") and not child.is_queued_for_deletion():
-				islas_data.append({
+				var d_isla: Dictionary = {
 					"posicion": [_r3(child.global_position.x), _r3(child.global_position.y), _r3(child.global_position.z)],
 					"radio": _r3(float(child.get_meta("radio_anillo", 18.0))),
 					"salidas": int(child.get_meta("salidas", 4))
-				})
+				}
+				if child.has_meta("rotonda_config") and child.get_meta("rotonda_config") is Dictionary:
+					d_isla["config"] = (child.get_meta("rotonda_config") as Dictionary).duplicate(true)
+				if child.has_meta("rotonda_id"):
+					d_isla["rotonda_id"] = str(child.get_meta("rotonda_id"))
+				islas_data.append(d_isla)
+			elif child.is_in_group("cruces_procedurales") and not child.is_queued_for_deletion():
+				var d_cp: Dictionary = {
+					"posicion": [_r3(child.global_position.x), _r3(child.global_position.y), _r3(child.global_position.z)],
+					"cruce_proc_id": str(child.get_meta("cruce_proc_id", ""))
+				}
+				if child.has_meta("cruce_proc_config") and child.get_meta("cruce_proc_config") is Dictionary:
+					d_cp["config"] = (child.get_meta("cruce_proc_config") as Dictionary).duplicate(true)
+				if child.has_meta("conexiones_trafico") and child.get_meta("conexiones_trafico") is Dictionary:
+					d_cp["conexiones_trafico"] = (child.get_meta("conexiones_trafico") as Dictionary).duplicate(true)
+				cruces_proc_data.append(d_cp)
 
 	return [{
 		"formato": 2,
 		"puntos": puntos_data,
 		"intersecciones": inter_data,
-		"islas_rotonda": islas_data
+		"islas_rotonda": islas_data,
+		"cruces_procedurales": cruces_proc_data
 	}]
 
 func deserializar_carreteras(datos: Array) -> void:
@@ -6443,10 +7103,12 @@ func deserializar_carreteras(datos: Array) -> void:
 	var puntos_data: Array = datos
 	var inter_data: Array = []
 	var islas_data: Array = []
+	var cruces_proc_data: Array = []
 	if datos[0] is Dictionary and int(datos[0].get("formato", 1)) == 2:
 		puntos_data = datos[0].get("puntos", [])
 		inter_data = datos[0].get("intersecciones", [])
 		islas_data = datos[0].get("islas_rotonda", [])
+		cruces_proc_data = datos[0].get("cruces_procedurales", [])
 
 	var mapa_rps: Dictionary = {}
 	var mapa_datos_rps: Dictionary = {}
@@ -6502,6 +7164,12 @@ func deserializar_carreteras(datos: Array) -> void:
 			rp.set_meta("trazo_recto", true)
 		if bool(item.get("es_rotonda", false)):
 			rp.set_meta("es_rotonda", true)
+		if item.has("rotonda_id"):
+			rp.set_meta("rotonda_id", str(item["rotonda_id"]))
+		if item.has("rotonda_salida_idx"):
+			rp.set_meta("rotonda_salida_idx", int(item["rotonda_salida_idx"]))
+		if item.has("rotonda_es_in"):
+			rp.set_meta("rotonda_es_in", bool(item["rotonda_es_in"]))
 		if bool(item.get("rotacion_manual", false)):
 			rp.set_meta("rotacion_manual", true)
 			rp.set_meta("angulo_manual_y", float(item.get("angulo_manual_y", rp.rotation.y)))
@@ -6580,7 +7248,22 @@ func deserializar_carreteras(datos: Array) -> void:
 		if isla is Dictionary:
 			var pa: Array = isla.get("posicion", [0.0, 0.0, 0.0])
 			if pa.size() >= 3:
-				_crear_isla_rotonda(Vector3(float(pa[0]), float(pa[1]), float(pa[2])), float(isla.get("radio", 18.0)), int(isla.get("salidas", 4)))
+				var pos_i := Vector3(float(pa[0]), float(pa[1]), float(pa[2]))
+				var rid_load := str(isla.get("rotonda_id", ""))
+				if isla.has("config") and isla["config"] is Dictionary:
+					_crear_isla_rotonda_procedural(pos_i, isla["config"] as Dictionary, rid_load)
+				else:
+					_crear_isla_rotonda(pos_i, float(isla.get("radio", 18.0)), int(isla.get("salidas", 4)))
+
+	for cp_item in cruces_proc_data:
+		if cp_item is Dictionary:
+			var pc: Array = cp_item.get("posicion", [0.0, 0.0, 0.0])
+			if pc.size() >= 3:
+				var pos_c := Vector3(float(pc[0]), float(pc[1]), float(pc[2]))
+				var cfg_cp: Dictionary = cp_item.get("config", {}) if cp_item.get("config") is Dictionary else {}
+				var nodo_cp := _crear_nodo_cruce_procedural(pos_c, cfg_cp, str(cp_item.get("cruce_proc_id", "")))
+				if is_instance_valid(nodo_cp) and cp_item.has("conexiones_trafico") and cp_item["conexiones_trafico"] is Dictionary:
+					nodo_cp.set_meta("conexiones_trafico", (cp_item["conexiones_trafico"] as Dictionary).duplicate(true))
 
 	if faltan_tangentes:
 		_actualizar_orientaciones_y_curvaturas()

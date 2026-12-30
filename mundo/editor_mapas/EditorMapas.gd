@@ -22,7 +22,6 @@ const ControladorEstacionamientos = preload("res://mundo/editor_mapas/Controlado
 const ControladorConcreto = preload("res://mundo/editor_mapas/ControladorConcreto.gd")
 const ControladorGasolineras = preload("res://mundo/editor_mapas/ControladorGasolineras.gd")
 const ControladorZonificacion = preload("res://mundo/editor_mapas/ControladorZonificacion.gd")
-const EditorColabManager = preload("res://mundo/editor_mapas/EditorColabManager.gd")
 const UIEditorHelpers = preload("res://mundo/editor_mapas/ui/UIEditorHelpers.gd")
 var controlador_agua: ControladorAgua = null
 var controlador_muros: ControladorMuros = null
@@ -56,6 +55,14 @@ var controlador_trafico: Node3D = null
 var _arrastrando_rotonda: bool = false
 var _rotonda_centro_arrastre: Vector3 = Vector3.ZERO
 var _rotonda_radio_arrastre: float = 18.0
+var _arrastrando_rotonda_sel: bool = false
+var _offset_arrastre_rotonda_sel: Vector3 = Vector3.ZERO
+var _rotonda_sel_snapshot_pendiente: bool = false
+var _arrastrando_cruce_preview: bool = false
+var _cruce_centro_arrastre: Vector3 = Vector3.ZERO
+var _arrastrando_cruce_sel: bool = false
+var _offset_arrastre_cruce_sel: Vector3 = Vector3.ZERO
+var _cruce_sel_snapshot_pendiente: bool = false
 var _ultima_pos_mejorar_via: Vector3 = Vector3(1e9, 1e9, 1e9)
 var _toque_via_pendiente: bool = false
 var _inicio_toque_via: Vector2 = Vector2.ZERO
@@ -461,8 +468,57 @@ func _conectar_senales_ui() -> void:
 	)
 	if ui_editor.has_signal("rotonda_salidas_cambiada"):
 		ui_editor.rotonda_salidas_cambiada.connect(func(n_sal: int):
-			controlador_carreteras.rotonda_salidas = clampi(n_sal, 3, 6)
-			ui_editor.mostrar_notificacion("Rotonda de %d salidas seleccionada." % controlador_carreteras.rotonda_salidas)
+			controlador_carreteras.rotonda_salidas = clampi(n_sal, 3, 12)
+			controlador_carreteras.invalidar_preview_rotonda()
+			ui_editor.mostrar_notificacion("Rotonda procedural de %d salidas seleccionada." % controlador_carreteras.rotonda_salidas)
+		)
+	if ui_editor.has_signal("rotonda_config_cambiada"):
+		ui_editor.rotonda_config_cambiada.connect(func(cfg: Dictionary):
+			controlador_carreteras.rotonda_salidas = clampi(int(cfg.get("salidas", controlador_carreteras.rotonda_salidas)), 3, 12)
+			controlador_carreteras.rotonda_carriles = clampi(int(cfg.get("carriles", controlador_carreteras.rotonda_carriles)), 1, 4)
+			controlador_carreteras.rotonda_estilo_isla = str(cfg.get("estilo_isla", controlador_carreteras.rotonda_estilo_isla))
+			controlador_carreteras.rotonda_islas_divisorias = bool(cfg.get("islas_divisorias", controlador_carreteras.rotonda_islas_divisorias))
+			controlador_carreteras.rotonda_pasos_peatonales = bool(cfg.get("pasos_peatonales", controlador_carreteras.rotonda_pasos_peatonales))
+			controlador_carreteras.rotonda_rotacion_grados = float(cfg.get("rotacion_grados", controlador_carreteras.rotonda_rotacion_grados))
+			controlador_carreteras.invalidar_preview_rotonda()
+		)
+	if controlador_carreteras.has_signal("rotonda_seleccionada_cambiada"):
+		controlador_carreteras.rotonda_seleccionada_cambiada.connect(func(isla: Node3D, cfg: Dictionary):
+			ui_editor.mostrar_editor_rotonda_seleccionada(is_instance_valid(isla), cfg)
+		)
+	if ui_editor.has_signal("rotonda_seleccionada_editar"):
+		ui_editor.rotonda_seleccionada_editar.connect(func(nuevo_cfg: Dictionary):
+			_guardar_snapshot_vias()
+			controlador_carreteras.actualizar_rotonda_seleccionada(nuevo_cfg)
+		)
+	if ui_editor.has_signal("rotonda_seleccionada_eliminar"):
+		ui_editor.rotonda_seleccionada_eliminar.connect(func():
+			_guardar_snapshot_vias()
+			if controlador_carreteras.eliminar_rotonda_seleccionada():
+				ui_editor.mostrar_notificacion("Rotonda eliminada.")
+		)
+	if ui_editor.has_signal("rotonda_seleccionada_cerrar"):
+		ui_editor.rotonda_seleccionada_cerrar.connect(func():
+			controlador_carreteras.deseleccionar_rotonda()
+		)
+	if controlador_carreteras.has_signal("cruce_procedural_seleccionado_cambiado"):
+		controlador_carreteras.cruce_procedural_seleccionado_cambiado.connect(func(nodo: Node3D, cfg: Dictionary):
+			ui_editor.mostrar_editor_cruce_procedural(is_instance_valid(nodo), cfg)
+		)
+	if ui_editor.has_signal("cruce_proc_editar"):
+		ui_editor.cruce_proc_editar.connect(func(nuevo_cfg: Dictionary):
+			_guardar_snapshot_vias()
+			controlador_carreteras.actualizar_cruce_procedural_seleccionado(nuevo_cfg)
+		)
+	if ui_editor.has_signal("cruce_proc_eliminar"):
+		ui_editor.cruce_proc_eliminar.connect(func():
+			_guardar_snapshot_vias()
+			if controlador_carreteras.eliminar_cruce_procedural_seleccionado():
+				ui_editor.mostrar_notificacion("Cruce eliminado.")
+		)
+	if ui_editor.has_signal("cruce_proc_cerrar"):
+		ui_editor.cruce_proc_cerrar.connect(func():
+			controlador_carreteras.deseleccionar_cruce_procedural()
 		)
 	if ui_editor.has_signal("seguir_carretera_desde_punto_solicitado"):
 		ui_editor.seguir_carretera_desde_punto_solicitado.connect(_on_seguir_carretera_desde_punto)
@@ -950,6 +1006,11 @@ func _conectar_senales_ui() -> void:
 		_arrastrando_camara = false
 		if controlador_terreno:
 			controlador_terreno.finalizar_trazo()
+		if modo != "" and controlador_carreteras:
+			_arrastrando_cruce_preview = false
+			_arrastrando_rotonda = false
+			controlador_carreteras.finalizar_preview_cruce()
+			controlador_carreteras.finalizar_preview_rotonda()
 		_actualizar_visibilidad_cursores()
 		if modo == "":
 			if controlador_carreteras and is_instance_valid(controlador_carreteras.punto_carretera_seleccionado):
@@ -1510,6 +1571,10 @@ func _on_categoria_cambiada(cat: String) -> void:
 		_arrastrando_objeto = null
 		_modo_mover_objeto = false
 	if controlador_carreteras:
+		if is_instance_valid(controlador_carreteras.rotonda_seleccionada):
+			controlador_carreteras.deseleccionar_rotonda()
+		if is_instance_valid(controlador_carreteras.cruce_procedural_seleccionado):
+			controlador_carreteras.deseleccionar_cruce_procedural()
 		if cat != "vias":
 			controlador_carreteras.limpiar_preview_demolicion()
 		var mostrar_puntos_vias := (_modo_camara_movil == "seleccionar") or (cat == "vias" and _subherramienta_activa in ["conectar_vias", "equipamiento_vias", "aceras", "demoler"])
@@ -1548,6 +1613,10 @@ func _on_categoria_cambiada(cat: String) -> void:
 
 func _on_subherramienta_seleccionada(id_herramienta: String) -> void:
 	_subherramienta_activa = id_herramienta
+	if controlador_carreteras and is_instance_valid(controlador_carreteras.rotonda_seleccionada):
+		controlador_carreteras.deseleccionar_rotonda()
+	if controlador_carreteras and is_instance_valid(controlador_carreteras.cruce_procedural_seleccionado):
+		controlador_carreteras.deseleccionar_cruce_procedural()
 	
 	if (_categoria_activa != "vias" or id_herramienta != "demoler") and controlador_carreteras:
 		controlador_carreteras.limpiar_preview_demolicion()
@@ -1865,6 +1934,29 @@ func _unhandled_input(event: InputEvent) -> void:
 	if modo_prueba.en_prueba or _en_modo_multijugador:
 		return
 		
+	var sm_pc := get_node_or_null("/root/SettingsManager")
+	var en_modo_pc: bool = sm_pc != null and bool(sm_pc.get("modo_pc"))
+
+	# En Modo PC, permitir órbita (clic der / Alt+izq), paneo (clic medio) y zoom (rueda) en CUALQUIER herramienta
+	if en_modo_pc and (event is InputEventMouseButton or event is InputEventMouseMotion):
+		var es_evento_cam_pc: bool = false
+		if event is InputEventMouseButton:
+			if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+				es_evento_cam_pc = not (ui_editor and ui_editor.esta_sobre_interfaz(event.position))
+			elif event.button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
+				es_evento_cam_pc = true
+		elif event is InputEventMouseMotion:
+			es_evento_cam_pc = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE) or (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and Input.is_key_pressed(KEY_ALT))
+		if es_evento_cam_pc and camara_editor.manejar_evento_pantalla(event):
+			_puntero_presionado = false
+			_arrastrando_camara = false
+			_toque_via_pendiente = false
+			_camara_arrastrada_via = false
+			if controlador_terreno:
+				controlador_terreno.finalizar_trazo()
+			get_viewport().set_input_as_handled()
+			return
+
 	# Manejar gestos táctiles multitouch de cámara (solo en modo Mover)
 	if _modo_camara_movil == "mover" and camara_editor.manejar_evento_pantalla(event):
 		_puntero_presionado = false
@@ -1877,6 +1969,24 @@ func _unhandled_input(event: InputEvent) -> void:
 		
 	# Atajos de teclado en escritorio (Espacio / Enter para colocar, R para rotar, Ctrl+Z/Y, I, RePag/AvPag)
 	if event is InputEventKey and event.pressed and not event.echo:
+		var foco_txt := get_viewport().gui_get_focus_owner() if get_viewport() else null
+		if foco_txt is LineEdit or foco_txt is TextEdit:
+			return
+		if en_modo_pc and event.keycode == KEY_F:
+			if event.shift_pressed:
+				camara_editor.resetear_camara()
+				if ui_editor:
+					ui_editor.mostrar_notificacion("Cámara restablecida")
+			else:
+				_on_centrar_camara_seleccion()
+			get_viewport().set_input_as_handled()
+			return
+		if en_modo_pc and event.keycode == KEY_HOME:
+			camara_editor.resetear_camara()
+			if ui_editor:
+				ui_editor.mostrar_notificacion("Cámara restablecida")
+			get_viewport().set_input_as_handled()
+			return
 		if event.ctrl_pressed and event.keycode == KEY_Z:
 			if event.shift_pressed:
 				_rehacer_accion()
@@ -1904,7 +2014,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			ui_editor.mostrar_notificacion("Elevación de vía: %+.1f m" % ny_d)
 			get_viewport().set_input_as_handled()
 			return
-		elif event.keycode == KEY_SPACE or event.keycode == KEY_ENTER:
+		elif (event.keycode == KEY_SPACE and not (en_modo_pc and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))) or event.keycode == KEY_ENTER:
 			_ejecutar_accion_colocar()
 			get_viewport().set_input_as_handled()
 			return
@@ -1915,14 +2025,47 @@ func _unhandled_input(event: InputEvent) -> void:
 		
 	# Interacción táctil y ratón: arrastre de elementos si se toca uno, o navegación fluida de cámara en espacio libre
 	if event is InputEventScreenTouch:
+		if en_modo_pc and (Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE) or Input.is_key_pressed(KEY_ALT)):
+			return
 		if not event.pressed:
 			_finalizar_interaccion_puntero()
 		elif not (ui_editor and ui_editor.esta_sobre_interfaz(event.position)):
 			_puntero_presionado = true
 			_pos_puntero_pantalla = event.position
 			_pos_toque_pantalla_anterior = event.position
+			_actualizar_raycast_terreno()
+			# Prioridad máxima (PC y táctil): si toca la rotonda o cruce seleccionado, arrastrarlo; si toca fuera, deseleccionarlo
+			if controlador_carreteras and is_instance_valid(controlador_carreteras.rotonda_seleccionada) and _impacto_valido:
+				if controlador_carreteras.buscar_rotonda_cercana(_pos_impacto_terreno, 2.5) == controlador_carreteras.rotonda_seleccionada:
+					_arrastrando_rotonda_sel = true
+					_offset_arrastre_rotonda_sel = controlador_carreteras.rotonda_seleccionada.global_position - _pos_impacto_terreno
+					_rotonda_sel_snapshot_pendiente = true
+					get_viewport().set_input_as_handled()
+					return
+				else:
+					controlador_carreteras.deseleccionar_rotonda()
+			if controlador_carreteras and is_instance_valid(controlador_carreteras.cruce_procedural_seleccionado):
+				var cam_cp := camara_editor.obtener_camara() if camara_editor else null
+				var idx_prio_lbl: int = controlador_carreteras.buscar_label_prioridad_cruce_proc_en_pantalla(event.position, cam_cp)
+				if idx_prio_lbl >= 0:
+					_guardar_snapshot_vias()
+					var nueva_prio := controlador_carreteras.ciclar_prioridad_ramal_cruce_proc(idx_prio_lbl)
+					_marcar_cambios_sin_guardar()
+					if ui_editor:
+						var nom_p := {"ninguno": "VÍA LIBRE", "pare": "PARE", "ceda": "CEDA EL PASO", "semaforo": "SEMÁFORO"}
+						ui_editor.mostrar_notificacion("Ramal %d → %s" % [idx_prio_lbl + 1, str(nom_p.get(nueva_prio, nueva_prio.to_upper()))])
+					get_viewport().set_input_as_handled()
+					return
+				if _impacto_valido:
+					if controlador_carreteras.buscar_cruce_procedural_cercano(_pos_impacto_terreno, 2.5) == controlador_carreteras.cruce_procedural_seleccionado:
+						_arrastrando_cruce_sel = true
+						_offset_arrastre_cruce_sel = controlador_carreteras.cruce_procedural_seleccionado.global_position - _pos_impacto_terreno
+						_cruce_sel_snapshot_pendiente = true
+						get_viewport().set_input_as_handled()
+						return
+					else:
+						controlador_carreteras.deseleccionar_cruce_procedural()
 			if _modo_camara_movil == "seleccionar":
-				_actualizar_raycast_terreno()
 				if (_modo_mover_objeto or (controlador_objetos and controlador_objetos.modo_mover_objeto_libre)) and controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado) and _impacto_valido:
 					controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
 					get_viewport().set_input_as_handled()
@@ -1936,22 +2079,28 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif _modo_camara_movil != "":
 				_arrastrando_camara = true
 				return
-			_actualizar_raycast_terreno()
 			var toco_elemento = _verificar_seleccion_en_click()
 			if not toco_elemento and not _arrastrando_punto_carretera and not _arrastrando_objeto and not _arrastrando_esquina_parqueo:
 				if (_modo_mover_objeto or (controlador_objetos and controlador_objetos.modo_mover_objeto_libre)) and controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado) and _impacto_valido:
 					controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
 				# Solo permitir arrastrar cámara con 1 dedo si estamos en vías en espacio libre (salvo mejorar/rotonda)
 				elif _categoria_activa == "vias":
-					if controlador_carreteras.modo_mejorar_via and _impacto_valido:
+					if is_instance_valid(controlador_carreteras.rotonda_seleccionada) and _impacto_valido and controlador_carreteras.buscar_rotonda_cercana(_pos_impacto_terreno, 2.0) == controlador_carreteras.rotonda_seleccionada:
+						_arrastrando_rotonda_sel = true
+						_offset_arrastre_rotonda_sel = controlador_carreteras.rotonda_seleccionada.global_position - _pos_impacto_terreno
+						_rotonda_sel_snapshot_pendiente = true
+					elif controlador_carreteras.modo_mejorar_via and _impacto_valido:
 						if controlador_carreteras.mejorar_segmento_en_posicion(_pos_impacto_terreno, controlador_carreteras.tipo_via_actual):
 							ui_editor.mostrar_notificacion("✓ Vía actualizada al tipo seleccionado")
 						_ultima_pos_mejorar_via = _pos_impacto_terreno
 					elif _subherramienta_activa == "rotonda" and _impacto_valido:
 						_arrastrando_rotonda = true
 						_rotonda_centro_arrastre = _pos_impacto_terreno
-						_rotonda_radio_arrastre = 18.0
 						controlador_carreteras.actualizar_preview_rotonda_radio(_rotonda_centro_arrastre, _rotonda_radio_arrastre, true)
+					elif _subherramienta_activa in ["cruce_4", "cruce_t", "cruce_y", "cruce_5", "cruce_6"] and _impacto_valido:
+						_arrastrando_cruce_preview = true
+						_cruce_centro_arrastre = _pos_impacto_terreno
+						controlador_carreteras.actualizar_preview_cruce(_cruce_centro_arrastre, _subherramienta_activa, true)
 					elif _impacto_valido:
 						_toque_via_pendiente = true
 						_inicio_toque_via = event.position
@@ -2015,12 +2164,24 @@ func _unhandled_input(event: InputEvent) -> void:
 			controlador_gasolineras.mover_punto(_punto_gasolinera_idx_zona, _punto_gasolinera_idx_pto, _pos_impacto_terreno)
 		elif (_modo_mover_objeto or (controlador_objetos and controlador_objetos.modo_mover_objeto_libre)) and controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado) and _puntero_presionado and _impacto_valido:
 			controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
+		elif _arrastrando_rotonda_sel and _impacto_valido and controlador_carreteras:
+			if _rotonda_sel_snapshot_pendiente:
+				_guardar_snapshot_vias()
+				_rotonda_sel_snapshot_pendiente = false
+			controlador_carreteras.mover_rotonda_seleccionada(_pos_impacto_terreno + _offset_arrastre_rotonda_sel, false)
+		elif _arrastrando_rotonda and _impacto_valido and controlador_carreteras:
+			_rotonda_centro_arrastre = _pos_impacto_terreno
+			controlador_carreteras.actualizar_preview_rotonda_radio(_rotonda_centro_arrastre, _rotonda_radio_arrastre, true)
+		elif _arrastrando_cruce_sel and _impacto_valido and controlador_carreteras:
+			if _cruce_sel_snapshot_pendiente:
+				_guardar_snapshot_vias()
+				_cruce_sel_snapshot_pendiente = false
+			controlador_carreteras.mover_cruce_procedural_seleccionado(_pos_impacto_terreno + _offset_arrastre_cruce_sel)
+		elif _arrastrando_cruce_preview and _impacto_valido and controlador_carreteras:
+			_cruce_centro_arrastre = _pos_impacto_terreno
+			controlador_carreteras.actualizar_preview_cruce(_cruce_centro_arrastre, _subherramienta_activa, true)
 		elif _modo_camara_movil == "seleccionar":
 			return
-		elif _arrastrando_rotonda and _impacto_valido and controlador_carreteras:
-			var dist_rot := Vector2(_pos_impacto_terreno.x - _rotonda_centro_arrastre.x, _pos_impacto_terreno.z - _rotonda_centro_arrastre.z).length()
-			_rotonda_radio_arrastre = clampf(dist_rot, 14.0, 40.0) if dist_rot > 3.0 else 18.0
-			controlador_carreteras.actualizar_preview_rotonda_radio(_rotonda_centro_arrastre, _rotonda_radio_arrastre, true)
 		elif _categoria_activa == "vias" and controlador_carreteras and controlador_carreteras.modo_mejorar_via and _puntero_presionado and _impacto_valido:
 			if _pos_impacto_terreno.distance_squared_to(_ultima_pos_mejorar_via) > 4.0:
 				_ultima_pos_mejorar_via = _pos_impacto_terreno
@@ -2054,8 +2215,39 @@ func _unhandled_input(event: InputEvent) -> void:
 				_puntero_presionado = true
 				_pos_puntero_pantalla = event.position
 				_pos_toque_pantalla_anterior = event.position
+				_actualizar_raycast_terreno()
+				# Prioridad máxima (PC y táctil): si toca la rotonda o cruce seleccionado, arrastrarlo; si toca fuera, deseleccionarlo
+				if controlador_carreteras and is_instance_valid(controlador_carreteras.rotonda_seleccionada) and _impacto_valido:
+					if controlador_carreteras.buscar_rotonda_cercana(_pos_impacto_terreno, 2.5) == controlador_carreteras.rotonda_seleccionada:
+						_arrastrando_rotonda_sel = true
+						_offset_arrastre_rotonda_sel = controlador_carreteras.rotonda_seleccionada.global_position - _pos_impacto_terreno
+						_rotonda_sel_snapshot_pendiente = true
+						get_viewport().set_input_as_handled()
+						return
+					else:
+						controlador_carreteras.deseleccionar_rotonda()
+				if controlador_carreteras and is_instance_valid(controlador_carreteras.cruce_procedural_seleccionado):
+					var cam_cp_m := camara_editor.obtener_camara() if camara_editor else null
+					var idx_prio_m: int = controlador_carreteras.buscar_label_prioridad_cruce_proc_en_pantalla(event.position, cam_cp_m)
+					if idx_prio_m >= 0:
+						_guardar_snapshot_vias()
+						var nueva_prio_m := controlador_carreteras.ciclar_prioridad_ramal_cruce_proc(idx_prio_m)
+						_marcar_cambios_sin_guardar()
+						if ui_editor:
+							var nom_pm := {"ninguno": "VÍA LIBRE", "pare": "PARE", "ceda": "CEDA EL PASO", "semaforo": "SEMÁFORO"}
+							ui_editor.mostrar_notificacion("Ramal %d → %s" % [idx_prio_m + 1, str(nom_pm.get(nueva_prio_m, nueva_prio_m.to_upper()))])
+						get_viewport().set_input_as_handled()
+						return
+					if _impacto_valido:
+						if controlador_carreteras.buscar_cruce_procedural_cercano(_pos_impacto_terreno, 2.5) == controlador_carreteras.cruce_procedural_seleccionado:
+							_arrastrando_cruce_sel = true
+							_offset_arrastre_cruce_sel = controlador_carreteras.cruce_procedural_seleccionado.global_position - _pos_impacto_terreno
+							_cruce_sel_snapshot_pendiente = true
+							get_viewport().set_input_as_handled()
+							return
+						else:
+							controlador_carreteras.deseleccionar_cruce_procedural()
 				if _modo_camara_movil == "seleccionar":
-					_actualizar_raycast_terreno()
 					if (_modo_mover_objeto or (controlador_objetos and controlador_objetos.modo_mover_objeto_libre)) and controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado) and _impacto_valido:
 						controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
 						get_viewport().set_input_as_handled()
@@ -2069,22 +2261,28 @@ func _unhandled_input(event: InputEvent) -> void:
 				elif _modo_camara_movil != "":
 					_arrastrando_camara = true
 					return
-				_actualizar_raycast_terreno()
 				var toco_elemento = _verificar_seleccion_en_click()
 				if not toco_elemento and not _arrastrando_punto_carretera and not _arrastrando_objeto and not _arrastrando_esquina_parqueo:
 					if (_modo_mover_objeto or (controlador_objetos and controlador_objetos.modo_mover_objeto_libre)) and controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado) and _impacto_valido:
 						controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
 					# Solo permitir arrastrar cámara con clic izquierdo si estamos en vías en espacio libre (salvo mejorar/rotonda)
 					elif _categoria_activa == "vias":
-						if controlador_carreteras.modo_mejorar_via and _impacto_valido:
+						if is_instance_valid(controlador_carreteras.rotonda_seleccionada) and _impacto_valido and controlador_carreteras.buscar_rotonda_cercana(_pos_impacto_terreno, 2.0) == controlador_carreteras.rotonda_seleccionada:
+							_arrastrando_rotonda_sel = true
+							_offset_arrastre_rotonda_sel = controlador_carreteras.rotonda_seleccionada.global_position - _pos_impacto_terreno
+							_rotonda_sel_snapshot_pendiente = true
+						elif controlador_carreteras.modo_mejorar_via and _impacto_valido:
 							if controlador_carreteras.mejorar_segmento_en_posicion(_pos_impacto_terreno, controlador_carreteras.tipo_via_actual):
 								ui_editor.mostrar_notificacion("✓ Vía actualizada al tipo seleccionado")
 							_ultima_pos_mejorar_via = _pos_impacto_terreno
 						elif _subherramienta_activa == "rotonda" and _impacto_valido:
 							_arrastrando_rotonda = true
 							_rotonda_centro_arrastre = _pos_impacto_terreno
-							_rotonda_radio_arrastre = 18.0
 							controlador_carreteras.actualizar_preview_rotonda_radio(_rotonda_centro_arrastre, _rotonda_radio_arrastre, true)
+						elif _subherramienta_activa in ["cruce_4", "cruce_t", "cruce_y", "cruce_5", "cruce_6"] and _impacto_valido:
+							_arrastrando_cruce_preview = true
+							_cruce_centro_arrastre = _pos_impacto_terreno
+							controlador_carreteras.actualizar_preview_cruce(_cruce_centro_arrastre, _subherramienta_activa, true)
 						elif _impacto_valido:
 							_toque_via_pendiente = true
 							_inicio_toque_via = event.position
@@ -2151,12 +2349,24 @@ func _unhandled_input(event: InputEvent) -> void:
 			controlador_gasolineras.mover_punto(_punto_gasolinera_idx_zona, _punto_gasolinera_idx_pto, _pos_impacto_terreno)
 		elif (_modo_mover_objeto or (controlador_objetos and controlador_objetos.modo_mover_objeto_libre)) and controlador_objetos and is_instance_valid(controlador_objetos.objeto_seleccionado) and _puntero_presionado and _impacto_valido:
 			controlador_objetos.mover_objeto(controlador_objetos.objeto_seleccionado, _pos_impacto_terreno)
+		elif _arrastrando_rotonda_sel and _impacto_valido and controlador_carreteras:
+			if _rotonda_sel_snapshot_pendiente:
+				_guardar_snapshot_vias()
+				_rotonda_sel_snapshot_pendiente = false
+			controlador_carreteras.mover_rotonda_seleccionada(_pos_impacto_terreno + _offset_arrastre_rotonda_sel, false)
+		elif _arrastrando_rotonda and _impacto_valido and controlador_carreteras:
+			_rotonda_centro_arrastre = _pos_impacto_terreno
+			controlador_carreteras.actualizar_preview_rotonda_radio(_rotonda_centro_arrastre, _rotonda_radio_arrastre, true)
+		elif _arrastrando_cruce_sel and _impacto_valido and controlador_carreteras:
+			if _cruce_sel_snapshot_pendiente:
+				_guardar_snapshot_vias()
+				_cruce_sel_snapshot_pendiente = false
+			controlador_carreteras.mover_cruce_procedural_seleccionado(_pos_impacto_terreno + _offset_arrastre_cruce_sel)
+		elif _arrastrando_cruce_preview and _impacto_valido and controlador_carreteras:
+			_cruce_centro_arrastre = _pos_impacto_terreno
+			controlador_carreteras.actualizar_preview_cruce(_cruce_centro_arrastre, _subherramienta_activa, true)
 		elif _modo_camara_movil == "seleccionar":
 			return
-		elif _arrastrando_rotonda and _impacto_valido and controlador_carreteras:
-			var dist_rot_m := Vector2(_pos_impacto_terreno.x - _rotonda_centro_arrastre.x, _pos_impacto_terreno.z - _rotonda_centro_arrastre.z).length()
-			_rotonda_radio_arrastre = clampf(dist_rot_m, 14.0, 40.0) if dist_rot_m > 3.0 else 18.0
-			controlador_carreteras.actualizar_preview_rotonda_radio(_rotonda_centro_arrastre, _rotonda_radio_arrastre, true)
 		elif _categoria_activa == "vias" and controlador_carreteras and controlador_carreteras.modo_mejorar_via and _impacto_valido:
 			if _pos_impacto_terreno.distance_squared_to(_ultima_pos_mejorar_via) > 4.0:
 				_ultima_pos_mejorar_via = _pos_impacto_terreno
@@ -2234,7 +2444,7 @@ func _iniciar_arrastre_objeto(obj: Node3D, eje: Vector3) -> void:
 		_offset_arrastre_libre = Vector3.ZERO
 
 func _finalizar_interaccion_puntero() -> void:
-	var estaba_editando := _puntero_presionado or _pintando_zona_roja or _arrastrando_objeto != null or _arrastrando_punto_carretera or _arrastrando_esquina_parqueo or _arrastrando_punto_concreto or _arrastrando_punto_gasolinera or _arrastrando_rotonda
+	var estaba_editando := _puntero_presionado or _pintando_zona_roja or _arrastrando_objeto != null or _arrastrando_punto_carretera or _arrastrando_esquina_parqueo or _arrastrando_punto_concreto or _arrastrando_punto_gasolinera or _arrastrando_rotonda or _arrastrando_rotonda_sel or _arrastrando_cruce_preview or _arrastrando_cruce_sel
 	_puntero_presionado = false
 	_arrastrando_camara = false
 	if _pintando_zona_roja:
@@ -2250,7 +2460,7 @@ func _finalizar_interaccion_puntero() -> void:
 		_toque_via_pendiente = false
 		_camara_arrastrada_via = false
 		if ejecutar_tap and controlador_carreteras:
-			if _subherramienta_activa in ["cruce_4", "cruce_t", "equipamiento_vias", "modificar_vias", "dividir", "demoler", "reductor_velocidad"] or controlador_objetos.modo_demolicion:
+			if _subherramienta_activa in ["equipamiento_vias", "modificar_vias", "dividir", "demoler", "reductor_velocidad"] or controlador_objetos.modo_demolicion:
 				if not (_subherramienta_activa in ["demoler", "reductor_velocidad"]):
 					controlador_carreteras.actualizar_cursor_via(_pos_impacto_terreno, true)
 				_ejecutar_accion_colocar()
@@ -2259,14 +2469,30 @@ func _finalizar_interaccion_puntero() -> void:
 				controlador_carreteras.fijar_preview_en_posicion(_pos_impacto_terreno)
 				if ui_editor:
 					ui_editor.mostrar_boton_conectar_via(false)
+	if _arrastrando_rotonda_sel and controlador_carreteras:
+		_arrastrando_rotonda_sel = false
+		_rotonda_sel_snapshot_pendiente = false
+		if _impacto_valido:
+			controlador_carreteras.mover_rotonda_seleccionada(_pos_impacto_terreno + _offset_arrastre_rotonda_sel, true)
+		else:
+			controlador_carreteras.mover_rotonda_seleccionada(controlador_carreteras.rotonda_seleccionada.global_position, true)
+		_marcar_cambios_sin_guardar()
 	if _arrastrando_rotonda and controlador_carreteras:
 		_arrastrando_rotonda = false
-		controlador_carreteras.finalizar_preview_rotonda()
-		_guardar_snapshot_vias()
-		var res_rot: Dictionary = controlador_carreteras.crear_rotonda(_rotonda_centro_arrastre, _rotonda_radio_arrastre)
-		if res_rot.get("exito", false):
-			_marcar_cambios_sin_guardar()
-			ui_editor.mostrar_notificacion("¡Rotonda (R=%.0fm) colocada!" % _rotonda_radio_arrastre)
+		# Mantener la vista previa fijada donde soltó el dedo/ratón; se confirma con '+ ROTONDA'
+		controlador_carreteras.actualizar_preview_rotonda_radio(_rotonda_centro_arrastre, _rotonda_radio_arrastre, true)
+		ui_editor.mostrar_notificacion("Rotonda lista. Pulsa '+ ROTONDA' para colocarla aquí.")
+	if _arrastrando_cruce_sel and controlador_carreteras:
+		_arrastrando_cruce_sel = false
+		_cruce_sel_snapshot_pendiente = false
+		if _impacto_valido:
+			controlador_carreteras.mover_cruce_procedural_seleccionado(_pos_impacto_terreno + _offset_arrastre_cruce_sel)
+		_marcar_cambios_sin_guardar()
+	if _arrastrando_cruce_preview and controlador_carreteras:
+		_arrastrando_cruce_preview = false
+		# Mantener la vista previa fijada donde soltó el dedo/ratón; se confirma con '+ CRUCE'
+		controlador_carreteras.actualizar_preview_cruce(_cruce_centro_arrastre, _subherramienta_activa, true)
+		ui_editor.mostrar_notificacion("Cruce listo. Pulsa '+ CRUCE' para colocarlo aquí.")
 	controlador_terreno.finalizar_trazo()
 	if estaba_editando and _categoria_activa == "terreno" and controlador_carreteras and not controlador_carreteras._puntos_creados.is_empty():
 		if controlador_equipamiento:
@@ -2606,6 +2832,23 @@ func _seleccionar_cualquier_objeto_en_escena() -> bool:
 				ui_editor.mostrar_notificacion("Zona de concreto #%d seleccionada." % (idx_z + 1))
 				return true
 
+	# 4a. Rotondas y cruces procedurales
+	if controlador_carreteras and _impacto_valido:
+		var rot_sel := controlador_carreteras.buscar_rotonda_cercana(_pos_impacto_terreno, 2.5)
+		if rot_sel != null:
+			if controlador_objetos:
+				controlador_objetos.deseleccionar_objeto()
+			controlador_carreteras.seleccionar_rotonda(rot_sel)
+			ui_editor.mostrar_notificacion("Rotonda seleccionada. Arrástrala o edítala abajo.")
+			return true
+		var cp_sel := controlador_carreteras.buscar_cruce_procedural_cercano(_pos_impacto_terreno, 2.5)
+		if cp_sel != null:
+			if controlador_objetos:
+				controlador_objetos.deseleccionar_objeto()
+			controlador_carreteras.seleccionar_cruce_procedural(cp_sel)
+			ui_editor.mostrar_notificacion("Cruce seleccionado. Edita Ramales, Control o Estilo abajo.")
+			return true
+
 	# 4b. Gasolineras procedurales
 	if controlador_gasolineras:
 		var res_ptg := controlador_gasolineras.buscar_punto_por_rayo(ray_orig, ray_dir)
@@ -2842,8 +3085,22 @@ func _verificar_seleccion_en_click() -> bool:
 						ui_editor.mostrar_boton_conectar_via(false)
 						ui_editor.mostrar_notificacion("Ese punto ya tiene 2 conexiones. Toca un extremo libre.")
 					return true
-			elif is_instance_valid(controlador_carreteras.punto_destino_union):
+				var info_sal_rot := controlador_carreteras.buscar_salida_rotonda_cercana(_pos_impacto_terreno, 8.5)
+				if not info_sal_rot.is_empty():
+					if controlador_carreteras.fijar_destino_union_rotonda(info_sal_rot):
+						ui_editor.mostrar_boton_conectar_via(true)
+						ui_editor.mostrar_notificacion("Salida #%d de rotonda lista. Pulsa 'Conectar' para unirla." % (int(info_sal_rot["idx"]) + 1))
+						return true
+				var info_ramal_cp := controlador_carreteras.buscar_ramal_cruce_proc_cercano(_pos_impacto_terreno, 11.0)
+				if not info_ramal_cp.is_empty():
+					if controlador_carreteras.fijar_destino_union_cruce(info_ramal_cp):
+						ui_editor.mostrar_boton_conectar_via(true)
+						ui_editor.mostrar_notificacion("Ramal #%d del cruce listo. Pulsa 'Conectar' para unirlo." % (int(info_ramal_cp["idx"]) + 1))
+						return true
+			elif is_instance_valid(controlador_carreteras.punto_destino_union) or not controlador_carreteras._salida_rotonda_destino_union.is_empty() or not controlador_carreteras._ramal_cruce_destino_union.is_empty():
 				controlador_carreteras.punto_destino_union = null
+				controlador_carreteras._salida_rotonda_destino_union = {}
+				controlador_carreteras._ramal_cruce_destino_union = {}
 				ui_editor.mostrar_boton_conectar_via(false)
 
 		# 4. Respaldo: seleccionar cualquier cruce tocando fuera de punto o deseleccionar si tocó vacío
@@ -3203,10 +3460,16 @@ func _ejecutar_accion_colocar() -> void:
 					ui_editor.mostrar_notificacion("Toca sobre un punto de vía para modificarlo")
 				return
 			elif _subherramienta_activa == "rotonda":
+				var pos_crear: Vector3 = _rotonda_centro_arrastre if controlador_carreteras._rotonda_preview_fija else _pos_impacto_terreno
 				_guardar_snapshot_vias()
-				var res_rot: Dictionary = controlador_carreteras.crear_rotonda(_pos_impacto_terreno)
+				controlador_carreteras.finalizar_preview_rotonda()
+				var res_rot: Dictionary = controlador_carreteras.crear_rotonda(pos_crear, _rotonda_radio_arrastre)
 				if res_rot.get("exito", false):
-					ui_editor.mostrar_notificacion("¡Rotonda colocada! Conecta vías a sus 4 accesos.")
+					if res_rot.has("isla") and is_instance_valid(res_rot["isla"]):
+						controlador_carreteras.seleccionar_rotonda(res_rot["isla"])
+					_marcar_cambios_sin_guardar()
+					var cfg_r: Dictionary = res_rot.get("config", {})
+					ui_editor.mostrar_notificacion("¡Rotonda (%d salidas, %d carriles) colocada! Arrástrala o edítala abajo." % [int(cfg_r.get("num_salidas", controlador_carreteras.rotonda_salidas)), int(cfg_r.get("carriles_anillo", controlador_carreteras.rotonda_carriles))])
 				return
 			elif _subherramienta_activa == "dividir":
 				var seg_info: Dictionary = controlador_carreteras.buscar_segmento_cercano(_pos_impacto_terreno, 9.0)
@@ -3220,13 +3483,16 @@ func _ejecutar_accion_colocar() -> void:
 					ui_editor.mostrar_panel_edicion_punto_via(controlador_carreteras.obtener_datos_punto_seleccionado())
 					ui_editor.mostrar_notificacion("¡Nodo insertado! Arrástralo para curvar la vía.")
 				return
-			elif _subherramienta_activa in ["cruce_4", "cruce_t"]:
+			elif _subherramienta_activa in ["cruce_4", "cruce_t", "cruce_y", "cruce_5", "cruce_6"]:
+				var pos_crear_c: Vector3 = _cruce_centro_arrastre if controlador_carreteras._cruce_preview_fija else _pos_impacto_terreno
 				_guardar_snapshot_vias()
-				var rot = controlador_carreteras.rotacion_cruce_grados
-				var inter = controlador_carreteras.crear_cruce(_pos_impacto_terreno, _subherramienta_activa, rot)
-				if inter:
-					var nombre_cruce = "Cruce de 4 Vías" if _subherramienta_activa == "cruce_4" else "Cruce en T"
-					ui_editor.mostrar_notificacion("¡%s colocado!" % nombre_cruce)
+				controlador_carreteras.finalizar_preview_cruce()
+				var res_cp: Dictionary = controlador_carreteras.crear_cruce_procedural(pos_crear_c, _subherramienta_activa)
+				if res_cp.get("exito", false):
+					if res_cp.has("nodo") and is_instance_valid(res_cp["nodo"]):
+						controlador_carreteras.seleccionar_cruce_procedural(res_cp["nodo"])
+					_marcar_cambios_sin_guardar()
+					ui_editor.mostrar_notificacion("¡Cruce procedural colocado! Arrástralo o edítalo abajo.")
 			elif controlador_carreteras.modo_conectar_activo:
 				_guardar_snapshot_vias()
 				var res_con = controlador_carreteras.ejecutar_paso_conexion(_pos_impacto_terreno)
@@ -3234,7 +3500,7 @@ func _ejecutar_accion_colocar() -> void:
 				var origen_fijado = (controlador_carreteras._punto_origen_conexion != null)
 				ui_editor.actualizar_estado_boton_colocar("vias", _subherramienta_activa, false, false, origen_fijado)
 			else:
-				# Si no hay trazo activo y el cursor apunta a un cruce existente, seleccionarlo para editar
+				# Si no hay trazo activo y el cursor apunta a un cruce o rotonda existente, seleccionarlo para editar
 				if controlador_carreteras._ultimo_road_point == null:
 					var cruce_apuntado = controlador_carreteras.buscar_cruce_cercano(_pos_impacto_terreno, 10.0)
 					if cruce_apuntado != null:
@@ -3243,6 +3509,11 @@ func _ejecutar_accion_colocar() -> void:
 						var datos_ramales = controlador_carreteras.obtener_datos_ramales_cruce()
 						ui_editor.mostrar_panel_edicion_cruce(datos, datos_ramales)
 						ui_editor.mostrar_notificacion("Cruce seleccionado para editar.")
+						return
+					var rot_apuntada := controlador_carreteras.buscar_rotonda_cercana(_pos_impacto_terreno, 2.0)
+					if rot_apuntada != null:
+						controlador_carreteras.seleccionar_rotonda(rot_apuntada)
+						ui_editor.mostrar_notificacion("Rotonda seleccionada para editar sus salidas.")
 						return
 						
 				_guardar_snapshot_vias()

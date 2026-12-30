@@ -306,14 +306,21 @@ func _conectar_mallas_luces() -> void:
 	_direccionales = _coche.get_node_or_null("Luces/Direccionales") as Node3D
 
 	# Faros delanteros (awe.629 -> awe_629 en Godot glTF)
-	var m_faro := _buscar_malla_por_nombres(["awe_629", "awe.629"])
-	if m_faro:
-		_mat_faro_del = StandardMaterial3D.new()
-		_mat_faro_del.albedo_color = Color(0.92, 0.95, 1.0, 0.65)
-		_mat_faro_del.roughness = 0.08
-		_mat_faro_del.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_mat_faro_del.emission = Color(0.96, 0.98, 1.0)
-		m_faro.set_surface_override_material(0, _mat_faro_del)
+	# Si LucesDelanteras ya controla mallas_emision (luces_cono_faro.gd), no sobrescribir su material
+	var ld_gestiona_emision := false
+	if is_instance_valid(_luces_delanteras) and "mallas_emision" in _luces_delanteras:
+		var arr_em = _luces_delanteras.get("mallas_emision")
+		if arr_em is Array and not arr_em.is_empty():
+			ld_gestiona_emision = true
+	if not ld_gestiona_emision:
+		var m_faro := _buscar_malla_por_nombres(["awe_629", "awe.629"])
+		if m_faro:
+			_mat_faro_del = StandardMaterial3D.new()
+			_mat_faro_del.albedo_color = Color(0.92, 0.95, 1.0, 0.65)
+			_mat_faro_del.roughness = 0.08
+			_mat_faro_del.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_mat_faro_del.emission = Color(0.96, 0.98, 1.0)
+			m_faro.set_surface_override_material(0, _mat_faro_del)
 
 	# Luces de Stop traseras (awe.611 y awe.612)
 	var m_stop_izq := _buscar_malla_por_nombres(["awe_611", "awe.611"])

@@ -61,13 +61,24 @@ func _physics_process(delta: float) -> void:
 
 func calcular_ruta_inmediata(start_pos: Vector3, dest_pos: Vector3) -> PackedVector3Array:
 	var ruta := PackedVector3Array()
-	var world_3d := player.get_world_3d() if is_instance_valid(player) else get_world_3d()
-	if world_3d:
-		var map_rid := world_3d.navigation_map
-		if map_rid.is_valid():
-			ruta = NavigationServer3D.map_get_path(map_rid, start_pos, dest_pos, true)
+	# 1. Priorizar red vial real (TrafficNetworkManager3D) para seguir las curvas de las carreteras
+	var tree := get_tree()
+	if tree:
+		var tnm := tree.get_first_node_in_group("traffic_network_manager")
+		if tnm and tnm.has_method("find_route_points"):
+			ruta = tnm.call("find_route_points", start_pos, dest_pos)
+	# 2. Fallback a RoadPoints conectados
 	if ruta.size() < 2:
 		ruta = _calcular_ruta_por_carreteras(start_pos, dest_pos)
+	# 3. NavigationServer3D solo si devuelve un camino real (no línea recta de 2 puntos)
+	if ruta.size() < 2:
+		var world_3d := player.get_world_3d() if is_instance_valid(player) else get_world_3d()
+		if world_3d:
+			var map_rid := world_3d.navigation_map
+			if map_rid.is_valid():
+				var nav_path := NavigationServer3D.map_get_path(map_rid, start_pos, dest_pos, true)
+				if nav_path.size() > 2:
+					ruta = nav_path
 	if ruta.size() < 2:
 		ruta = PackedVector3Array([start_pos, dest_pos])
 	return ruta

@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://b5f0vr5pimljq"
-path="res://.godot/imported/talanquera_acceso_atlas_maquinaria_2k_normal.png-5475eedd1aee109d13f42841c02296cd.ctex"
+path.s3tc="res://.godot/imported/talanquera_acceso_atlas_maquinaria_2k_normal.png-5475eedd1aee109d13f42841c02296cd.s3tc.ctex"
+path.etc2="res://.godot/imported/talanquera_acceso_atlas_maquinaria_2k_normal.png-5475eedd1aee109d13f42841c02296cd.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "cb1f178d6838fb2968e19faaa786e17a"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://codigo/sistemas/logistica/edificios_patio/talanquera_acceso_atlas_maquinaria_2k_normal.png"
-dest_files=["res://.godot/imported/talanquera_acceso_atlas_maquinaria_2k_normal.png-5475eedd1aee109d13f42841c02296cd.ctex"]
+dest_files=["res://.godot/imported/talanquera_acceso_atlas_maquinaria_2k_normal.png-5475eedd1aee109d13f42841c02296cd.s3tc.ctex", "res://.godot/imported/talanquera_acceso_atlas_maquinaria_2k_normal.png-5475eedd1aee109d13f42841c02296cd.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/high_quality_mode=0
 compress/lossy_quality=0.7
@@ -42,5 +44,5 @@ process/premult_alpha=false
 process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
-process/size_limit=0
+process/size_limit=1024
 detect_3d/compress_to=1

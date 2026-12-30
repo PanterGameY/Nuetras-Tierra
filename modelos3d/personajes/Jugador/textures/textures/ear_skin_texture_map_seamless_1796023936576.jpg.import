@@ -3,15 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://b7f6lqvylvntf"
-valid=false
+path.s3tc="res://.godot/imported/ear_skin_texture_map_seamless_1796023936576.jpg-b9eb5fd5a5a72bba6975255387c4e8cd.s3tc.ctex"
+path.etc2="res://.godot/imported/ear_skin_texture_map_seamless_1796023936576.jpg-b9eb5fd5a5a72bba6975255387c4e8cd.etc2.ctex"
+metadata={
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
+}
 
 [deps]
 
 source_file="res://modelos3d/personajes/Jugador/textures/textures/ear_skin_texture_map_seamless_1796023936576.jpg"
+dest_files=["res://.godot/imported/ear_skin_texture_map_seamless_1796023936576.jpg-b9eb5fd5a5a72bba6975255387c4e8cd.s3tc.ctex", "res://.godot/imported/ear_skin_texture_map_seamless_1796023936576.jpg-b9eb5fd5a5a72bba6975255387c4e8cd.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/high_quality_mode=0
 compress/lossy_quality=0.7
@@ -20,7 +26,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=false
+mipmaps/generate=true
 mipmaps/limit=-1
 mipmaps/preserve_alpha_test_coverage=false
 mipmaps/alpha_test_threshold=0.5

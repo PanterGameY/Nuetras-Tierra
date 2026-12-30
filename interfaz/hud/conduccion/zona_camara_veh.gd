@@ -171,9 +171,15 @@ func _process(delta: float) -> void:
 		else:
 			_velocidad_inercia = Vector2.ZERO
 
+func _es_modo_pc() -> bool:
+	var sm := get_node_or_null("/root/SettingsManager")
+	return sm != null and bool(sm.get("modo_pc"))
+
 func _usar_solo_screen_touch(event: InputEvent) -> bool:
 	if event.device == InputEvent.DEVICE_ID_EMULATION:
 		return true
+	if _es_modo_pc():
+		return false
 	if DisplayServer.is_touchscreen_available():
 		return true
 	if ProjectSettings.get_setting("input_devices/pointing/emulate_touch_from_mouse", false):
@@ -186,7 +192,9 @@ func _usar_solo_screen_touch(event: InputEvent) -> bool:
 func _gui_input(event: InputEvent) -> void:
 	# ── MOUSE ────────────────────────────────────────────────
 	if event is InputEventMouseButton:
-		if event.button_index == MOUSE_BUTTON_LEFT:
+		var en_pc: bool = _es_modo_pc()
+		var es_boton_cam: bool = (event.button_index == MOUSE_BUTTON_LEFT) or (en_pc and event.button_index == MOUSE_BUTTON_RIGHT)
+		if es_boton_cam:
 			if _usar_solo_screen_touch(event):
 				return
 			if event.pressed:
@@ -196,7 +204,8 @@ func _gui_input(event: InputEvent) -> void:
 					_velocidad_inercia = Vector2.ZERO
 					_ultima_velocidad_arrastre = Vector2.ZERO
 					_ultimo_tiempo_drag = Time.get_ticks_msec()
-					_crear_efecto(event.position)
+					if not en_pc:
+						_crear_efecto(event.position)
 					get_viewport().set_input_as_handled()
 			else:
 				if mouse_presionado:
@@ -213,19 +222,22 @@ func _gui_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			var pos = event.global_position if "global_position" in event else event.position
 			if not _toque_sobre_control_vehiculo(pos, event):
-				emit_signal("camara_pinch", 25.0 * sensibilidad_pellizco)
+				var paso_zoom: float = 35.0 if en_pc else 25.0
+				emit_signal("camara_pinch", paso_zoom * sensibilidad_pellizco)
 				get_viewport().set_input_as_handled()
 
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			var pos = event.global_position if "global_position" in event else event.position
 			if not _toque_sobre_control_vehiculo(pos, event):
-				emit_signal("camara_pinch", -25.0 * sensibilidad_pellizco)
+				var paso_zoom: float = 35.0 if en_pc else 25.0
+				emit_signal("camara_pinch", -paso_zoom * sensibilidad_pellizco)
 				get_viewport().set_input_as_handled()
 
 	elif event is InputEventMouseMotion:
 		if _usar_solo_screen_touch(event):
 			return
-		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		var boton_activo: bool = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or (_es_modo_pc() and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))
+		if not boton_activo:
 			mouse_presionado = false
 
 		if mouse_presionado:

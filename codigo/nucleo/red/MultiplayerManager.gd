@@ -84,6 +84,8 @@ var _timer_handshake_cliente: Timer = null
 var _intentos_handshake: int = 0
 var _relay_veh_accum: float = 0.0
 var _remote_sync_targets: Dictionary = {} # node_name -> {pos, rot, lin_v, ang_v, t_recv, es_trailer}
+var _ultimos_flags_luces_veh: int = -1
+var _ultimos_flags_luces_vt: int = -1
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -174,6 +176,10 @@ func _physics_process(delta: float) -> void:
 		var dir_d := bool(veh.get("direccional_derecha")) if "direccional_derecha" in veh else false
 		var ang_d := float(veh.get("angulo_direccion_red")) if "angulo_direccion_red" in veh else 0.0
 		_rpc_relay_vehiculo.rpc_id(1, mi_id, veh.global_position, veh.global_rotation, lin_v, ang_v, activo_v, emerg_v, dir_i, dir_d, ang_d)
+		var flags_veh := _leer_flags_luces_locales(veh, emerg_v, dir_i, dir_d)
+		if flags_veh != _ultimos_flags_luces_veh:
+			_ultimos_flags_luces_veh = flags_veh
+			_rpc_relay_luces_vehiculo.rpc_id(1, mi_id, flags_veh, false)
 	var tr := _buscar_entidad("Trailer_" + str(mi_id))
 	if is_instance_valid(tr) and tr.is_multiplayer_authority():
 		var lin_t: Vector3 = (tr as RigidBody3D).linear_velocity if tr is RigidBody3D else Vector3.ZERO
@@ -189,6 +195,10 @@ func _physics_process(delta: float) -> void:
 		var dir_d_vt := bool(vt.get("direccional_derecha")) if "direccional_derecha" in vt else false
 		var ang_d_vt := float(vt.get("angulo_direccion_red")) if "angulo_direccion_red" in vt else 0.0
 		_rpc_relay_vehiculo_trabajo.rpc_id(1, mi_id, vt.global_position, vt.global_rotation, lin_vt, ang_vt, activo_vt, emerg_vt, dir_i_vt, dir_d_vt, ang_d_vt)
+		var flags_vt := _leer_flags_luces_locales(vt, emerg_vt, dir_i_vt, dir_d_vt)
+		if flags_vt != _ultimos_flags_luces_vt:
+			_ultimos_flags_luces_vt = flags_vt
+			_rpc_relay_luces_vehiculo.rpc_id(1, mi_id, flags_vt, true)
 
 func esta_peer_listo(peer_id: int) -> bool:
 	return _peers_spawneados.has(peer_id)
@@ -372,6 +382,83 @@ func _aplicar_estado_vehiculo_trabajo_remoto(peer_id: int, pos: Vector3, rot: Ve
 		veh.set("direccional_derecha", dir_d)
 	if "angulo_direccion_red" in veh:
 		veh.set("angulo_direccion_red", ang_d)
+
+
+func _leer_flags_luces_locales(veh: Node, emerg_v: bool, dir_i: bool, dir_d: bool) -> int:
+	var flags := 0
+	var faros := veh.get_node_or_null("Luces/Luces delanteras")
+	if is_instance_valid(faros) and "modo_luces" in faros:
+		flags |= (clampi(int(faros.get("modo_luces")), 0, 2) & 3)
+	var activo_v := bool(veh.get("activo")) if "activo" in veh else false
+	var iv := get_node_or_null("/root/InputVehiculo")
+	if activo_v and is_instance_valid(iv):
+		var freno_on := (float(iv.get("freno")) > 0.05) or (bool(iv.get("freno_mano")) if "freno_mano" in iv else false)
+		if freno_on:
+			flags |= 4
+		var rev_on := bool(iv.call("esta_en_reversa")) if iv.has_method("esta_en_reversa") else (int(iv.get("marcha_actual")) == 1)
+		if rev_on:
+			flags |= 8
+	if dir_i:
+		flags |= 16
+	if dir_d:
+		flags |= 32
+	if emerg_v:
+		flags |= 64
+	return flags
+
+
+@rpc("any_peer", "reliable")
+func _rpc_relay_luces_vehiculo(peer_id: int, flags: int, es_trabajo: bool) -> void:
+	if multiplayer.is_server():
+		var remitente := multiplayer.get_remote_sender_id()
+		var id_real := remitente if remitente > 0 else peer_id
+		var net := get_node_or_null("/root/Network")
+		if net and net.get("is_dedicated_vps") == true:
+			for p in obtener_peers_listos(id_real):
+				_rpc_relay_luces_vehiculo.rpc_id(p, id_real, flags, es_trabajo)
+		_aplicar_luces_vehiculo_remoto(id_real, flags, es_trabajo)
+		return
+	if peer_id == multiplayer.get_unique_id():
+		return
+	_aplicar_luces_vehiculo_remoto(peer_id, flags, es_trabajo)
+
+
+func _aplicar_luces_vehiculo_remoto(peer_id: int, flags: int, es_trabajo: bool) -> void:
+	var prefijo := "VehiculoTrabajo_" if es_trabajo else "Vehiculo_"
+	var veh := _buscar_entidad(prefijo + str(peer_id))
+	if not is_instance_valid(veh) or veh.is_multiplayer_authority():
+		return
+	var modo_faros := flags & 3
+	var freno_on := (flags & 4) != 0
+	var rev_on := (flags & 8) != 0
+	var dir_i := (flags & 16) != 0
+	var dir_d := (flags & 32) != 0
+	var emerg_v := (flags & 64) != 0
+
+	var faros := veh.get_node_or_null("Luces/Luces delanteras")
+	if is_instance_valid(faros):
+		if faros.has_method("aplicar_estado_red"):
+			faros.call("aplicar_estado_red", modo_faros)
+		elif faros.has_method("encender_luces"):
+			faros.call("encender_luces", modo_faros)
+
+	var stop := veh.get_node_or_null("Luces/LuzStop")
+	if is_instance_valid(stop):
+		if freno_on and stop.has_method("forzar_encendido"):
+			stop.call("forzar_encendido")
+		elif not freno_on and stop.has_method("forzar_apagado"):
+			stop.call("forzar_apagado")
+
+	var rev := veh.get_node_or_null("Luces/LuzReversa")
+	if is_instance_valid(rev):
+		if rev_on and rev.has_method("forzar_encendido"):
+			rev.call("forzar_encendido")
+		elif not rev_on and rev.has_method("forzar_apagado"):
+			rev.call("forzar_apagado")
+
+	var dirs := veh.get_node_or_null("Luces/Direccionales")
+	if is_instance_valid(dirs) and dirs.has_method("aplicar_estado_red"):
+		dirs.call("aplicar_estado_red", dir_i, dir_d, emerg_v)
 
 func _configurar_contenedores(raiz: Node) -> void:
 	_contenedor_jugadores = raiz.get_node_or_null("ContenedorJugadores") as Node3D

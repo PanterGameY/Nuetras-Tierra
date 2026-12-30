@@ -136,6 +136,20 @@ func toggle_emergencia() -> void:
     else:
         activar_direccionales()
 
+
+func aplicar_estado_red(izq: bool, der: bool, emerg: bool) -> void:
+    var obj_izq: bool = emerg or izq
+    var obj_der: bool = emerg or der
+    if obj_izq == parpadeando_izquierda and obj_der == parpadeando_derecha:
+        return
+    parpadeando_izquierda = obj_izq
+    parpadeando_derecha = obj_der
+    parpadeo_timer = 0.0
+    estado_izquierda = obj_izq
+    estado_derecha = obj_der
+    _set_lights(luces_izquierda, obj_izq)
+    _set_lights(luces_derecha, obj_der)
+
 # Modo estrobos: parpadeo rápido continuo para ambas
 func activar_estrobos() -> void:
     if not conductor_presente:

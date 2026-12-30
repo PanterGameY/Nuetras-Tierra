@@ -1165,6 +1165,7 @@ func _despachar_grua_a_bahia(idx_bahia: int) -> void:
 		if ps_c and is_instance_valid(cont_hold):
 			var c_inst := ps_c.instantiate() as Node3D
 			c_inst.position = Vector3(0, -2.591, 0)
+			_desactivar_colision_contenedor(c_inst)
 			cont_hold.add_child(c_inst)
 	)
 	_tween_grua.tween_property(rs, "position", pos_bahia + Vector3(5.8, 0.35, 0.0), 2.2).set_trans(Tween.TRANS_SINE)
@@ -1216,6 +1217,7 @@ func _on_bajar_contenedor_pressed() -> void:
 			cont_fijo.position = anchor.position if anchor else Vector3(0, 1.48, 0)
 			cont_fijo.set_meta("ruta_cont", ruta_cont)
 			cont_fijo.set_meta("asegurado_trailer", true)
+			_desactivar_colision_contenedor(cont_fijo)
 			_trailer_actual.add_child(cont_fijo)
 			_contenedores_en_trailer.append(cont_fijo)
 			_sincronizar_contenedores_trailer()
@@ -1434,6 +1436,7 @@ func _despachar_grua_descarga_auto() -> void:
 		if ps_c and is_instance_valid(cont_hold):
 			var c_inst := ps_c.instantiate() as Node3D
 			c_inst.position = Vector3(0, -2.591, 0)
+			_desactivar_colision_contenedor(c_inst)
 			cont_hold.add_child(c_inst)
 	)
 	tw.tween_property(rs, "position", destino_pila + Vector3(0, 0.35, 7.2), 2.0).set_trans(Tween.TRANS_SINE)
@@ -2020,4 +2023,19 @@ func _rpc_sync_contenedores_trailer(trailer_name: String, slots: Array) -> void:
 			var c_inst := (load(r_c) as PackedScene).instantiate() as Node3D
 			c_inst.name = "ContenedorSync_%d" % i
 			c_inst.position = s.get("pos", Vector3(0, 1.48, 0))
+			_desactivar_colision_contenedor(c_inst)
 			tr.add_child(c_inst)
+
+
+func _desactivar_colision_contenedor(cont: Node3D) -> void:
+	if not is_instance_valid(cont):
+		return
+	if cont is CollisionObject3D:
+		var co := cont as CollisionObject3D
+		co.collision_layer = 0
+		co.collision_mask = 0
+	for h in cont.get_children():
+		if h is CollisionShape3D:
+			(h as CollisionShape3D).disabled = true
+		elif h is Node3D:
+			_desactivar_colision_contenedor(h as Node3D)

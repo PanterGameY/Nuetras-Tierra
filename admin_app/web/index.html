@@ -19,15 +19,20 @@
 
   <title>Nuestra Tierra 2.0 — Admin</title>
   <link rel="manifest" href="manifest.json">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   <style>
     html, body {
       margin: 0;
       padding: 0;
       width: 100%;
       height: 100%;
-      background-color: #090b0e;
-      color: #e8edf2;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: #070a12;
+      color: #f5f7fa;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Plus Jakarta Sans", "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
       overflow: hidden;
     }
     #nt-loader {
@@ -37,23 +42,32 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 16px;
-      background: radial-gradient(circle at 50% 35%, rgba(224,173,71,0.12), #090b0e 65%);
+      gap: 18px;
+      background:
+        radial-gradient(circle at 20% 20%, rgba(56,165,255,0.20), transparent 45%),
+        radial-gradient(circle at 82% 78%, rgba(191,90,242,0.16), transparent 48%),
+        radial-gradient(circle at 50% 45%, rgba(255,184,77,0.10), transparent 55%),
+        #070a12;
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
       z-index: 9999;
-      transition: opacity 0.25s ease;
+      transition: opacity 0.3s ease;
     }
     .nt-badge {
-      width: 58px;
-      height: 58px;
-      border-radius: 14px;
-      background: linear-gradient(135deg, #e0ad47, #f3c969);
-      color: #0b0d10;
-      font-weight: 900;
+      width: 64px;
+      height: 64px;
+      border-radius: 18px;
+      background: linear-gradient(145deg, rgba(255,196,92,0.95), rgba(255,159,67,0.88));
+      border: 1px solid rgba(255,255,255,0.35);
+      color: #090b10;
+      font-family: "Plus Jakarta Sans", "Inter", sans-serif;
+      font-weight: 800;
       font-size: 24px;
+      letter-spacing: -0.5px;
       display: flex;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 0 28px rgba(224,173,71,0.35);
+      box-shadow: 0 12px 40px rgba(255,184,77,0.28), inset 0 1px 0 rgba(255,255,255,0.5);
     }
     .nt-spinner {
       width: 28px;

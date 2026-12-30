@@ -38,6 +38,13 @@ var arrastre_camara_habilitado: bool = false
 var _vel_inercia_pan: Vector3 = Vector3.ZERO
 var _vel_inercia_yaw: float = 0.0
 var vector_joystick: Vector2 = Vector2.ZERO
+var pc_velocidad_vuelo_mult: float = 1.0
+var _sm_cache: Node = null
+
+func _es_modo_pc() -> bool:
+	if not is_instance_valid(_sm_cache) and is_inside_tree():
+		_sm_cache = get_node_or_null("/root/SettingsManager")
+	return is_instance_valid(_sm_cache) and bool(_sm_cache.get("modo_pc"))
 
 func _ready() -> void:
 	_construir_jerarquia_camara()
@@ -119,8 +126,16 @@ func _procesar_teclado_pc(delta: float) -> void:
 	if foco is LineEdit or foco is TextEdit:
 		return
 
-	var vel_mult: float = 2.4 if Input.is_key_pressed(KEY_SHIFT) else 1.0
+	var en_pc: bool = _es_modo_pc()
+	var vel_mult: float = 1.0
+	if Input.is_key_pressed(KEY_SHIFT):
+		vel_mult = 2.5 if en_pc else 2.4
+	elif en_pc and Input.is_key_pressed(KEY_CTRL):
+		vel_mult = 0.35
+
 	var modo_vuelo: bool = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+	if en_pc:
+		vel_mult *= pc_velocidad_vuelo_mult
 
 	var dir_teclado := Vector2.ZERO
 	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
@@ -132,23 +147,26 @@ func _procesar_teclado_pc(delta: float) -> void:
 	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 		dir_teclado.x += 1.0
 
+	var escala_mov: float = _obtener_escala_velocidad() if en_pc else maxf(18.0, distancia_actual * 0.75)
+
 	if dir_teclado != Vector2.ZERO:
 		if modo_vuelo and _camara:
 			var fwd_3d: Vector3 = -_camara.global_transform.basis.z
 			var right_3d: Vector3 = _camara.global_transform.basis.x
-			var step: float = maxf(18.0, distancia_actual * 0.75) * velocidad_paneo * vel_mult * delta
+			var step: float = (escala_mov * 0.95 if en_pc else escala_mov) * velocidad_paneo * vel_mult * delta
 			objetivo += (right_3d * dir_teclado.x + fwd_3d * (-dir_teclado.y)).normalized() * step
 		else:
 			panear_direccion(dir_teclado.normalized() * vel_mult, delta)
 
-	if Input.is_key_pressed(KEY_E):
+	var paso_vert: float = (escala_mov * 0.65 if en_pc else maxf(12.0, distancia_actual * 0.45)) * vel_mult * delta
+	if Input.is_key_pressed(KEY_E) or (en_pc and modo_vuelo and Input.is_key_pressed(KEY_SPACE)):
 		if modo_vuelo:
-			objetivo.y += maxf(12.0, distancia_actual * 0.45) * vel_mult * delta
+			objetivo.y += paso_vert
 		else:
 			rotar_orbita(95.0 * delta)
-	elif Input.is_key_pressed(KEY_Q):
+	elif Input.is_key_pressed(KEY_Q) or (en_pc and modo_vuelo and Input.is_key_pressed(KEY_C)):
 		if modo_vuelo:
-			objetivo.y -= maxf(12.0, distancia_actual * 0.45) * vel_mult * delta
+			objetivo.y -= paso_vert
 		else:
 			rotar_orbita(-95.0 * delta)
 
@@ -351,7 +369,19 @@ func manejar_evento_pantalla(event: InputEvent) -> bool:
 	elif event is InputEventMouseButton:
 		if not event.pressed:
 			return false
+		var en_pc_mb: bool = _es_modo_pc()
+		# En modo PC, clic derecho + rueda ajusta velocidad de vuelo en vivo
+		if en_pc_mb and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+			if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+				pc_velocidad_vuelo_mult = clampf(pc_velocidad_vuelo_mult * 1.2, 0.25, 4.0)
+				return true
+			elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				pc_velocidad_vuelo_mult = clampf(pc_velocidad_vuelo_mult / 1.2, 0.25, 4.0)
+				return true
+
 		var paso_base: float = 0.94 if not Input.is_key_pressed(KEY_SHIFT) else 0.88
+		if en_pc_mb:
+			paso_base = 0.89 if not Input.is_key_pressed(KEY_SHIFT) else 0.80
 		var mult: float = clampf(event.factor, 0.25, 1.5) if event.factor > 0.0 else 1.0
 		var paso_zoom: float = pow(paso_base, mult)
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -361,6 +391,7 @@ func manejar_evento_pantalla(event: InputEvent) -> bool:
 			zoom(1.0 / paso_zoom)
 			return true
 	elif event is InputEventMouseMotion:
+		var en_pc_mm: bool = _es_modo_pc()
 		var orbitar_mouse: bool = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and Input.is_key_pressed(KEY_ALT))
 		var panear_mouse: bool = Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE)
 		if orbitar_mouse:
@@ -370,7 +401,7 @@ func manejar_evento_pantalla(event: InputEvent) -> bool:
 		elif panear_mouse and _camara:
 			var right_3d: Vector3 = _camara.global_transform.basis.x.normalized()
 			var up_3d: Vector3 = _camara.global_transform.basis.y.normalized()
-			var factor: float = maxf(0.015, distancia_actual * 0.00145)
+			var factor: float = (_obtener_escala_velocidad() / 780.0) if en_pc_mm else maxf(0.015, distancia_actual * 0.00145)
 			objetivo += (-right_3d * event.relative.x + up_3d * event.relative.y) * factor
 			return true
 

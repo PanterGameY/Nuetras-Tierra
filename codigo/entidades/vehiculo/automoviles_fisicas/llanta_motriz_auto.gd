@@ -190,19 +190,23 @@ func _aplicar_fuerzas_contacto(col_point: Vector3, col_normal: Vector3, f_normal
 	else:
 		freno_total = 8000.0 # Estacionado
 
-	if freno_total > 0.1 and absf(vel_forward) > 0.1:
+	if freno_total > 0.1:
 		var limite_freno = agarre_longitudinal * grip_multiplier * f_normal * 1.5
-		var f_aplic = minf(freno_total, limite_freno)
-		fuerza_traccion -= signf(vel_forward) * f_aplic
+		if absf(vel_forward) > 0.1:
+			var f_aplic = minf(freno_total, limite_freno)
+			fuerza_traccion -= signf(vel_forward) * f_aplic
+		else:
+			var f_hold = clampf(-vel_forward * respuesta_longitudinal_reposo * 3.5, -limite_freno, limite_freno)
+			fuerza_traccion += f_hold
 
 	# Resistencia rodadura
 	if absf(vel_forward) > 0.02:
 		var f_rod = -signf(vel_forward) * minf(absf(vel_forward) * resistencia_rodadura, agarre_longitudinal * grip_multiplier * f_normal)
 		fuerza_traccion += f_rod
 
-	# Fricción reposo longitudinal
+	# Fricción reposo longitudinal (no apagarla cuando el freno de mano está puesto)
 	var par_motor_final = par_motor
-	var sin_gas = absf(par_motor_final) < 0.1 and freno_total < 0.1
+	var sin_gas = absf(par_motor_final) < 0.1
 	if sin_gas and absf(vel_forward) < umbral_vel_reposo:
 		var f_rep_long = clampf(-vel_forward * respuesta_longitudinal_reposo, -agarre_longitudinal * grip_multiplier * f_normal, agarre_longitudinal * grip_multiplier * f_normal)
 		fuerza_traccion += f_rep_long

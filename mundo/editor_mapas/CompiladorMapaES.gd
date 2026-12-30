@@ -45,7 +45,7 @@ const TIPOS_LOTE := {
 	"mixto": 4
 }
 
-const TIPOS_TECHO_VALIDOS := ["plano", "dos_aguas", "cuatro_aguas"]
+const TIPOS_TECHO_VALIDOS := ["plano", "dos_aguas", "cuatro_aguas", "un_agua", "boveda", "diente_sierra"]
 
 ## IDs de modelo reales que entiende GeneradorModelosCiudad.gd (incluye alias).
 const MODELOS_VALIDOS := {
@@ -138,6 +138,7 @@ static func compilar_dict(codigo: String) -> Dictionary:
 	}
 
 	var puntos_via: Array = []
+	var islas_rotonda: Array = []
 	var rp_counter := 0
 	var vias_creadas := 0
 	var comandos_validos := 0
@@ -538,18 +539,50 @@ static func compilar_dict(codigo: String) -> Dictionary:
 					})
 				else:
 					errores.append("Línea %d: agua x y z radio [profundidad] [tipo]" % i)
+			"rotonda":
+				# rotonda x z radio salidas [carriles_anillo] [estilo_isla] [aceras] [rotacion_grados] [y]
+				if tokens.size() >= 5:
+					var rx := tokens[1].to_float()
+					var rz := tokens[2].to_float()
+					var rr := clampf(tokens[3].to_float(), 12.0, 50.0)
+					var rsal := clampi(tokens[4].to_int(), 3, 12)
+					var rcarr := clampi(tokens[5].to_int(), 1, 4) if tokens.size() >= 6 else 2
+					var rest := tokens[6].to_lower() if tokens.size() >= 7 else "cesped"
+					if not (rest in ["cesped", "concreto", "adoquin", "mini", "vacia"]):
+						avisos.append("Línea %d: estilo_isla '%s' no válido; se usó 'cesped'." % [i, rest])
+						rest = "cesped"
+					var race := (tokens[7].to_lower() in ["1", "true", "si", "sí", "aceras"]) if tokens.size() >= 8 else false
+					var rrot := tokens[8].to_float() if tokens.size() >= 9 else 0.0
+					var ry := tokens[9].to_float() if tokens.size() >= 10 else 0.0
+					var cfg_r := GeneradorRotondaProcedural.normalizar_config({
+						"radio_anillo": rr,
+						"num_salidas": rsal,
+						"carriles_anillo": rcarr,
+						"estilo_isla": rest,
+						"aceras": race,
+						"rotacion_y": deg_to_rad(rrot)
+					})
+					islas_rotonda.append({
+						"posicion": [rx, ry, rz],
+						"radio": float(cfg_r["radio_anillo"]),
+						"salidas": int(cfg_r["num_salidas"]),
+						"rotonda_id": "rot_es_%d" % (islas_rotonda.size() + 1),
+						"config": cfg_r
+					})
+				else:
+					errores.append("Línea %d: rotonda x z radio salidas [carriles_anillo] [estilo_isla] [aceras] [rotacion_grados] [y]" % i)
 			_:
 				errores.append("Línea %d: comando desconocido '%s'" % [i, cmd])
 
 		if errores.size() == errores_antes:
 			comandos_validos += 1
 
-	if not puntos_via.is_empty():
+	if not puntos_via.is_empty() or not islas_rotonda.is_empty():
 		mapa["carreteras"] = [{
 			"formato": 2,
 			"puntos": puntos_via,
 			"intersecciones": [],
-			"islas_rotonda": []
+			"islas_rotonda": islas_rotonda
 		}]
 
 	var total_objetos := (mapa["objetos"] as Array).size()
@@ -559,6 +592,7 @@ static func compilar_dict(codigo: String) -> Dictionary:
 	var resumen := {
 		"lineas": comandos_validos,
 		"vias": vias_creadas,
+		"rotondas": islas_rotonda.size(),
 		"objetos": total_objetos,
 		"lotes": (mapa["zonas_cs2"] as Array).size(),
 		"muros": (mapa["muros"] as Array).size(),

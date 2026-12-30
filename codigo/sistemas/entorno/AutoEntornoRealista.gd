@@ -98,7 +98,7 @@ func _evaluar_prop(mi: MeshInstance3D) -> void:
 	if _procesados.has(id):
 		return
 	var n: String = mi.name.to_lower()
-	if n.contains("sombra") or mi.get_node_or_null("SombraEntorno") != null:
+	if n.contains("sombra") or n.contains("tapa") or n.contains("placa") or n.contains("abrazadera") or n.contains("soporte") or n.contains("tornillo") or mi.get_node_or_null("SombraEntorno") != null:
 		return
 
 	var es_arbol := n.contains("arbol") or n.contains("tree") or n.contains("pino") or n.contains("palma")

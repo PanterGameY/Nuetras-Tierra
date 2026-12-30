@@ -332,10 +332,15 @@ func _aplicar_fuerzas_contacto(col_point: Vector3, col_normal: Vector3, f_normal
 	else:
 		freno_total = 0.0 if es_directriz else 42000.0
 
-	if freno_total > 0.1 and absf(vel_forward) > 0.06:
+	if freno_total > 0.1:
 		var limite_freno = agarre_longitudinal * grip_multiplier * f_normal * mult_pacha * 1.6 * factor_sat_carga
-		var f_aplic = minf(freno_total, limite_freno)
-		fuerza_traccion -= signf(vel_forward) * f_aplic
+		if absf(vel_forward) > 0.06:
+			var f_aplic = minf(freno_total, limite_freno)
+			fuerza_traccion -= signf(vel_forward) * f_aplic
+		else:
+			# Retención estática con freno de mano / estacionamiento (evita rodar en pendientes)
+			var f_hold = clampf(-vel_forward * respuesta_longitudinal_reposo * 3.5, -limite_freno, limite_freno)
+			fuerza_traccion += f_hold
 
 	if absf(vel_forward) > 0.02:
 		# Resistencia de rodadura física realista: deformación del neumático proporcional a carga (constante con velocidad)

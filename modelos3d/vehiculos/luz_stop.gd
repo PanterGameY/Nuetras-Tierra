@@ -28,6 +28,7 @@ extends Node3D
 
 var _encendidas: bool = false
 var _mallas_listas: bool = false
+var _forzar_estado: int = -1 # -1 = auto, 0 = off remoto/forzado, 1 = on remoto/forzado
 
 
 func _ready() -> void:
@@ -41,7 +42,11 @@ func _physics_process(_delta: float) -> void:
 		return
 
 	var frenando: bool = false
-	if conductor_presente:
+	if _forzar_estado == 1:
+		frenando = true
+	elif _forzar_estado == 0:
+		frenando = false
+	elif conductor_presente:
 		if is_instance_valid(InputVehiculo):
 			frenando = InputVehiculo.freno > umbral_freno or InputVehiculo.freno_mano
 
@@ -69,12 +74,16 @@ func _aplicar(encendido: bool) -> void:
 	_encendidas = encendido
 
 	for path in luces:
-		var nodo: Light3D = get_node_or_null(path) as Light3D
+		var nodo: Node3D = get_node_or_null(path) as Node3D
 		if nodo == null:
 			continue
-		var energia: float = energia_encendida if encendido else energia_apagada
-		nodo.light_energy = energia
-		nodo.visible = encendido or energia_apagada > 0.0
+		if nodo is Light3D:
+			var luz := nodo as Light3D
+			var energia: float = energia_encendida if encendido else energia_apagada
+			luz.light_energy = energia
+			luz.visible = encendido or energia_apagada > 0.0
+		else:
+			nodo.visible = encendido
 
 	if not _mallas_listas:
 		_hacer_materiales_unicos()
@@ -95,12 +104,19 @@ func _aplicar(encendido: bool) -> void:
 func set_conductor_presente(presente: bool) -> void:
 	conductor_presente = presente
 	if not conductor_presente:
+		_forzar_estado = -1
 		_aplicar(false)
 
 
 func forzar_encendido() -> void:
+	_forzar_estado = 1
 	_aplicar(true)
 
 
 func forzar_apagado() -> void:
+	_forzar_estado = 0
 	_aplicar(false)
+
+
+func modo_automatico() -> void:
+	_forzar_estado = -1

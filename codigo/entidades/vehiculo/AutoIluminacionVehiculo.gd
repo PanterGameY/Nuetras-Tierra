@@ -600,6 +600,9 @@ func _convertir_materiales_vehiculo(vehiculo: Node3D) -> void:
 				n.contains("sombra") or n.contains("vidrio") or n.contains("cristal")
 				or n.contains("parabrisas") or n.contains("ventana") or n.contains("glass")
 				or n.contains("luz_cono") or n.contains("espejo") or n.contains("retrovisor")
+				or n.contains("luz") or n.contains("luces") or n.contains("faro")
+				or n.contains("stop") or n.contains("dir_") or n.contains("direccional")
+				or n.contains("reversa") or n.contains("cocullo")
 			)
 			if not es_excluido and mi.mesh != null:
 				if mi.material_override is StandardMaterial3D:

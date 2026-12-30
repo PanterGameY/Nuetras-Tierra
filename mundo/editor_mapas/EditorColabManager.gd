@@ -861,9 +861,9 @@ func _procesar_mensaje(raw: String) -> void:
 					_chat_no_leidos += 1
 					colab_chat_no_leidos_cambiado.emit(_chat_no_leidos)
 				_refrescar_chat_colab_ui()
-		_refrescar_baneados_ui()
-		if is_instance_valid(_lbl_actividad) and not _actividad_reciente.is_empty():
-			_lbl_actividad.text = "\n".join(_actividad_reciente)
+			_refrescar_baneados_ui()
+			if is_instance_valid(_lbl_actividad) and not _actividad_reciente.is_empty():
+				_lbl_actividad.text = "\n".join(_actividad_reciente)
 
 		"collab_banned_list":
 			var bname := str(data.get("banned_name", ""))
@@ -885,10 +885,10 @@ func _procesar_mensaje(raw: String) -> void:
 			codigo_sala = ""
 			peers_conectados.clear()
 			_chat_mensajes.clear()
-	_chat_no_leidos = 0
-	colab_chat_no_leidos_cambiado.emit(0)
-	_limpiar_cursores_3d()
-	_actividad_reciente.clear()
+			_chat_no_leidos = 0
+			colab_chat_no_leidos_cambiado.emit(0)
+			_limpiar_cursores_3d()
+			_actividad_reciente.clear()
 			estado_colab_cambiado.emit(false, "", 0)
 			var motivo := str(data.get("reason", "La sala colaborativa fue cerrada."))
 			_notificar_editor(motivo)

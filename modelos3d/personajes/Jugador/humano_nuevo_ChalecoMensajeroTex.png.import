@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bn2sgwx0mh0h"
-path="res://.godot/imported/humano_nuevo_ChalecoMensajeroTex.png-940581ee8b571c79d2179f92d98551b7.ctex"
+path.s3tc="res://.godot/imported/humano_nuevo_ChalecoMensajeroTex.png-940581ee8b571c79d2179f92d98551b7.s3tc.ctex"
+path.etc2="res://.godot/imported/humano_nuevo_ChalecoMensajeroTex.png-940581ee8b571c79d2179f92d98551b7.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "040a00fdb0e6a6131623ea8431b77263"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://modelos3d/personajes/Jugador/humano_nuevo_ChalecoMensajeroTex.png"
-dest_files=["res://.godot/imported/humano_nuevo_ChalecoMensajeroTex.png-940581ee8b571c79d2179f92d98551b7.ctex"]
+dest_files=["res://.godot/imported/humano_nuevo_ChalecoMensajeroTex.png-940581ee8b571c79d2179f92d98551b7.s3tc.ctex", "res://.godot/imported/humano_nuevo_ChalecoMensajeroTex.png-940581ee8b571c79d2179f92d98551b7.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/high_quality_mode=0
 compress/lossy_quality=0.7

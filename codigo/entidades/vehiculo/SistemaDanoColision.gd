@@ -74,6 +74,8 @@ func _aplicar_next_pass_recursivo(raiz: Node) -> void:
 			# Excluir vidrios, luces, ruedas e interiores
 			var excluir := nom.contains("vidrio") or nom.contains("glass") or nom.contains("parabrisas") \
 				or nom.contains("ventana") or nom.contains("faro") or nom.contains("luz") \
+				or nom.contains("luces") or nom.contains("dir_") or nom.contains("direccional") \
+				or nom.contains("reversa") or nom.contains("cocullo") \
 				or nom.contains("stop") or nom.contains("llanta") or nom.contains("rueda") \
 				or nom.contains("wheel") or nom.contains("interior") or nom.contains("asiento") \
 				or nom.contains("tablero") or nom.contains("volante") or nom.contains("pedal") \

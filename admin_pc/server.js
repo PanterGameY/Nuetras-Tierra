@@ -121,7 +121,7 @@ const DEFAULT_RANKS = [
     level: 80,
     color: "#38bdf8",
     description: "Publica anuncios, atiende tickets, modera y gestiona moderadores y ayudantes.",
-    permissions: ["dashboard", "anuncios", "tickets", "discordsoporte", "comunidad", "jugadores", "webadmin", "medios", "staff"],
+    permissions: ["dashboard", "anuncios", "tickets", "comunidad", "jugadores", "liveops", "webadmin", "medios", "staff"],
   },
   {
     id: "moderador",
@@ -508,7 +508,7 @@ async function fetchSupabaseRecentProfiles() {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 4500);
   try {
-    const url = `${SUPABASE_URL}/rest/v1/perfiles?select=id,nombre,nivel,discord_usuario,proveedor,actualizado_en&order=actualizado_en.desc&limit=40`;
+    const url = `${SUPABASE_URL}/rest/v1/perfiles?select=id,nombre,nivel,discord_usuario,proveedor,avatar_url,actualizado_en&order=actualizado_en.desc&limit=200`;
     const res = await fetch(url, {
       headers: {
         apikey: SUPABASE_KEY,
@@ -524,6 +524,145 @@ async function fetchSupabaseRecentProfiles() {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+function pickValidAvatarUrl(...candidates) {
+  for (const raw of candidates) {
+    const u = String(raw || "").trim();
+    if (u.startsWith("http://") || u.startsWith("https://")) return u;
+  }
+  return "";
+}
+
+function normalizeLookupKey(val) {
+  return String(val || "").trim().toLowerCase().replace(/^@+/, "");
+}
+
+function extractDiscordIdFromAuthUser(au) {
+  if (!au) return "";
+  const meta = au.user_metadata || {};
+  const prov = String(au.app_metadata?.provider || "").toLowerCase();
+  if (prov === "discord" && meta.provider_id) return String(meta.provider_id).trim();
+  const ident = Array.isArray(au.identities)
+    ? au.identities.find((i) => String(i?.provider || "").toLowerCase() === "discord")
+    : null;
+  if (ident?.id) return String(ident.id).trim();
+  if (meta.provider_id && /^\d{15,22}$/.test(String(meta.provider_id))) return String(meta.provider_id).trim();
+  const sub = String(meta.sub || "").trim();
+  if (/^\d{15,22}$/.test(sub)) return sub;
+  return "";
+}
+
+let _avatarDirCache = { ts: 0, entries: [] };
+async function fetchAvatarDirectory(force = false) {
+  if (!force && Date.now() - _avatarDirCache.ts < 60_000 && _avatarDirCache.entries.length) {
+    return _avatarDirCache.entries;
+  }
+  try {
+    const [perfilesRes, conductoresRes, authRes] = await Promise.all([
+      supabaseReq("/perfiles?select=id,nombre,discord_usuario,avatar_url&limit=1000").catch(() => []),
+      getWebCollection("conductores").catch(() => []),
+      fetch(`${SUPABASE_URL}/auth/v1/admin/users?per_page=1000`, {
+        headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` },
+      }).then((r) => (r.ok ? r.json() : { users: [] })).catch(() => ({ users: [] })),
+    ]);
+
+    const entries = [];
+    for (const p of Array.isArray(perfilesRes) ? perfilesRes : []) {
+      const av = pickValidAvatarUrl(p?.avatar_url);
+      if (!av) continue;
+      entries.push({
+        avatar_url: av,
+        id: normalizeLookupKey(p?.id),
+        discord_id: "",
+        discord: normalizeLookupKey(p?.discord_usuario),
+        email: "",
+        name: normalizeLookupKey(p?.nombre),
+      });
+    }
+    for (const c of Array.isArray(conductoresRes) ? conductoresRes : []) {
+      const av = pickValidAvatarUrl(c?.avatar_url, c?.photoURL, c?.avatarUrl, c?.discordAvatarUrl, c?.avatarImg);
+      if (!av) continue;
+      const cid = String(c?.id || c?.uid || "");
+      const did = String(c?.discordId || c?.betaTesterDiscordId || (cid.startsWith("discord_") ? cid.slice(8) : "")).trim();
+      entries.push({
+        avatar_url: av,
+        id: normalizeLookupKey(cid),
+        discord_id: normalizeLookupKey(did),
+        discord: normalizeLookupKey(c?.discordUsername || c?.betaTesterDiscordUsername || c?.username),
+        email: normalizeLookupKey(c?.email || c?.betaTesterEmail),
+        name: normalizeLookupKey(c?.displayName || c?.nombre_usuario || c?.discordDisplayName || c?.betaTesterDiscordGlobalName),
+      });
+    }
+    for (const au of Array.isArray(authRes?.users) ? authRes.users : []) {
+      const meta = au?.user_metadata || {};
+      const av = pickValidAvatarUrl(meta.avatar_url, meta.picture);
+      if (!av) continue;
+      entries.push({
+        avatar_url: av,
+        id: normalizeLookupKey(au?.id),
+        discord_id: normalizeLookupKey(extractDiscordIdFromAuthUser(au)),
+        discord: normalizeLookupKey(meta.user_name || meta.preferred_username),
+        email: normalizeLookupKey(au?.email),
+        name: normalizeLookupKey(meta.full_name || meta.name || meta.global_name),
+      });
+    }
+    _avatarDirCache = { ts: Date.now(), entries };
+    return entries;
+  } catch {
+    return _avatarDirCache.entries || [];
+  }
+}
+
+function resolveAvatarFromProfiles(profileList, { id = "", discordId = "", discord = "", email = "", name = "", existing = "" } = {}) {
+  const ex = pickValidAvatarUrl(existing);
+  if (ex) return ex;
+  if (!Array.isArray(profileList) || !profileList.length) return "";
+  const pid = normalizeLookupKey(id);
+  const pdid = normalizeLookupKey(discordId);
+  const pdiscord = normalizeLookupKey(discord);
+  const pemail = normalizeLookupKey(email);
+  const pname = normalizeLookupKey(name);
+  const generic = new Set(["conductor", "usuario discord", "usuario web", "discord reporte", "usuario", ""]);
+
+  // 1) Coincidencia exacta por ID, discord_id o correo
+  let match = profileList.find((pr) => {
+    const av = pickValidAvatarUrl(pr?.avatar_url);
+    if (!av) return false;
+    if (pid && normalizeLookupKey(pr?.id) === pid) return true;
+    if (pdid && normalizeLookupKey(pr?.discord_id) === pdid) return true;
+    if (pemail && normalizeLookupKey(pr?.email) === pemail) return true;
+    return false;
+  });
+  if (match) return pickValidAvatarUrl(match.avatar_url);
+
+  // 2) Coincidencia exacta por usuario Discord o nombre no genérico
+  match = profileList.find((pr) => {
+    const av = pickValidAvatarUrl(pr?.avatar_url);
+    if (!av) return false;
+    const prDiscord = normalizeLookupKey(pr?.discord || pr?.discord_usuario);
+    const prName = normalizeLookupKey(pr?.name || pr?.nombre);
+    if (pdiscord && !generic.has(pdiscord) && (prDiscord === pdiscord || prName === pdiscord)) return true;
+    if (pname && !generic.has(pname) && (prName === pname || prDiscord === pname)) return true;
+    return false;
+  });
+  if (match) return pickValidAvatarUrl(match.avatar_url);
+
+  // 3) Fallback para nombres de canal Discord tipo "ticket-usuario" / "soporte-usuario"
+  if (pname && !generic.has(pname) && pname.includes("-")) {
+    const cleanSuffix = pname.replace(/^(ticket|soporte|asistente|reporte|ayuda|compra|pago|bug)-+/i, "").trim();
+    if (cleanSuffix.length >= 3) {
+      match = profileList.find((pr) => {
+        const av = pickValidAvatarUrl(pr?.avatar_url);
+        if (!av) return false;
+        const prDiscord = normalizeLookupKey(pr?.discord || pr?.discord_usuario);
+        const prName = normalizeLookupKey(pr?.name || pr?.nombre);
+        return (prDiscord && prDiscord === cleanSuffix) || (prName && prName === cleanSuffix);
+      });
+      if (match) return pickValidAvatarUrl(match.avatar_url);
+    }
+  }
+  return "";
 }
 
 async function remoteRequest(pathname, options = {}) {
@@ -840,6 +979,7 @@ const server = http.createServer(async (req, res) => {
         const adminStatus = await remoteRequest("/admin/status");
         const publicOnline = adminStatus.ok ? null : await remoteRequest("/online");
         const supaProfiles = hasPerm(me, "comunidad") ? await fetchSupabaseRecentProfiles() : { ok: false, profiles: [] };
+        const avatarDir = hasPerm(me, "comunidad") ? await fetchAvatarDirectory() : [];
         let syncedTickets = 0;
 
         if (hasPerm(me, "tickets")) {
@@ -867,7 +1007,18 @@ const server = http.createServer(async (req, res) => {
           !liveData && publicOnline && publicOnline.ok && Array.isArray(publicOnline.data?.players)
             ? publicOnline.data.players
             : [];
-        const onlinePlayers = liveData ? (liveData.online_players || []) : fallbackPlayers;
+        const rawOnlinePlayers = liveData ? (liveData.online_players || []) : fallbackPlayers;
+        const onlinePlayers = rawOnlinePlayers.map((p) => {
+          const av = resolveAvatarFromProfiles(avatarDir, {
+            id: p?.id,
+            discordId: p?.discord_id,
+            discord: p?.discord,
+            email: p?.email,
+            name: p?.name,
+            existing: p?.avatar_url,
+          });
+          return av && av !== p?.avatar_url ? { ...p, avatar_url: av } : p;
+        });
 
         return sendJson(res, 200, {
           ok: true,
@@ -1304,16 +1455,118 @@ const server = http.createServer(async (req, res) => {
           getWebCollection("videos").catch(() => []),
         ]);
         const perfilesById = new Map();
+        const keyToCanonicalId = new Map();
+        const registerKeys = (canonicalId, rec) => {
+          keyToCanonicalId.set(`id:${normalizeLookupKey(canonicalId)}`, canonicalId);
+          const did = normalizeLookupKey(rec.discord_id);
+          if (did) keyToCanonicalId.set(`did:${did}`, canonicalId);
+          const em = normalizeLookupKey(rec.correo || rec.email);
+          if (em) keyToCanonicalId.set(`em:${em}`, canonicalId);
+          const du = normalizeLookupKey(rec.discord_usuario);
+          if (du && du !== "conductor" && du !== "usuario") keyToCanonicalId.set(`du:${du}`, canonicalId);
+        };
+        const findCanonicalId = (rec, fallbackId) => {
+          const checks = [
+            fallbackId ? `id:${normalizeLookupKey(fallbackId)}` : "",
+            rec.discord_id ? `did:${normalizeLookupKey(rec.discord_id)}` : "",
+            (rec.correo || rec.email) ? `em:${normalizeLookupKey(rec.correo || rec.email)}` : "",
+            rec.discord_usuario && normalizeLookupKey(rec.discord_usuario) !== "conductor"
+              ? `du:${normalizeLookupKey(rec.discord_usuario)}`
+              : "",
+          ];
+          for (const k of checks) {
+            if (k && keyToCanonicalId.has(k)) return keyToCanonicalId.get(k);
+          }
+          return null;
+        };
+
+        const toMs = (v) => {
+          if (!v) return 0;
+          if (typeof v === "number") return Number.isFinite(v) ? (v > 1e12 ? v : v * 1000) : 0;
+          const n = Number(v);
+          if (Number.isFinite(n) && n > 1e9) return n > 1e12 ? n : n * 1000;
+          const parsed = Date.parse(String(v));
+          return Number.isFinite(parsed) ? parsed : 0;
+        };
+        const latestIso = (...vals) => {
+          let best = 0;
+          for (const v of vals) {
+            const ms = toMs(v);
+            if (ms > best) best = ms;
+          }
+          return best ? new Date(best).toISOString() : "";
+        };
+
+        // 1) Base principal: perfiles del juego (UUID de Supabase)
+        for (const p of Array.isArray(perfilesRaw) ? perfilesRaw : []) {
+          if (!p || !p.id) continue;
+          const pid = String(p.id);
+          const rec = {
+            ...p,
+            id: pid,
+            _in_perfiles: true,
+            avatar_url: pickValidAvatarUrl(p.avatar_url),
+            ultima_conexion: latestIso(p.actualizado_en, p.ultimo_acceso, p.ultima_conexion),
+          };
+          perfilesById.set(pid, rec);
+          registerKeys(pid, rec);
+        }
+
+        // 2) Enriquecer con auth.users (garantiza correo, discord_id y avatar_url 100%)
+        for (const au of authData?.users || []) {
+          const uid = String(au.id);
+          const meta = au.user_metadata || {};
+          const auAvatar = pickValidAvatarUrl(meta.avatar_url, meta.picture);
+          const auDiscordId = extractDiscordIdFromAuthUser(au);
+          const auDiscordUser = meta.user_name || meta.preferred_username || "";
+          const auEmail = au.email || "";
+          const existing = perfilesById.get(uid);
+          if (!existing) {
+            const rec = {
+              id: uid,
+              nombre: meta.full_name || meta.name || meta.user_name || (auEmail ? auEmail.split("@")[0] : "Usuario"),
+              correo: auEmail,
+              discord_usuario: auDiscordUser,
+              discord_id: auDiscordId,
+              avatar_url: auAvatar,
+              proveedor: au.app_metadata?.provider || "email",
+              monedas: 0,
+              esmeraldas: 0,
+              nivel: 0,
+              experiencia: 0,
+              role: "usuario",
+              pase_elite_activo: false,
+              vehiculos_comprados: {},
+              mapas_comprados: [],
+              licencias: {},
+              web_data: {},
+              creado_en: au.created_at,
+              ultima_conexion: latestIso(au.last_sign_in_at, au.updated_at, au.created_at),
+            };
+            perfilesById.set(uid, rec);
+            registerKeys(uid, rec);
+          } else {
+            if (!existing.correo && auEmail) existing.correo = auEmail;
+            if (!existing.discord_id && auDiscordId) existing.discord_id = auDiscordId;
+            if (!existing.discord_usuario && auDiscordUser) existing.discord_usuario = auDiscordUser;
+            if (!pickValidAvatarUrl(existing.avatar_url) && auAvatar) existing.avatar_url = auAvatar;
+            existing.ultima_conexion = latestIso(existing.ultima_conexion, au.last_sign_in_at, au.updated_at);
+            registerKeys(uid, existing);
+          }
+        }
+
+        // 3) Fusionar conductores web/legacy sin duplicar jugadores existentes
         for (const c of Array.isArray(conductoresRaw) ? conductoresRaw : []) {
           const cid = String(c.id || c.uid || "");
           if (!cid) continue;
-          perfilesById.set(cid, {
+          const mapped = {
             id: cid,
             _in_conductores: true,
             nombre: c.displayName || c.nombre_usuario || c.username || c.discordUsername || cid,
             correo: c.email || c.betaTesterEmail || "",
-            discord_usuario: c.discordUsername || c.username || "",
+            discord_usuario: c.discordUsername || c.betaTesterDiscordUsername || c.username || "",
             discord_id: c.discordId || c.betaTesterDiscordId || (cid.startsWith("discord_") ? cid.slice(8) : ""),
+            avatar_url: pickValidAvatarUrl(c.avatar_url, c.photoURL, c.avatarUrl, c.discordAvatarUrl, c.avatarImg),
             proveedor: c.betaTesterProveedor || "discord",
             monedas: Number(c.coins ?? c.monedas ?? 0),
             esmeraldas: Number(c.emeralds ?? c.esmeraldas ?? 0),
@@ -1332,39 +1585,30 @@ const server = http.createServer(async (req, res) => {
             licencias: c.licencias || c.licenses || {},
             web_data: c.web_data || { items: c.items || [] },
             creado_en: c.createdAt || c._creado_en || c.updatedAt,
-          });
-        }
-        for (const p of Array.isArray(perfilesRaw) ? perfilesRaw : []) {
-          if (!p || !p.id) continue;
-          const pid = String(p.id);
-          const prev = perfilesById.get(pid) || {};
-          perfilesById.set(pid, { ...prev, ...p, _in_perfiles: true });
-        }
-        for (const au of authData?.users || []) {
-          const uid = String(au.id);
-          const existing = perfilesById.get(uid);
-          if (!existing) {
-            const meta = au.user_metadata || {};
-            perfilesById.set(uid, {
-              id: uid,
-              nombre: meta.full_name || meta.name || meta.user_name || (au.email ? au.email.split("@")[0] : "Usuario"),
-              correo: au.email || "",
-              discord_usuario: meta.user_name || meta.preferred_username || "",
-              proveedor: au.app_metadata?.provider || "email",
-              monedas: 0,
-              esmeraldas: 0,
-              nivel: 0,
-              experiencia: 0,
-              role: "usuario",
-              pase_elite_activo: false,
-              vehiculos_comprados: {},
-              mapas_comprados: [],
-              licencias: {},
-              web_data: {},
-              creado_en: au.created_at,
-            });
-          } else if (!existing.correo && au.email) {
-            existing.correo = au.email;
+            ultima_conexion: latestIso(c.lastLoginAt, c.updatedAt, c._actualizado_en, c.createdAt),
+          };
+
+          const existingKey = findCanonicalId(mapped, cid);
+          if (existingKey && perfilesById.has(existingKey)) {
+            const ex = perfilesById.get(existingKey);
+            ex._in_conductores = true;
+            if (!ex.correo && mapped.correo) ex.correo = mapped.correo;
+            if (!ex.discord_id && mapped.discord_id) ex.discord_id = mapped.discord_id;
+            if (!ex.discord_usuario && mapped.discord_usuario) ex.discord_usuario = mapped.discord_usuario;
+            if (!pickValidAvatarUrl(ex.avatar_url) && mapped.avatar_url) ex.avatar_url = mapped.avatar_url;
+            ex.ultima_conexion = latestIso(ex.ultima_conexion, mapped.ultima_conexion);
+            if (!ex.beta_tester_status && mapped.beta_tester_status) ex.beta_tester_status = mapped.beta_tester_status;
+            if (!ex.beta_tester_request && mapped.beta_tester_request) ex.beta_tester_request = mapped.beta_tester_request;
+            if (!ex.beta_tester_device && mapped.beta_tester_device) ex.beta_tester_device = mapped.beta_tester_device;
+            if (!ex.beta_tester_ram && mapped.beta_tester_ram) ex.beta_tester_ram = mapped.beta_tester_ram;
+            if (!ex.beta_tester_why && mapped.beta_tester_why) ex.beta_tester_why = mapped.beta_tester_why;
+            if (!ex.beta_tester_ts && mapped.beta_tester_ts) ex.beta_tester_ts = mapped.beta_tester_ts;
+            if ((!ex.role || ex.role === "usuario") && mapped.role && mapped.role !== "usuario") ex.role = mapped.role;
+            if (!ex.pase_elite_activo && mapped.pase_elite_activo) ex.pase_elite_activo = true;
+            registerKeys(existingKey, ex);
+          } else {
+            perfilesById.set(cid, mapped);
+            registerKeys(cid, mapped);
           }
         }
         const perfiles = Array.from(perfilesById.values());
@@ -1705,11 +1949,12 @@ const server = http.createServer(async (req, res) => {
 
       if (pathname === "/api/tickets/unified" && req.method === "GET") {
         if (!requirePerm("tickets")) return;
-        const [remoteTicketsRes, webTickets, channels, threadsData] = await Promise.all([
+        const [remoteTicketsRes, webTickets, channels, threadsData, ticketProfiles] = await Promise.all([
           remoteRequest("/admin/tickets").catch(() => ({ ok: false })),
           getWebCollection("soporte_tickets").catch(() => []),
           DISCORD_BOT_TOKEN ? discordApi(`/guilds/${DISCORD_GUILD_ID}/channels`).catch(() => []) : [],
           DISCORD_BOT_TOKEN ? discordApi(`/guilds/${DISCORD_GUILD_ID}/threads/active`).catch(() => ({ threads: [] })) : { threads: [] },
+          fetchAvatarDirectory().catch(() => []),
         ]);
 
         if (remoteTicketsRes.ok && remoteTicketsRes.data && Array.isArray(remoteTicketsRes.data.tickets)) {
@@ -1742,6 +1987,14 @@ const server = http.createServer(async (req, res) => {
             category: t.category || "Soporte",
             subject: t.category || "Soporte In-Game",
             player_name: t.player_name || "Conductor",
+            avatar_url: resolveAvatarFromProfiles(ticketProfiles, {
+              id: t.player_id || t.user_id,
+              discordId: t.discord_id,
+              discord: t.discord || t.discord_username,
+              email: t.email,
+              name: t.player_name,
+              existing: t.avatar_url,
+            }),
             status: t.status || "abierto",
             assigned_to: t.assigned_to || "",
             updated_at: Number(t.updated_at || t.created_at || Date.now()),
@@ -1761,6 +2014,14 @@ const server = http.createServer(async (req, res) => {
             category: dt.category || "Discord",
             subject: dt.subject || dt.category || "Ticket Discord",
             player_name: dt.player_name || "Usuario Discord",
+            avatar_url: resolveAvatarFromProfiles(ticketProfiles, {
+              id: dt.user_id,
+              discordId: dt.discord_id,
+              discord: dt.discord || dt.player_name,
+              email: dt.email,
+              name: dt.player_name,
+              existing: dt.avatar_url,
+            }),
             status: dt.status || "abierto",
             assigned_to: dt.assigned_to || "",
             updated_at: Number(dt.updated_at || dt.created_at || Date.now()),
@@ -1780,6 +2041,10 @@ const server = http.createServer(async (req, res) => {
               category: c.parent_id === "1487700686819823747" ? "Soporte In-Game" : "Asistente Virtual",
               subject: `#${c.name}`,
               player_name: c.name,
+              avatar_url: resolveAvatarFromProfiles(ticketProfiles, {
+                discord: c.name,
+                name: c.name,
+              }),
               status: "abierto",
               updated_at: Date.now() - 1000,
               messages: null,
@@ -1824,6 +2089,12 @@ const server = http.createServer(async (req, res) => {
             category: wt.categoria || "Web",
             subject: wt.asunto || wt.titulo || "Ticket Web",
             player_name: wt.usuarioNombre || wt.correo || wt.usuarioId || "Usuario Web",
+            avatar_url: resolveAvatarFromProfiles(ticketProfiles, {
+              id: wt.usuarioId,
+              email: wt.correo || wt.email,
+              name: wt.usuarioNombre,
+              existing: wt.avatar_url || wt.usuarioAvatar,
+            }),
             status: wt.estado || "abierto",
             assigned_to: wt.asignadoA || "",
             updated_at: Date.parse(wt.actualizado_en || wt._actualizado_en || wt._creado_en || "") || Date.now(),

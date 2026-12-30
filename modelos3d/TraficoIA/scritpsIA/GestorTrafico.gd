@@ -315,6 +315,19 @@ func _tangente_en(camino: Path3D, despl: float, long: float) -> Vector2:
 	return t.normalized() if t.length() > 0.0001 else Vector2(0.0, -1.0)
 
 
+func _es_rotonda(cam: Path3D) -> bool:
+	if not is_instance_valid(cam) or cam.curve == null:
+		return false
+	if bool(cam.get_meta("es_rotonda_editor", false)):
+		return true
+	var c_len := cam.curve.get_baked_length()
+	if c_len < 10.0 or c_len >= 400.0:
+		return false
+	var pt_ini := cam.to_global(cam.curve.sample_baked(0.0))
+	var pt_end := cam.to_global(cam.curve.sample_baked(c_len))
+	return pt_ini.distance_to(pt_end) < 15.0
+
+
 # ── Generación y Poblado Inteligente por Caminos ──────────────────────────────
 func _poblar_inicial() -> void:
 	if _caminos.is_empty():
@@ -323,7 +336,11 @@ func _poblar_inicial() -> void:
 	var reserva := 2
 	var caminos_candidatos := _obtener_caminos_cercanos_a_jugador(distancia_spawn * 1.5)
 	if caminos_candidatos.is_empty():
-		caminos_candidatos = _caminos
+		for c in _caminos:
+			if is_instance_valid(c) and not _es_rotonda(c):
+				caminos_candidatos.append(c)
+	if caminos_candidatos.is_empty():
+		return
 
 	for camino in caminos_candidatos:
 		if _inactivos.size() <= reserva:
@@ -345,10 +362,14 @@ func _revisar_spawn() -> void:
 
 	var caminos_candidatos := _obtener_caminos_cercanos_a_jugador(distancia_spawn * 1.3)
 	if caminos_candidatos.is_empty():
-		caminos_candidatos = _caminos
+		for c in _caminos:
+			if is_instance_valid(c) and not _es_rotonda(c):
+				caminos_candidatos.append(c)
+	if caminos_candidatos.is_empty():
+		return
 
 	var camino_elegido: Path3D = caminos_candidatos.pick_random()
-	if camino_elegido == null or camino_elegido.curve == null:
+	if camino_elegido == null or camino_elegido.curve == null or _es_rotonda(camino_elegido):
 		return
 
 	var longitud := camino_elegido.curve.get_baked_length()
@@ -364,7 +385,7 @@ func _obtener_caminos_cercanos_a_jugador(radio_max: float) -> Array[Path3D]:
 	var centro := _objetivo.global_position if is_instance_valid(_objetivo) else global_position
 
 	for c in _caminos:
-		if not is_instance_valid(c) or c.curve == null:
+		if not is_instance_valid(c) or c.curve == null or _es_rotonda(c):
 			continue
 		var pos_local := c.to_local(centro)
 		var prog := c.curve.get_closest_offset(pos_local)
@@ -467,8 +488,8 @@ func _tratar_salida_carril(idx: int, camino_actual: Path3D, pf: PathFollow3D, _s
 			pf.progress = 0.0
 			return
 
-	# Si es una vía cerrada con bucle activo
-	if pista_en_bucle:
+	# Si es una rotonda o vía cerrada con bucle activo: jamás devolver al pool
+	if pista_en_bucle or _es_rotonda(camino_actual):
 		pf.progress = 0.0
 		return
 
@@ -486,6 +507,10 @@ func _revisar_despawn() -> void:
 
 	for idx in _activos:
 		var vehiculo := _pool[idx]
+		var cam_actual := _path_follows[idx].get_parent() as Path3D
+		if _es_rotonda(cam_actual):
+			siguen_activos.append(idx)
+			continue
 		var dist := pos_jugador.distance_to(vehiculo.global_position)
 		var debe_despawn := (dist > distancia_despawn_maxima)
 

@@ -251,11 +251,27 @@ func _physics_process(delta: float) -> void:
 	_actualizar_plumillas(delta)
 	_actualizar_compuertas(delta)
 	if not activo:
+		if ruedas_suelo >= 2 and not get_meta("en_remolque_grua", false) and linear_velocity.length() < 0.45:
+			linear_velocity.x = move_toward(linear_velocity.x, 0.0, delta * 8.0)
+			linear_velocity.z = move_toward(linear_velocity.z, 0.0, delta * 8.0)
+			angular_velocity = angular_velocity.move_toward(Vector3.ZERO, delta * 8.0)
+			if linear_velocity.length() < 0.04:
+				linear_velocity = Vector3.ZERO
+				angular_velocity = Vector3.ZERO
 		return
 
 	var iv_sync := _get_iv()
 	if iv_sync:
 		motor_encendido_vehiculo = (iv_sync.get("motor_encendido") == true)
+		var fm_on: bool = iv_sync.get("freno_mano") == true
+		var gas_in: float = float(iv_sync.get("acelerar")) if iv_sync.get("acelerar") != null else 0.0
+		if fm_on and gas_in < 0.05 and ruedas_suelo >= 2 and not get_meta("en_remolque_grua", false) and linear_velocity.length() < 0.40:
+			linear_velocity.x = move_toward(linear_velocity.x, 0.0, delta * 8.0)
+			linear_velocity.z = move_toward(linear_velocity.z, 0.0, delta * 8.0)
+			angular_velocity = angular_velocity.move_toward(Vector3.ZERO, delta * 8.0)
+			if linear_velocity.length() < 0.04:
+				linear_velocity = Vector3.ZERO
+				angular_velocity = Vector3.ZERO
 
 	# Estabilización anti-vuelco (Antiroll) solo en conducción normal (sin enderezar vehículos volcados)
 	var factor_apoyo_obj: float = clampf(float(ruedas_suelo - 1) / 2.0, 0.0, 1.0)

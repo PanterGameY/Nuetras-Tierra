@@ -1100,6 +1100,12 @@ func _activar_luces(presente: bool) -> void:
 	var dir_node: Node = get_node_or_null("Luces/Direccionales")
 	if is_instance_valid(dir_node) and dir_node.has_method("set_conductor_presente"):
 		dir_node.set_conductor_presente(presente)
+	var rev_node: Node = get_node_or_null("Luces/LuzReversa")
+	if is_instance_valid(rev_node) and rev_node.has_method("set_conductor_presente"):
+		rev_node.set_conductor_presente(presente)
+	var del_node: Node = get_node_or_null("Luces/LucesDelanteras")
+	if is_instance_valid(del_node) and del_node.has_method("set_conductor_presente"):
+		del_node.set_conductor_presente(presente)
 
 func _conectar_senales_ui() -> void:
 	if not is_instance_valid(ui_vehiculo):

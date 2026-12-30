@@ -77,6 +77,13 @@ signal rotar_objeto_solicitado()
 signal snap_cuadricula_alternado(activo: bool)
 signal terminar_tramo_via_solicitado()
 signal rotonda_salidas_cambiada(salidas: int)
+signal rotonda_config_cambiada(config: Dictionary)
+signal rotonda_seleccionada_editar(nuevo_cfg: Dictionary)
+signal rotonda_seleccionada_eliminar()
+signal rotonda_seleccionada_cerrar()
+signal cruce_proc_editar(nuevo_cfg: Dictionary)
+signal cruce_proc_eliminar()
+signal cruce_proc_cerrar()
 signal seguir_carretera_desde_punto_solicitado()
 signal confirmar_union_via_solicitado()
 signal seleccionar_tramo_desde_punto_solicitado()
@@ -328,6 +335,19 @@ var _fuente_moderniz: Font = null
 var _categoria_activa: String = "terreno"
 var _subherramienta_activa: String = "elevar"
 var _rotonda_salidas_activa: int = 4
+var _rotonda_carriles_activa: int = 2
+var _rotonda_estilo_isla_activo: String = "cesped"
+var _rotonda_isletas_activa: bool = true
+var _rotonda_cebras_activa: bool = true
+var _rotonda_rotacion_activa: float = 0.0
+var _panel_editar_rotonda: PanelContainer = null
+var _rotonda_edit_cfg: Dictionary = {}
+var _rotonda_edit_salida_idx: int = 0
+var _rotonda_edit_tab: String = "salidas"
+var _panel_editar_cruce_proc: PanelContainer = null
+var _cruce_proc_edit_cfg: Dictionary = {}
+var _cruce_proc_edit_ramal_idx: int = 0
+var _cruce_proc_edit_tab: String = "ramales"
 var _seccion_vias_library: String = "vias"
 var _btn_flotante_rotonda: Button = null
 var _btn_flotante_conectar: Button = null
@@ -585,6 +605,70 @@ func _construir_interfaz_completa() -> void:
 	_construir_popup_sistema(_contenedor_raiz)
 	_construir_panel_config_editor(_contenedor_raiz)
 	_construir_toast_flotante(_contenedor_raiz)
+	_construir_barra_atajos_pc(_contenedor_raiz)
+
+var _barra_atajos_pc_editor: PanelContainer = null
+
+func _construir_barra_atajos_pc(padre: Control) -> void:
+	var panel := PanelContainer.new()
+	panel.name = "BarraAtajosPCEditor"
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.anchor_left = 0.0
+	panel.anchor_right = 0.0
+	panel.anchor_top = 0.0
+	panel.anchor_bottom = 0.0
+	panel.grow_horizontal = Control.GROW_DIRECTION_END
+	panel.offset_left = 18.0
+	panel.offset_top = 18.0
+	panel.offset_bottom = 52.0
+
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.06, 0.07, 0.08, 0.84)
+	style.border_color = Color(0.78, 0.81, 0.85, 0.22)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(8)
+	style.content_margin_left = 14.0
+	style.content_margin_right = 14.0
+	style.content_margin_top = 5.0
+	style.content_margin_bottom = 5.0
+	style.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
+	style.shadow_size = 4
+	panel.add_theme_stylebox_override("panel", style)
+
+	var lbl := Label.new()
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.text = "WASD Mover · Q/E Orbitar · Clic Der+WASD Vuelo · Clic Medio Pan · Rueda Zoom · Shift Rapido · Ctrl Lento · F Enfocar"
+	var fuente := load("res://recursos/fonts/Moderniz.otf") as Font
+	if fuente:
+		lbl.add_theme_font_override("font", fuente)
+	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_color_override("font_color", Color(0.90, 0.92, 0.95, 0.92))
+	panel.add_child(lbl)
+
+	padre.add_child(panel)
+	_barra_atajos_pc_editor = panel
+
+	var sm := get_node_or_null("/root/SettingsManager")
+	var en_pc: bool = sm != null and bool(sm.get("modo_pc"))
+	aplicar_modo_pc(en_pc)
+	if sm and sm.has_signal("modo_pc_cambiado") and not sm.modo_pc_cambiado.is_connected(aplicar_modo_pc):
+		sm.modo_pc_cambiado.connect(aplicar_modo_pc)
+
+func aplicar_modo_pc(activo: bool) -> void:
+	if is_instance_valid(_barra_atajos_pc_editor):
+		_barra_atajos_pc_editor.visible = activo
+
+	# En Modo PC ocultar y desactivar completamente los controles táctiles de cámara del editor
+	for nodo in [_joystick_camara, _btn_reset_camara, _zona_rotacion_camara]:
+		if is_instance_valid(nodo):
+			nodo.visible = not activo
+			nodo.process_mode = Node.PROCESS_MODE_DISABLED if activo else Node.PROCESS_MODE_INHERIT
+			if nodo is Control:
+				(nodo as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE if activo else Control.MOUSE_FILTER_STOP
+	if activo:
+		joystick_camara_movido.emit(Vector2.ZERO)
 
 func _construir_panel_zonas_inferior(padre: Control) -> void:
 	_panel_zonas_inferior = PanelContainer.new()
@@ -920,6 +1004,8 @@ func _construir_boton_flotante_conectar(_padre: Control) -> void:
 func mostrar_boton_conectar_via(visible_flag: bool) -> void:
 	if not is_instance_valid(_btn_flotante_conectar):
 		return
+	if visible_flag and is_instance_valid(_hbox_flotante_inferior):
+		_hbox_flotante_inferior.visible = true
 	if _btn_flotante_conectar.visible == visible_flag:
 		return
 	_btn_flotante_conectar.visible = visible_flag
@@ -1189,93 +1275,172 @@ func _construir_barra_superior_hud(padre: Control) -> void:
 		pop_m.anchor_right = 1.0
 		pop_m.anchor_top = 0.0
 		pop_m.anchor_bottom = 0.0
-		pop_m.offset_left = -316.0
+		pop_m.offset_left = -416.0
 		pop_m.offset_right = -20.0
-		pop_m.offset_top = 102.0
-		pop_m.offset_bottom = 382.0
+		pop_m.offset_top = 100.0
+		pop_m.offset_bottom = 436.0
 		pop_m.mouse_filter = Control.MOUSE_FILTER_STOP
-		_estilar_panel_glass(pop_m, Color(0.06, 0.07, 0.08, 0.96), Color(0.88, 0.68, 0.28, 0.45), 16.0, 12.0)
+		_estilar_panel_glass(pop_m, Color(0.06, 0.07, 0.08, 0.96), Color(0.78, 0.81, 0.85, 0.28), 18.0, 16.0)
 
 		var vb_m := VBoxContainer.new()
-		vb_m.add_theme_constant_override("separation", 10)
+		vb_m.add_theme_constant_override("separation", 12)
 		pop_m.add_child(vb_m)
 
-		var btn_colab_m := Button.new()
-		btn_colab_m.text = ("● %s (%d)" % [_colab_codigo, _colab_num_editores]) if _colab_activo else "Colaboración"
-		btn_colab_m.tooltip_text = ("Sesión colaborativa activa · Código %s (%d editores)" % [_colab_codigo, _colab_num_editores]) if _colab_activo else "Crear o unirse a proyecto de mapas online colaborativo"
-		btn_colab_m.custom_minimum_size = Vector2(270, 76)
-		btn_colab_m.icon = _cargar_icono_svg("via_conectar")
-		btn_colab_m.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn_colab_m.expand_icon = true
-		btn_colab_m.add_theme_constant_override("icon_max_width", 38)
-		btn_colab_m.add_theme_constant_override("h_separation", 14)
-		btn_colab_m.add_theme_font_size_override("font_size", 24)
+		# Encabezado visual del menú
+		var hdr_m := HBoxContainer.new()
+		hdr_m.add_theme_constant_override("separation", 8)
+		var dot_m := Panel.new()
+		dot_m.custom_minimum_size = Vector2(10, 10)
+		dot_m.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var sb_dot_m := StyleBoxFlat.new()
+		sb_dot_m.bg_color = COLOR_VERDE_ACTIVO if _colab_activo else COLOR_AMARILLO_SEL
+		sb_dot_m.set_corner_radius_all(5)
+		dot_m.add_theme_stylebox_override("panel", sb_dot_m)
+		hdr_m.add_child(dot_m)
+
+		var lbl_hdr_m := Label.new()
+		lbl_hdr_m.text = "MODO CREADOR · MENÚ"
+		lbl_hdr_m.add_theme_font_size_override("font_size", 14)
+		lbl_hdr_m.add_theme_color_override("font_color", COLOR_AMARILLO_SEL)
 		if _fuente_ui:
-			btn_colab_m.add_theme_font_override("font", _fuente_ui)
-		_estilar_boton(btn_colab_m, Color(0.10, 0.24, 0.16, 0.95) if _colab_activo else COLOR_PANEL_SEC, COLOR_VERDE_ACTIVO, 12.0, 2 if _colab_activo else 1)
-		btn_colab_m.add_theme_color_override("font_color", COLOR_VERDE_ACTIVO.lightened(0.25) if _colab_activo else COLOR_TEXTO_PRI)
-		btn_colab_m.add_theme_color_override("icon_normal_color", COLOR_VERDE_ACTIVO)
-		btn_colab_m.pressed.connect(func():
-			if is_instance_valid(_popup_menu_hud):
-				_popup_menu_hud.queue_free()
-				_popup_menu_hud = null
-			colab_online_solicitado.emit()
+			lbl_hdr_m.add_theme_font_override("font", _fuente_ui)
+		hdr_m.add_child(lbl_hdr_m)
+		vb_m.add_child(hdr_m)
+
+		var sep_m := HSeparator.new()
+		var sb_sep_m := StyleBoxLine.new()
+		sb_sep_m.color = Color(0.78, 0.81, 0.85, 0.18)
+		sb_sep_m.thickness = 1
+		sep_m.add_theme_stylebox_override("separator", sb_sep_m)
+		vb_m.add_child(sep_m)
+
+		var _construir_tarjeta_menu := func(titulo: String, subtitulo: String, icono_nombre: String, acento: Color, es_peligro: bool, al_pulsar: Callable) -> Button:
+			var b := Button.new()
+			b.custom_minimum_size = Vector2(364, 84)
+			b.text = ""
+			b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			var bg_n := Color(0.18, 0.08, 0.08, 0.90) if es_peligro else Color(0.09, 0.10, 0.12, 0.92)
+			var brd_n := Color(acento.r, acento.g, acento.b, 0.55 if es_peligro else 0.34)
+			_estilar_boton(b, bg_n, brd_n, 14.0, 2 if es_peligro else 1)
+
+			var mg := MarginContainer.new()
+			mg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			mg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			mg.add_theme_constant_override("margin_left", 14)
+			mg.add_theme_constant_override("margin_right", 16)
+			mg.add_theme_constant_override("margin_top", 10)
+			mg.add_theme_constant_override("margin_bottom", 10)
+			b.add_child(mg)
+
+			var hb := HBoxContainer.new()
+			hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			hb.add_theme_constant_override("separation", 14)
+			mg.add_child(hb)
+
+			# Badge visual de ícono
+			var badge := PanelContainer.new()
+			badge.custom_minimum_size = Vector2(54, 54)
+			badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var sb_bg := StyleBoxFlat.new()
+			sb_bg.bg_color = Color(acento.r, acento.g, acento.b, 0.18)
+			sb_bg.border_color = Color(acento.r, acento.g, acento.b, 0.55)
+			sb_bg.set_border_width_all(1)
+			sb_bg.set_corner_radius_all(12)
+			badge.add_theme_stylebox_override("panel", sb_bg)
+			var ic := TextureRect.new()
+			ic.texture = _cargar_icono_svg(icono_nombre)
+			ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			ic.custom_minimum_size = Vector2(30, 30)
+			ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			ic.modulate = acento.lightened(0.18)
+			ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			badge.add_child(ic)
+			hb.add_child(badge)
+
+			# Textos (Título + Subtítulo)
+			var tv := VBoxContainer.new()
+			tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			tv.add_theme_constant_override("separation", 3)
+			tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var lt := Label.new()
+			lt.text = titulo
+			lt.add_theme_font_size_override("font_size", 21)
+			lt.add_theme_color_override("font_color", COLOR_TEXTO_PRI if not es_peligro else Color(1.0, 0.88, 0.88))
+			if _fuente_ui:
+				lt.add_theme_font_override("font", _fuente_ui)
+			lt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			tv.add_child(lt)
+			var ls := Label.new()
+			ls.text = subtitulo
+			ls.add_theme_font_size_override("font_size", 13)
+			ls.add_theme_color_override("font_color", acento.lightened(0.15) if (icono_nombre == "via_conectar" and _colab_activo) else Color(0.66, 0.70, 0.76, 0.92))
+			ls.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			tv.add_child(ls)
+			b.set_meta("_lbl_sub", ls)
+			hb.add_child(tv)
+
+			# Chevron
+			var chev := Label.new()
+			chev.text = "›"
+			chev.add_theme_font_size_override("font_size", 28)
+			chev.add_theme_color_override("font_color", Color(acento.r, acento.g, acento.b, 0.78))
+			chev.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			chev.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			hb.add_child(chev)
+
+			b.pressed.connect(func():
+				if is_instance_valid(_popup_menu_hud):
+					_popup_menu_hud.queue_free()
+					_popup_menu_hud = null
+				al_pulsar.call()
+			)
+			return b
+
+		var sub_colab := ("● Sala %s · %d editores en vivo" % [_colab_codigo, _colab_num_editores]) if _colab_activo else "Crea o únete a un mapa en equipo"
+		var btn_colab_m: Button = _construir_tarjeta_menu.call(
+			"COLABORACIÓN",
+			sub_colab,
+			"via_conectar",
+			COLOR_VERDE_ACTIVO,
+			false,
+			func(): colab_online_solicitado.emit()
 		)
+		btn_colab_m.tooltip_text = sub_colab
 		vb_m.add_child(btn_colab_m)
 		set_meta("_btn_colab_hud", btn_colab_m)
 
-		var btn_cfg_m := Button.new()
-		btn_cfg_m.text = "Configuración"
-		btn_cfg_m.custom_minimum_size = Vector2(270, 76)
-		btn_cfg_m.icon = _cargar_icono_svg("act_opciones")
-		btn_cfg_m.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn_cfg_m.expand_icon = true
-		btn_cfg_m.add_theme_constant_override("icon_max_width", 38)
-		btn_cfg_m.add_theme_constant_override("h_separation", 14)
-		btn_cfg_m.add_theme_font_size_override("font_size", 24)
-		if _fuente_ui:
-			btn_cfg_m.add_theme_font_override("font", _fuente_ui)
-		_estilar_boton(btn_cfg_m, COLOR_PANEL_SEC, COLOR_BORDE, 12.0)
-		btn_cfg_m.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
-		btn_cfg_m.add_theme_color_override("icon_normal_color", COLOR_AMARILLO_SEL)
-		btn_cfg_m.pressed.connect(func():
-			if is_instance_valid(_popup_menu_hud):
-				_popup_menu_hud.queue_free()
-				_popup_menu_hud = null
-			_alternar_panel_config_editor()
+		var btn_cfg_m: Button = _construir_tarjeta_menu.call(
+			"CONFIGURACIÓN",
+			"Gráficos, cámara, controles y red",
+			"act_opciones",
+			COLOR_AMARILLO_SEL,
+			false,
+			func(): _alternar_panel_config_editor()
 		)
 		vb_m.add_child(btn_cfg_m)
 
-		var btn_sal_m := Button.new()
-		btn_sal_m.text = "Salir del Editor"
-		btn_sal_m.custom_minimum_size = Vector2(270, 76)
-		btn_sal_m.icon = _cargar_icono_svg("act_salir")
-		btn_sal_m.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn_sal_m.expand_icon = true
-		btn_sal_m.add_theme_constant_override("icon_max_width", 38)
-		btn_sal_m.add_theme_constant_override("h_separation", 14)
-		btn_sal_m.add_theme_font_size_override("font_size", 24)
-		if _fuente_ui:
-			btn_sal_m.add_theme_font_override("font", _fuente_ui)
-		_estilar_boton(btn_sal_m, Color(0.18, 0.08, 0.08, 0.94), COLOR_CRIMSON_SALIR, 12.0, 2)
-		btn_sal_m.add_theme_color_override("font_color", Color(0.98, 0.88, 0.88))
-		btn_sal_m.add_theme_color_override("icon_normal_color", COLOR_CRIMSON_SALIR)
-		btn_sal_m.pressed.connect(func():
-			if is_instance_valid(_popup_menu_hud):
-				_popup_menu_hud.queue_free()
-				_popup_menu_hud = null
-			salir_editor_solicitado.emit()
+		var btn_sal_m: Button = _construir_tarjeta_menu.call(
+			"SALIR DEL EDITOR",
+			"Volver al menú principal",
+			"act_salir",
+			COLOR_CRIMSON_SALIR,
+			true,
+			func(): salir_editor_solicitado.emit()
 		)
 		vb_m.add_child(btn_sal_m)
 
 		padre.add_child(pop_m)
 		_popup_menu_hud = pop_m
-		pop_m.pivot_offset = Vector2(296.0, 0.0)
+		pop_m.pivot_offset = Vector2(396.0, 0.0)
 		pop_m.scale = Vector2(0.92, 0.92)
 		pop_m.modulate.a = 0.0
-		var tw_m := create_tween().set_parallel(true).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		tw_m.tween_property(pop_m, "scale", Vector2.ONE, 0.22)
-		tw_m.tween_property(pop_m, "modulate:a", 1.0, 0.18)
+		var tw_m := create_tween().set_parallel(true)
+		tw_m.tween_property(pop_m, "scale", Vector2.ONE, 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw_m.tween_property(pop_m, "modulate:a", 1.0, 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	)
 	box_derecha.add_child(btn_menu_hud)
 	call_deferred("_ajustar_barra_superior_hud")
@@ -3468,7 +3633,26 @@ func _construir_vista_vias_general(tipo_via: String) -> void:
 		btn_terminar.pressed.connect(func(): terminar_tramo_via_solicitado.emit())
 		hbox_bot.add_child(btn_terminar)
 	else:
-		# ── VISTA COMPACTA HORIZONTAL PARA ROTONDA / CRUCE / CONECTAR / NIVELAR / DIVIDIR
+		# ── VISTA MINIMALISTA EN MODO CREACIÓN DE ROTONDA (los controles completos viven solo en el panel de edición)
+		if tipo_via == "rotonda":
+			var card_rot_min := PanelContainer.new()
+			card_rot_min.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			card_rot_min.custom_minimum_size = Vector2(360, 72)
+			_estilar_panel_glass(card_rot_min, Color(0.09, 0.10, 0.12, 0.92), COLOR_BORDE, 12.0, 14.0)
+			var lbl_rot_min := Label.new()
+			lbl_rot_min.text = "ROTONDA PROCEDURAL  ·  Ubica la vista previa y pulsa '+ ROTONDA'. Toca una rotonda existente para editarla."
+			lbl_rot_min.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			lbl_rot_min.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			lbl_rot_min.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			lbl_rot_min.add_theme_font_size_override("font_size", 21)
+			lbl_rot_min.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+			if _fuente_ui:
+				lbl_rot_min.add_theme_font_override("font", _fuente_ui)
+			card_rot_min.add_child(lbl_rot_min)
+			vbox_vias.add_child(card_rot_min)
+			return
+
+		# ── VISTA COMPACTA HORIZONTAL PARA CRUCE / CONECTAR / NIVELAR / DIVIDIR
 		var hbox_misc := HBoxContainer.new()
 		hbox_misc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hbox_misc.add_theme_constant_override("separation", 12)
@@ -3512,9 +3696,7 @@ func _construir_vista_vias_general(tipo_via: String) -> void:
 			vb_info.add_child(lbl_sub_dem)
 		else:
 			var lbl_desc := Label.new()
-			if tipo_via == "rotonda":
-				lbl_desc.text = "Elige las salidas de la rotonda y pulsa '＋ ROTONDA'."
-			elif es_cruce:
+			if es_cruce:
 				lbl_desc.text = "Ubica la vista previa del cruce y pulsa '＋ CRUCE'."
 			elif tipo_via == "dividir":
 				lbl_desc.text = "Toca un tramo de vía existente para insertar un nodo."
@@ -3534,26 +3716,7 @@ func _construir_vista_vias_general(tipo_via: String) -> void:
 			card_info.add_child(lbl_desc)
 		hbox_misc.add_child(card_info)
 
-		if tipo_via == "rotonda":
-			var botones_sal: Array[Button] = []
-			for n_sal: int in [3, 4, 5, 6]:
-				var es_sel: bool = (n_sal == _rotonda_salidas_activa)
-				var btn_sal: Button = crear_btn_vias.call("%d Salidas" % n_sal, "via_rotonda", es_sel, 140.0, 106.0, 48)
-				btn_sal.set_meta("salidas", n_sal)
-				btn_sal.pressed.connect(func():
-					_rotonda_salidas_activa = n_sal
-					for b_item: Button in botones_sal:
-						var b_n: int = int(b_item.get_meta("salidas", 4))
-						var b_act: bool = (b_n == _rotonda_salidas_activa)
-						_estilar_boton(b_item, Color(0.20, 0.16, 0.08, 0.95) if b_act else Color(0.08, 0.09, 0.11, 0.86), COLOR_AMARILLO_SEL if b_act else Color(0.78, 0.81, 0.85, 0.24), 12.0, 2 if b_act else 1)
-						var c_t := COLOR_AMARILLO_SEL if b_act else COLOR_TEXTO_PRI
-						b_item.add_theme_color_override("font_color", c_t)
-						b_item.add_theme_color_override("icon_normal_color", c_t)
-					rotonda_salidas_cambiada.emit(_rotonda_salidas_activa)
-				)
-				hbox_misc.add_child(btn_sal)
-				botones_sal.append(btn_sal)
-		elif es_cruce:
+		if es_cruce:
 			var btn_rotar_cruce: Button = crear_btn_vias.call("Rotar 45°", "act_rotar", false, 180.0, 106.0, 48)
 			btn_rotar_cruce.pressed.connect(func(): rotar_objeto_solicitado.emit())
 			hbox_misc.add_child(btn_rotar_cruce)
@@ -6130,15 +6293,14 @@ func _refrescar_grid_herramientas(cat_id: String) -> void:
 				{"id": "pintar", "nombre": "Pintar", "ico": "terreno_pintar", "sec": "Texturas", "desc": "Pinta texturas sobre el terreno"}
 			]
 		"vias":
-			# Pestañas de biblioteca compactas: Vías / Rotondas (Cruces suspendido temporalmente)
-			if _seccion_vias_library == "cruces":
-				_seccion_vias_library = "vias"
+			# Pestañas de biblioteca: Vías / Cruces / Rotondas / Accesorios
 			if _box_herramientas:
 				var vbox_tabs := VBoxContainer.new()
 				vbox_tabs.add_theme_constant_override("separation", 6)
 				vbox_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				var secs_vias: Array = [
 					{"id": "vias", "nom": "Vías", "ico": "via_calle_2"},
+					{"id": "cruces", "nom": "Cruces", "ico": "via_cruce_4"},
 					{"id": "rotondas", "nom": "Rotondas", "ico": "via_rotonda"},
 					{"id": "accesorios", "nom": "Accesorios", "ico": "via_equipamiento"}
 				]
@@ -6172,12 +6334,22 @@ func _refrescar_grid_herramientas(cat_id: String) -> void:
 							_seleccionar_subherramienta("reductor_velocidad")
 						elif s_id == "rotondas" and _subherramienta_activa != "rotonda":
 							_seleccionar_subherramienta("rotonda")
+						elif s_id == "cruces" and not (_subherramienta_activa in ["cruce_4", "cruce_t", "cruce_y", "cruce_5", "cruce_6"]):
+							_seleccionar_subherramienta("cruce_4")
 					)
 					vbox_tabs.add_child(btn_sec)
 				_box_herramientas.add_child(vbox_tabs)
 				_box_herramientas.move_child(vbox_tabs, 0)
 
 			match _seccion_vias_library:
+				"cruces":
+					lista_tools = [
+						{"id": "cruce_4", "nombre": "Cruce 4 Vías", "ico": "via_cruce_4", "desc": "Cruce procedural de 4 ramales (+) con semáforo/pare/ceda"},
+						{"id": "cruce_t", "nombre": "Cruce en T", "ico": "via_cruce_t", "desc": "Cruce procedural de 3 ramales en T"},
+						{"id": "cruce_y", "nombre": "Cruce en Y", "ico": "via_cruce_t", "desc": "Cruce procedural de 3 ramales en Y"},
+						{"id": "cruce_5", "nombre": "Cruce 5 Vías", "ico": "via_cruce_4", "desc": "Cruce procedural de 5 ramales"},
+						{"id": "cruce_6", "nombre": "Cruce 6 Vías", "ico": "via_cruce_4", "desc": "Cruce procedural de 6 ramales"}
+					]
 				"rotondas":
 					lista_tools = [
 						{"id": "rotonda", "nombre": "Rotonda", "ico": "via_rotonda", "desc": "Coloca una rotonda con salidas configurables"}
@@ -6371,7 +6543,7 @@ func _agregar_etiqueta_seccion_herramientas(texto: String) -> void:
 
 func _seleccionar_subherramienta(tool_id: String) -> void:
 	if tool_id.begins_with("rotonda_"):
-		var n_sal: int = clampi(int(tool_id.trim_prefix("rotonda_")), 3, 6)
+		var n_sal: int = clampi(int(tool_id.trim_prefix("rotonda_")), 3, 12)
 		_rotonda_salidas_activa = n_sal
 		rotonda_salidas_cambiada.emit(_rotonda_salidas_activa)
 		tool_id = "rotonda"
@@ -7444,6 +7616,10 @@ func esta_sobre_interfaz(pos_pantalla: Vector2) -> bool:
 	if _btn_listo_seleccion and _btn_listo_seleccion.visible and _btn_listo_seleccion.get_global_rect().has_point(pos_pantalla):
 		return true
 	if _btn_flotante_rotonda and _btn_flotante_rotonda.visible and _btn_flotante_rotonda.get_global_rect().has_point(pos_pantalla):
+		return true
+	if is_instance_valid(_panel_editar_rotonda) and _panel_editar_rotonda.visible and _panel_editar_rotonda.get_global_rect().has_point(pos_pantalla):
+		return true
+	if is_instance_valid(_panel_editar_cruce_proc) and _panel_editar_cruce_proc.visible and _panel_editar_cruce_proc.get_global_rect().has_point(pos_pantalla):
 		return true
 	if _btn_flotante_finalizar_muro and _btn_flotante_finalizar_muro.visible and _btn_flotante_finalizar_muro.get_global_rect().has_point(pos_pantalla):
 		return true
@@ -9104,16 +9280,25 @@ func actualizar_estado_colab_ui(activo: bool, codigo: String, num_editores: int)
 	var btn = get_meta("_btn_colab_hud")
 	if not (btn is Button) or not is_instance_valid(btn):
 		return
+	var lbl_sub = btn.get_meta("_lbl_sub", null) if btn.has_meta("_lbl_sub") else null
 	if activo:
-		btn.text = "● %s (%d)" % [codigo, num_editores]
-		btn.tooltip_text = "Sesión colaborativa activa · Código %s (%d editores)" % [codigo, num_editores]
-		_estilar_boton(btn, Color(0.10, 0.24, 0.16, 0.95), COLOR_VERDE_ACTIVO, 12.0, 2)
-		btn.add_theme_color_override("font_color", COLOR_VERDE_ACTIVO.lightened(0.25))
+		var txt_act := "● Sala %s · %d editores en vivo" % [codigo, num_editores]
+		if lbl_sub is Label and is_instance_valid(lbl_sub):
+			(lbl_sub as Label).text = txt_act
+			(lbl_sub as Label).add_theme_color_override("font_color", COLOR_VERDE_ACTIVO.lightened(0.20))
+		else:
+			btn.text = "● %s (%d)" % [codigo, num_editores]
+		btn.tooltip_text = txt_act
+		_estilar_boton(btn, Color(0.10, 0.24, 0.16, 0.95), COLOR_VERDE_ACTIVO, 14.0, 2)
 	else:
-		btn.text = "Colaboración"
-		btn.tooltip_text = "Crear o unirse a proyecto de mapas online colaborativo"
-		_estilar_boton(btn, COLOR_PANEL_SEC, COLOR_VERDE_ACTIVO, 12.0, 1)
-		btn.add_theme_color_override("font_color", COLOR_TEXTO_PRI)
+		var txt_off := "Crea o únete a un mapa en equipo"
+		if lbl_sub is Label and is_instance_valid(lbl_sub):
+			(lbl_sub as Label).text = txt_off
+			(lbl_sub as Label).add_theme_color_override("font_color", Color(0.66, 0.70, 0.76, 0.92))
+		else:
+			btn.text = "Colaboración"
+		btn.tooltip_text = txt_off
+		_estilar_boton(btn, Color(0.09, 0.10, 0.12, 0.92), Color(COLOR_VERDE_ACTIVO.r, COLOR_VERDE_ACTIVO.g, COLOR_VERDE_ACTIVO.b, 0.34), 14.0, 1)
 
 func actualizar_estado_guardado(sin_guardar: bool) -> void:
 	if not has_meta("_btn_guardar_hud"):
@@ -9855,6 +10040,672 @@ func _abrir_modal_generador_ia() -> void:
 	var tw_exp := create_tween().set_parallel(true)
 	tw_exp.tween_property(aviso_panel, "modulate:a", 1.0, 0.26).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tw_exp.tween_property(aviso_panel, "scale", Vector2.ONE, 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func mostrar_editor_rotonda_seleccionada(activa: bool, cfg: Dictionary = {}) -> void:
+	if not activa or cfg.is_empty():
+		if is_instance_valid(_panel_editar_rotonda):
+			_panel_editar_rotonda.visible = false
+		_rotonda_edit_cfg = {}
+		if _panel_propiedades:
+			_panel_propiedades.visible = true
+		if _btn_flotante_rotonda and _subherramienta_activa == "rotonda":
+			_btn_flotante_rotonda.visible = true
+		return
+	# Ocultar el panel inferior de creación (_panel_propiedades) y el botón flotante para evitar superposiciones
+	if _panel_propiedades:
+		_panel_propiedades.visible = false
+	if _panel_sliders:
+		_panel_sliders.visible = false
+	if _btn_flotante_rotonda:
+		_btn_flotante_rotonda.visible = false
+	var estaba_visible := is_instance_valid(_panel_editar_rotonda) and _panel_editar_rotonda.visible
+	_rotonda_edit_cfg = cfg.duplicate(true)
+	var salidas: Array = _rotonda_edit_cfg.get("salidas", [])
+	if salidas.is_empty():
+		_rotonda_edit_salida_idx = 0
+	else:
+		_rotonda_edit_salida_idx = clampi(_rotonda_edit_salida_idx, 0, salidas.size() - 1)
+	if not is_instance_valid(_panel_editar_rotonda):
+		_panel_editar_rotonda = PanelContainer.new()
+		_panel_editar_rotonda.name = "PanelEditarRotonda"
+		_panel_editar_rotonda.anchor_left = 0.5
+		_panel_editar_rotonda.anchor_right = 0.5
+		_panel_editar_rotonda.anchor_top = 1.0
+		_panel_editar_rotonda.anchor_bottom = 1.0
+		_panel_editar_rotonda.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_panel_editar_rotonda.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		_panel_editar_rotonda.offset_bottom = -22
+		_panel_editar_rotonda.custom_minimum_size = Vector2(1140, 0)
+		_estilar_panel_glass(_panel_editar_rotonda, Color(0.06, 0.07, 0.08, 0.94), Color(0.78, 0.81, 0.85, 0.25), 14.0, 20.0)
+		add_child(_panel_editar_rotonda)
+	_reconstruir_editor_rotonda()
+	_panel_editar_rotonda.visible = true
+	if not estaba_visible:
+		_panel_editar_rotonda.pivot_offset = Vector2(_panel_editar_rotonda.size.x * 0.5, _panel_editar_rotonda.size.y)
+		_panel_editar_rotonda.modulate.a = 0.0
+		_panel_editar_rotonda.scale = Vector2(0.92, 0.92)
+		var tw := create_tween().set_parallel(true)
+		tw.tween_property(_panel_editar_rotonda, "modulate:a", 1.0, 0.26).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw.tween_property(_panel_editar_rotonda, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func _reconstruir_editor_rotonda() -> void:
+	if not is_instance_valid(_panel_editar_rotonda):
+		return
+	for h in _panel_editar_rotonda.get_children():
+		h.queue_free()
+
+	var salidas: Array = _rotonda_edit_cfg.get("salidas", [])
+	var num_sal: int = salidas.size()
+	var radio_act: float = float(_rotonda_edit_cfg.get("radio_anillo", 18.0))
+	var carr_anillo: int = int(_rotonda_edit_cfg.get("carriles_anillo", 2))
+	var estilo_act: String = str(_rotonda_edit_cfg.get("estilo_isla", "cesped"))
+	var isletas_act: bool = bool(_rotonda_edit_cfg.get("islas_divisorias", true))
+	var cebras_act: bool = bool(_rotonda_edit_cfg.get("pasos_peatonales", true))
+	var dem_act: bool = bool(_rotonda_edit_cfg.get("demarcacion", true))
+	var aceras_act: bool = bool(_rotonda_edit_cfg.get("aceras", false))
+	var delantal_act: bool = bool(_rotonda_edit_cfg.get("delantal_camiones", true))
+
+	var crear_btn := func(txt: String, act: bool, w: float = 110.0, h: float = 62.0, crimson: bool = false, sz: int = 23) -> Button:
+		var b := Button.new()
+		b.text = txt
+		b.custom_minimum_size = Vector2(w, h)
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", sz)
+		if _fuente_moderniz and sz >= 22:
+			b.add_theme_font_override("font", _fuente_moderniz)
+		elif _fuente_ui:
+			b.add_theme_font_override("font", _fuente_ui)
+		var bg := Color(0.30, 0.10, 0.10, 0.96) if crimson else (Color(0.24, 0.18, 0.08, 0.96) if act else Color(0.08, 0.09, 0.11, 0.84))
+		var bd := COLOR_CRIMSON_SALIR if crimson else (COLOR_AMARILLO_SEL if act else Color(0.78, 0.81, 0.85, 0.22))
+		var tc := Color(1.0, 0.72, 0.70, 1.0) if crimson else (COLOR_AMARILLO_SEL if act else COLOR_TEXTO_PRI)
+		_estilar_boton(b, bg, bd, 12.0, 2 if (act or crimson) else 1)
+		b.add_theme_color_override("font_color", tc)
+		return b
+
+	var crear_lbl := func(txt: String, col: Color = COLOR_TEXTO_SEC, sz: int = 16, modern: bool = true) -> Label:
+		var l := Label.new()
+		l.text = txt
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		l.add_theme_font_size_override("font_size", sz)
+		l.add_theme_color_override("font_color", col)
+		if modern and _fuente_moderniz:
+			l.add_theme_font_override("font", _fuente_moderniz)
+		elif _fuente_ui:
+			l.add_theme_font_override("font", _fuente_ui)
+		return l
+
+	var crear_tarjeta := func(titulo: String) -> Dictionary:
+		var pc := PanelContainer.new()
+		_estilar_panel_glass(pc, Color(0.09, 0.10, 0.12, 0.92), Color(0.78, 0.81, 0.85, 0.20), 12.0, 14.0)
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 10)
+		pc.add_child(vb)
+		var lt: Label = crear_lbl.call(titulo, COLOR_TEXTO_SEC, 16, true)
+		lt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		vb.add_child(lt)
+		var hb := HBoxContainer.new()
+		hb.alignment = BoxContainer.ALIGNMENT_CENTER
+		hb.add_theme_constant_override("separation", 10)
+		vb.add_child(hb)
+		return {"panel": pc, "hbox": hb}
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 16)
+	_panel_editar_rotonda.add_child(vbox)
+
+	# ── BARRA SUPERIOR: 3 pestañas grandes + Eliminar + Listo
+	var barra_tabs := HBoxContainer.new()
+	barra_tabs.add_theme_constant_override("separation", 12)
+	vbox.add_child(barra_tabs)
+
+	for t_def: Dictionary in [
+		{"id": "salidas", "nom": "SALIDAS  ·  %d" % num_sal},
+		{"id": "carriles", "nom": "CARRILES  ·  %d" % carr_anillo},
+		{"id": "centro", "nom": "CENTRO"}
+	]:
+		var t_id: String = str(t_def["id"])
+		var bt: Button = crear_btn.call(str(t_def["nom"]), _rotonda_edit_tab == t_id, 215.0, 62.0, false, 22)
+		bt.pressed.connect(func():
+			_rotonda_edit_tab = t_id
+			_reconstruir_editor_rotonda()
+		)
+		barra_tabs.add_child(bt)
+
+	var esp_top := Control.new()
+	esp_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	barra_tabs.add_child(esp_top)
+
+	var btn_del: Button = crear_btn.call("ELIMINAR", false, 150.0, 62.0, true, 21)
+	btn_del.pressed.connect(func(): rotonda_seleccionada_eliminar.emit())
+	barra_tabs.add_child(btn_del)
+
+	var btn_ok: Button = crear_btn.call("LISTO", true, 130.0, 62.0, false, 22)
+	btn_ok.pressed.connect(func(): rotonda_seleccionada_cerrar.emit())
+	barra_tabs.add_child(btn_ok)
+
+	# ── CUERPO ESPACIOSO SEGÚN PESTAÑA ACTIVA
+	match _rotonda_edit_tab:
+		"carriles":
+			var fila_c := HBoxContainer.new()
+			fila_c.add_theme_constant_override("separation", 16)
+			vbox.add_child(fila_c)
+
+			var g_anillo: Dictionary = crear_tarjeta.call("CARRILES DEL ANILLO")
+			(g_anillo["panel"] as PanelContainer).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			for nc: int in [1, 2, 3, 4]:
+				var bc: Button = crear_btn.call("%d" % nc, nc == carr_anillo, 96.0, 64.0, false, 28)
+				bc.pressed.connect(func():
+					_rotonda_edit_cfg["carriles_anillo"] = nc
+					rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+				)
+				(g_anillo["hbox"] as HBoxContainer).add_child(bc)
+			fila_c.add_child(g_anillo["panel"])
+
+			var g_radio: Dictionary = crear_tarjeta.call("RADIO DEL ANILLO")
+			var hb_rad: HBoxContainer = g_radio["hbox"]
+			var btn_r_m: Button = crear_btn.call("− 2m", false, 108.0, 64.0, false, 22)
+			btn_r_m.pressed.connect(func():
+				_rotonda_edit_cfg["radio_anillo"] = maxf(9.0, radio_act - 2.0)
+				rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+			)
+			hb_rad.add_child(btn_r_m)
+			var lbl_r: Label = crear_lbl.call("%.0f m" % radio_act, COLOR_AMARILLO_SEL, 30, true)
+			lbl_r.custom_minimum_size = Vector2(106, 64)
+			lbl_r.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			hb_rad.add_child(lbl_r)
+			var btn_r_p: Button = crear_btn.call("+ 2m", false, 108.0, 64.0, false, 22)
+			btn_r_p.pressed.connect(func():
+				_rotonda_edit_cfg["radio_anillo"] = minf(50.0, radio_act + 2.0)
+				rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+			)
+			hb_rad.add_child(btn_r_p)
+			fila_c.add_child(g_radio["panel"])
+
+			var g_ext: Dictionary = crear_tarjeta.call("SEÑALIZACIÓN")
+			var hb_ex: HBoxContainer = g_ext["hbox"]
+			var b_isl: Button = crear_btn.call("Isletas", isletas_act, 128.0, 64.0, false, 22)
+			b_isl.pressed.connect(func():
+				_rotonda_edit_cfg["islas_divisorias"] = not isletas_act
+				rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+			)
+			hb_ex.add_child(b_isl)
+			var b_ceb: Button = crear_btn.call("Cebras", cebras_act, 128.0, 64.0, false, 22)
+			b_ceb.pressed.connect(func():
+				_rotonda_edit_cfg["pasos_peatonales"] = not cebras_act
+				rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+			)
+			hb_ex.add_child(b_ceb)
+			var b_dem: Button = crear_btn.call("Líneas", dem_act, 114.0, 64.0, false, 21)
+			b_dem.pressed.connect(func():
+				_rotonda_edit_cfg["demarcacion"] = not dem_act
+				rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+			)
+			hb_ex.add_child(b_dem)
+			var b_ace: Button = crear_btn.call("Aceras", aceras_act, 114.0, 64.0, false, 21)
+			b_ace.pressed.connect(func():
+				_rotonda_edit_cfg["aceras"] = not aceras_act
+				rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+			)
+			hb_ex.add_child(b_ace)
+			fila_c.add_child(g_ext["panel"])
+
+		"centro":
+			var fila_ce := HBoxContainer.new()
+			fila_ce.add_theme_constant_override("separation", 16)
+			vbox.add_child(fila_ce)
+
+			var g_est: Dictionary = crear_tarjeta.call("ESTILO DE LA ISLA CENTRAL")
+			(g_est["panel"] as PanelContainer).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			for e_def: Dictionary in [
+				{"id": "cesped", "nom": "CÉSPED"},
+				{"id": "concreto", "nom": "CONCRETO"},
+				{"id": "adoquin", "nom": "ADOQUÍN"},
+				{"id": "mini", "nom": "MINI"},
+				{"id": "vacia", "nom": "VACÍA"}
+			]:
+				var e_id: String = str(e_def["id"])
+				var be: Button = crear_btn.call(str(e_def["nom"]), estilo_act == e_id, 152.0, 74.0, false, 22)
+				be.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				be.pressed.connect(func():
+					_rotonda_edit_cfg["estilo_isla"] = e_id
+					rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+				)
+				(g_est["hbox"] as HBoxContainer).add_child(be)
+			fila_ce.add_child(g_est["panel"])
+
+			var g_cam: Dictionary = crear_tarjeta.call("BORDE INTERIOR")
+			var b_del: Button = crear_btn.call("Delantal Camiones", delantal_act, 250.0, 74.0, false, 21)
+			b_del.pressed.connect(func():
+				_rotonda_edit_cfg["delantal_camiones"] = not delantal_act
+				rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+			)
+			(g_cam["hbox"] as HBoxContainer).add_child(b_del)
+			fila_ce.add_child(g_cam["panel"])
+
+		_: # "salidas"
+			var scroll_sal := ScrollContainer.new()
+			scroll_sal.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+			scroll_sal.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			scroll_sal.custom_minimum_size = Vector2(0, 76)
+			vbox.add_child(scroll_sal)
+
+			var hb_lista := HBoxContainer.new()
+			hb_lista.add_theme_constant_override("separation", 12)
+			scroll_sal.add_child(hb_lista)
+
+			for i in range(num_sal):
+				var es_sel_s := (i == _rotonda_edit_salida_idx)
+				var s_i: Dictionary = salidas[i]
+				var ne_i := int(s_i.get("carriles_entrada", 1))
+				var ns_i := int(s_i.get("carriles_salida", 1))
+				var tag_i := ""
+				if ne_i > 0 and ns_i > 0:
+					tag_i = "%d↓ %d↑" % [ne_i, ns_i]
+				elif ne_i > 0:
+					tag_i = "%d↓" % ne_i
+				else:
+					tag_i = "%d↑" % ns_i
+				var b_s: Button = crear_btn.call("S%d · %s" % [i + 1, tag_i], es_sel_s, 152.0, 64.0, false, 20)
+				b_s.pressed.connect(func():
+					_rotonda_edit_salida_idx = i
+					_reconstruir_editor_rotonda()
+				)
+				hb_lista.add_child(b_s)
+
+			var btn_sal_mas: Button = crear_btn.call("+ AÑADIR", true, 168.0, 64.0, false, 22)
+			btn_sal_mas.pressed.connect(func():
+				if salidas.size() >= 12:
+					return
+				var ang_nuevo: float = 0.0
+				if not salidas.is_empty():
+					var angs: Array[float] = []
+					for s in salidas:
+						angs.append(wrapf(float(s.get("angulo", 0.0)), 0.0, TAU))
+					angs.sort()
+					var mayor_gap: float = -1.0
+					for i in range(angs.size()):
+						var a0: float = angs[i]
+						var a1: float = angs[(i + 1) % angs.size()]
+						if a1 <= a0:
+							a1 += TAU
+						var gap := a1 - a0
+						if gap > mayor_gap:
+							mayor_gap = gap
+							ang_nuevo = wrapf(a0 + gap * 0.5, 0.0, TAU)
+				salidas.append({"angulo": ang_nuevo, "ancho": 8.2, "carriles": 2, "modo": "doble", "longitud_acceso": 11.5})
+				_rotonda_edit_salida_idx = salidas.size() - 1
+				_rotonda_edit_cfg["salidas"] = salidas
+				_rotonda_edit_cfg["num_salidas"] = salidas.size()
+				rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+			)
+			hb_lista.add_child(btn_sal_mas)
+
+			if num_sal > 0:
+				var s_idx := clampi(_rotonda_edit_salida_idx, 0, num_sal - 1)
+				var s_act: Dictionary = salidas[s_idx]
+				var n_ent_act: int = int(s_act.get("carriles_entrada", 1))
+				var n_sal_act: int = int(s_act.get("carriles_salida", 1))
+
+				var aplicar_conteos := func(ne: int, ns: int):
+					ne = clampi(ne, 0, 4)
+					ns = clampi(ns, 0, 4)
+					if ne + ns <= 0:
+						return
+					s_act["carriles_entrada"] = ne
+					s_act["carriles_salida"] = ns
+					s_act["carriles"] = ne + ns
+					s_act["ancho"] = maxf(4.8, float(ne + ns) * 4.6 + 0.6)
+					salidas[s_idx] = s_act
+					_rotonda_edit_cfg["salidas"] = salidas
+					rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+
+				var fila_det := HBoxContainer.new()
+				fila_det.add_theme_constant_override("separation", 14)
+				vbox.add_child(fila_det)
+
+				var g_ent: Dictionary = crear_tarjeta.call("ENTRADA (↓) · S%d" % (s_idx + 1))
+				(g_ent["panel"] as PanelContainer).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				var b_em: Button = crear_btn.call("−", false, 68.0, 62.0, false, 28)
+				b_em.pressed.connect(func(): aplicar_conteos.call(n_ent_act - 1, n_sal_act))
+				(g_ent["hbox"] as HBoxContainer).add_child(b_em)
+				var l_en: Label = crear_lbl.call("%d" % n_ent_act, COLOR_AMARILLO_SEL, 30, true)
+				l_en.custom_minimum_size = Vector2(56, 62)
+				l_en.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				(g_ent["hbox"] as HBoxContainer).add_child(l_en)
+				var b_ep: Button = crear_btn.call("+", false, 68.0, 62.0, false, 28)
+				b_ep.pressed.connect(func(): aplicar_conteos.call(n_ent_act + 1, n_sal_act))
+				(g_ent["hbox"] as HBoxContainer).add_child(b_ep)
+				fila_det.add_child(g_ent["panel"])
+
+				var g_sal: Dictionary = crear_tarjeta.call("SALIDA (↑) · S%d" % (s_idx + 1))
+				(g_sal["panel"] as PanelContainer).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				var b_sm: Button = crear_btn.call("−", false, 68.0, 62.0, false, 28)
+				b_sm.pressed.connect(func(): aplicar_conteos.call(n_ent_act, n_sal_act - 1))
+				(g_sal["hbox"] as HBoxContainer).add_child(b_sm)
+				var l_sa: Label = crear_lbl.call("%d" % n_sal_act, COLOR_AMARILLO_SEL, 30, true)
+				l_sa.custom_minimum_size = Vector2(56, 62)
+				l_sa.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				(g_sal["hbox"] as HBoxContainer).add_child(l_sa)
+				var b_sp: Button = crear_btn.call("+", false, 68.0, 62.0, false, 28)
+				b_sp.pressed.connect(func(): aplicar_conteos.call(n_ent_act, n_sal_act + 1))
+				(g_sal["hbox"] as HBoxContainer).add_child(b_sp)
+				fila_det.add_child(g_sal["panel"])
+
+				var g_ang: Dictionary = crear_tarjeta.call("POSICIÓN")
+				var btn_am: Button = crear_btn.call("−5°", false, 72.0, 62.0, false, 21)
+				btn_am.pressed.connect(func():
+					s_act["angulo"] = wrapf(float(s_act.get("angulo", 0.0)) - deg_to_rad(5.0), 0.0, TAU)
+					salidas[s_idx] = s_act
+					_rotonda_edit_cfg["salidas"] = salidas
+					rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+				)
+				(g_ang["hbox"] as HBoxContainer).add_child(btn_am)
+				var btn_ap: Button = crear_btn.call("+5°", false, 72.0, 62.0, false, 21)
+				btn_ap.pressed.connect(func():
+					s_act["angulo"] = wrapf(float(s_act.get("angulo", 0.0)) + deg_to_rad(5.0), 0.0, TAU)
+					salidas[s_idx] = s_act
+					_rotonda_edit_cfg["salidas"] = salidas
+					rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+				)
+				(g_ang["hbox"] as HBoxContainer).add_child(btn_ap)
+				fila_det.add_child(g_ang["panel"])
+
+				var ang_ent_act: float = float(s_act.get("angulo_entrada", 0.0))
+				var g_skew: Dictionary = crear_tarjeta.call("ENTRADA · %d°" % int(round(ang_ent_act)))
+				var btn_sm: Button = crear_btn.call("−5°", false, 72.0, 62.0, false, 21)
+				btn_sm.pressed.connect(func():
+					s_act["angulo_entrada"] = clampf(ang_ent_act - 5.0, -35.0, 35.0)
+					salidas[s_idx] = s_act
+					_rotonda_edit_cfg["salidas"] = salidas
+					rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+				)
+				(g_skew["hbox"] as HBoxContainer).add_child(btn_sm)
+				var btn_sp_ang: Button = crear_btn.call("+5°", false, 72.0, 62.0, false, 21)
+				btn_sp_ang.pressed.connect(func():
+					s_act["angulo_entrada"] = clampf(ang_ent_act + 5.0, -35.0, 35.0)
+					salidas[s_idx] = s_act
+					_rotonda_edit_cfg["salidas"] = salidas
+					rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+				)
+				(g_skew["hbox"] as HBoxContainer).add_child(btn_sp_ang)
+				if num_sal > 1:
+					var btn_q: Button = crear_btn.call("✕", false, 60.0, 62.0, true, 24)
+					btn_q.pressed.connect(func():
+						salidas.remove_at(s_idx)
+						_rotonda_edit_salida_idx = clampi(_rotonda_edit_salida_idx, 0, max(0, salidas.size() - 1))
+						_rotonda_edit_cfg["salidas"] = salidas
+						_rotonda_edit_cfg["num_salidas"] = salidas.size()
+						rotonda_seleccionada_editar.emit(_rotonda_edit_cfg.duplicate(true))
+					)
+					(g_skew["hbox"] as HBoxContainer).add_child(btn_q)
+				fila_det.add_child(g_skew["panel"])
+
+
+func mostrar_editor_cruce_procedural(activa: bool, cfg: Dictionary = {}) -> void:
+	if not activa or cfg.is_empty():
+		if is_instance_valid(_panel_editar_cruce_proc):
+			_panel_editar_cruce_proc.visible = false
+		_cruce_proc_edit_cfg = {}
+		if _panel_propiedades and not (is_instance_valid(_panel_editar_rotonda) and _panel_editar_rotonda.visible):
+			_panel_propiedades.visible = true
+		if _btn_flotante_rotonda and _subherramienta_activa in ["cruce_4", "cruce_t", "cruce_y", "cruce_5", "cruce_6"]:
+			_btn_flotante_rotonda.visible = true
+		return
+	if _panel_propiedades:
+		_panel_propiedades.visible = false
+	if _panel_sliders:
+		_panel_sliders.visible = false
+	if _btn_flotante_rotonda:
+		_btn_flotante_rotonda.visible = false
+	if is_instance_valid(_panel_editar_rotonda):
+		_panel_editar_rotonda.visible = false
+	var estaba_vis := is_instance_valid(_panel_editar_cruce_proc) and _panel_editar_cruce_proc.visible
+	_cruce_proc_edit_cfg = cfg.duplicate(true)
+	var ramales: Array = _cruce_proc_edit_cfg.get("ramales", [])
+	_cruce_proc_edit_ramal_idx = 0 if ramales.is_empty() else clampi(_cruce_proc_edit_ramal_idx, 0, ramales.size() - 1)
+	if not is_instance_valid(_panel_editar_cruce_proc):
+		_panel_editar_cruce_proc = PanelContainer.new()
+		_panel_editar_cruce_proc.name = "PanelEditarCruceProc"
+		_panel_editar_cruce_proc.anchor_left = 0.5
+		_panel_editar_cruce_proc.anchor_right = 0.5
+		_panel_editar_cruce_proc.anchor_top = 1.0
+		_panel_editar_cruce_proc.anchor_bottom = 1.0
+		_panel_editar_cruce_proc.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_panel_editar_cruce_proc.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		_panel_editar_cruce_proc.offset_bottom = -22
+		_panel_editar_cruce_proc.custom_minimum_size = Vector2(1100, 0)
+		_estilar_panel_glass(_panel_editar_cruce_proc, Color(0.06, 0.07, 0.08, 0.94), Color(0.78, 0.81, 0.85, 0.25), 14.0, 20.0)
+		add_child(_panel_editar_cruce_proc)
+	_reconstruir_editor_cruce_proc()
+	_panel_editar_cruce_proc.visible = true
+	if not estaba_vis:
+		_panel_editar_cruce_proc.pivot_offset = Vector2(_panel_editar_cruce_proc.size.x * 0.5, _panel_editar_cruce_proc.size.y)
+		_panel_editar_cruce_proc.modulate.a = 0.0
+		_panel_editar_cruce_proc.scale = Vector2(0.92, 0.92)
+		var tw := create_tween().set_parallel(true)
+		tw.tween_property(_panel_editar_cruce_proc, "modulate:a", 1.0, 0.26).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw.tween_property(_panel_editar_cruce_proc, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func _reconstruir_editor_cruce_proc() -> void:
+	if not is_instance_valid(_panel_editar_cruce_proc):
+		return
+	for h in _panel_editar_cruce_proc.get_children():
+		h.queue_free()
+
+	var ramales: Array = _cruce_proc_edit_cfg.get("ramales", [])
+	var num_r: int = ramales.size()
+	var control_act: String = str(_cruce_proc_edit_cfg.get("control_trafico", "pare"))
+	var aceras_act: bool = bool(_cruce_proc_edit_cfg.get("aceras", true))
+	var cebras_act: bool = bool(_cruce_proc_edit_cfg.get("pasos_peatonales", true))
+	var dem_act: bool = bool(_cruce_proc_edit_cfg.get("demarcacion", true))
+
+	var crear_btn := func(txt: String, act: bool, w: float = 110.0, h: float = 62.0, crimson: bool = false, sz: int = 22) -> Button:
+		var b := Button.new()
+		b.text = txt
+		b.custom_minimum_size = Vector2(w, h)
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", sz)
+		if _fuente_moderniz and sz >= 22:
+			b.add_theme_font_override("font", _fuente_moderniz)
+		elif _fuente_ui:
+			b.add_theme_font_override("font", _fuente_ui)
+		var bg := Color(0.30, 0.10, 0.10, 0.96) if crimson else (Color(0.24, 0.18, 0.08, 0.96) if act else Color(0.08, 0.09, 0.11, 0.84))
+		var bd := COLOR_CRIMSON_SALIR if crimson else (COLOR_AMARILLO_SEL if act else Color(0.78, 0.81, 0.85, 0.22))
+		var tc := Color(1.0, 0.72, 0.70, 1.0) if crimson else (COLOR_AMARILLO_SEL if act else COLOR_TEXTO_PRI)
+		_estilar_boton(b, bg, bd, 12.0, 2 if (act or crimson) else 1)
+		b.add_theme_color_override("font_color", tc)
+		return b
+
+	var crear_lbl := func(txt: String, col: Color = COLOR_TEXTO_SEC, sz: int = 16) -> Label:
+		var l := Label.new()
+		l.text = txt
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		l.add_theme_font_size_override("font_size", sz)
+		l.add_theme_color_override("font_color", col)
+		if _fuente_moderniz:
+			l.add_theme_font_override("font", _fuente_moderniz)
+		return l
+
+	var crear_tarjeta := func(titulo: String) -> Dictionary:
+		var pc := PanelContainer.new()
+		_estilar_panel_glass(pc, Color(0.09, 0.10, 0.12, 0.92), Color(0.78, 0.81, 0.85, 0.20), 12.0, 14.0)
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 10)
+		pc.add_child(vb)
+		var lt: Label = crear_lbl.call(titulo, COLOR_TEXTO_SEC, 16)
+		lt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		vb.add_child(lt)
+		var hb := HBoxContainer.new()
+		hb.alignment = BoxContainer.ALIGNMENT_CENTER
+		hb.add_theme_constant_override("separation", 10)
+		vb.add_child(hb)
+		return {"panel": pc, "hbox": hb}
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 16)
+	_panel_editar_cruce_proc.add_child(vbox)
+
+	var barra_tabs := HBoxContainer.new()
+	barra_tabs.add_theme_constant_override("separation", 12)
+	vbox.add_child(barra_tabs)
+	for td: Dictionary in [
+		{"id": "ramales", "nom": "RAMALES (%d)" % num_r},
+		{"id": "control", "nom": "CONTROL"},
+		{"id": "estilo", "nom": "ESTILO"}
+	]:
+		var tid: String = str(td["id"])
+		var bt: Button = crear_btn.call(str(td["nom"]), _cruce_proc_edit_tab == tid, 200.0, 68.0, false, 24)
+		bt.pressed.connect(func():
+			_cruce_proc_edit_tab = tid
+			_reconstruir_editor_cruce_proc()
+		)
+		barra_tabs.add_child(bt)
+	var esp_t := Control.new()
+	esp_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	barra_tabs.add_child(esp_t)
+	var b_del: Button = crear_btn.call("ELIMINAR", false, 165.0, 68.0, true, 22)
+	b_del.pressed.connect(func(): cruce_proc_eliminar.emit())
+	barra_tabs.add_child(b_del)
+	var b_ok: Button = crear_btn.call("LISTO", true, 140.0, 68.0, false, 24)
+	b_ok.pressed.connect(func(): cruce_proc_cerrar.emit())
+	barra_tabs.add_child(b_ok)
+
+	match _cruce_proc_edit_tab:
+		"control":
+			var hb_ctrl := HBoxContainer.new()
+			hb_ctrl.add_theme_constant_override("separation", 14)
+			vbox.add_child(hb_ctrl)
+			for cd: Dictionary in [
+				{"id": "semaforo", "nom": "SEMÁFORO"},
+				{"id": "pare", "nom": "PARE"},
+				{"id": "ceda", "nom": "CEDA"},
+				{"id": "ninguno", "nom": "VÍA LIBRE"}
+			]:
+				var cid: String = str(cd["id"])
+				var bc: Button = crear_btn.call(str(cd["nom"]), control_act == cid, 190.0, 74.0, false, 24)
+				bc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				bc.pressed.connect(func():
+					_cruce_proc_edit_cfg["control_trafico"] = cid
+					for k_i in range(ramales.size()):
+						var rk: Dictionary = ramales[k_i]
+						rk["prioridad"] = cid
+						ramales[k_i] = rk
+					_cruce_proc_edit_cfg["ramales"] = ramales
+					cruce_proc_editar.emit(_cruce_proc_edit_cfg.duplicate(true))
+				)
+				hb_ctrl.add_child(bc)
+		"estilo":
+			var hb_est := HBoxContainer.new()
+			hb_est.add_theme_constant_override("separation", 14)
+			vbox.add_child(hb_est)
+			var b_ac: Button = crear_btn.call("ACERAS", aceras_act, 220.0, 74.0, false, 24)
+			b_ac.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b_ac.pressed.connect(func():
+				_cruce_proc_edit_cfg["aceras"] = not aceras_act
+				cruce_proc_editar.emit(_cruce_proc_edit_cfg.duplicate(true))
+			)
+			var b_cb: Button = crear_btn.call("CEBRAS", cebras_act, 220.0, 74.0, false, 24)
+			b_cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b_cb.pressed.connect(func():
+				_cruce_proc_edit_cfg["pasos_peatonales"] = not cebras_act
+				cruce_proc_editar.emit(_cruce_proc_edit_cfg.duplicate(true))
+			)
+			var b_dm: Button = crear_btn.call("LÍNEAS", dem_act, 220.0, 74.0, false, 24)
+			b_dm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b_dm.pressed.connect(func():
+				_cruce_proc_edit_cfg["demarcacion"] = not dem_act
+				cruce_proc_editar.emit(_cruce_proc_edit_cfg.duplicate(true))
+			)
+			hb_est.add_child(b_ac)
+			hb_est.add_child(b_cb)
+			hb_est.add_child(b_dm)
+		_: # "ramales"
+			var hb_l := HBoxContainer.new()
+			hb_l.add_theme_constant_override("separation", 12)
+			vbox.add_child(hb_l)
+			for i in range(num_r):
+				var br: Button = crear_btn.call("R%d" % (i + 1), i == _cruce_proc_edit_ramal_idx, 118.0, 66.0, false, 24)
+				br.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				br.pressed.connect(func():
+					_cruce_proc_edit_ramal_idx = i
+					_reconstruir_editor_cruce_proc()
+				)
+				hb_l.add_child(br)
+			var b_add: Button = crear_btn.call("+", true, 92.0, 66.0, false, 30)
+			b_add.pressed.connect(func():
+				if ramales.size() >= 6:
+					return
+				ramales.append({"angulo": wrapf(float(ramales.size()) * (TAU / float(ramales.size() + 1)), 0.0, TAU), "carriles_entrada": 1, "carriles_salida": 1, "ancho": 8.4, "longitud": 11.0})
+				_cruce_proc_edit_ramal_idx = ramales.size() - 1
+				_cruce_proc_edit_cfg["ramales"] = ramales
+				cruce_proc_editar.emit(_cruce_proc_edit_cfg.duplicate(true))
+			)
+			hb_l.add_child(b_add)
+			if num_r > 0:
+				var r_idx := clampi(_cruce_proc_edit_ramal_idx, 0, num_r - 1)
+				var r_act: Dictionary = ramales[r_idx]
+				var ne_a := int(r_act.get("carriles_entrada", 1))
+				var ns_a := int(r_act.get("carriles_salida", 1))
+				var aplicar := func(ne: int, ns: int):
+					ne = clampi(ne, 0, 4); ns = clampi(ns, 0, 4)
+					if ne + ns <= 0:
+						return
+					r_act["carriles_entrada"] = ne
+					r_act["carriles_salida"] = ns
+					r_act["ancho"] = maxf(4.6, float(ne + ns) * 4.2)
+					ramales[r_idx] = r_act
+					_cruce_proc_edit_cfg["ramales"] = ramales
+					cruce_proc_editar.emit(_cruce_proc_edit_cfg.duplicate(true))
+				var fd := HBoxContainer.new()
+				fd.add_theme_constant_override("separation", 14)
+				vbox.add_child(fd)
+				var ge: Dictionary = crear_tarjeta.call("ENTRADA")
+				(ge["panel"] as PanelContainer).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				var bem: Button = crear_btn.call("−", false, 78.0, 68.0, false, 30)
+				bem.pressed.connect(func(): aplicar.call(ne_a - 1, ns_a))
+				var len_l: Label = crear_lbl.call("%d" % ne_a, COLOR_AMARILLO_SEL, 34)
+				len_l.custom_minimum_size = Vector2(64, 68); len_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				var bep: Button = crear_btn.call("+", false, 78.0, 68.0, false, 30)
+				bep.pressed.connect(func(): aplicar.call(ne_a + 1, ns_a))
+				(ge["hbox"] as HBoxContainer).add_child(bem); (ge["hbox"] as HBoxContainer).add_child(len_l); (ge["hbox"] as HBoxContainer).add_child(bep)
+				fd.add_child(ge["panel"])
+				var gs: Dictionary = crear_tarjeta.call("SALIDA")
+				(gs["panel"] as PanelContainer).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				var bsm: Button = crear_btn.call("−", false, 78.0, 68.0, false, 30)
+				bsm.pressed.connect(func(): aplicar.call(ne_a, ns_a - 1))
+				var lsa_l: Label = crear_lbl.call("%d" % ns_a, COLOR_AMARILLO_SEL, 34)
+				lsa_l.custom_minimum_size = Vector2(64, 68); lsa_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				var bsp: Button = crear_btn.call("+", false, 78.0, 68.0, false, 30)
+				bsp.pressed.connect(func(): aplicar.call(ne_a, ns_a + 1))
+				(gs["hbox"] as HBoxContainer).add_child(bsm); (gs["hbox"] as HBoxContainer).add_child(lsa_l); (gs["hbox"] as HBoxContainer).add_child(bsp)
+				fd.add_child(gs["panel"])
+				var ga: Dictionary = crear_tarjeta.call("ÁNGULO")
+				var bam: Button = crear_btn.call("−5°", false, 84.0, 68.0, false, 24)
+				bam.pressed.connect(func():
+					r_act["angulo"] = wrapf(float(r_act.get("angulo", 0.0)) - deg_to_rad(5.0), 0.0, TAU)
+					ramales[r_idx] = r_act; _cruce_proc_edit_cfg["ramales"] = ramales
+					cruce_proc_editar.emit(_cruce_proc_edit_cfg.duplicate(true))
+				)
+				var bap: Button = crear_btn.call("+5°", false, 84.0, 68.0, false, 24)
+				bap.pressed.connect(func():
+					r_act["angulo"] = wrapf(float(r_act.get("angulo", 0.0)) + deg_to_rad(5.0), 0.0, TAU)
+					ramales[r_idx] = r_act; _cruce_proc_edit_cfg["ramales"] = ramales
+					cruce_proc_editar.emit(_cruce_proc_edit_cfg.duplicate(true))
+				)
+				(ga["hbox"] as HBoxContainer).add_child(bam); (ga["hbox"] as HBoxContainer).add_child(bap)
+				if num_r > 2:
+					var bq: Button = crear_btn.call("✕", false, 68.0, 68.0, true, 26)
+					bq.pressed.connect(func():
+						ramales.remove_at(r_idx)
+						_cruce_proc_edit_ramal_idx = clampi(_cruce_proc_edit_ramal_idx, 0, max(0, ramales.size() - 1))
+						_cruce_proc_edit_cfg["ramales"] = ramales
+						cruce_proc_editar.emit(_cruce_proc_edit_cfg.duplicate(true))
+					)
+					(ga["hbox"] as HBoxContainer).add_child(bq)
+				fd.add_child(ga["panel"])
 
 
 class MapaLotesCanvas extends Control:

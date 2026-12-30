@@ -365,7 +365,7 @@ func _physics_process(delta: float) -> void:
 							var p_sal: Path3D = s["path"]
 							var off_sal: float = float(s["offset_salida"])
 							var pt_sal: Vector3 = s["pt_salida"]
-							if not _espacio_libre_entrada_rotonda(p_sal, pt_sal, 11.0, veh):
+							if not _espacio_libre_entrada_rotonda(p_sal, pt_sal, 7.5, veh):
 								break
 							if veh.global_position.distance_to(pt_sal) > 3.5 and veh.has_method("iniciar_cruce_interseccion"):
 								veh.iniciar_cruce_interseccion(p_sal, off_sal, pt_sal)
@@ -487,8 +487,8 @@ func _physics_process(delta: float) -> void:
 				if veh_e._cruzando_interseccion or veh_e.sentido < 0:
 					continue
 				var dist_fin: float = c_len - float(item_e["prog"])
-				if dist_fin >= -1.0 and dist_fin <= 9.0:
-					if not _espacio_libre_entrada_rotonda(rotonda_dest, pt_ent, 11.5, veh_e):
+				if dist_fin >= -1.0 and dist_fin <= 6.0:
+					if not _espacio_libre_entrada_rotonda(rotonda_dest, pt_ent, 7.5, veh_e):
 						var hueco_ceda := maxf(dist_fin - 0.2, 0.2)
 						veh_e.distancia_lider = minf(veh_e.distancia_lider, hueco_ceda)
 						lider_cediendo_rotonda = true
@@ -995,6 +995,10 @@ func _actualizar_proximidad_pool() -> void:
 		if not is_instance_valid(veh) or not is_instance_valid(pf):
 			continue
 
+		# Nunca reciclar ni desaparecer vehículos que estén dentro de una rotonda o cruzándola
+		if _vehiculo_en_rotonda(veh as VehiculoTraficoIA, pf):
+			continue
+
 		var dist_sq := player_pos.distance_squared_to(veh.global_position)
 		# Mantener SIEMPRE todo vehículo dentro del rango persistente (ej. 400m)
 		if dist_sq <= despawn_sq:
@@ -1036,19 +1040,20 @@ func _reciclar_vehiculo_atascado(veh: VehiculoTraficoIA) -> void:
 	if not is_instance_valid(pf) or all_paths.is_empty():
 		return
 
+	# Nunca reciclar ni desaparecer un vehículo que esté dentro de una rotonda o cruzándola
+	if _vehiculo_en_rotonda(veh, pf):
+		return
+
 	var player := _find_player()
 	var has_player := player != null and is_instance_valid(player)
 	var player_pos := player.global_position if has_player else Vector3.ZERO
 
 	var candidatos: Array[Path3D] = []
 	for p in all_paths:
-		if is_instance_valid(p) and p.curve != null and p.curve.get_baked_length() > 20.0 and not _es_rotonda(p):
+		if is_instance_valid(p) and p.curve != null and p.curve.get_baked_length() > 20.0 and not _es_rotonda(p) and not bool(p.get_meta("es_interseccion", false)):
 			candidatos.append(p)
 	if candidatos.is_empty():
-		if is_instance_valid(camino_actual):
-			candidatos.append(camino_actual)
-		else:
-			return
+		return
 
 	var spawn_info := _buscar_punto_spawn_oculto(candidatos, player_pos, has_player, 145.0)
 	if spawn_info.is_empty():
@@ -1058,6 +1063,12 @@ func _reciclar_vehiculo_atascado(veh: VehiculoTraficoIA) -> void:
 
 func _reubicar_vehiculo_en_camino(veh: VehiculoTraficoIA, pf: PathFollow3D, idx: int, nuevo_camino: Path3D, nuevo_prog: float) -> void:
 	if not is_instance_valid(nuevo_camino) or nuevo_camino.curve == null:
+		return
+	# Guardia absoluta del pool: prohibido sacar un vehículo de una rotonda o reubicarlo dentro de una
+	if _es_rotonda(nuevo_camino) or _vehiculo_en_rotonda(veh, pf):
+		return
+	var pt_dest := nuevo_camino.to_global(nuevo_camino.curve.sample_baked(clampf(nuevo_prog, 0.0, nuevo_camino.curve.get_baked_length())))
+	if _esta_en_zona_rotonda(pt_dest, 75.0):
 		return
 	if pf.get_parent() != nuevo_camino:
 		pf.reparent(nuevo_camino, false)
@@ -1113,29 +1124,43 @@ func _inicializar_salidas_rotonda() -> void:
 			continue
 		_rotondas_cache.append(r)
 		var r_len := r.curve.get_baked_length()
+		var es_rot_editor := bool(r.get_meta("es_rotonda_editor", false))
+		var min_len_brazo := 5.0 if es_rot_editor else 10.0
 		var lista_salidas: Array = []
+		var dist_sal_max := 26.0 if es_rot_editor else 14.0
+		var dist_ent_max := 28.0 if es_rot_editor else 22.0
 		for p in all_paths:
 			if not is_instance_valid(p) or p == r or _es_rotonda(p) or p.curve == null or not p.is_inside_tree():
 				continue
 			var p_len := p.curve.get_baked_length()
-			# Incluir conectores cortos de intersección (>= 3.0m) para no perder el empalme en cruces
-			if p_len < 10.0:
+			# Incluir brazos cortos de rotondas del editor (>= 5.0m)
+			if p_len < min_len_brazo:
 				continue
 			var pt_ini := p.to_global(p.curve.sample_baked(0.0))
 			var off_r := r.curve.get_closest_offset(r.to_local(pt_ini))
 			var pt_r := r.to_global(r.curve.sample_baked(off_r))
-			if pt_ini.distance_to(pt_r) <= 14.0:
+			if pt_ini.distance_to(pt_r) <= dist_sal_max:
 				var saltar_salida := (r.name == "Path3D2" and p.name == "Path3D5") or (r.name == "Path3D8" and p.name == "Path3D4")
 				if not saltar_salida:
 					var dir_p := p.to_global(p.curve.sample_baked(minf(3.0, p_len))) - pt_ini
 					dir_p.y = 0.0
 					var dir_r := r.to_global(r.curve.sample_baked(fposmod(off_r + 3.0, r_len))) - pt_r
 					dir_r.y = 0.0
+					var dir_ok := false
 					if dir_p.length_squared() > 0.001 and dir_r.length_squared() > 0.001:
-						if dir_r.normalized().dot(dir_p.normalized()) >= 0.30:
-							var off_sal := minf(8.0, p_len * 0.5)
-							var pt_sal := p.to_global(p.curve.sample_baked(off_sal))
-							lista_salidas.append({"path": p, "offset": off_r, "offset_salida": off_sal, "pt_salida": pt_sal})
+						var dn_p := dir_p.normalized()
+						if dir_r.normalized().dot(dn_p) >= 0.30:
+							dir_ok = true
+						elif es_rot_editor:
+							# Brazos radiales saliendo hacia afuera del anillo
+							var out_vec := pt_ini - pt_r
+							out_vec.y = 0.0
+							if out_vec.length_squared() > 0.001 and out_vec.normalized().dot(dn_p) >= 0.35:
+								dir_ok = true
+					if dir_ok:
+						var off_sal := minf(8.0, p_len * 0.5)
+						var pt_sal := p.to_global(p.curve.sample_baked(off_sal))
+						lista_salidas.append({"path": p, "offset": off_r, "offset_salida": off_sal, "pt_salida": pt_sal})
 
 			# Registrar también entradas hacia la rotonda para Ceda el Paso anticipado
 			if (p.name == "Path3D6" and r.name == "Path3D2") or (p.name == "TrafficLane3D2" and r.name == "Path3D8"):
@@ -1143,17 +1168,26 @@ func _inicializar_salidas_rotonda() -> void:
 			var pt_fin_p := p.to_global(p.curve.sample_baked(p_len))
 			var off_ent_r := r.curve.get_closest_offset(r.to_local(pt_fin_p))
 			var pt_ent_r := r.to_global(r.curve.sample_baked(off_ent_r))
-			if pt_fin_p.distance_to(pt_ent_r) <= 22.0:
+			if pt_fin_p.distance_to(pt_ent_r) <= dist_ent_max:
 				var dir_fin_p := pt_fin_p - p.to_global(p.curve.sample_baked(maxf(p_len - 3.0, 0.0)))
 				dir_fin_p.y = 0.0
 				var dir_ent_r := r.to_global(r.curve.sample_baked(fposmod(off_ent_r + 3.0, r_len))) - pt_ent_r
 				dir_ent_r.y = 0.0
+				var ent_ok := false
 				if dir_fin_p.length_squared() > 0.001 and dir_ent_r.length_squared() > 0.001:
-					if dir_fin_p.normalized().dot(dir_ent_r.normalized()) >= 0.35:
-						var prev_ent: Dictionary = _entradas_rotonda.get(p, {})
-						var d_ent := pt_fin_p.distance_to(pt_ent_r)
-						if prev_ent.is_empty() or d_ent < float(prev_ent["dist"]):
-							_entradas_rotonda[p] = {"rotonda": r, "pt_entrada": pt_ent_r, "dist": d_ent}
+					var dn_fin := dir_fin_p.normalized()
+					if dn_fin.dot(dir_ent_r.normalized()) >= 0.35:
+						ent_ok = true
+					elif es_rot_editor:
+						var in_vec := pt_ent_r - pt_fin_p
+						in_vec.y = 0.0
+						if in_vec.length_squared() > 0.001 and dn_fin.dot(in_vec.normalized()) >= 0.35:
+							ent_ok = true
+				if ent_ok:
+					var prev_ent: Dictionary = _entradas_rotonda.get(p, {})
+					var d_ent := pt_fin_p.distance_to(pt_ent_r)
+					if prev_ent.is_empty() or d_ent < float(prev_ent["dist"]):
+						_entradas_rotonda[p] = {"rotonda": r, "pt_entrada": pt_ent_r, "dist": d_ent}
 		if not lista_salidas.is_empty():
 			_salidas_rotonda[r] = lista_salidas
 
@@ -1185,13 +1219,30 @@ func _esta_en_zona_rotonda(pt: Vector3, radio_exclusion: float = 75.0) -> bool:
 	return false
 
 
+func _vehiculo_en_rotonda(veh: VehiculoTraficoIA, pf: PathFollow3D = null) -> bool:
+	if is_instance_valid(pf):
+		var cam_pf := pf.get_parent() as Path3D
+		if _es_rotonda(cam_pf):
+			return true
+	if is_instance_valid(veh):
+		if is_instance_valid(veh._cruce_camino_destino) and _es_rotonda(veh._cruce_camino_destino):
+			return true
+		if is_instance_valid(veh.path_follow):
+			var cam_veh := veh.path_follow.get_parent() as Path3D
+			if _es_rotonda(cam_veh):
+				return true
+		if _esta_en_zona_rotonda(veh.global_position, 45.0):
+			return true
+	return false
+
+
 func _buscar_punto_spawn_oculto(caminos: Array[Path3D], player_pos: Vector3, has_player: bool, min_dist_player: float, permitir_en_vista: bool = false) -> Dictionary:
 	var caminos_spawn: Array[Path3D] = []
 	for c in caminos:
-		if not _es_rotonda(c) and not bool(c.get_meta("es_interseccion", false)):
+		if is_instance_valid(c) and not _es_rotonda(c) and not bool(c.get_meta("es_interseccion", false)):
 			caminos_spawn.append(c)
 	if caminos_spawn.is_empty():
-		caminos_spawn = caminos
+		return {}
 
 	# En mapas pequeños recién creados en el editor, ajustar distancia mínima al tamaño real de la red
 	var max_dist_red: float = 0.0
@@ -1406,19 +1457,22 @@ func traspasar_vehiculo_siguiente_camino(veh: VehiculoTraficoIA, camino_actual: 
 				var to_cercano := pt_cercano - pt_fin
 				to_cercano.y = 0.0
 				var d_cercano := to_cercano.length()
-				if d_cercano <= 22.0:
+				var d_max_inc := 28.0 if bool(p.get_meta("es_rotonda_editor", false)) else 22.0
+				if d_cercano <= d_max_inc:
 					if d_cercano <= 1.5 or dir_salida.dot(to_cercano / d_cercano) >= 0.0:
 						var pt_fwd_ring := p.to_global(p.curve.sample_baked(fposmod(off_cercano + 3.0, p_len)))
 						var dir_ring := pt_fwd_ring - pt_cercano
 						dir_ring.y = 0.0
-						if dir_ring.length_squared() > 0.001 and dir_salida.dot(dir_ring.normalized()) >= 0.35:
+						var es_rot_ed := bool(p.get_meta("es_rotonda_editor", false))
+						var alineado_ring := dir_ring.length_squared() > 0.001 and dir_salida.dot(dir_ring.normalized()) >= (0.0 if es_rot_ed else 0.35)
+						if alineado_ring:
 							var desvio_ring := absf(right_salida.dot(to_cercano))
-							if desvio_ring <= 12.0:
-								var score_ring := d_cercano + desvio_ring * 2.5
+							if desvio_ring <= (16.0 if es_rot_ed else 12.0):
+								var score_ring := d_cercano + desvio_ring * 2.0
 								if score_ring < menor_score:
 									menor_score = score_ring
 									mejor_camino = p
-									target_offset = fposmod(off_cercano + 6.0, p_len)
+									target_offset = fposmod(off_cercano + 4.0, p_len)
 				continue
 
 			var to_ini := pt_ini - pt_fin
@@ -1476,7 +1530,7 @@ func traspasar_vehiculo_siguiente_camino(veh: VehiculoTraficoIA, camino_actual: 
 	if mejor_camino != null and mejor_camino.curve != null:
 		var clamped_off := clampf(target_offset, 0.0, mejor_camino.curve.get_baked_length())
 		var pt_destino := mejor_camino.to_global(mejor_camino.curve.sample_baked(clamped_off))
-		var radio_libre := 9.5 if _es_rotonda(mejor_camino) else maxf(veh.longitud_vehiculo * 0.9 + 2.5, 9.0)
+		var radio_libre := 7.0 if _es_rotonda(mejor_camino) else maxf(veh.longitud_vehiculo * 0.8 + 2.0, 7.5)
 		if not _punto_destino_libre_de_vehiculos(pt_destino, radio_libre, veh):
 			# Esperar al borde del empalme sin invadir, fusionarse ni desaparecer
 			pf.progress = c_len if saliendo_por_fin else 0.0
@@ -1600,10 +1654,36 @@ func find_route_points(start_pos: Vector3, target_pos: Vector3) -> PackedVector3
 		return points
 
 	points.append(start_pos)
-	for lane in route_lanes:
-		var sampled = lane.get_sampled_points(3.0)
-		for pt in sampled:
-			points.append(pt)
+	var total_lanes := route_lanes.size()
+	for i in range(total_lanes):
+		var lane: TrafficLane3D = route_lanes[i]
+		if not lane or not lane.curve:
+			continue
+		var c := lane.curve
+		var clen := c.get_baked_length()
+		if clen <= 0.1:
+			continue
+		var off_ini := 0.0
+		var off_fin := clen
+		if i == 0:
+			off_ini = clampf(c.get_closest_offset(lane.to_local(start_pos)), 0.0, clen)
+		if i == total_lanes - 1:
+			off_fin = clampf(c.get_closest_offset(lane.to_local(target_pos)), 0.0, clen)
+
+		# Recorrer la curva en el sentido correcto entre off_ini y off_fin
+		var step := 4.0
+		if off_ini <= off_fin:
+			var d := off_ini
+			while d < off_fin:
+				points.append(lane.to_global(c.sample_baked(d)))
+				d += step
+			points.append(lane.to_global(c.sample_baked(off_fin)))
+		else:
+			var d := off_ini
+			while d > off_fin:
+				points.append(lane.to_global(c.sample_baked(d)))
+				d -= step
+			points.append(lane.to_global(c.sample_baked(off_fin)))
 	points.append(target_pos)
 	return points
 
@@ -1615,9 +1695,16 @@ func get_nearest_lane(pos: Vector3) -> TrafficLane3D:
 	for lane in lanes:
 		if not lane or not lane.is_active:
 			continue
-		var l_len = lane.get_total_length()
-		var mid = lane.sample_point_at_distance(l_len * 0.5)
-		var dist = pos.distance_squared_to(mid)
+		var dist := INF
+		if lane.curve != null and lane.curve.get_baked_length() > 0.1:
+			var local_pos := lane.to_local(pos)
+			var closest_pt := lane.curve.get_closest_point(local_pos)
+			var world_pt := lane.to_global(closest_pt)
+			dist = pos.distance_squared_to(world_pt)
+		else:
+			var l_len = lane.get_total_length()
+			var mid = lane.sample_point_at_distance(l_len * 0.5)
+			dist = pos.distance_squared_to(mid)
 		if dist < best_dist:
 			best_dist = dist
 			best_lane = lane
@@ -1636,15 +1723,31 @@ func spawn_vehicle(vehicle_scene: PackedScene = null, spawn_lane: TrafficLane3D 
 	var instance = scene_to_use.instantiate()
 
 	var target_path: Path3D = spawn_lane
+	if target_path != null and _es_rotonda(target_path):
+		instance.queue_free()
+		return null
 	if target_path == null and not all_paths.is_empty():
-		target_path = all_paths.pick_random()
+		var validos_spawn: Array[Path3D] = []
+		for p in all_paths:
+			if is_instance_valid(p) and p.curve != null and not _es_rotonda(p) and not bool(p.get_meta("es_interseccion", false)):
+				validos_spawn.append(p)
+		if validos_spawn.is_empty():
+			instance.queue_free()
+			return null
+		target_path = validos_spawn.pick_random()
 
 	if target_path != null:
 		var pf := PathFollow3D.new()
 		pf.loop = true
 		pf.rotation_mode = PathFollow3D.ROTATION_NONE
 		target_path.add_child(pf)
-		pf.progress = randf_range(0.0, target_path.curve.get_baked_length())
+		var c_len := target_path.curve.get_baked_length()
+		var prog := randf_range(0.0, c_len)
+		if _esta_en_zona_rotonda(target_path.to_global(target_path.curve.sample_baked(prog)), 75.0):
+			pf.queue_free()
+			instance.queue_free()
+			return null
+		pf.progress = prog
 		pf.add_child(instance)
 
 		if instance is VehiculoTraficoIA:

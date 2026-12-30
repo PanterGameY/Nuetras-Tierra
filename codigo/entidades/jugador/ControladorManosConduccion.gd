@@ -18,16 +18,16 @@ enum EstadoManoDerecha {
 }
 
 @export_group("Ajustes de Agarre y Animación")
-## Distancia desde la muñeca hacia atrás para que la palma/dedos envuelvan el aro del volante
-@export var offset_muneca_volante: float = 0.072
+## Distancia desde la muñeca hacia atrás para que la palma/dedos envuelvan el aro del volante sin atravesarlo
+@export var offset_muneca_volante: float = 0.098
 ## Distancia desde la muñeca para apoyar la palma sobre el pomo de la palanca
-@export var offset_muneca_palanca: float = 0.062
+@export var offset_muneca_palanca: float = 0.078
 ## Duración del movimiento de reacomodo de mano en el volante (segundos)
 @export var duracion_reagarre: float = 0.28
 ## Pausa mínima antes de volver a la posición de reposo al enderezar
 @export var cooldown_reagarre: float = 0.25
 ## Elevación hacia el conductor al soltar el aro durante el reacomodo (metros)
-@export var altura_arco_reagarre: float = 0.048
+@export var altura_arco_reagarre: float = 0.072
 
 @export_group("Animación de Palanca de Cambios")
 ## Duración del viaje de la mano derecha desde el volante hasta la palanca
@@ -433,10 +433,10 @@ func _resolver_ik_dos_huesos(root_idx: int, mid_idx: int, tip_idx: int, target_g
 	var p_mid_new: Vector3 = p_root + dir_target * (len1 * cos_a) + bend_dir * (len1 * sin_a)
 	var p_tip_new: Vector3 = p_root + dir_target * dist
 
-	# 1) Rotar UpperArm para alinear (p_mid - p_root) -> (p_mid_new - p_root)
+	# 1) Rotar UpperArm para alinear (p_mid - p_root) -> (p_mid_new - p_root) sin singularidades
 	var old_u_dir: Vector3 = (p_mid - p_root).normalized()
 	var new_u_dir: Vector3 = (p_mid_new - p_root).normalized()
-	var q_root_delta := Quaternion(old_u_dir, new_u_dir)
+	var q_root_delta := _quat_entre_vectores(old_u_dir, new_u_dir)
 	var new_root_basis: Basis = (Basis(q_root_delta) * pose_root.basis).orthonormalized()
 
 	# Aplicar pose global del hombro/brazo superior
@@ -447,7 +447,7 @@ func _resolver_ik_dos_huesos(root_idx: int, mid_idx: int, tip_idx: int, target_g
 	var mid_basis_after_root: Basis = (Basis(q_root_delta) * pose_mid.basis).orthonormalized()
 	var old_f_dir: Vector3 = (q_root_delta * (p_tip - p_mid)).normalized()
 	var new_f_dir: Vector3 = (p_tip_new - p_mid_new).normalized()
-	var q_mid_delta := Quaternion(old_f_dir, new_f_dir)
+	var q_mid_delta := _quat_entre_vectores(old_f_dir, new_f_dir)
 	var new_mid_basis: Basis = (Basis(q_mid_delta) * mid_basis_after_root).orthonormalized()
 
 	# Alinear directamente la PALMA del antebrazo/mano hacia el aro del volante o pomo:
@@ -461,7 +461,7 @@ func _resolver_ik_dos_huesos(root_idx: int, mid_idx: int, tip_idx: int, target_g
 		cur_p_proj = cur_p_proj.normalized()
 		des_p_proj = des_p_proj.normalized()
 		var twist_ang: float = cur_p_proj.signed_angle_to(des_p_proj, new_f_dir)
-		twist_ang = clampf(twist_ang, deg_to_rad(-115.0), deg_to_rad(115.0))
+		twist_ang = clampf(twist_ang, deg_to_rad(-85.0), deg_to_rad(85.0))
 		new_mid_basis = (Basis(Quaternion(new_f_dir, twist_ang)) * new_mid_basis).orthonormalized()
 
 	var new_mid_xf := Transform3D(new_mid_basis, p_mid_new)
@@ -472,6 +472,20 @@ func _resolver_ik_dos_huesos(root_idx: int, mid_idx: int, tip_idx: int, target_g
 	var new_tip_basis: Basis = (new_mid_basis * rel_hand_basis).orthonormalized()
 	var new_tip_xf := Transform3D(new_tip_basis, p_tip_new)
 	_skeleton.set_bone_global_pose(tip_idx, new_tip_xf)
+
+
+func _quat_entre_vectores(a: Vector3, b: Vector3) -> Quaternion:
+	var an := a.normalized()
+	var bn := b.normalized()
+	var d := an.dot(bn)
+	if d > 0.9999:
+		return Quaternion.IDENTITY
+	if d < -0.9999:
+		var perp := Vector3.UP.cross(an)
+		if perp.length_squared() < 0.0001:
+			perp = Vector3.RIGHT.cross(an)
+		return Quaternion(perp.normalized(), PI)
+	return Quaternion(an, bn)
 
 
 # ==============================================================================
@@ -549,7 +563,10 @@ func _calcular_transform_en_volante(es_izq: bool, offset_ang_rad: float, lift_m:
 	var dir_brazo: Vector3 = _obtener_dir_hombro_a_punto(es_izq, pos_aro_global)
 	# Al levantar la mano en reacomodo, separar suavemente hacia afuera del aro (no hacia la cámara)
 	var vector_lift: Vector3 = (radial * 0.65 + eje_normal * 0.35).normalized() * lift_m
-	var pos_objetivo: Vector3 = pos_aro_global - dir_brazo * offset_muneca_volante + vector_lift
+	# Holgura real de palma/aro: retrocede sobre la muñeca y despega ligeramente hacia el conductor y hacia afuera
+	# para que la palma abrace el aro sin atravesarlo en ningún ángulo de giro.
+	var despeje_aro: Vector3 = eje_normal * 0.024 + radial * 0.018
+	var pos_objetivo: Vector3 = pos_aro_global - dir_brazo * offset_muneca_volante + despeje_aro + vector_lift
 
 	# Dirección deseada de la PALMA (guardada en basis.x): siempre mirando hacia el aro del volante (-eje_normal)
 	# y ligeramente hacia el centro del aro (-radial), nunca hacia la cámara.

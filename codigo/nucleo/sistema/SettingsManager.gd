@@ -442,6 +442,11 @@ func _apply_environment_settings(env: Environment, cfg: ConfigFile) -> void:
 	env.glow_enabled = false if es_compat else bool(cfg.get_value("graficos", "glow_enabled", false))
 	env.sdfgi_enabled = bool(cfg.get_value("graficos", "sdfgi_enabled", false))
 
+static func es_plataforma_pc() -> bool:
+	if OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("mobile"):
+		return false
+	return OS.has_feature("pc") or OS.has_feature("windows") or OS.has_feature("linuxbsd") or OS.has_feature("macos")
+
 func _apply_controls(cfg: ConfigFile) -> void:
 	var sv: int = int(cfg.get_value("controles", "sensibilidad_volante", 150))
 	var s_dir: float = float(cfg.get_value("controles", "suavizado_direccion", 10.0))
@@ -456,7 +461,21 @@ func _apply_controls(cfg: ConfigFile) -> void:
 		input_veh.retorno_volante = r_vol
 		input_veh.suavizado_pedales = s_ped
 
-	modo_pc = bool(cfg.get_value("controles", "modo_pc", false))
+	var modo_pc_default: bool = es_plataforma_pc()
+	if cfg.has_section_key("controles", "modo_pc"):
+		modo_pc = bool(cfg.get_value("controles", "modo_pc", modo_pc_default))
+	else:
+		modo_pc = modo_pc_default
+		cfg.set_value("controles", "modo_pc", modo_pc)
+		cfg.save(SAVE_PATH)
+	if input_veh:
+		input_veh.set("pc_suavizado_direccion", float(cfg.get_value("controles_pc", "suavizado_direccion", 12.0)))
+		input_veh.set("pc_suavizado_acelerador", float(cfg.get_value("controles_pc", "suavizado_acelerador", 5.5)))
+		input_veh.set("pc_suavizado_freno", float(cfg.get_value("controles_pc", "suavizado_freno", 7.5)))
+		input_veh.set("pc_retorno_volante", float(cfg.get_value("controles_pc", "retorno_volante", 5.5)))
+		input_veh.set("pc_sensibilidad_velocidad", bool(cfg.get_value("controles_pc", "sensibilidad_velocidad", true)))
+		input_veh.set("pc_usar_gamepad", bool(cfg.get_value("controles_pc", "usar_gamepad", true)))
+		input_veh.set("pc_deadzone_gamepad", float(cfg.get_value("controles_pc", "deadzone_gamepad", 0.12)))
 	modo_pc_cambiado.emit(modo_pc)
 	_aplicar_modo_pc_en_arbol(get_tree().root, modo_pc)
 	aplicar_configuracion_camara(cfg)
@@ -516,7 +535,7 @@ func restablecer_controles() -> void:
 	cfg.set_value("controles", "suavizado_direccion", 10.0)
 	cfg.set_value("controles", "retorno_volante", 3.5)
 	cfg.set_value("controles", "suavizado_pedales", 3.5)
-	cfg.set_value("controles", "modo_pc", false)
+	cfg.set_value("controles", "modo_pc", es_plataforma_pc())
 	cfg.save(SAVE_PATH)
 	_apply_controls(cfg)
 

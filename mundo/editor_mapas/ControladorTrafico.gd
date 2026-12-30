@@ -218,6 +218,11 @@ func reconstruir_visualizacion_trafico() -> void:
 		_crear_punto_centro_cruce(inter)
 		_procesar_cruce_trafico(inter)
 
+	# 2b. Dibujar carriles, cuadrados de entrada/salida, flechas y señales de prioridad en cruces procedurales
+	for cp_child in road_container.get_children():
+		if cp_child is Node3D and cp_child.is_in_group("cruces_procedurales") and not cp_child.is_queued_for_deletion():
+			_procesar_cruce_procedural_trafico(cp_child as Node3D)
+
 	_reconstruir_sprites_prioridad()
 	_immediate_paths.surface_end()
 	_actualizar_materiales_cuadrados()
@@ -249,6 +254,124 @@ func _dibujar_linea_carril_segmento(seg: RoadSegment, clen: float, pasos: int, l
 		_agregar_cinta(pts[i], pts[i + 1], lats[i], lats[i + 1], 0.14, col)
 		if (i % step_arrow) == (step_arrow / 2):
 			_agregar_flecha_3d(pts[i], fwds[i], lats[i], 0.55, 0.95, col)
+
+func _procesar_cruce_procedural_trafico(cp_nodo: Node3D) -> void:
+	var cfg_raw: Dictionary = cp_nodo.get_meta("cruce_proc_config", {}) if cp_nodo.has_meta("cruce_proc_config") else {}
+	if cfg_raw.is_empty():
+		return
+	var gen_cp = preload("res://mundo/editor_mapas/GeneradorCruceProcedural.gd")
+	var cfg: Dictionary = gen_cp.normalizar_config(cfg_raw)
+	var ramales: Array = cfg["ramales"]
+	if ramales.size() < 2:
+		return
+	var centro: Vector3 = cp_nodo.global_position
+	var r_nuc: float = float(cfg["radio_nucleo"])
+	var ctrl_global: String = str(cfg.get("control_trafico", "pare"))
+	var entradas: Dictionary = {}
+	var salidas: Dictionary = {}
+	var y_pad: float = centro.y + 0.42
+
+	for i in range(ramales.size()):
+		var r_d: Dictionary = ramales[i]
+		var ang: float = float(r_d["angulo"])
+		var ancho: float = float(r_d["ancho"])
+		var half_w: float = ancho * 0.5
+		var long_r: float = float(r_d.get("longitud", 11.0))
+		var ne: int = int(r_d.get("carriles_entrada", 1))
+		var ns: int = int(r_d.get("carriles_salida", 1))
+		var n_tot: int = maxi(1, ne + ns)
+		var w_lane: float = ancho / float(n_tot)
+		var rad := Vector3(cos(ang), 0.0, -sin(ang))
+		var right := Vector3(sin(ang), 0.0, cos(ang))
+		var d_pad: float = r_nuc + minf(long_r - 2.0, 5.5)
+
+		for c in range(ne):
+			var lat_e: float = -half_w + (float(c) + 0.5) * w_lane
+			var p_e := Vector3(centro.x + rad.x * d_pad + right.x * lat_e, y_pad, centro.z + rad.z * d_pad + right.z * lat_e)
+			var clave_e := "e_%d_%d" % [i, c]
+			var mi_e := MeshInstance3D.new()
+			mi_e.mesh = _mesh_cuadrado
+			mi_e.position = p_e
+			mi_e.look_at(p_e - rad, Vector3.UP)
+			mi_e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi_e.material_override = _mat_entrada
+			_contenedor_cuadrados.add_child(mi_e)
+			var info_e := {"nodo": mi_e, "inter": null, "cruce_proc": cp_nodo, "arm": i, "lane": c, "clave": clave_e, "es_entrada": true, "pos": p_e, "dir": -rad}
+			_nodos_cuadrados.append(info_e)
+			entradas[clave_e] = info_e
+
+		for c in range(ns):
+			var lat_s: float = -half_w + (float(ne) + float(c) + 0.5) * w_lane
+			var p_s := Vector3(centro.x + rad.x * d_pad + right.x * lat_s, y_pad, centro.z + rad.z * d_pad + right.z * lat_s)
+			var clave_s := "s_%d_%d" % [i, c]
+			var mi_s := MeshInstance3D.new()
+			mi_s.mesh = _mesh_cuadrado
+			mi_s.position = p_s
+			mi_s.look_at(p_s + rad, Vector3.UP)
+			mi_s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi_s.material_override = _mat_salida
+			_contenedor_cuadrados.add_child(mi_s)
+			var info_s := {"nodo": mi_s, "inter": null, "cruce_proc": cp_nodo, "arm": i, "lane": c, "clave": clave_s, "es_entrada": false, "pos": p_s, "dir": rad}
+			_nodos_cuadrados.append(info_s)
+			salidas[clave_s] = info_s
+
+		# Señal de prioridad clickable por ramal directamente en modo Tráfico IA
+		var prio_r := str(r_d.get("prioridad", ctrl_global))
+		var sp := Sprite3D.new()
+		sp.texture = _obtener_textura_prioridad(prio_r)
+		sp.pixel_size = 0.024
+		sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		sp.no_depth_test = true
+		sp.render_priority = 19
+		var pos_sp := Vector3(centro.x + rad.x * (r_nuc + 3.2), centro.y + 3.2, centro.z + rad.z * (r_nuc + 3.2))
+		sp.position = pos_sp
+		_contenedor_cuadrados.add_child(sp)
+		_sprites_prioridad.append({"sprite": sp, "cruce_proc": cp_nodo, "ramal_idx": i, "pos": pos_sp})
+
+	# Asegurar mapa de conexiones por defecto (cada entrada hacia salidas de otros ramales)
+	var mapa: Dictionary = {}
+	if cp_nodo.has_meta("conexiones_trafico") and cp_nodo.get_meta("conexiones_trafico") is Dictionary:
+		mapa = (cp_nodo.get_meta("conexiones_trafico") as Dictionary).duplicate(true)
+	if mapa.is_empty():
+		for ke in entradas.keys():
+			var arm_e: int = int(entradas[ke]["arm"])
+			var dests: Array = []
+			for ks in salidas.keys():
+				if int(salidas[ks]["arm"]) != arm_e:
+					dests.append(ks)
+			mapa[ke] = dests
+		cp_nodo.set_meta("conexiones_trafico", mapa)
+
+	# Dibujar arcos curvos y flechas de conexión entre carriles
+	for ke in mapa.keys():
+		if not entradas.has(ke):
+			continue
+		var p0: Vector3 = entradas[ke]["pos"]
+		var d_in: Vector3 = entradas[ke]["dir"]
+		var dest_list: Array = mapa[ke]
+		var es_sel_o: bool = (not _nodo_origen_sel.is_empty() and _nodo_origen_sel.get("cruce_proc") == cp_nodo and str(_nodo_origen_sel.get("clave", "")) == str(ke))
+		var col_c := Color(1.0, 0.80, 0.24, 0.96) if es_sel_o else Color(0.22, 0.88, 0.98, 0.82)
+		for ks_raw in dest_list:
+			var ks := str(ks_raw)
+			if not salidas.has(ks):
+				continue
+			var p2: Vector3 = salidas[ks]["pos"]
+			var d_out: Vector3 = salidas[ks]["dir"]
+			var p_mid := Vector3(centro.x, y_pad, centro.z) + (d_in * 0.25 - d_out * 0.25) * r_nuc
+			var pasos := 10
+			var prev := p0
+			for s in range(1, pasos + 1):
+				var t := float(s) / float(pasos)
+				var u := 1.0 - t
+				var pt := (u * u) * p0 + (2.0 * u * t) * p_mid + (t * t) * p2
+				var seg_d := pt - prev
+				seg_d.y = 0.0
+				var lat := Vector3(-seg_d.z, 0.0, seg_d.x).normalized() if seg_d.length_squared() > 0.0001 else Vector3.RIGHT
+				_agregar_cinta(prev, pt, lat, lat, 0.13 if es_sel_o else 0.09, col_c)
+				if s == pasos / 2 and seg_d.length_squared() > 0.001:
+					_agregar_flecha_3d(pt, seg_d.normalized(), lat, 0.42, 0.78, col_c)
+				prev = pt
+
 
 func _procesar_cruce_trafico(inter: RoadIntersection) -> void:
 	var conexiones: Dictionary = _asegurar_conexiones_cruce(inter)
@@ -623,11 +746,34 @@ func manejar_toque_trafico(pos_mundo: Vector3) -> Dictionary:
 		return {"ok": false}
 	var p2 := Vector2(pos_mundo.x, pos_mundo.z)
 
-	# 1. Verificar si tocó una imagen de Prioridad / Pare / Ceda el Paso sobre una carretera del cruce activo
+	# 1. Verificar si tocó una imagen de Prioridad / Pare / Ceda el Paso sobre una carretera del cruce activo o procedural
 	for sp_item in _sprites_prioridad:
 		var sp_pos: Vector3 = sp_item["pos"]
 		if p2.distance_squared_to(Vector2(sp_pos.x, sp_pos.z)) < 14.0:
-			var inter_p: RoadIntersection = sp_item["inter"]
+			if sp_item.has("cruce_proc"):
+				var cp_p: Node3D = sp_item["cruce_proc"]
+				if is_instance_valid(cp_p):
+					var r_idx: int = int(sp_item.get("ramal_idx", 0))
+					var cfg_cp: Dictionary = (cp_p.get_meta("cruce_proc_config", {}) as Dictionary).duplicate(true)
+					var ramales_cp: Array = cfg_cp.get("ramales", [])
+					if r_idx >= 0 and r_idx < ramales_cp.size():
+						var r_d: Dictionary = ramales_cp[r_idx]
+						var act_cp := str(r_d.get("prioridad", cfg_cp.get("control_trafico", "pare")))
+						var ciclo_cp := ["pare", "ceda", "ninguno", "semaforo"]
+						var sig_cp: String = ciclo_cp[(ciclo_cp.find(act_cp) + 1) % ciclo_cp.size()]
+						r_d["prioridad"] = sig_cp
+						ramales_cp[r_idx] = r_d
+						cfg_cp["ramales"] = ramales_cp
+						cp_p.set_meta("cruce_proc_config", cfg_cp)
+						var gen_cp = preload("res://mundo/editor_mapas/GeneradorCruceProcedural.gd")
+						for ch_m in cp_p.get_children():
+							ch_m.queue_free()
+						cp_p.add_child(gen_cp.construir_cruce(cfg_cp, false, true))
+						reconstruir_visualizacion_trafico()
+						trafico_actualizado.emit()
+						var nom_cp := {"pare": "PARE", "ceda": "CEDA EL PASO", "ninguno": "VÍA LIBRE", "semaforo": "SEMÁFORO"}
+						return {"ok": true, "mensaje": "Ramal %d → %s" % [r_idx + 1, str(nom_cp.get(sig_cp, sig_cp.to_upper()))]}
+			var inter_p: RoadIntersection = sp_item.get("inter") as RoadIntersection
 			if is_instance_valid(inter_p):
 				var prios: Dictionary = (inter_p.get_meta("prioridad_ramales", {}) as Dictionary).duplicate()
 				var arm_n := str(sp_item["arm_name"])
@@ -670,6 +816,33 @@ func manejar_toque_trafico(pos_mundo: Vector3) -> Dictionary:
 			nodo_trafico_seleccionado.emit(false, {})
 			reconstruir_visualizacion_trafico()
 		return {"ok": false, "mensaje": "Toca un cuadrado verde (entrada) y luego uno ámbar (conexión)."}
+
+	# Soporte directo de cruces procedurales (entrada verde -> salida ámbar alterna la conexión del carril)
+	if mejor.has("cruce_proc") and is_instance_valid(mejor["cruce_proc"]):
+		var cp_sel: Node3D = mejor["cruce_proc"]
+		if bool(mejor["es_entrada"]):
+			_nodo_origen_sel = mejor
+			_nodo_destino_sel = {}
+			reconstruir_visualizacion_trafico()
+			return {"ok": true, "mensaje": "Entrada R%d C%d seleccionada. Toca un cuadrado ámbar para activar/quitar ese giro." % [int(mejor["arm"]) + 1, int(mejor["lane"]) + 1]}
+		elif not _nodo_origen_sel.is_empty() and _nodo_origen_sel.get("cruce_proc") == cp_sel:
+			var mapa_cp: Dictionary = (cp_sel.get_meta("conexiones_trafico", {}) as Dictionary).duplicate(true)
+			var ke_cp := str(_nodo_origen_sel["clave"])
+			var ks_cp := str(mejor["clave"])
+			var dests_cp: Array = (mapa_cp.get(ke_cp, []) as Array).duplicate()
+			var msg_cp := ""
+			if ks_cp in dests_cp:
+				dests_cp.erase(ks_cp)
+				msg_cp = "Conexión %s → %s eliminada." % [ke_cp, ks_cp]
+			else:
+				dests_cp.append(ks_cp)
+				msg_cp = "Conexión %s → %s agregada." % [ke_cp, ks_cp]
+			mapa_cp[ke_cp] = dests_cp
+			cp_sel.set_meta("conexiones_trafico", mapa_cp)
+			reconstruir_visualizacion_trafico()
+			trafico_actualizado.emit()
+			return {"ok": true, "mensaje": msg_cp}
+		return {"ok": false, "mensaje": "Primero toca un cuadrado verde (entrada) en el cruce."}
 
 	# Si toca una entrada, seleccionarla como nodo de salida/origen
 	if bool(mejor["es_entrada"]):

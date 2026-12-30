@@ -1,16 +1,16 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 
-const kBgDeep = Color(0xFF090B0E);
-const kBgSlate = Color(0xFF10141C);
-const kCardGlass = Color(0xD9131720);
-const kPanelDark = Color(0xFF0D1016);
-const kAmber = Color(0xFFE0AD47);
-const kCrimson = Color(0xFFC74742);
-const kGreen = Color(0xFF24E07A);
-const kBlue = Color(0xFF38BDF8);
-const kPurple = Color(0xFFA78BFA);
-const kFrostBorder = Color(0x3DC7CFD9);
+const kBgDeep = Color(0xFF070A12);
+const kBgSlate = Color(0xFF0D1321);
+const kCardGlass = Color(0x99161C2A);
+const kPanelDark = Color(0x14FFFFFF);
+const kAmber = Color(0xFFFFB84D);
+const kCrimson = Color(0xFFFF5E57);
+const kGreen = Color(0xFF30D158);
+const kBlue = Color(0xFF38A5FF);
+const kPurple = Color(0xFFBF5AF2);
+const kFrostBorder = Color(0x24FFFFFF);
 
 class AmbientCockpitBg extends StatelessWidget {
   final Widget child;
@@ -23,38 +23,54 @@ class AmbientCockpitBg extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFF080A0E), Color(0xFF0E121A), Color(0xFF090C11)],
+          colors: [Color(0xFF070A12), Color(0xFF0C1220), Color(0xFF080B14)],
         ),
       ),
       child: Stack(
         children: [
           Positioned(
-            top: -120,
-            left: -80,
+            top: -160,
+            left: -120,
             child: IgnorePointer(
               child: Container(
-                width: 420,
-                height: 420,
+                width: 520,
+                height: 520,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
-                    colors: [kAmber.withAlpha(28), Colors.transparent],
+                    colors: [kBlue.withAlpha(42), Colors.transparent],
                   ),
                 ),
               ),
             ),
           ),
           Positioned(
-            bottom: -140,
-            right: -60,
+            top: -80,
+            right: -140,
             child: IgnorePointer(
               child: Container(
-                width: 460,
-                height: 460,
+                width: 480,
+                height: 480,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
-                    colors: [kBlue.withAlpha(22), Colors.transparent],
+                    colors: [kPurple.withAlpha(32), Colors.transparent],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: -170,
+            left: 160,
+            child: IgnorePointer(
+              child: Container(
+                width: 500,
+                height: 500,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [kAmber.withAlpha(24), Colors.transparent],
                   ),
                 ),
               ),
@@ -88,26 +104,35 @@ class GlassCard extends StatelessWidget {
     return Container(
       margin: margin,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xE6161B24), Color(0xE610141B)],
-        ),
-        border: Border.all(color: borderColor, width: 1),
+        borderRadius: BorderRadius.circular(18),
         boxShadow: [
           BoxShadow(
-            color: glow ? kAmber.withAlpha(32) : Colors.black.withAlpha(90),
-            blurRadius: glow ? 18 : 12,
-            offset: const Offset(0, 4),
+            color: glow ? kBlue.withAlpha(36) : Colors.black.withAlpha(85),
+            blurRadius: glow ? 28 : 20,
+            offset: const Offset(0, 8),
           ),
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-          child: Padding(padding: padding, child: child),
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xA61A2233), Color(0x88111726)],
+              ),
+              border: Border.all(
+                color: glow ? kAmber.withAlpha(110) : borderColor,
+                width: 1,
+              ),
+            ),
+            child: child,
+          ),
         ),
       ),
     );
@@ -124,11 +149,11 @@ class StatusPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
       decoration: BoxDecoration(
-        color: color.withAlpha(28),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withAlpha(140)),
+        color: color.withAlpha(36),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withAlpha(115), width: 0.9),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -137,7 +162,15 @@ class StatusPill extends StatelessWidget {
             Icon(icon, size: 12, color: color),
             const SizedBox(width: 5),
           ],
-          Text(label, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700)),
+          Text(
+            label,
+            style: TextStyle(
+              color: Color.lerp(color, Colors.white, 0.16),
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.1,
+            ),
+          ),
         ],
       ),
     );
@@ -166,21 +199,36 @@ class KpiTile extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 36,
-            height: 36,
+            width: 40,
+            height: 40,
             decoration: BoxDecoration(
-              color: color.withAlpha(30),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: color.withAlpha(100)),
+              color: color.withAlpha(38),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: color.withAlpha(105), width: 0.9),
             ),
-            child: Icon(icon, color: color, size: 18),
+            child: Icon(icon, color: color, size: 19),
           ),
           const SizedBox(width: 12),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: color)),
-              Text(label, style: const TextStyle(fontSize: 11, color: Colors.white60)),
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.4,
+                  color: Color.lerp(color, Colors.white, 0.14),
+                ),
+              ),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.white60,
+                ),
+              ),
             ],
           ),
         ],
@@ -226,30 +274,44 @@ class _GlassButtonState extends State<GlassButton> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(12),
             gradient: widget.outlined
-                ? LinearGradient(colors: [widget.color.withAlpha(_hover ? 48 : 22), widget.color.withAlpha(10)])
-                : LinearGradient(colors: [widget.color, Color.lerp(widget.color, Colors.white, _hover ? 0.18 : 0.05)!]),
-            border: Border.all(color: widget.color.withAlpha(widget.outlined ? 190 : 255), width: 1),
+                ? LinearGradient(colors: [widget.color.withAlpha(_hover ? 54 : 26), widget.color.withAlpha(12)])
+                : LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      Color.lerp(widget.color, Colors.white, _hover ? 0.16 : 0.08)!,
+                      widget.color,
+                    ],
+                  ),
+            border: Border.all(
+              color: widget.outlined ? widget.color.withAlpha(155) : Colors.white.withAlpha(65),
+              width: 0.9,
+            ),
             boxShadow: _hover && active
-                ? [BoxShadow(color: widget.color.withAlpha(80), blurRadius: 16, offset: const Offset(0, 3))]
-                : [BoxShadow(color: Colors.black.withAlpha(70), blurRadius: 6, offset: const Offset(0, 2))],
+                ? [BoxShadow(color: widget.color.withAlpha(90), blurRadius: 18, offset: const Offset(0, 4))]
+                : [BoxShadow(color: Colors.black.withAlpha(65), blurRadius: 8, offset: const Offset(0, 3))],
           ),
           child: Material(
             color: Colors.transparent,
             child: InkWell(
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(12),
               onTap: widget.onPressed,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9.5),
                 child: DefaultTextStyle(
                   style: TextStyle(
-                    color: widget.outlined ? widget.color : widget.textColor,
-                    fontWeight: FontWeight.w700,
+                    color: widget.outlined ? Color.lerp(widget.color, Colors.white, 0.18) : widget.textColor,
+                    fontWeight: FontWeight.w600,
                     fontSize: 13,
+                    letterSpacing: -0.1,
                   ),
                   child: IconTheme(
-                    data: IconThemeData(color: widget.outlined ? widget.color : widget.textColor, size: 17),
+                    data: IconThemeData(
+                      color: widget.outlined ? Color.lerp(widget.color, Colors.white, 0.18) : widget.textColor,
+                      size: 16.5,
+                    ),
                     child: widget.child,
                   ),
                 ),
@@ -257,6 +319,96 @@ class _GlassButtonState extends State<GlassButton> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class PlayerAvatar extends StatelessWidget {
+  final String avatarUrl;
+  final String? fallbackText;
+  final double size;
+  final bool online;
+  final Color accentColor;
+
+  const PlayerAvatar({
+    super.key,
+    required this.avatarUrl,
+    this.fallbackText,
+    this.size = 40,
+    this.online = false,
+    this.accentColor = kAmber,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = avatarUrl.trim();
+    final hasValidUrl = trimmed.startsWith('http://') || trimmed.startsWith('https://');
+    final initial = (fallbackText ?? '').trim();
+    final fallback = Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: accentColor.withAlpha(32),
+        shape: BoxShape.circle,
+        border: Border.all(color: accentColor.withAlpha(110), width: 1),
+      ),
+      alignment: Alignment.center,
+      child: initial.isNotEmpty
+          ? Text(
+              initial[0].toUpperCase(),
+              style: TextStyle(
+                color: accentColor,
+                fontWeight: FontWeight.w800,
+                fontSize: size * 0.40,
+              ),
+            )
+          : Icon(Icons.person_rounded, color: accentColor, size: size * 0.55),
+    );
+
+    final circle = Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: kFrostBorder, width: 1),
+      ),
+      child: ClipOval(
+        child: hasValidUrl
+            ? Image.network(
+                trimmed,
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => fallback,
+              )
+            : fallback,
+      ),
+    );
+
+    if (!online) return circle;
+
+    return SizedBox(
+      width: size + 2,
+      height: size + 2,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          circle,
+          Positioned(
+            right: 0,
+            bottom: 0,
+            child: Container(
+              width: 12,
+              height: 12,
+              decoration: BoxDecoration(
+                color: kGreen,
+                shape: BoxShape.circle,
+                border: Border.all(color: kPanelDark, width: 2),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

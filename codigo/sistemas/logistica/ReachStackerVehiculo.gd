@@ -997,6 +997,10 @@ func _agarrar_contenedor(cont: Node3D) -> void:
 	# Desactivar colisiones del contenedor mientras está sujeto al spreader para no pelear con el chasis
 	_contenedor_cols_desactivadas.clear()
 	_toggle_colisiones_recursivo(cont, true, _contenedor_cols_desactivadas)
+	if cont is CollisionObject3D:
+		var co := cont as CollisionObject3D
+		co.collision_layer = 0
+		co.collision_mask = 0
 
 	# Adjuntar exactamente debajo del PuntoContenedor (el techo del contenedor es y=2.591)
 	if cont.get_parent():
@@ -1029,6 +1033,14 @@ func _soltar_contenedor(en_trailer: bool, trailer: Node3D, pos_local_trailer: Ve
 		trailer.add_child(cont)
 		cont.position = pos_local_trailer
 		cont.rotation = Vector3.ZERO
+		# Mantener desactivado el StaticBody3D hijo del RigidBody3D del tráiler para evitar auto-colisiones explosivas
+		if cont is CollisionObject3D:
+			var co_t := cont as CollisionObject3D
+			co_t.collision_layer = 0
+			co_t.collision_mask = 0
+		for cs in _contenedor_cols_desactivadas:
+			if is_instance_valid(cs):
+				cs.disabled = true
 	else:
 		var destino_padre: Node = _contenedor_origen_padre if is_instance_valid(_contenedor_origen_padre) else get_parent()
 		destino_padre.add_child(cont)
@@ -1037,11 +1049,14 @@ func _soltar_contenedor(en_trailer: bool, trailer: Node3D, pos_local_trailer: Ve
 		var yaw_c := cont.global_rotation.y
 		cont.global_rotation = Vector3(0.0, yaw_c, 0.0)
 		cont.global_position.y = maxf(cont.global_position.y, global_position.y)
-
-	# Reactivar colisiones del contenedor
-	for cs in _contenedor_cols_desactivadas:
-		if is_instance_valid(cs):
-			cs.disabled = false
+		# Reactivar colisiones del contenedor solo cuando vuelve al patio (fuera del tráiler)
+		if cont is CollisionObject3D:
+			var co_p := cont as CollisionObject3D
+			co_p.collision_layer = 1
+			co_p.collision_mask = 1
+		for cs in _contenedor_cols_desactivadas:
+			if is_instance_valid(cs):
+				cs.disabled = false
 	_contenedor_cols_desactivadas.clear()
 
 	# Restaurar masa vacía de la grúa

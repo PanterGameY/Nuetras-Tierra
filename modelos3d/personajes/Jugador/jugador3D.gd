@@ -616,14 +616,58 @@ func get_camara_activa() -> Camera3D:
 		return _camara_1p
 	return get_viewport().get_camera_3d()
 
+var _sm_pc_cache: Node = null
+var _pc_cursor_libre_manual: bool = false
+
+func _es_modo_pc() -> bool:
+	if not is_instance_valid(_sm_pc_cache) and is_inside_tree():
+		_sm_pc_cache = get_node_or_null("/root/SettingsManager")
+	return is_instance_valid(_sm_pc_cache) and bool(_sm_pc_cache.get("modo_pc"))
+
+func _en_campo_texto() -> bool:
+	var vp := get_viewport()
+	if not vp:
+		return false
+	var focus := vp.gui_get_focus_owner()
+	return focus is LineEdit or focus is TextEdit
+
+func _hay_ui_modal_abierta() -> bool:
+	if get_tree() and get_tree().paused:
+		return true
+	if is_instance_valid(celular) and ((celular.get("is_open") == true) or (celular.visible and celular.get("is_open") != false)):
+		return true
+	if is_instance_valid(tienda_ui) and tienda_ui.visible:
+		return true
+	if is_instance_valid(inventario) and inventario.visible:
+		return true
+	return false
+
+func _actualizar_modo_mouse_pc() -> void:
+	if not _es_modo_pc():
+		return
+	if _conduciendo or _hay_ui_modal_abierta() or Input.is_physical_key_pressed(KEY_ALT) or _pc_cursor_libre_manual:
+		if Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	else:
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
 func _input(e):
 	if has_meta("cinematic_active") and get_meta("cinematic_active"):
 		return
 	if multiplayer.has_multiplayer_peer() and not is_multiplayer_authority():
 		return
+
+	var en_pc: bool = _es_modo_pc()
+	var en_texto: bool = _en_campo_texto()
+
+	# En Modo PC, ESC siempre libera el cursor inmediatamente (sin bloquear el cierre de menús/celular)
+	if en_pc and (e.is_action_pressed("quit") or e.is_action_pressed("ui_cancel") or (e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_ESCAPE)):
+		_pc_cursor_libre_manual = true
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	
-	# Abrir/cerrar celular con la tecla P en PC/Editor
-	if e is InputEventKey and e.pressed and not e.echo:
+	# Abrir/cerrar celular, tienda, inventario, objeto en mano (ignorar si se escribe texto)
+	if e is InputEventKey and e.pressed and not e.echo and not en_texto:
 		if e.keycode == KEY_P:
 			if celular and celular.has_method("toggle_phone"):
 				celular.toggle_phone()
@@ -645,32 +689,40 @@ func _input(e):
 				item_en_mano_ctrl.usar_item()
 				get_viewport().set_input_as_handled()
 
-	# Clic izquierdo para golpear / usar el objeto en mano (estilo Minecraft)
+	# Clic izquierdo para golpear / usar el objeto en mano (y recapturar mouse en Modo PC)
 	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+		if en_pc and not _conduciendo and not _hay_ui_modal_abierta() and not Input.is_physical_key_pressed(KEY_ALT):
+			_pc_cursor_libre_manual = false
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		if item_en_mano_ctrl and item_en_mano_ctrl.tiene_item_equipado():
 			if not (tienda_ui and tienda_ui.visible) and not (celular and celular.visible):
 				item_en_mano_ctrl.usar_item()
 	if _conduciendo:
+		if en_pc and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		return
-	if e is InputEventMouseMotion and not (_zona_camara_activa or solo_touch_camara):
-		var signo_y := -1.0 if invertir_eje_y else 1.0
-		_camara_yaw -= e.relative.x * sensibilidad_raton
-		_camara_pitch = clamp(_camara_pitch - e.relative.y * sensibilidad_raton * signo_y, PITCH_MIN, PITCH_MAX)
-		_auto_center_timer = 0
-	elif e is InputEventMouseButton and e.pressed and not solo_touch_camara:
+	if e is InputEventMouseMotion and (en_pc or not (_zona_camara_activa or solo_touch_camara)):
+		if en_pc and (Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or _hay_ui_modal_abierta() or Input.is_physical_key_pressed(KEY_ALT)):
+			pass
+		else:
+			var signo_y := -1.0 if invertir_eje_y else 1.0
+			_camara_yaw -= e.relative.x * sensibilidad_raton
+			_camara_pitch = clamp(_camara_pitch - e.relative.y * sensibilidad_raton * signo_y, PITCH_MIN, PITCH_MAX)
+			_auto_center_timer = 0
+	elif e is InputEventMouseButton and e.pressed and (en_pc or not solo_touch_camara):
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_ajustar_zoom(-0.15)
 		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_ajustar_zoom(0.15)
-	elif e.is_action_pressed("quit"): # Esc: no capturar el mouse, solo asegurar que está visible
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	
-	if _accion_event(e, ["crouch"]): # Solo crouch (tecla C)
+	if not en_texto and _accion_event(e, ["crouch"]): # Solo crouch (tecla C)
 		_set_agachado(not _agachado)
-	if _accion_event(e, ["first_person"]): # first_person (tecla O)
+	if not en_texto and _accion_event(e, ["first_person"]): # first_person (tecla O)
 		pass # 3ra persona a pie desactivada
 
 func _process(_delta: float) -> void:
+	if _es_modo_pc() and (not multiplayer.has_multiplayer_peer() or is_multiplayer_authority()):
+		_actualizar_modo_mouse_pc()
 	if _conduciendo and is_instance_valid(_vehiculo_actual):
 		if not multiplayer.has_multiplayer_peer() or is_multiplayer_authority():
 			if not (is_instance_valid(controlador_manos_conduccion) and bool(controlador_manos_conduccion.esta_activo())):
@@ -1316,8 +1368,12 @@ func _completar_subida_vehiculo(v: Node3D) -> void:
 
 	ocultar_interfaz_pie()
 
+	_anim_lock = false
+	_anim_actual = ""
 	_manterner_en_vehiculo(v)
-	_reproducir_anim(ANIM_CONDUCIR, 0.12)
+	_reproducir_anim(ANIM_CONDUCIR, 0.08)
+	if is_instance_valid(anim_player) and anim_player.has_animation(ANIM_CONDUCIR):
+		anim_player.advance(0.0)
 
 	var manos_activas := false
 	if is_instance_valid(controlador_manos_conduccion):
@@ -1331,7 +1387,8 @@ func _completar_subida_vehiculo(v: Node3D) -> void:
 		else:
 			_modelo.show()
 	if _cabeza:
-		_cabeza.visible = (not ocultar_modelo_conduciendo) if not manos_activas else false
+		# Dejar la cabeza visible en 3P; ControladorManosConduccion la oculta automáticamente solo en cámara interna 1P
+		_cabeza.visible = true if manos_activas else (not ocultar_modelo_conduciendo)
 	if v.has_method("subir_jugador"): v.subir_jugador(self)
 
 func _salir_del_vehiculo():

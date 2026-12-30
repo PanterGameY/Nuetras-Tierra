@@ -140,6 +140,7 @@ var _sfx_estab: AudioStreamWAV = null
 
 # HUD Dual Joystick
 var _canvas: CanvasLayer = null
+var _toggle_panel: PanelContainer = null
 var _toggle_row: HBoxContainer = null
 var _btn_modo_conducir: Button = null
 var _btn_modo_gancho: Button = null
@@ -152,6 +153,8 @@ var _ji_rect: ColorRect = null
 var _jd_rect: ColorRect = null
 var _ji_dedo: int = -1
 var _jd_dedo: int = -1
+var _cam_dedo: int = -1
+var _cam_pos_prev: Vector2 = Vector2.ZERO
 
 
 var _audio_inicializado: bool = false
@@ -1182,20 +1185,20 @@ func _restaurar_ui_vehiculo() -> void:
 
 
 func _posicionar_toggle_row(en_modo_gancho: bool) -> void:
-	if not is_instance_valid(_toggle_row):
+	if not is_instance_valid(_toggle_panel):
 		return
 	if en_modo_gancho:
-		# Centro superior: CERO superposición con joysticks ni con la barra superior derecha (PANEL/Cámara/Chat)
-		_toggle_row.anchor_left = 0.5; _toggle_row.anchor_right = 0.5
-		_toggle_row.anchor_top = 0.0; _toggle_row.anchor_bottom = 0.0
-		_toggle_row.offset_left = -122.0; _toggle_row.offset_right = 122.0
-		_toggle_row.offset_top = 24.0; _toggle_row.offset_bottom = 96.0
+		# Centro inferior, agrupado limpiamente arriba de ESTAB. y ENGANCHAR (entre los dos joysticks)
+		_toggle_panel.anchor_left = 0.5; _toggle_panel.anchor_right = 0.5
+		_toggle_panel.anchor_top = 1.0; _toggle_panel.anchor_bottom = 1.0
+		_toggle_panel.offset_left = -132.0; _toggle_panel.offset_right = 132.0
+		_toggle_panel.offset_top = -284.0; _toggle_panel.offset_bottom = -196.0
 	else:
 		# Arriba de FilaFrenosAux (freno mano y motor) en modo conducción
-		_toggle_row.anchor_left = 1.0; _toggle_row.anchor_right = 1.0
-		_toggle_row.anchor_top = 1.0; _toggle_row.anchor_bottom = 1.0
-		_toggle_row.offset_left = -436.0; _toggle_row.offset_right = -192.0
-		_toggle_row.offset_top = -364.0; _toggle_row.offset_bottom = -290.0
+		_toggle_panel.anchor_left = 1.0; _toggle_panel.anchor_right = 1.0
+		_toggle_panel.anchor_top = 1.0; _toggle_panel.anchor_bottom = 1.0
+		_toggle_panel.offset_left = -448.0; _toggle_panel.offset_right = -184.0
+		_toggle_panel.offset_top = -376.0; _toggle_panel.offset_bottom = -286.0
 
 
 func set_modo_gancho(activo: bool) -> void:
@@ -1206,6 +1209,7 @@ func set_modo_gancho(activo: bool) -> void:
 	joy_der = Vector2.ZERO
 	_ji_dedo = -1
 	_jd_dedo = -1
+	_cam_dedo = -1
 	_actualizar_shader_joy(_ji_rect, Vector2.ZERO)
 	_actualizar_shader_joy(_jd_rect, Vector2.ZERO)
 
@@ -1262,10 +1266,21 @@ func _construir_hud() -> void:
 	_canvas.visible = false
 	add_child(_canvas)
 
-	# 1. Toggle [Volante | Gancho] (arriba de FilaFrenosAux al conducir; esquina sup-der en modo Gancho)
+	# 1. Toggle [Volante | Gancho] en contenedor Automotive Glassmorphism
+	_toggle_panel = PanelContainer.new()
+	var sb_tog := StyleBoxFlat.new()
+	sb_tog.bg_color = C_BG_PANEL
+	sb_tog.set_border_width_all(1); sb_tog.border_color = C_BORDER
+	sb_tog.set_corner_radius_all(14)
+	sb_tog.shadow_color = Color(0.0, 0.0, 0.0, 0.42)
+	sb_tog.shadow_size = 8
+	sb_tog.set_content_margin_all(8)
+	_toggle_panel.add_theme_stylebox_override("panel", sb_tog)
+	_canvas.add_child(_toggle_panel)
+
 	_toggle_row = HBoxContainer.new()
 	_toggle_row.add_theme_constant_override("separation", 10)
-	_canvas.add_child(_toggle_row)
+	_toggle_panel.add_child(_toggle_row)
 	_posicionar_toggle_row(false)
 
 	_btn_modo_conducir = _crear_btn_icono(ICO_VOLANTE, "Modo Conducir")
@@ -1426,7 +1441,24 @@ func _agregar_icono_dir(parent_c: Control, ruta: String, pos: Vector2, sz: float
 	parent_c.add_child(tr)
 
 
-# ── Manejo táctil y ratón de los dos joysticks ───────────────────────────────
+# ── Manejo táctil y ratón: dos joysticks + órbita libre de cámara en ambos lados ──
+func _punto_sobre_ui_gancho(pos: Vector2) -> bool:
+	for ctrl in [_ji_rect, _jd_rect, _toggle_panel, _btn_remolcar, _btn_estab, _panel_tel]:
+		if is_instance_valid(ctrl) and ctrl.is_visible_in_tree() and ctrl.get_global_rect().has_point(pos):
+			return true
+	return false
+
+
+func _rotar_camara_vehiculo(delta_p: Vector2) -> void:
+	if not is_instance_valid(_vehiculo):
+		return
+	var cam_mgr := _vehiculo.find_child("CameraManager", true, false)
+	if cam_mgr and cam_mgr.has_method("_distribuir_entrada_camara"):
+		cam_mgr.call("_distribuir_entrada_camara", delta_p)
+	elif _vehiculo.has_method("_on_camara_movida"):
+		_vehiculo.call("_on_camara_movida", delta_p)
+
+
 func _input(event: InputEvent) -> void:
 	if not _es_autoridad_local() or not modo_gancho or not is_instance_valid(_canvas) or not _canvas.visible:
 		return
@@ -1438,35 +1470,53 @@ func _input(event: InputEvent) -> void:
 				_ji_dedo = st.index; _actualizar_joy(_ji_rect, st.position, true)
 			elif _jd_dedo == -1 and _punto_en(_jd_rect, st.position):
 				_jd_dedo = st.index; _actualizar_joy(_jd_rect, st.position, false)
+			elif _cam_dedo == -1 and not _punto_sobre_ui_gancho(st.position):
+				_cam_dedo = st.index; _cam_pos_prev = st.position
 		else:
 			if st.index == _ji_dedo:
 				_ji_dedo = -1; joy_izq = Vector2.ZERO; _actualizar_shader_joy(_ji_rect, Vector2.ZERO)
 			elif st.index == _jd_dedo:
 				_jd_dedo = -1; joy_der = Vector2.ZERO; _actualizar_shader_joy(_jd_rect, Vector2.ZERO)
+			elif st.index == _cam_dedo:
+				_cam_dedo = -1
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
 		if sd.index == _ji_dedo:
 			_actualizar_joy(_ji_rect, sd.position, true)
 		elif sd.index == _jd_dedo:
 			_actualizar_joy(_jd_rect, sd.position, false)
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		elif sd.index == _cam_dedo:
+			var dp := sd.position - _cam_pos_prev
+			_cam_pos_prev = sd.position
+			_rotar_camara_vehiculo(dp)
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and (event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT):
 		var mb := event as InputEventMouseButton
+		var id_m := 99 if mb.button_index == MOUSE_BUTTON_LEFT else 98
 		if mb.pressed:
-			if _punto_en(_ji_rect, mb.position):
-				_ji_dedo = 99; _actualizar_joy(_ji_rect, mb.position, true)
-			elif _punto_en(_jd_rect, mb.position):
-				_jd_dedo = 99; _actualizar_joy(_jd_rect, mb.position, false)
+			if id_m == 99 and _punto_en(_ji_rect, mb.position):
+				_ji_dedo = id_m; _actualizar_joy(_ji_rect, mb.position, true)
+			elif id_m == 99 and _punto_en(_jd_rect, mb.position):
+				_jd_dedo = id_m; _actualizar_joy(_jd_rect, mb.position, false)
+			elif _cam_dedo == -1 and (id_m == 98 or not _punto_sobre_ui_gancho(mb.position)):
+				_cam_dedo = id_m; _cam_pos_prev = mb.position
 		else:
-			if _ji_dedo == 99:
+			if _ji_dedo == id_m:
 				_ji_dedo = -1; joy_izq = Vector2.ZERO; _actualizar_shader_joy(_ji_rect, Vector2.ZERO)
-			if _jd_dedo == 99:
+			if _jd_dedo == id_m:
 				_jd_dedo = -1; joy_der = Vector2.ZERO; _actualizar_shader_joy(_jd_rect, Vector2.ZERO)
+			if _cam_dedo == id_m:
+				_cam_dedo = -1
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
 		if _ji_dedo == 99:
 			_actualizar_joy(_ji_rect, mm.position, true)
 		elif _jd_dedo == 99:
 			_actualizar_joy(_jd_rect, mm.position, false)
+		elif _cam_dedo == 99 or _cam_dedo == 98:
+			var dp_m := mm.position - _cam_pos_prev
+			_cam_pos_prev = mm.position
+			_rotar_camara_vehiculo(dp_m)
 
 
 func _punto_en(ctrl: Control, pos: Vector2) -> bool:

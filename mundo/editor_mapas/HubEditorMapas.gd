@@ -672,91 +672,151 @@ func _construir_vista_mis_mapas() -> void:
 	scroll.add_child(grid_mis)
 
 	for m in mapas:
+		var ruta_m: String = str(m["ruta"])
+		var nombre_m: String = str(m["nombre"])
+		var id_pub_m := str(m.get("id_mapa_publicado", "")).strip_edges()
+		var es_pub := not id_pub_m.is_empty()
+		var num_vias := int(m.get("num_vias", 0))
+		var num_obj := int(m.get("num_objetos", 0))
+
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_estilar_panel(card, C_GLASS, C_BORDER_FROST, 14, 6)
+		_estilar_panel(card, Color(0.08, 0.09, 0.11, 0.92), C_BORDER_FROST, 14, 8)
 		grid_mis.add_child(card)
 
 		var mc := MarginContainer.new()
-		mc.add_theme_constant_override("margin_left", 24)
-		mc.add_theme_constant_override("margin_right", 24)
-		mc.add_theme_constant_override("margin_top", 22)
-		mc.add_theme_constant_override("margin_bottom", 22)
+		mc.add_theme_constant_override("margin_left", 18)
+		mc.add_theme_constant_override("margin_right", 18)
+		mc.add_theme_constant_override("margin_top", 18)
+		mc.add_theme_constant_override("margin_bottom", 18)
 		card.add_child(mc)
 
 		var vb_card := VBoxContainer.new()
-		vb_card.add_theme_constant_override("separation", 14)
+		vb_card.add_theme_constant_override("separation", 12)
 		mc.add_child(vb_card)
 
-		var tex_thumb: Texture2D = UIEditorHelpers.cargar_miniatura_mapa(str(m["ruta"]))
+		# Miniatura redondeada con badge de estado superpuesto
+		var thumb_wrap := PanelContainer.new()
+		thumb_wrap.custom_minimum_size = Vector2(0, 166)
+		thumb_wrap.clip_contents = true
+		var sb_tw := StyleBoxFlat.new()
+		sb_tw.bg_color = Color(0.05, 0.06, 0.08, 1.0)
+		sb_tw.border_color = Color(0.78, 0.81, 0.85, 0.16)
+		sb_tw.set_border_width_all(1)
+		sb_tw.set_corner_radius_all(12)
+		thumb_wrap.add_theme_stylebox_override("panel", sb_tw)
+		vb_card.add_child(thumb_wrap)
+
+		var tex_thumb: Texture2D = UIEditorHelpers.cargar_miniatura_mapa(ruta_m)
 		if tex_thumb:
 			var tr_thumb := TextureRect.new()
 			tr_thumb.texture = tex_thumb
-			tr_thumb.custom_minimum_size = Vector2(0, 140)
+			tr_thumb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 			tr_thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			tr_thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-			vb_card.add_child(tr_thumb)
+			thumb_wrap.add_child(tr_thumb)
+		else:
+			var lbl_ph := Label.new()
+			lbl_ph.text = "MAPA SIN VISTA PREVIA"
+			lbl_ph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			lbl_ph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			lbl_ph.add_theme_font_size_override("font_size", 15)
+			lbl_ph.add_theme_color_override("font_color", Color(0.55, 0.60, 0.68, 0.72))
+			if _fuente: lbl_ph.add_theme_font_override("font", _fuente)
+			thumb_wrap.add_child(lbl_ph)
 
+		# Badge PUBLICADO / BORRADOR en esquina superior derecha
+		var badge_layer := Control.new()
+		badge_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		badge_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		thumb_wrap.add_child(badge_layer)
+
+		var col_est := C_AMBER if es_pub else Color(0.68, 0.72, 0.78, 0.90)
+		var pill_est := PanelContainer.new()
+		pill_est.anchor_left = 1.0
+		pill_est.anchor_right = 1.0
+		pill_est.anchor_top = 0.0
+		pill_est.anchor_bottom = 0.0
+		pill_est.offset_left = -132.0
+		pill_est.offset_right = -10.0
+		pill_est.offset_top = 10.0
+		pill_est.offset_bottom = 34.0
+		pill_est.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sb_pe := StyleBoxFlat.new()
+		sb_pe.bg_color = Color(0.05, 0.06, 0.08, 0.86)
+		sb_pe.border_color = Color(0.78, 0.81, 0.85, 0.24)
+		sb_pe.set_border_width_all(1)
+		sb_pe.set_corner_radius_all(6)
+		sb_pe.content_margin_left = 8.0
+		sb_pe.content_margin_right = 8.0
+		pill_est.add_theme_stylebox_override("panel", sb_pe)
+		var lbl_est := Label.new()
+		lbl_est.text = "PUBLICADO" if es_pub else "BORRADOR"
+		lbl_est.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl_est.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl_est.add_theme_font_size_override("font_size", 11)
+		lbl_est.add_theme_color_override("font_color", col_est)
+		if _fuente: lbl_est.add_theme_font_override("font", _fuente)
+		pill_est.add_child(lbl_est)
+		badge_layer.add_child(pill_est)
+
+		# Nombre del mapa
 		var lbl_n := Label.new()
-		lbl_n.text = m["nombre"]
+		lbl_n.text = nombre_m.to_upper()
 		lbl_n.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		lbl_n.add_theme_font_size_override("font_size", 26)
-		lbl_n.add_theme_color_override("font_color", C_AMBER_BRIGHT)
+		lbl_n.add_theme_font_size_override("font_size", 23)
+		lbl_n.add_theme_color_override("font_color", C_TEXT)
 		if _fuente: lbl_n.add_theme_font_override("font", _fuente)
 		vb_card.add_child(lbl_n)
 
+		# Línea de metadatos limpia y monocromática
 		var lbl_meta := Label.new()
-		var id_pub_m := str(m.get("id_mapa_publicado", "")).strip_edges()
-		if id_pub_m.is_empty():
-			lbl_meta.text = "%d vias  •  %d objetos" % [m["num_vias"], m["num_objetos"]]
-		else:
-			lbl_meta.text = "%d vias  •  %d objetos  •  Enlazado: %s" % [m["num_vias"], m["num_objetos"], id_pub_m]
-		lbl_meta.add_theme_font_size_override("font_size", 17)
+		lbl_meta.text = ("%d vías  ·  %d objetos  ·  %s" % [num_vias, num_obj, id_pub_m]) if es_pub else ("%d vías  ·  %d objetos" % [num_vias, num_obj])
+		lbl_meta.add_theme_font_size_override("font_size", 14)
 		lbl_meta.add_theme_color_override("font_color", C_TEXT_MUTED)
 		_aplicar_fuente_cuerpo(lbl_meta)
 		vb_card.add_child(lbl_meta)
 
-		var ruta_m: String = m["ruta"]
-		var nombre_m: String = m["nombre"]
-
+		# Acciones
 		var hb_acc := HBoxContainer.new()
-		hb_acc.add_theme_constant_override("separation", 12)
+		hb_acc.add_theme_constant_override("separation", 10)
 		vb_card.add_child(hb_acc)
 
 		var btn_jugar_m := Button.new()
-		btn_jugar_m.text = "JUGAR"
-		btn_jugar_m.custom_minimum_size = Vector2(0, 60)
+		btn_jugar_m.text = "▶ JUGAR"
+		btn_jugar_m.custom_minimum_size = Vector2(0, 58)
 		btn_jugar_m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn_jugar_m.focus_mode = Control.FOCUS_NONE
 		btn_jugar_m.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		if _fuente: btn_jugar_m.add_theme_font_override("font", _fuente)
-		_aplicar_estilo_primario(btn_jugar_m, 22)
+		_aplicar_estilo_primario(btn_jugar_m, 20)
 		_conectar_dinamismo_boton(btn_jugar_m, 1.02)
 		btn_jugar_m.pressed.connect(func(): _abrir_modal_modo_juego(ruta_m, nombre_m))
 		hb_acc.add_child(btn_jugar_m)
 
 		var btn_editar := Button.new()
 		btn_editar.text = "EDITAR"
-		btn_editar.custom_minimum_size = Vector2(0, 60)
+		btn_editar.custom_minimum_size = Vector2(0, 58)
 		btn_editar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn_editar.focus_mode = Control.FOCUS_NONE
 		btn_editar.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		if _fuente: btn_editar.add_theme_font_override("font", _fuente)
 		_aplicar_estilo_nav(btn_editar, false)
-		btn_editar.add_theme_font_size_override("font_size", 20)
+		btn_editar.add_theme_font_size_override("font_size", 19)
 		_conectar_dinamismo_boton(btn_editar, 1.02)
 		btn_editar.pressed.connect(func(): _abrir_en_editor(ruta_m, nombre_m, "valle_verde"))
 		hb_acc.add_child(btn_editar)
 
 		var btn_mas := Button.new()
-		btn_mas.text = "•••"
-		btn_mas.custom_minimum_size = Vector2(76, 60)
+		btn_mas.text = "⋯"
+		btn_mas.tooltip_text = "Más opciones del mapa (Publicar, Editar info, Duplicar, Eliminar)"
+		btn_mas.custom_minimum_size = Vector2(68, 58)
 		btn_mas.focus_mode = Control.FOCUS_NONE
 		btn_mas.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		if _fuente: btn_mas.add_theme_font_override("font", _fuente)
 		_aplicar_estilo_nav(btn_mas, false)
-		btn_mas.add_theme_font_size_override("font_size", 22)
-		_conectar_dinamismo_boton(btn_mas, 1.03)
+		btn_mas.add_theme_font_size_override("font_size", 26)
+		_conectar_dinamismo_boton(btn_mas, 1.04)
 		btn_mas.pressed.connect(func(): _abrir_modal_acciones_mapa(ruta_m, nombre_m))
 		hb_acc.add_child(btn_mas)
 
@@ -2222,125 +2282,127 @@ func _estilar_panel(ctrl: Control, bg: Color, borde: Color, radio: int, sombra: 
 
 
 func _abrir_modal_acciones_mapa(ruta_mapa: String, nombre_mapa: String) -> void:
+	var id_pub := ""
+	var txt_m := _leer_texto_ntmap(ruta_mapa)
+	if not txt_m.is_empty():
+		var jm := JSON.new()
+		if jm.parse(txt_m) == OK and jm.data is Dictionary:
+			id_pub = str((jm.data as Dictionary).get("id_mapa_publicado", "")).strip_edges()
+	var es_pub := not id_pub.is_empty()
+
+	var layer := CanvasLayer.new()
+	layer.layer = 60
+	add_child(layer)
+
 	var overlay := ColorRect.new()
 	overlay.color = Color(0.02, 0.03, 0.04, 0.78)
-	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(overlay)
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	overlay.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			layer.queue_free()
+	)
+	layer.add_child(overlay)
 
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(640, 0)
-	_estilar_panel(panel, Color(0.07, 0.08, 0.10, 0.96), C_BORDER_FROST, 16, 18)
+	panel.custom_minimum_size = Vector2(520, 0)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_estilar_panel(panel, Color(0.06, 0.07, 0.08, 0.96), C_BORDER_FROST, 14, 18)
 	center.add_child(panel)
 
 	var mc := MarginContainer.new()
-	mc.add_theme_constant_override("margin_left", 36)
-	mc.add_theme_constant_override("margin_right", 36)
-	mc.add_theme_constant_override("margin_top", 32)
-	mc.add_theme_constant_override("margin_bottom", 32)
+	mc.add_theme_constant_override("margin_left", 24)
+	mc.add_theme_constant_override("margin_right", 24)
+	mc.add_theme_constant_override("margin_top", 22)
+	mc.add_theme_constant_override("margin_bottom", 22)
 	panel.add_child(mc)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 18)
+	vb.add_theme_constant_override("separation", 10)
 	mc.add_child(vb)
 
 	var lbl_t := Label.new()
 	lbl_t.text = nombre_mapa.to_upper()
 	lbl_t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_t.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	lbl_t.add_theme_font_size_override("font_size", 30)
-	lbl_t.add_theme_color_override("font_color", C_AMBER_BRIGHT)
+	lbl_t.add_theme_font_size_override("font_size", 24)
+	lbl_t.add_theme_color_override("font_color", C_TEXT)
 	if _fuente: lbl_t.add_theme_font_override("font", _fuente)
 	vb.add_child(lbl_t)
 
-	var btn_info := Button.new()
-	btn_info.text = "EDITAR INFORMACION"
-	btn_info.custom_minimum_size = Vector2(0, 84)
-	btn_info.focus_mode = Control.FOCUS_NONE
-	btn_info.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	if _fuente: btn_info.add_theme_font_override("font", _fuente)
-	_aplicar_estilo_nav(btn_info, false)
-	btn_info.add_theme_font_size_override("font_size", 24)
-	_conectar_dinamismo_boton(btn_info, 1.02)
-	btn_info.pressed.connect(func():
-		overlay.queue_free()
-		_abrir_modal_editar_info(ruta_mapa, nombre_mapa)
-	)
-	vb.add_child(btn_info)
+	var sep := HSeparator.new()
+	var sb_sep := StyleBoxLine.new()
+	sb_sep.color = Color(0.78, 0.81, 0.85, 0.16)
+	sb_sep.thickness = 1
+	sep.add_theme_stylebox_override("separator", sb_sep)
+	vb.add_child(sep)
 
-	var btn_pub := Button.new()
-	btn_pub.text = "PUBLICAR EN COMUNIDAD"
-	btn_pub.custom_minimum_size = Vector2(0, 84)
-	btn_pub.focus_mode = Control.FOCUS_NONE
-	btn_pub.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	if _fuente: btn_pub.add_theme_font_override("font", _fuente)
-	_aplicar_estilo_primario(btn_pub, 24)
-	_conectar_dinamismo_boton(btn_pub, 1.02)
-	btn_pub.pressed.connect(func():
-		overlay.queue_free()
-		var id_pub := ""
-		var txt_m := _leer_texto_ntmap(ruta_mapa)
-		if not txt_m.is_empty():
-			var jm := JSON.new()
-			if jm.parse(txt_m) == OK and jm.data is Dictionary:
-				id_pub = str((jm.data as Dictionary).get("id_mapa_publicado", "")).strip_edges()
-		if id_pub.is_empty():
-			_abrir_modal_subida(ruta_mapa, nombre_mapa)
+	var _crear_btn_simple := func(texto: String, es_primario: bool, es_peligro: bool, accion: Callable) -> Button:
+		var b := Button.new()
+		b.text = texto
+		b.custom_minimum_size = Vector2(0, 58)
+		b.focus_mode = Control.FOCUS_NONE
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		if _fuente: b.add_theme_font_override("font", _fuente)
+		b.add_theme_font_size_override("font_size", 19)
+		if es_primario:
+			_aplicar_estilo_primario(b, 19)
+		elif es_peligro:
+			_estilar_boton_crimson(b)
 		else:
-			_abrir_modal_confirmar_actualizacion(ruta_mapa, nombre_mapa, id_pub)
-	)
-	vb.add_child(btn_pub)
+			b.add_theme_stylebox_override("normal", _crear_estilo(Color(0.09, 0.10, 0.12, 0.90), C_BORDER_FROST, 10, 1, 3))
+			b.add_theme_stylebox_override("hover", _crear_estilo(Color(0.14, 0.15, 0.18, 0.95), Color(0.88, 0.68, 0.28, 0.55), 10, 1, 4))
+			b.add_theme_stylebox_override("pressed", _crear_estilo(Color(0.88, 0.68, 0.28, 0.20), C_AMBER, 10, 1, 2))
+			b.add_theme_color_override("font_color", C_TEXT)
+		_conectar_dinamismo_boton(b, 1.015)
+		b.pressed.connect(func():
+			layer.queue_free()
+			accion.call()
+		)
+		return b
 
-	var btn_dup := Button.new()
-	btn_dup.text = "DUPLICAR MAPA"
-	btn_dup.custom_minimum_size = Vector2(0, 84)
-	btn_dup.focus_mode = Control.FOCUS_NONE
-	btn_dup.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	if _fuente: btn_dup.add_theme_font_override("font", _fuente)
-	_aplicar_estilo_nav(btn_dup, false)
-	btn_dup.add_theme_font_size_override("font_size", 24)
-	_conectar_dinamismo_boton(btn_dup, 1.02)
-	btn_dup.pressed.connect(func():
-		overlay.queue_free()
-		_duplicar_mapa(ruta_mapa, nombre_mapa)
-	)
-	vb.add_child(btn_dup)
+	vb.add_child(_crear_btn_simple.call(
+		"ACTUALIZAR" if es_pub else "PUBLICAR",
+		true, false,
+		func():
+			if es_pub:
+				_abrir_modal_confirmar_actualizacion(ruta_mapa, nombre_mapa, id_pub)
+			else:
+				_abrir_modal_subida(ruta_mapa, nombre_mapa)
+	))
+	vb.add_child(_crear_btn_simple.call(
+		"EDITAR INFO",
+		false, false,
+		func(): _abrir_modal_editar_info(ruta_mapa, nombre_mapa)
+	))
+	vb.add_child(_crear_btn_simple.call(
+		"DUPLICAR",
+		false, false,
+		func(): _duplicar_mapa(ruta_mapa, nombre_mapa)
+	))
+	vb.add_child(_crear_btn_simple.call(
+		"ELIMINAR",
+		false, true,
+		func(): _eliminar_mapa(ruta_mapa)
+	))
 
-	var btn_del := Button.new()
-	btn_del.text = "ELIMINAR MAPA"
-	btn_del.custom_minimum_size = Vector2(0, 84)
-	btn_del.focus_mode = Control.FOCUS_NONE
-	btn_del.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	if _fuente: btn_del.add_theme_font_override("font", _fuente)
-	_estilar_boton_crimson(btn_del)
-	btn_del.add_theme_font_size_override("font_size", 24)
-	_conectar_dinamismo_boton(btn_del, 1.02)
-	btn_del.pressed.connect(func():
-		overlay.queue_free()
-		_eliminar_mapa(ruta_mapa)
-	)
-	vb.add_child(btn_del)
-
-	var btn_cer := Button.new()
-	btn_cer.text = "CERRAR"
-	btn_cer.custom_minimum_size = Vector2(0, 68)
-	btn_cer.focus_mode = Control.FOCUS_NONE
-	btn_cer.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	if _fuente: btn_cer.add_theme_font_override("font", _fuente)
-	_aplicar_estilo_nav(btn_cer, false)
-	btn_cer.add_theme_font_size_override("font_size", 21)
-	btn_cer.pressed.connect(func(): overlay.queue_free())
+	var btn_cer: Button = _crear_btn_simple.call("CERRAR", false, false, func(): pass)
+	btn_cer.custom_minimum_size = Vector2(0, 48)
+	btn_cer.add_theme_font_size_override("font_size", 16)
+	btn_cer.add_theme_color_override("font_color", C_TEXT_MUTED)
 	vb.add_child(btn_cer)
 
-	panel.pivot_offset = Vector2(320, 240)
+	panel.pivot_offset = Vector2(260, 190)
 	panel.scale = Vector2(0.92, 0.92)
 	panel.modulate.a = 0.0
-	var tw := overlay.create_tween().set_parallel(true)
-	tw.tween_property(panel, "modulate:a", 1.0, 0.25).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.tween_property(panel, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	var tw := layer.create_tween().set_parallel(true)
+	tw.tween_property(panel, "modulate:a", 1.0, 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(panel, "scale", Vector2.ONE, 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 func _abrir_modal_confirmar_actualizacion(ruta_mapa: String, nombre_mapa: String, id_pub: String) -> void:
 	var overlay := ColorRect.new()

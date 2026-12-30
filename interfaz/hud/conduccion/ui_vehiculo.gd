@@ -294,6 +294,337 @@ func aplicar_modo_pc(activo: bool) -> void:
 		if zona_pedales:
 			zona_pedales.visible = true
 			zona_pedales.process_mode = Node.PROCESS_MODE_INHERIT
+	_actualizar_barra_teclas_pc(activo)
+
+var _barra_teclas_pc: Control = null
+var _pc_tiles: Dictionary = {}
+var _pc_keycaps: Dictionary = {}
+var _pc_marchas_lbls: Dictionary = {}
+var _pc_style_idle: StyleBoxFlat = null
+var _pc_style_active: StyleBoxFlat = null
+var _pc_style_danger: StyleBoxFlat = null
+var _pc_keycap_idle: StyleBoxFlat = null
+var _pc_keycap_active: StyleBoxFlat = null
+
+func _es_modo_pc() -> bool:
+	var sm := get_node_or_null("/root/SettingsManager")
+	return sm != null and bool(sm.get("modo_pc"))
+
+func _en_campo_texto() -> bool:
+	var vp := get_viewport()
+	if not vp:
+		return false
+	var focus := vp.gui_get_focus_owner()
+	return focus is LineEdit or focus is TextEdit
+
+func _asegurar_estilos_hud_pc() -> void:
+	if _pc_style_idle:
+		return
+	_pc_style_idle = StyleBoxFlat.new()
+	_pc_style_idle.bg_color = Color(0.06, 0.07, 0.08, 0.86)
+	_pc_style_idle.border_color = Color(0.78, 0.81, 0.85, 0.22)
+	_pc_style_idle.set_border_width_all(1)
+	_pc_style_idle.set_corner_radius_all(9)
+	_pc_style_idle.content_margin_left = 7.0
+	_pc_style_idle.content_margin_right = 7.0
+	_pc_style_idle.content_margin_top = 6.0
+	_pc_style_idle.content_margin_bottom = 5.0
+	_pc_style_idle.shadow_color = Color(0.0, 0.0, 0.0, 0.42)
+	_pc_style_idle.shadow_size = 4
+
+	_pc_style_active = _pc_style_idle.duplicate() as StyleBoxFlat
+	_pc_style_active.bg_color = Color(0.18, 0.14, 0.06, 0.92)
+	_pc_style_active.border_color = Color(0.88, 0.68, 0.28, 0.95)
+	_pc_style_active.set_border_width_all(2)
+
+	_pc_style_danger = _pc_style_idle.duplicate() as StyleBoxFlat
+	_pc_style_danger.bg_color = Color(0.20, 0.07, 0.07, 0.92)
+	_pc_style_danger.border_color = Color(0.78, 0.28, 0.26, 0.95)
+	_pc_style_danger.set_border_width_all(2)
+
+	_pc_keycap_idle = StyleBoxFlat.new()
+	_pc_keycap_idle.bg_color = Color(0.10, 0.11, 0.13, 0.92)
+	_pc_keycap_idle.border_color = Color(0.78, 0.81, 0.85, 0.28)
+	_pc_keycap_idle.set_border_width_all(1)
+	_pc_keycap_idle.set_corner_radius_all(5)
+	_pc_keycap_idle.content_margin_left = 5.0
+	_pc_keycap_idle.content_margin_right = 5.0
+	_pc_keycap_idle.content_margin_top = 2.0
+	_pc_keycap_idle.content_margin_bottom = 2.0
+
+	_pc_keycap_active = _pc_keycap_idle.duplicate() as StyleBoxFlat
+	_pc_keycap_active.bg_color = Color(0.88, 0.68, 0.28, 0.95)
+	_pc_keycap_active.border_color = Color(0.98, 0.86, 0.56, 1.0)
+
+func _cargar_tex_pc(ruta: String) -> Texture2D:
+	if ResourceLoader.exists(ruta):
+		return load(ruta) as Texture2D
+	if ruta.ends_with(".svg") and FileAccess.file_exists(ruta):
+		var f := FileAccess.open(ruta, FileAccess.READ)
+		if f:
+			var svg_txt := f.get_as_text()
+			var img := Image.new()
+			if img.load_svg_from_string(svg_txt, 1.0) == OK:
+				return ImageTexture.create_from_image(img)
+	return null
+
+func _crear_tile_icono_pc(id: String, icon_path: String, tecla: String, fuente: Font, es_peligro: bool = false) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.name = "TilePC_" + id
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.custom_minimum_size = Vector2(58, 66)
+	panel.add_theme_stylebox_override("panel", _pc_style_idle)
+
+	var vbox := VBoxContainer.new()
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_theme_constant_override("separation", 3)
+
+	var tex := _cargar_tex_pc(icon_path)
+	if tex:
+		var icon := TextureRect.new()
+		icon.name = "Icono"
+		icon.texture = tex
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.custom_minimum_size = Vector2(30, 30)
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vbox.add_child(icon)
+	else:
+		var fallback := Label.new()
+		fallback.name = "Icono"
+		fallback.text = id.left(3).to_upper()
+		fallback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		fallback.custom_minimum_size = Vector2(28, 28)
+		fallback.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if fuente:
+			fallback.add_theme_font_override("font", fuente)
+		fallback.add_theme_font_size_override("font_size", 11)
+		fallback.add_theme_color_override("font_color", Color(0.86, 0.89, 0.92, 0.95))
+		vbox.add_child(fallback)
+
+	var badge := PanelContainer.new()
+	badge.name = "Tecla"
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.add_theme_stylebox_override("panel", _pc_keycap_idle)
+	var lbl := Label.new()
+	lbl.text = tecla
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if fuente:
+		lbl.add_theme_font_override("font", fuente)
+	lbl.add_theme_font_size_override("font_size", 12)
+	lbl.add_theme_color_override("font_color", Color(0.95, 0.62, 0.60, 0.98) if es_peligro else Color(0.92, 0.94, 0.96, 0.95))
+	badge.add_child(lbl)
+	vbox.add_child(badge)
+
+	panel.add_child(vbox)
+	_pc_tiles[id] = {"panel": panel, "danger": es_peligro}
+	return panel
+
+func _crear_keycap_wasd(id: String, texto: String, fuente: Font, ancho: float = 34.0) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.custom_minimum_size = Vector2(ancho, 32.0)
+	p.add_theme_stylebox_override("panel", _pc_keycap_idle)
+	var lbl := Label.new()
+	lbl.text = texto
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if fuente:
+		lbl.add_theme_font_override("font", fuente)
+	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_color_override("font_color", Color(0.92, 0.94, 0.96, 0.95))
+	p.add_child(lbl)
+	_pc_keycaps[id] = {"panel": p, "label": lbl}
+	return p
+
+func _actualizar_barra_teclas_pc(activo: bool) -> void:
+	if not activo:
+		if is_instance_valid(_barra_teclas_pc):
+			_barra_teclas_pc.visible = false
+		return
+
+	if not is_instance_valid(_barra_teclas_pc):
+		_asegurar_estilos_hud_pc()
+		var fuente := load("res://recursos/fonts/Moderniz.otf") as Font
+
+		var root_pc := Control.new()
+		root_pc.name = "BarraTeclasPC"
+		root_pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		root_pc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+		# ── Cluster inferior izquierdo: WASD + Marchas (1-4) + Freno mano (SPC) ──
+		var cluster_izq := HBoxContainer.new()
+		cluster_izq.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cluster_izq.anchor_left = 0.0
+		cluster_izq.anchor_top = 1.0
+		cluster_izq.anchor_bottom = 1.0
+		cluster_izq.offset_left = 24.0
+		cluster_izq.offset_bottom = -36.0
+		cluster_izq.offset_top = -114.0
+		cluster_izq.add_theme_constant_override("separation", 10)
+		cluster_izq.alignment = BoxContainer.ALIGNMENT_END
+
+		# Mini panel WASD
+		var wasd_card := PanelContainer.new()
+		wasd_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		wasd_card.add_theme_stylebox_override("panel", _pc_style_idle)
+		var wasd_v := VBoxContainer.new()
+		wasd_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		wasd_v.alignment = BoxContainer.ALIGNMENT_CENTER
+		wasd_v.add_theme_constant_override("separation", 4)
+		var fila_w := HBoxContainer.new()
+		fila_w.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		fila_w.alignment = BoxContainer.ALIGNMENT_CENTER
+		fila_w.add_child(_crear_keycap_wasd("W", "W", fuente))
+		var fila_asd := HBoxContainer.new()
+		fila_asd.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		fila_asd.add_theme_constant_override("separation", 4)
+		fila_asd.add_child(_crear_keycap_wasd("A", "A", fuente))
+		fila_asd.add_child(_crear_keycap_wasd("S", "S", fuente))
+		fila_asd.add_child(_crear_keycap_wasd("D", "D", fuente))
+		wasd_v.add_child(fila_w)
+		wasd_v.add_child(fila_asd)
+		wasd_card.add_child(wasd_v)
+		cluster_izq.add_child(wasd_card)
+
+		# Mini panel Marchas P/R/N/D con teclas 1-4
+		var marchas_card := PanelContainer.new()
+		marchas_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		marchas_card.add_theme_stylebox_override("panel", _pc_style_idle)
+		var marchas_v := VBoxContainer.new()
+		marchas_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		marchas_v.alignment = BoxContainer.ALIGNMENT_CENTER
+		marchas_v.add_theme_constant_override("separation", 4)
+		var m_top := HBoxContainer.new()
+		m_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		m_top.alignment = BoxContainer.ALIGNMENT_CENTER
+		m_top.add_theme_constant_override("separation", 6)
+		var tex_m := _cargar_tex_pc("res://interfaz/hud/conduccion/ico_marchas_pc.svg")
+		if tex_m:
+			var ic_m := TextureRect.new()
+			ic_m.texture = tex_m
+			ic_m.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			ic_m.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			ic_m.custom_minimum_size = Vector2(20, 20)
+			ic_m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			m_top.add_child(ic_m)
+		var m_lbl_t := Label.new()
+		m_lbl_t.text = "1-4"
+		m_lbl_t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if fuente:
+			m_lbl_t.add_theme_font_override("font", fuente)
+		m_lbl_t.add_theme_font_size_override("font_size", 11)
+		m_lbl_t.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
+		m_top.add_child(m_lbl_t)
+		marchas_v.add_child(m_top)
+
+		var m_row := HBoxContainer.new()
+		m_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		m_row.add_theme_constant_override("separation", 4)
+		var nombres_m := ["P", "R", "N", "D"]
+		for i in range(4):
+			var ml := _crear_keycap_wasd("M_" + str(i), nombres_m[i], fuente, 28.0)
+			_pc_marchas_lbls[i] = _pc_keycaps["M_" + str(i)]
+			m_row.add_child(ml)
+		marchas_v.add_child(m_row)
+		marchas_card.add_child(marchas_v)
+		cluster_izq.add_child(marchas_card)
+
+		# Tile Freno de mano (SPC)
+		cluster_izq.add_child(_crear_tile_icono_pc("fmano", "res://interfaz/hud/conduccion/ico_freno_mano.svg", "SPC", fuente, true))
+		root_pc.add_child(cluster_izq)
+
+		# ── Dock inferior derecho/centro: Icono + Tecla para cada sistema ──
+		var dock := HBoxContainer.new()
+		dock.name = "DockAccionesPC"
+		dock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		dock.anchor_left = 1.0
+		dock.anchor_right = 1.0
+		dock.anchor_top = 1.0
+		dock.anchor_bottom = 1.0
+		dock.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		dock.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		dock.offset_right = -24.0
+		dock.offset_bottom = -36.0
+		dock.offset_top = -104.0
+		dock.add_theme_constant_override("separation", 6)
+
+		const BASE_ICO := "res://interfaz/hud/conduccion/"
+		var acciones_pc: Array = [
+			["motor",      BASE_ICO + "ico_ignicion.svg",       "N", false],
+			["fmotor",     BASE_ICO + "ico_freno_motor.svg",    "J", false],
+			["dir_izq",    BASE_ICO + "ico_dir_izq.svg",        "Q", false],
+			["dir_der",    BASE_ICO + "ico_dir_der.svg",        "E", false],
+			["emergencia", BASE_ICO + "ico_emergencia.svg",     "G", true],
+			["luces",      BASE_ICO + "ico_luces.svg",          "K", false],
+			["plumillas",  BASE_ICO + "ico_plumillas.svg",      "L", false],
+			["crucero",    BASE_ICO + "ico_crucero.svg",        "C", false],
+			["dif",        BASE_ICO + "ico_diferencial.svg",    "U", false],
+			["bocina",     BASE_ICO + "ico_bocina_pc.svg",      "T", false],
+			["camara",     BASE_ICO + "ico_camara_pc.svg",      "V", false],
+			["mapa",       "res://recursos/botones/mapas.svg",  "M", false],
+			["salir",      BASE_ICO + "ico_salir_vehiculo.svg", "F", true],
+		]
+		for a in acciones_pc:
+			dock.add_child(_crear_tile_icono_pc(a[0], a[1], a[2], fuente, a[3]))
+
+		root_pc.add_child(dock)
+		add_child(root_pc)
+		_barra_teclas_pc = root_pc
+
+	_barra_teclas_pc.visible = visible
+
+func _set_tile_activo_pc(id: String, activo: bool) -> void:
+	if not _pc_tiles.has(id):
+		return
+	var entry: Dictionary = _pc_tiles[id]
+	var panel: PanelContainer = entry["panel"]
+	if not is_instance_valid(panel):
+		return
+	if activo:
+		panel.add_theme_stylebox_override("panel", _pc_style_danger if bool(entry["danger"]) else _pc_style_active)
+	else:
+		panel.add_theme_stylebox_override("panel", _pc_style_idle)
+
+func _set_keycap_activo_pc(entry: Dictionary, activo: bool) -> void:
+	if entry.is_empty():
+		return
+	var p: PanelContainer = entry["panel"]
+	var l: Label = entry["label"]
+	if not is_instance_valid(p) or not is_instance_valid(l):
+		return
+	p.add_theme_stylebox_override("panel", _pc_keycap_active if activo else _pc_keycap_idle)
+	l.add_theme_color_override("font_color", Color(0.06, 0.07, 0.08, 1.0) if activo else Color(0.92, 0.94, 0.96, 0.95))
+
+func _actualizar_estado_hud_pc() -> void:
+	if not is_instance_valid(_barra_teclas_pc) or not _barra_teclas_pc.visible:
+		return
+	var en_texto := _en_campo_texto()
+	_set_keycap_activo_pc(_pc_keycaps.get("W", {}), not en_texto and (Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP)))
+	_set_keycap_activo_pc(_pc_keycaps.get("A", {}), not en_texto and (Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)))
+	_set_keycap_activo_pc(_pc_keycaps.get("S", {}), not en_texto and (Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN)))
+	_set_keycap_activo_pc(_pc_keycaps.get("D", {}), not en_texto and (Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)))
+
+	var iv = _get_iv()
+	var m_idx: int = int(iv.get("marcha_actual")) if is_instance_valid(iv) else 2
+	for i in range(4):
+		_set_keycap_activo_pc(_pc_marchas_lbls.get(i, {}), m_idx == i)
+
+	_set_tile_activo_pc("fmano", is_instance_valid(iv) and bool(iv.get("freno_mano")))
+	_set_tile_activo_pc("motor", _motor_activo)
+	_set_tile_activo_pc("fmotor", is_instance_valid(iv) and bool(iv.get("freno_motor")))
+	_set_tile_activo_pc("dir_izq", _dir_izq_activa)
+	_set_tile_activo_pc("dir_der", _dir_der_activa)
+	_set_tile_activo_pc("emergencia", _emergencia_activa)
+	_set_tile_activo_pc("luces", _luces_activas)
+	_set_tile_activo_pc("plumillas", _plumillas_activas)
+	_set_tile_activo_pc("crucero", _crucero_activo)
+	_set_tile_activo_pc("dif", _diferencial_activo)
+	_set_tile_activo_pc("bocina", not en_texto and Input.is_physical_key_pressed(KEY_T))
 
 func _on_visibility_changed() -> void:
 	if visible:
@@ -314,6 +645,8 @@ func _on_visibility_changed() -> void:
 			_on_freno_mano_up()
 		if panel_opacidad_hud and panel_opacidad_hud.visible:
 			panel_opacidad_hud.visible = false
+		if is_instance_valid(_barra_teclas_pc):
+			_barra_teclas_pc.visible = false
 
 func _on_boton_motor_pressed() -> void:
 	var iv = _get_iv()
@@ -414,6 +747,9 @@ func _process(_delta: float) -> void:
 	_actualizar_combustible()
 	# GPS HUD
 	_actualizar_gps_hud(_delta)
+	# Estado visual de teclas/iconos en Modo PC
+	if _es_modo_pc():
+		_actualizar_estado_hud_pc()
 
 func _configurar_gps_hud_inicial() -> void:
 	if _gps_camera:
@@ -1718,9 +2054,76 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode == KEY_H or event.keycode == KEY_F1:
 			_alternar_modo_grabacion()
 			get_viewport().set_input_as_handled()
+			return
 		elif event.keycode == KEY_O and event.ctrl_pressed:
 			_toggle_panel_opacidad()
 			get_viewport().set_input_as_handled()
+			return
+
+	# Atajos exclusivos de conducción en Modo PC (independientes de móvil)
+	if event is InputEventKey and _es_modo_pc() and not _en_campo_texto():
+		var k: Key = event.physical_keycode if event.physical_keycode != 0 else event.keycode
+		# Bocina momentánea con tecla T
+		if k == KEY_T and not event.echo:
+			if event.pressed:
+				_on_bocina_down()
+			else:
+				_on_bocina_up()
+			get_viewport().set_input_as_handled()
+			return
+
+		if event.pressed and not event.echo:
+			match k:
+				KEY_V:
+					_on_cambiar_camara()
+					get_viewport().set_input_as_handled()
+				KEY_F:
+					_on_boton_salir()
+					get_viewport().set_input_as_handled()
+				KEY_Q:
+					_on_direccional_izquierda()
+					get_viewport().set_input_as_handled()
+				KEY_E:
+					_on_direccional_derecha()
+					get_viewport().set_input_as_handled()
+				KEY_K:
+					var nuevo_luces: bool = not _luces_activas
+					if boton_luces:
+						boton_luces.button_pressed = nuevo_luces
+					else:
+						_on_luces_toggled(nuevo_luces)
+					get_viewport().set_input_as_handled()
+				KEY_L:
+					var nuevo_plu: bool = not _plumillas_activas
+					if boton_plumillas:
+						boton_plumillas.button_pressed = nuevo_plu
+					else:
+						_on_plumillas_toggled(nuevo_plu)
+					get_viewport().set_input_as_handled()
+				KEY_G:
+					var nuevo_em: bool = not _emergencia_activa
+					if boton_emergencia:
+						boton_emergencia.button_pressed = nuevo_em
+					else:
+						_on_emergencia_toggled(nuevo_em)
+					get_viewport().set_input_as_handled()
+				KEY_C:
+					var nuevo_cr: bool = not _crucero_activo
+					if boton_crucero:
+						boton_crucero.button_pressed = nuevo_cr
+					else:
+						_on_crucero_toggled(nuevo_cr)
+					get_viewport().set_input_as_handled()
+				KEY_U:
+					var nuevo_dif: bool = not _diferencial_activo
+					if boton_diferencial:
+						boton_diferencial.button_pressed = nuevo_dif
+					else:
+						_on_diferencial_toggled(nuevo_dif)
+					get_viewport().set_input_as_handled()
+				KEY_M:
+					_abrir_mapa_grande()
+					get_viewport().set_input_as_handled()
 
 func _on_boton_ocultar_hud_gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
