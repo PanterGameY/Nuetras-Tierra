@@ -1026,13 +1026,16 @@ class _TicketsTabState extends State<TicketsTab> {
       if (!_knownUids.contains(uid)) {
         _knownUids.add(uid);
         _knownMsgCounts[uid] = msgs.length;
-        final title = 'Nuevo ticket · $subject';
+        final src = (t['sourceLabel'] ?? t['source'] ?? t['type'] ?? '').toString().toLowerCase();
+        final isReporte = src.contains('report') || subject.toLowerCase().contains('report');
+        final title = isReporte ? 'Reporte de usuario · $subject' : 'Nuevo ticket · $subject';
         final body = '$nombre (@$usuario) · ${t['sourceLabel'] ?? 'Juego'}';
-        if (webEnabled) showWebNotification(title, body, iconUrl: avatar);
+        final banner = isReporte ? 'icons/ps_notif_reporte.png' : 'icons/ps_notif_ticket.png';
+        if (webEnabled) showWebNotification(title, body, iconUrl: avatar, imageUrl: banner);
         if (inAppEnabled && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('🔔 $title — $body'),
+              content: Text('${isReporte ? '⚠️' : '🎫'} $title — $body'),
               backgroundColor: const Color(0xFF1E222B),
             ),
           );
@@ -1045,7 +1048,7 @@ class _TicketsTabState extends State<TicketsTab> {
           final txt = last is Map ? (last['text'] ?? '').toString() : '';
           final title = 'Nuevo mensaje en $subject';
           final body = '$nombre: $txt';
-          if (webEnabled) showWebNotification(title, body, iconUrl: avatar);
+          if (webEnabled) showWebNotification(title, body, iconUrl: avatar, imageUrl: 'icons/ps_notif_respuesta.png');
           if (inAppEnabled && mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -3153,13 +3156,29 @@ class _ServerTabState extends State<ServerTab> {
             _GlassButton(
               color: type == 'ban' ? _crimson : _amber,
               onPressed: () async {
+                final motivo = msgCtrl.text.trim().isEmpty ? 'Aviso del Staff' : msgCtrl.text.trim();
                 await widget.api.sendModerationAction(
                   playerId: '${p['id']}',
                   playerName: '${p['name'] ?? 'Jugador'}',
                   type: type,
-                  message: msgCtrl.text.trim().isEmpty ? 'Aviso del Staff' : msgCtrl.text.trim(),
+                  message: motivo,
                   durationHours: type == 'ban' ? durationHours : null,
                 );
+                if (loadBoolPref('nt_admin_notif_web', true)) {
+                  if (type == 'ban') {
+                    showWebNotification(
+                      'Usuario baneado · ${p['name'] ?? 'Jugador'}',
+                      'Motivo: $motivo',
+                      imageUrl: 'icons/ps_notif_baneo.png',
+                    );
+                  } else {
+                    showWebNotification(
+                      'Sanción (${type.toUpperCase()}) · ${p['name'] ?? 'Jugador'}',
+                      'Motivo: $motivo',
+                      imageUrl: 'icons/ps_notif_alerta.png',
+                    );
+                  }
+                }
                 if (ctx.mounted) Navigator.pop(ctx);
                 if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Acción ($type) enviada a ${p['name']}')));
               },
@@ -3887,26 +3906,35 @@ Future<void> _mostrarDialogoConfiguracion(BuildContext context) async {
                 },
               ),
               const SizedBox(height: 14),
-              Row(
+              const Text('Probar banner por tipo de evento:', style: TextStyle(fontSize: 12, color: Colors.white70)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.notifications_active_outlined, size: 16, color: kAmber),
-                      label: const Text('Probar alerta', style: TextStyle(color: kAmber)),
+                  for (final item in const [
+                    ('Ticket', 'Nuevo ticket · Soporte', 'Jugador (@demo) abrió un ticket.', 'icons/ps_notif_ticket.png', Color(0xFF38BDF8)),
+                    ('Reporte', 'Reporte de usuario', 'Se recibió un reporte para revisar.', 'icons/ps_notif_reporte.png', Color(0xFFFB923C)),
+                    ('Baneo', 'Usuario baneado', 'Sanción aplicada en el servidor.', 'icons/ps_notif_baneo.png', Color(0xFFF87171)),
+                    ('Alerta', 'Alerta · Panel Admin', 'Aviso importante de Panter Studio.', 'icons/ps_notif_alerta.png', Color(0xFFFACC15)),
+                    ('Respuesta', 'Nueva respuesta', 'Un jugador respondió en su ticket.', 'icons/ps_notif_respuesta.png', Color(0xFF4ADE80)),
+                  ])
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        side: BorderSide(color: item.$5.withAlpha(180)),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      ),
                       onPressed: () {
-                        showWebNotification(
-                          'Prueba de alerta · Panel Admin',
-                          'Así se notificarán los nuevos tickets y reportes.',
-                        );
+                        showWebNotification(item.$2, item.$3, imageUrl: item.$4);
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('🔔 Prueba de alerta enviada.'),
-                            backgroundColor: Color(0xFF1E222B),
+                          SnackBar(
+                            content: Text('🔔 Alerta de prueba enviada: ${item.$1}'),
+                            backgroundColor: const Color(0xFF1E222B),
                           ),
                         );
                       },
+                      child: Text(item.$1, style: TextStyle(color: item.$5, fontSize: 12, fontWeight: FontWeight.w600)),
                     ),
-                  ),
                 ],
               ),
             ],

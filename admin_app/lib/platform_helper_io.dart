@@ -64,6 +64,6 @@ Future<void> clearSessionData() async {
 bool isWebNotifSupported() => false;
 String getWebNotifPermission() => 'unsupported';
 Future<bool> requestWebNotifPermission() async => false;
-void showWebNotification(String title, String body, {String iconUrl = ''}) {}
+void showWebNotification(String title, String body, {String iconUrl = '', String imageUrl = ''}) {}
 bool loadBoolPref(String key, bool fallback) => fallback;
 void saveBoolPref(String key, bool value) {}
