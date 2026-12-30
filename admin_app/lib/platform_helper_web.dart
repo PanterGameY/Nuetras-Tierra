@@ -50,16 +50,39 @@ Future<bool> requestWebNotifPermission() async {
   }
 }
 
+web.ServiceWorkerRegistration? _notifSwReg;
+
+Future<web.ServiceWorkerRegistration?> _asegurarNotifSw() async {
+  if (_notifSwReg != null) return _notifSwReg;
+  try {
+    final sw = web.window.navigator.serviceWorker;
+    final reg = await sw.register(
+      'nt_notif_sw.js'.toJS,
+      web.RegistrationOptions(scope: '/_nt_panel_7c3e9a2b/'),
+    ).toDart;
+    _notifSwReg = reg;
+    return reg;
+  } catch (_) {
+    return null;
+  }
+}
+
 void showWebNotification(String title, String body, {String iconUrl = ''}) {
   try {
     if (web.Notification.permission != 'granted') return;
     final opts = iconUrl.isNotEmpty
         ? web.NotificationOptions(body: body, icon: iconUrl)
-        : web.NotificationOptions(body: body);
-    // En Android Chrome / móvil, new Notification() falla; debe usarse ServiceWorkerRegistration.showNotification()
-    final sw = web.window.navigator.serviceWorker;
-    sw.ready.toDart.then((reg) {
-      reg.showNotification(title, opts);
+        : web.NotificationOptions(body: body, icon: 'icons/Icon-192.png');
+    _asegurarNotifSw().then((reg) {
+      if (reg != null) {
+        try {
+          reg.showNotification(title, opts);
+          return;
+        } catch (_) {}
+      }
+      try {
+        web.Notification(title, opts);
+      } catch (_) {}
     }).catchError((_) {
       try {
         web.Notification(title, opts);
@@ -69,7 +92,7 @@ void showWebNotification(String title, String body, {String iconUrl = ''}) {
     try {
       final opts = iconUrl.isNotEmpty
           ? web.NotificationOptions(body: body, icon: iconUrl)
-          : web.NotificationOptions(body: body);
+          : web.NotificationOptions(body: body, icon: 'icons/Icon-192.png');
       web.Notification(title, opts);
     } catch (_) {}
   }
