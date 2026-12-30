@@ -3902,6 +3902,7 @@ func _cargar_mapa_inicial_hub() -> void:
 		if accion_colab == "crear":
 			colab_manager.crear_sesion_online(_nombre_mapa_actual)
 		elif accion_colab == "unirse" and not codigo_colab.is_empty():
+			colab_manager.abrir_modal_colab()
 			colab_manager.unirse_sesion_online(codigo_colab)
 		elif accion_colab == "panel":
 			colab_manager.abrir_modal_colab()
@@ -3988,7 +3989,7 @@ func aplicar_estado_mapa_dict(datos: Dictionary, cargar_terreno_disco: bool = tr
 	if datos.has("spawn"):
 		controlador_spawn.deserializar_spawn(datos["spawn"])
 		pos_prioridad = controlador_spawn.obtener_posicion()
-		if cargar_terreno_disco and camara_editor and controlador_spawn:
+		if camara_editor and controlador_spawn:
 			camara_editor.enfocar_punto(pos_prioridad + Vector3(0.0, 4.0, 0.0))
 	if datos.has("objetos"):
 		var lista_obj: Array = datos["objetos"] if datos["objetos"] is Array else []

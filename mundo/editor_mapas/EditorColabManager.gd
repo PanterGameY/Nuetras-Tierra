@@ -11,7 +11,7 @@ signal colab_chat_no_leidos_cambiado(cantidad: int)
 const FONT := preload("res://recursos/fonts/Moderniz.otf")
 const ICON_ESMERALDA := preload("res://recursos/botones/Esmeralda.png")
 const UIEditorHelpers := preload("res://mundo/editor_mapas/ui/UIEditorHelpers.gd")
-const WS_BUFFER_BYTES := 4 * 1024 * 1024 # 4 MB para snapshots de mapas grandes
+const WS_BUFFER_BYTES := 16 * 1024 * 1024 # 16 MB para snapshots de mapas grandes
 const SYNC_DEBOUNCE_SEC := 0.40
 const PRECIO_STOCK_ESMERALDAS := 100
 const MAX_JUGADORES_COLAB := 6
@@ -106,6 +106,16 @@ func configurar(editor_ref: Node3D) -> void:
 	_editor = editor_ref
 
 
+func _sanitizar_codigo_sala(raw: String) -> String:
+	var up := raw.strip_edges().to_upper()
+	var out := ""
+	for i in range(up.length()):
+		var ch := up.unicode_at(i)
+		if (ch >= 65 and ch <= 90) or (ch >= 48 and ch <= 57):
+			out += char(ch)
+	return out.substr(0, 12)
+
+
 func _obtener_codigo_guardado(proyecto: String) -> String:
 	var key := proyecto.strip_edges().to_lower()
 	if key.is_empty():
@@ -144,6 +154,7 @@ func _intentar_reconectar_colab() -> void:
 		return
 	var perf := _datos_perfil_local()
 	if _ultimo_fue_host:
+		var snap_rec := _serializar_snapshot_actual()
 		_enviar({
 			"type": "collab_create",
 			"user_id": _obtener_user_id_local(),
@@ -152,7 +163,7 @@ func _intentar_reconectar_colab() -> void:
 			"avatar_url": perf["avatar_url"],
 			"project_name": _ultimo_proyecto_nombre,
 			"preferred_code": _ultimo_codigo_sala,
-			"snapshot": {}
+			"snapshot": snap_rec
 		})
 	else:
 		_enviar({
@@ -382,6 +393,17 @@ func comprar_stock_online() -> bool:
 	return false
 
 
+func _serializar_snapshot_actual() -> Dictionary:
+	var snap: Dictionary = {}
+	if _editor and _editor.has_method("serializar_estado_mapa_dict"):
+		snap = _editor.serializar_estado_mapa_dict()
+		if "controlador_terreno" in _editor and _editor.controlador_terreno and _editor.controlador_terreno.has_method("serializar_alturas_modificadas_online"):
+			var th = _editor.controlador_terreno.serializar_alturas_modificadas_online()
+			if th is Dictionary and th.get("pts", []) is Array and not th["pts"].is_empty():
+				snap["terreno_heights"] = th
+	return snap
+
+
 func crear_sesion_online(proyecto: String = "") -> void:
 	if obtener_stocks_disponibles() <= 0:
 		_actualizar_estado_ui("NECESITAS 1 STOCK ONLINE (%d ESMERALDAS) PARA CREAR UN PROYECTO" % PRECIO_STOCK_ESMERALDAS, C_CRIMSON)
@@ -395,13 +417,7 @@ func crear_sesion_online(proyecto: String = "") -> void:
 	if nom.is_empty():
 		nom = "Proyecto Online"
 
-	var snap: Dictionary = {}
-	if _editor and _editor.has_method("serializar_estado_mapa_dict"):
-		snap = _editor.serializar_estado_mapa_dict()
-		if "controlador_terreno" in _editor and _editor.controlador_terreno and _editor.controlador_terreno.has_method("serializar_alturas_modificadas_online"):
-			var th = _editor.controlador_terreno.serializar_alturas_modificadas_online()
-			if th is Dictionary and th.get("pts", []) is Array and not th["pts"].is_empty():
-				snap["terreno_heights"] = th
+	var snap := _serializar_snapshot_actual()
 
 	var perf := _datos_perfil_local()
 	_pendiente_consumir_stock = false
@@ -423,9 +439,10 @@ func crear_sesion_online(proyecto: String = "") -> void:
 
 
 func unirse_sesion_online(codigo: String) -> void:
-	var c := codigo.strip_edges().to_upper()
-	if c.is_empty():
+	var c := _sanitizar_codigo_sala(codigo)
+	if c.length() < 4:
 		_actualizar_estado_ui("INGRESA UN CODIGO VALIDO (6 CARACTERES)", C_CRIMSON)
+		_notificar_editor("Ingresa un código de sala válido.")
 		return
 	var perf := _datos_perfil_local()
 	_cierre_explicito_colab = false
@@ -785,9 +802,11 @@ func _procesar_mensaje(raw: String) -> void:
 			var ch_j = data.get("chat_history", [])
 			_chat_mensajes = ch_j if ch_j is Array else []
 			var snap = data.get("snapshot", {})
+			var t_patches = data.get("terrain_patches", [])
 			if snap is Dictionary and not snap.is_empty():
-				_aplicar_snapshot_con_carga(snap)
-			_aplicar_parches_terreno_lista(data.get("terrain_patches", []))
+				_aplicar_snapshot_con_carga(snap, t_patches)
+			else:
+				_aplicar_parches_terreno_lista(t_patches)
 			estado_colab_cambiado.emit(true, codigo_sala, peers_conectados.size())
 			_notificar_editor("Unido al proyecto '%s' (%s)" % [nombre_proyecto, codigo_sala])
 			_actualizar_estado_ui("CONECTADO AL PROYECTO %s" % codigo_sala, C_ONLINE)
@@ -942,11 +961,12 @@ func _aplicar_parche_remoto(cat: String, payload) -> void:
 	_aplicando_remoto = false
 
 
-func _aplicar_snapshot_con_carga(snap: Dictionary) -> void:
+func _aplicar_snapshot_con_carga(snap: Dictionary, terrain_patches = []) -> void:
 	var carga := UIEditorHelpers.crear_carga_sencilla(self, "CARGANDO PROYECTO...")
 	if is_inside_tree() and get_tree():
 		await get_tree().process_frame
 	_aplicar_snapshot_remoto(snap)
+	_aplicar_parches_terreno_lista(terrain_patches)
 	UIEditorHelpers.cerrar_carga_sencilla(carga)
 
 
@@ -955,9 +975,6 @@ func _aplicar_snapshot_remoto(snap: Dictionary) -> void:
 		return
 	_aplicando_remoto = true
 	_editor.aplicar_estado_mapa_dict(snap, false)
-	if snap.has("terreno_heights"):
-		if "controlador_terreno" in _editor and _editor.controlador_terreno and _editor.controlador_terreno.has_method("aplicar_alturas_online"):
-			_editor.controlador_terreno.aplicar_alturas_online(snap["terreno_heights"])
 	_aplicando_remoto = false
 
 

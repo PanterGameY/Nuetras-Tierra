@@ -2050,9 +2050,15 @@ func _abrir_modal_colab_unirse() -> void:
 	_aplicar_estilo_primario(btn_unir, 24)
 	_conectar_dinamismo_boton(btn_unir, 1.02)
 	btn_unir.pressed.connect(func():
-		var cod := inp_cod.text.strip_edges().to_upper()
-		if cod.is_empty():
-			_mostrar_toast("Ingresa el código de la sala")
+		var raw_cod := inp_cod.text.strip_edges().to_upper()
+		var cod := ""
+		for i in range(raw_cod.length()):
+			var ch := raw_cod.unicode_at(i)
+			if (ch >= 65 and ch <= 90) or (ch >= 48 and ch <= 57):
+				cod += char(ch)
+		cod = cod.substr(0, 12)
+		if cod.length() < 4:
+			_mostrar_toast("Ingresa un código de sala válido")
 			return
 		overlay.queue_free()
 		Engine.set_meta("nt_editor_colab_accion", "unirse")
