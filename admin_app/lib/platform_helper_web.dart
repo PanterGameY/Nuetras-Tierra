@@ -70,9 +70,14 @@ Future<web.ServiceWorkerRegistration?> _asegurarNotifSw() async {
 void showWebNotification(String title, String body, {String iconUrl = ''}) {
   try {
     if (web.Notification.permission != 'granted') return;
-    final opts = iconUrl.isNotEmpty
-        ? web.NotificationOptions(body: body, icon: iconUrl)
-        : web.NotificationOptions(body: body, icon: 'icons/Icon-192.png');
+    final resolvedIcon = iconUrl.isNotEmpty ? iconUrl : 'icons/ps_notif_icon.png';
+    final opts = web.NotificationOptions(
+      body: body,
+      icon: resolvedIcon,
+      badge: 'icons/ps_notif_badge.png',
+      tag: 'panter-admin-alert',
+      renotify: true,
+    );
     _asegurarNotifSw().then((reg) {
       if (reg != null) {
         try {
@@ -90,9 +95,11 @@ void showWebNotification(String title, String body, {String iconUrl = ''}) {
     });
   } catch (_) {
     try {
-      final opts = iconUrl.isNotEmpty
-          ? web.NotificationOptions(body: body, icon: iconUrl)
-          : web.NotificationOptions(body: body, icon: 'icons/Icon-192.png');
+      final opts = web.NotificationOptions(
+        body: body,
+        icon: 'icons/ps_notif_icon.png',
+        badge: 'icons/ps_notif_badge.png',
+      );
       web.Notification(title, opts);
     } catch (_) {}
   }
