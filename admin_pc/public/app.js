@@ -456,22 +456,30 @@ const _notifState = {
   knownIds: new Set(),
   knownMsgCounts: new Map(),
   enabled: localStorage.getItem("panteradmin_notif_enabled") === "1",
+  soundEnabled: localStorage.getItem("panteradmin_notif_sound") !== "0",
 };
 
 function updateNotifButton() {
   const btn = document.getElementById("btn-toggle-notif");
-  if (!btn) return;
-  const supported = typeof window !== "undefined" && "Notification" in window;
-  if (!supported) {
-    btn.textContent = "🔔 Solo en app";
-    return;
+  if (btn) {
+    const supported = typeof window !== "undefined" && "Notification" in window;
+    if (!supported) {
+      btn.textContent = "🔔 Solo en app";
+    } else {
+      const granted = Notification.permission === "granted" && _notifState.enabled;
+      btn.textContent = granted ? "🔔 Alertas ON" : "🔔 Activar alertas";
+      btn.classList.toggle("btn-amber", granted);
+    }
   }
-  const granted = Notification.permission === "granted" && _notifState.enabled;
-  btn.textContent = granted ? "🔔 Alertas ON" : "🔔 Alertas";
-  btn.classList.toggle("btn-amber", granted);
+  const sBtn = document.getElementById("btn-toggle-notif-sound");
+  if (sBtn) {
+    sBtn.textContent = _notifState.soundEnabled ? "🔊 Sonido ON" : "🔇 Sonido OFF";
+    sBtn.classList.toggle("btn-amber", _notifState.soundEnabled);
+  }
 }
 
 function playTicketChime() {
+  if (!_notifState.soundEnabled) return;
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
@@ -569,6 +577,23 @@ async function enterApp() {
       } else {
         toast("Permiso de notificaciones denegado en el navegador.", "error");
       }
+    });
+  }
+  const soundBtn = document.getElementById("btn-toggle-notif-sound");
+  if (soundBtn && !soundBtn.dataset.bound) {
+    soundBtn.dataset.bound = "1";
+    soundBtn.addEventListener("click", () => {
+      _notifState.soundEnabled = !_notifState.soundEnabled;
+      localStorage.setItem("panteradmin_notif_sound", _notifState.soundEnabled ? "1" : "0");
+      updateNotifButton();
+      if (_notifState.soundEnabled) playTicketChime();
+    });
+  }
+  const testBtn = document.getElementById("btn-test-notif");
+  if (testBtn && !testBtn.dataset.bound) {
+    testBtn.dataset.bound = "1";
+    testBtn.addEventListener("click", () => {
+      notifyTicket("Prueba de alerta · PanterAdmin", "Así se verán los nuevos tickets del juego.", "TEST", "");
     });
   }
   updateNotifButton();

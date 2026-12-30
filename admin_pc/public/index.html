@@ -131,7 +131,6 @@
           <p class="page-subtitle" id="page-subtitle">Resumen rápido de tu panel.</p>
         </div>
         <div class="topbar-actions">
-          <button class="btn btn-glass" id="btn-toggle-notif" title="Activar notificaciones de nuevos tickets">🔔 Alertas</button>
           <button class="btn btn-glass" id="btn-sync-now">↻ Actualizar</button>
         </div>
       </header>
@@ -410,6 +409,20 @@
                 Guarda una copia de seguridad de usuarios, roles, tickets y anuncios.
               </p>
               <a class="btn btn-glass" href="/api/backup/export" download>↓ Descargar Respaldo JSON</a>
+            </div>
+            <div class="card panel">
+              <div class="panel-head">
+                <h2>Notificaciones y Alertas</h2>
+                <span class="chip amber">En vivo</span>
+              </div>
+              <p class="item-sub" style="margin-bottom:14px;">
+                Recibe alertas del navegador y sonido cuando llegue un nuevo ticket o respuesta de un jugador.
+              </p>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-glass" id="btn-toggle-notif">🔔 Activar alertas</button>
+                <button type="button" class="btn btn-glass" id="btn-toggle-notif-sound">🔊 Sonido ON</button>
+                <button type="button" class="btn btn-glass" id="btn-test-notif">Probar alerta</button>
+              </div>
             </div>
           </div>
         </section>
