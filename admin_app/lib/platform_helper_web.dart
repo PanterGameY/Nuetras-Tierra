@@ -56,8 +56,23 @@ void showWebNotification(String title, String body, {String iconUrl = ''}) {
     final opts = iconUrl.isNotEmpty
         ? web.NotificationOptions(body: body, icon: iconUrl)
         : web.NotificationOptions(body: body);
-    web.Notification(title, opts);
-  } catch (_) {}
+    // En Android Chrome / móvil, new Notification() falla; debe usarse ServiceWorkerRegistration.showNotification()
+    final sw = web.window.navigator.serviceWorker;
+    sw.ready.toDart.then((reg) {
+      reg.showNotification(title, opts);
+    }).catchError((_) {
+      try {
+        web.Notification(title, opts);
+      } catch (_) {}
+    });
+  } catch (_) {
+    try {
+      final opts = iconUrl.isNotEmpty
+          ? web.NotificationOptions(body: body, icon: iconUrl)
+          : web.NotificationOptions(body: body);
+      web.Notification(title, opts);
+    } catch (_) {}
+  }
 }
 
 bool loadBoolPref(String key, bool fallback) {
