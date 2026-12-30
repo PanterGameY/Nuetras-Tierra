@@ -583,33 +583,67 @@ function createDiscordTicketBot({ token, store, saveStore, addLog, onBugReport }
     syncSuggestionVotes(reaction).catch(() => null);
   });
 
-  // #5: Estado del servidor en vivo en #ꜱᴛᴀᴛᴜꜱ
+  // #5: Estado del servidor en vivo en #ꜱᴛᴀᴛᴜꜱ (diseño rico, sin puerto)
   function updateLiveStatusEmbed() {
-    execFile("systemctl", ["is-active", "nt-dedicated.service"], async (err, stdout) => {
-      const online = !err && String(stdout || "").trim() === "active";
+    execFile("systemctl", ["show", "nt-dedicated.service", "-p", "ActiveState,ActiveEnterTimestamp", "--value"], async (err, stdout) => {
+      const lines = String(stdout || "").trim().split(/\r?\n/);
+      const activeState = (lines[0] || "").trim();
+      const enteredRaw = (lines[1] || "").trim();
+      const online = !err && activeState === "active";
+      const enteredMs = enteredRaw ? Date.parse(enteredRaw) : NaN;
+      let uptimeStr = "Activo ahora";
+      if (online && !Number.isNaN(enteredMs)) {
+        const secs = Math.max(0, Math.floor((Date.now() - enteredMs) / 1000));
+        const d = Math.floor(secs / 86400);
+        const h = Math.floor((secs % 86400) / 3600);
+        const m = Math.floor((secs % 3600) / 60);
+        uptimeStr = d > 0 ? `${d}d ${h}h ${m}m` : (h > 0 ? `${h}h ${m}m` : `${m}m`);
+      }
+      const nowUnix = Math.floor(Date.now() / 1000);
       try {
         const ch = await client.channels.fetch(STATUS_CHANNEL_ID);
         if (!ch || !ch.send) return;
         const embed = new EmbedBuilder()
-          .setTitle(online ? "🟢 Servidor Dedicado ONLINE" : "🔴 Servidor Dedicado OFFLINE")
-          .setDescription("Estado en tiempo real de **Nuestra Tierra Job Simulator** (Puerto `10567`).")
-          .addFields(
-            { name: "Versión", value: `\`${GAME_VERSION}\``, inline: true },
-            { name: "Estado 24/7", value: online ? "Activo ✅" : "En mantenimiento ⚠️", inline: true },
-            { name: "Enlaces", value: "[Web Oficial](https://panterstudio.lat) · [Foro](https://panterstudio.lat/pages/foro.html) · [Soporte](https://panterstudio.lat/pages/soporte.html)", inline: false }
+          .setAuthor({
+            name: "PANTER STUDIO • NUESTRA TIERRA 2.0",
+            iconURL: "https://panterstudio.lat/recursos/PSGD.png",
+            url: "https://panterstudio.lat",
+          })
+          .setTitle(online ? "🟢  SERVIDOR OFICIAL EN LÍNEA" : "🔴  SERVIDOR EN MANTENIMIENTO")
+          .setDescription(
+            online
+              ? "El servidor dedicado **Nuestra Tierra Job Simulator** está encendido y disponible para toda la comunidad.\n\n*Conduce en convoy, prueba tus mapas `.ntmap` y disfruta del tráfico IA en tiempo real.*"
+              : "Estamos realizando ajustes y mejoras en el servidor oficial.\nVolveremos en línea muy pronto."
           )
-          .setColor(online ? 0x10b981 : 0xef4444)
-          .setFooter({ text: "Panter Studio • Actualizado automáticamente" })
+          .addFields(
+            { name: "📡 Estado", value: online ? "`ONLINE 24/7`" : "`OFFLINE`", inline: true },
+            { name: "🏷️ Versión", value: `\`${GAME_VERSION}\``, inline: true },
+            { name: "⏱️ Tiempo activo", value: online ? `\`${uptimeStr}\`` : "`—`", inline: true },
+            { name: "🌐 Web Oficial", value: "`Operativa`", inline: true },
+            { name: "🎫 Soporte en Vivo", value: "`Activo`", inline: true },
+            { name: "🔄 Actualizado", value: `<t:${nowUnix}:R>`, inline: true }
+          )
+          .setThumbnail("https://panterstudio.lat/recursos/PSGD.png")
+          .setImage("https://panterstudio.lat/recursos/imagenes/dron/dron_pueblo_trafico.jpg")
+          .setColor(online ? 0x0ea5e9 : 0xef4444)
+          .setFooter({ text: "Panter Studio • Monitor en vivo" })
           .setTimestamp();
+
+        const row = new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setLabel("Web Oficial").setEmoji("🌐").setStyle(ButtonStyle.Link).setURL("https://panterstudio.lat"),
+          new ButtonBuilder().setLabel("Foro e Ideas").setEmoji("💡").setStyle(ButtonStyle.Link).setURL("https://panterstudio.lat/pages/foro.html"),
+          new ButtonBuilder().setLabel("Actualizaciones").setEmoji("🚀").setStyle(ButtonStyle.Link).setURL("https://panterstudio.lat/pages/actualizaciones.html"),
+          new ButtonBuilder().setLabel("Soporte").setEmoji("🎫").setStyle(ButtonStyle.Link).setURL("https://panterstudio.lat/pages/soporte.html")
+        );
 
         if (store.status_message_id) {
           try {
             const oldMsg = await ch.messages.fetch(store.status_message_id);
-            await oldMsg.edit({ embeds: [embed] });
+            await oldMsg.edit({ embeds: [embed], components: [row] });
             return;
           } catch (_) {}
         }
-        const sent = await ch.send({ embeds: [embed] });
+        const sent = await ch.send({ embeds: [embed], components: [row] });
         store.status_message_id = sent.id;
         saveStore();
       } catch (_) {}
