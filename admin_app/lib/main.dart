@@ -646,6 +646,11 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
               ),
               actions: [
                 IconButton(
+                  tooltip: 'Configuración',
+                  icon: const Icon(Icons.settings_outlined, color: kAmber),
+                  onPressed: () => _mostrarDialogoConfiguracion(context),
+                ),
+                IconButton(
                   tooltip: 'Cerrar sesión',
                   icon: const Icon(Icons.logout_rounded, color: kCrimson),
                   onPressed: widget.onLogout,
@@ -704,6 +709,14 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                                   Text('${widget.user['rank']?['name'] ?? widget.user['rank_id'] ?? 'Staff'}', style: const TextStyle(fontSize: 11, color: kAmber)),
                                 ],
                               ),
+                            ),
+                            IconButton(
+                              tooltip: 'Configuración',
+                              icon: const Icon(Icons.settings_outlined, color: kAmber),
+                              onPressed: () {
+                                Navigator.pop(context);
+                                _mostrarDialogoConfiguracion(context);
+                              },
                             ),
                             IconButton(
                               icon: const Icon(Icons.logout, color: kCrimson),
