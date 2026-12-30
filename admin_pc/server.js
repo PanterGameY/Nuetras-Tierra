@@ -6,6 +6,67 @@ const os = require("os");
 const { execFile } = require("child_process");
 const { createDiscordTicketBot, resolveSupportPersona } = require("./discord-tickets-bot");
 
+// --- Web Push (VAPID) para notificaciones reales en segundo plano ---
+let webpush = null;
+try { webpush = require("web-push"); } catch (_) {}
+const VAPID_PATH = path.join(__dirname, "data", "vapid.json");
+const PUSH_SUBS_PATH = path.join(__dirname, "data", "push_subs.json");
+let vapidKeys = null;
+let pushSubs = [];
+function initWebPush() {
+  if (!webpush) return;
+  try {
+    fs.mkdirSync(path.dirname(VAPID_PATH), { recursive: true });
+    if (fs.existsSync(VAPID_PATH)) {
+      vapidKeys = JSON.parse(fs.readFileSync(VAPID_PATH, "utf8"));
+    } else {
+      vapidKeys = webpush.generateVAPIDKeys();
+      fs.writeFileSync(VAPID_PATH, JSON.stringify(vapidKeys, null, 2), "utf8");
+    }
+    webpush.setVapidDetails("mailto:pantergamey@gmail.com", vapidKeys.publicKey, vapidKeys.privateKey);
+    if (fs.existsSync(PUSH_SUBS_PATH)) {
+      pushSubs = JSON.parse(fs.readFileSync(PUSH_SUBS_PATH, "utf8"));
+      if (!Array.isArray(pushSubs)) pushSubs = [];
+    }
+    console.log(`[WebPush] VAPID activo (${pushSubs.length} suscripciones).`);
+  } catch (e) {
+    console.warn("[WebPush] Error inicializando VAPID:", e.message);
+  }
+}
+function savePushSubs() {
+  try {
+    fs.mkdirSync(path.dirname(PUSH_SUBS_PATH), { recursive: true });
+    fs.writeFileSync(PUSH_SUBS_PATH, JSON.stringify(pushSubs, null, 2), "utf8");
+  } catch (_) {}
+}
+async function broadcastWebPush(payload) {
+  if (!webpush || !vapidKeys || !pushSubs.length) return { sent: 0, removed: 0 };
+  const body = JSON.stringify(payload || {});
+  const keep = [];
+  let sent = 0;
+  let removed = 0;
+  for (const sub of pushSubs) {
+    try {
+      await webpush.sendNotification(sub, body);
+      keep.push(sub);
+      sent++;
+    } catch (err) {
+      const code = Number(err?.statusCode || 0);
+      if (code === 404 || code === 410) {
+        removed++;
+      } else {
+        keep.push(sub);
+      }
+    }
+  }
+  if (removed > 0) {
+    pushSubs = keep;
+    savePushSubs();
+  }
+  return { sent, removed };
+}
+initWebPush();
+
 const PORT = Number(process.env.ADMIN_PORT || 4177);
 const HOST = "127.0.0.1";
 const PUBLIC_DIR = path.join(__dirname, "public");
@@ -2366,7 +2427,60 @@ const server = http.createServer(async (req, res) => {
         });
         addLog("moderacion", String(data.player_name || data.player_id), `${data.type}: ${data.message || ""}`, me.name);
         saveStore();
+        if (r.ok) {
+          const isBan = String(data.type || "").toLowerCase() === "ban";
+          broadcastWebPush({
+            title: isBan
+              ? `Usuario baneado · ${data.player_name || data.player_id}`
+              : `Sanción (${String(data.type || "").toUpperCase()}) · ${data.player_name || data.player_id}`,
+            body: `Motivo: ${data.message || "Aviso del Staff"} · Por ${me.name}`,
+            image: isBan ? "icons/ps_notif_baneo.png" : "icons/ps_notif_alerta.png",
+            tag: `nt-${isBan ? "baneo" : "sancion"}-${data.player_id || Date.now()}`,
+            actions: [{ action: "view_bans", title: "Ver baneos" }],
+            data: { tab: "bans" },
+          }).catch(() => {});
+        }
         return sendJson(res, r.ok ? 200 : 400, r.data || { ok: r.ok });
+      }
+
+      // --- Web Push VAPID endpoints ---
+      if (pathname === "/api/push/vapid-public-key" && req.method === "GET") {
+        return sendJson(res, 200, {
+          ok: true,
+          enabled: Boolean(webpush && vapidKeys?.publicKey),
+          publicKey: vapidKeys?.publicKey || "",
+          subscribers: pushSubs.length,
+        });
+      }
+      if (pathname === "/api/push/subscribe" && req.method === "POST") {
+        const data = await readBody(req);
+        const sub = data && data.subscription;
+        if (!sub || !sub.endpoint) return sendJson(res, 400, { ok: false, error: "Suscripción inválida." });
+        const idx = pushSubs.findIndex((s) => s && s.endpoint === sub.endpoint);
+        if (idx >= 0) pushSubs[idx] = sub;
+        else pushSubs.push(sub);
+        savePushSubs();
+        return sendJson(res, 200, { ok: true, subscribers: pushSubs.length });
+      }
+      if (pathname === "/api/push/unsubscribe" && req.method === "POST") {
+        const data = await readBody(req);
+        const ep = String(data?.endpoint || "");
+        pushSubs = pushSubs.filter((s) => s && s.endpoint !== ep);
+        savePushSubs();
+        return sendJson(res, 200, { ok: true, subscribers: pushSubs.length });
+      }
+      if (pathname === "/api/push/test" && req.method === "POST") {
+        const data = await readBody(req);
+        const kind = String(data?.kind || "alerta").toLowerCase();
+        const map = {
+          ticket: { title: "Nuevo ticket · Soporte", body: "Prueba real de Web Push en segundo plano.", image: "icons/ps_notif_ticket.png", tag: "nt-test-ticket", actions: [{ action: "view_ticket", title: "Ver ticket" }], data: { tab: "tickets" } },
+          reporte: { title: "Reporte de usuario", body: "Prueba real de Web Push de reporte.", image: "icons/ps_notif_reporte.png", tag: "nt-test-reporte", actions: [{ action: "view_ticket", title: "Revisar" }], data: { tab: "tickets" } },
+          baneo: { title: "Usuario baneado", body: "Prueba real de Web Push de baneo.", image: "icons/ps_notif_baneo.png", tag: "nt-test-baneo", actions: [{ action: "view_bans", title: "Ver baneos" }], data: { tab: "bans" } },
+          respuesta: { title: "Nueva respuesta", body: "Prueba real de Web Push de respuesta.", image: "icons/ps_notif_respuesta.png", tag: "nt-test-respuesta", actions: [{ action: "view_ticket", title: "Responder" }], data: { tab: "tickets" } },
+          alerta: { title: "Alerta · Panel Admin PS", body: "Web Push activo: te llegarán incluso con Chrome cerrado.", image: "icons/ps_notif_alerta.png", tag: "nt-test-alerta", data: { tab: "tickets" } },
+        };
+        const out = await broadcastWebPush(map[kind] || map.alerta);
+        return sendJson(res, 200, { ok: true, ...out, subscribers: pushSubs.length });
       }
 
       const modBanMatch = pathname.match(/^\/api\/moderation\/bans\/([^/]+)$/);
@@ -2941,6 +3055,65 @@ setInterval(async () => {
   }
   if (changed) saveStore();
 }, 10 * 60 * 1000);
+
+// Background Web Push watcher for live game tickets (works even when Chrome is closed!)
+let _pushTicketInit = false;
+const _pushKnownTickets = new Set();
+const _pushKnownCounts = new Map();
+setInterval(async () => {
+  if (!webpush || !vapidKeys || !pushSubs.length) return;
+  try {
+    const r = await remoteRequest("/admin/tickets");
+    if (!r.ok) return;
+    const list = Array.isArray(r.data?.tickets) ? r.data.tickets : [];
+    if (!_pushTicketInit) {
+      for (const t of list) {
+        const id = String(t.id || t.ticket_id || "");
+        if (!id) continue;
+        _pushKnownTickets.add(id);
+        _pushKnownCounts.set(id, Array.isArray(t.messages) ? t.messages.length : 0);
+      }
+      _pushTicketInit = true;
+      return;
+    }
+    for (const t of list) {
+      const id = String(t.id || t.ticket_id || "");
+      if (!id) continue;
+      const msgs = Array.isArray(t.messages) ? t.messages : [];
+      const prev = _pushKnownCounts.get(id) || 0;
+      const nombre = String(t.player_name || t.nombre || "Jugador");
+      const usuario = String(t.player_username || t.usuario || nombre);
+      const subject = String(t.subject || t.asunto || id);
+      const isRep = subject.toLowerCase().includes("report") || String(t.category || "").toLowerCase().includes("report");
+      if (!_pushKnownTickets.has(id)) {
+        _pushKnownTickets.add(id);
+        _pushKnownCounts.set(id, msgs.length);
+        await broadcastWebPush({
+          title: isRep ? `Reporte de usuario · ${subject}` : `Nuevo ticket · ${subject}`,
+          body: `${nombre} (@${usuario}) · Juego`,
+          image: isRep ? "icons/ps_notif_reporte.png" : "icons/ps_notif_ticket.png",
+          tag: `nt-${isRep ? "reporte" : "ticket"}-${id}`,
+          actions: [{ action: "view_ticket", title: "Ver ticket" }],
+          data: { tab: "tickets", uid: `game:${id}` },
+        });
+      } else if (msgs.length > prev) {
+        _pushKnownCounts.set(id, msgs.length);
+        const last = msgs[msgs.length - 1];
+        const sender = String(last?.sender || last?.role || "").toLowerCase();
+        if (sender === "player" || sender === "user") {
+          await broadcastWebPush({
+            title: `Nueva respuesta · ${subject}`,
+            body: `${nombre}: ${String(last?.text || "")}`.slice(0, 140),
+            image: "icons/ps_notif_respuesta.png",
+            tag: `nt-resp-${id}`,
+            actions: [{ action: "view_ticket", title: "Responder" }],
+            data: { tab: "tickets", uid: `game:${id}` },
+          });
+        }
+      }
+    }
+  } catch (_) {}
+}, 20 * 1000);
 
 server.listen(PORT, HOST, () => {
   console.log(`[Nuestra Tierra Admin PC] Panel seguro activo en http://${HOST}:${PORT}`);

@@ -286,6 +286,13 @@ class ApiClient {
   Future<void> deleteUpdate(String id) =>
       request('DELETE', '/api/updates/${Uri.encodeComponent(id)}');
 
+  // --- Web Push (VAPID) ---
+  Future<Map<String, dynamic>> getPushVapidKey() => request('GET', '/api/push/vapid-public-key');
+  Future<Map<String, dynamic>> subscribePush(Map<String, dynamic> subscription) =>
+      request('POST', '/api/push/subscribe', body: {'subscription': subscription});
+  Future<Map<String, dynamic>> testWebPush(String kind) =>
+      request('POST', '/api/push/test', body: {'kind': kind});
+
   // --- Asistente IA Unificado ---
   Future<Map<String, dynamic>> aiAssist({
     required String mode,
