@@ -993,6 +993,15 @@ const server = http.createServer(async (req, res) => {
               } else {
                 existing.status = rt.status || existing.status;
                 existing.updated_at = Math.max(existing.updated_at || 0, rt.updated_at || 0);
+                if (rt.player_name) existing.player_name = rt.player_name;
+                if (rt.player_username) existing.player_username = rt.player_username;
+                if (rt.player_email) existing.player_email = rt.player_email;
+                if (rt.player_avatar) existing.player_avatar = rt.player_avatar;
+                if (rt.player_public_id) existing.player_public_id = rt.player_public_id;
+                if (rt.nombre) existing.nombre = rt.nombre;
+                if (rt.usuario) existing.usuario = rt.usuario;
+                if (rt.correo) existing.correo = rt.correo;
+                if (rt.icono) existing.icono = rt.icono;
                 if (Array.isArray(rt.messages) && rt.messages.length > (existing.messages || []).length) {
                   existing.messages = rt.messages;
                 }
@@ -1979,6 +1988,9 @@ const server = http.createServer(async (req, res) => {
         const trackedChannels = new Set();
 
         for (const t of store.tickets || []) {
+          const tEmail = t.player_email || t.correo || t.email || "";
+          const tUser = t.player_username || t.usuario || t.discord_username || t.player_name || "Conductor";
+          const tIcon = t.player_avatar || t.icono || t.avatar_url || "";
           unified.push({
             uid: `game:${t.id}`,
             id: t.id,
@@ -1986,14 +1998,16 @@ const server = http.createServer(async (req, res) => {
             sourceLabel: "Juego",
             category: t.category || "Soporte",
             subject: t.category || "Soporte In-Game",
-            player_name: t.player_name || "Conductor",
+            player_name: t.player_name || t.nombre || "Conductor",
+            player_username: tUser,
+            player_email: tEmail,
             avatar_url: resolveAvatarFromProfiles(ticketProfiles, {
               id: t.player_id || t.user_id,
               discordId: t.discord_id,
               discord: t.discord || t.discord_username,
-              email: t.email,
-              name: t.player_name,
-              existing: t.avatar_url,
+              email: tEmail,
+              name: t.player_name || t.nombre,
+              existing: tIcon,
             }),
             status: t.status || "abierto",
             assigned_to: t.assigned_to || "",
