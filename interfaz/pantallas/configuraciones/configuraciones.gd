@@ -71,6 +71,9 @@ var chk_glow: CheckButton = null
 var chk_sdfgi: CheckButton = null
 var chk_dof_far: CheckButton = null
 var chk_modo_pc: CheckButton = null
+var slider_atajos_pc: HSlider = null
+var lbl_atajos_pc_val: Label = null
+var card_atajos_pc: Control = null
 var chk_trafico_activo: CheckButton = null
 var opt_follaje_calidad: int = 2
 var opt_trafico_densidad: int = 2
@@ -448,13 +451,35 @@ func _construir_dashboard_interactivo() -> void:
 	if not chk_modo_pc:
 		chk_modo_pc = CheckButton.new()
 	var cfg_pc := ConfigFile.new()
+	var escala_atajos_init: float = 100.0
 	if cfg_pc.load(SAVE_PATH) == OK:
 		chk_modo_pc.button_pressed = bool(cfg_pc.get_value("controles", "modo_pc", false))
+		escala_atajos_init = clampf(float(cfg_pc.get_value("controles", "escala_atajos_pc", 1.0)) * 100.0, 60.0, 160.0)
 	else:
 		chk_modo_pc.button_pressed = false
+
+	if not slider_atajos_pc:
+		slider_atajos_pc = HSlider.new()
+		slider_atajos_pc.min_value = 60.0
+		slider_atajos_pc.max_value = 160.0
+		slider_atajos_pc.step = 5.0
+		slider_atajos_pc.value = escala_atajos_init
+		lbl_atajos_pc_val = Label.new()
+		lbl_atajos_pc_val.text = "%d%%" % int(escala_atajos_init)
+		slider_atajos_pc.value_changed.connect(func(v: float):
+			if lbl_atajos_pc_val:
+				lbl_atajos_pc_val.text = "%d%%" % int(v)
+		)
+
+	card_atajos_pc = _crear_card_slider_tableta("TAMAÑO DE ATAJOS PC", slider_atajos_pc, lbl_atajos_pc_val, grabber_tex)
+	card_atajos_pc.visible = chk_modo_pc.button_pressed
+
 	pagina_controles.add_child(_crear_card_toggle_tableta("MODO PC (SIN TACTIL)", chk_modo_pc.button_pressed, func(on: bool):
 		chk_modo_pc.button_pressed = on
+		if card_atajos_pc:
+			card_atajos_pc.visible = on
 	, chk_modo_pc))
+	pagina_controles.add_child(card_atajos_pc)
 
 	# --- PAGINA 4: OPTIMIZACION (Estilo Tableta) ---
 	if pagina_demas:
@@ -1941,6 +1966,12 @@ func _load_settings() -> void:
 		if lbl_suavizado_ped_val: lbl_suavizado_ped_val.text = "%.1f" % slider_suavizado_ped.value
 	if chk_modo_pc:
 		chk_modo_pc.button_pressed = bool(cfg.get_value("controles", "modo_pc", false))
+	if slider_atajos_pc:
+		var esc_pct: float = clampf(float(cfg.get_value("controles", "escala_atajos_pc", 1.0)) * 100.0, 60.0, 160.0)
+		slider_atajos_pc.value = esc_pct
+		if lbl_atajos_pc_val: lbl_atajos_pc_val.text = "%d%%" % int(esc_pct)
+	if card_atajos_pc and chk_modo_pc:
+		card_atajos_pc.visible = chk_modo_pc.button_pressed
 	if chk_trafico_activo:
 		chk_trafico_activo.button_pressed = bool(cfg.get_value("juego", "trafico_activo", true))
 	opt_trafico_densidad = clampi(int(cfg.get_value("juego", "trafico_densidad", 2 if (chk_trafico_activo and chk_trafico_activo.button_pressed) else 0)), 0, 3)
@@ -1993,6 +2024,8 @@ func _apply_defaults() -> void:
 	if slider_retorno_vol: slider_retorno_vol.value = 3.5
 	if slider_suavizado_ped: slider_suavizado_ped.value = 3.5
 	if chk_modo_pc: chk_modo_pc.button_pressed = false
+	if slider_atajos_pc: slider_atajos_pc.value = 100.0
+	if card_atajos_pc: card_atajos_pc.visible = false
 	if chk_trafico_activo: chk_trafico_activo.button_pressed = true
 	opt_trafico_densidad = 2
 	opt_follaje_calidad = 2
@@ -2019,6 +2052,8 @@ func _actualizar_ui_completa() -> void:
 	if slider_suavizado_dir and lbl_suavizado_dir_val: lbl_suavizado_dir_val.text = "%.1f" % slider_suavizado_dir.value
 	if slider_retorno_vol and lbl_retorno_vol_val: lbl_retorno_vol_val.text = "%.1f" % slider_retorno_vol.value
 	if slider_suavizado_ped and lbl_suavizado_ped_val: lbl_suavizado_ped_val.text = "%.1f" % slider_suavizado_ped.value
+	if slider_atajos_pc and lbl_atajos_pc_val: lbl_atajos_pc_val.text = "%d%%" % int(slider_atajos_pc.value)
+	if card_atajos_pc and chk_modo_pc: card_atajos_pc.visible = chk_modo_pc.button_pressed
 	if slider_city_dist and lbl_city_dist_val: lbl_city_dist_val.text = "%dm" % int(slider_city_dist.value)
 	_sincronizar_toggles_desde_checks()
 	_verificar_preset_activo()
@@ -2046,6 +2081,7 @@ func _save_settings() -> void:
 	cfg.set_value("controles", "retorno_volante", slider_retorno_vol.value if slider_retorno_vol else 3.5)
 	cfg.set_value("controles", "suavizado_pedales", slider_suavizado_ped.value if slider_suavizado_ped else 3.5)
 	cfg.set_value("controles", "modo_pc", chk_modo_pc.button_pressed if chk_modo_pc else false)
+	cfg.set_value("controles", "escala_atajos_pc", (slider_atajos_pc.value / 100.0) if slider_atajos_pc else 1.0)
 	var traf_on: bool = chk_trafico_activo.button_pressed if chk_trafico_activo else (opt_trafico_densidad > 0)
 	cfg.set_value("juego", "trafico_activo", traf_on)
 	cfg.set_value("juego", "trafico_densidad", opt_trafico_densidad if traf_on else 0)

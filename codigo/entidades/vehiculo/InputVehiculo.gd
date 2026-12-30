@@ -165,7 +165,9 @@ func _procesar_entradas_pc(delta: float) -> void:
 	_gas_teclado = move_toward(_gas_teclado, gas_raw, (pc_suavizado_acelerador if gas_raw > _gas_teclado else pc_suavizado_acelerador * 1.4) * delta)
 	_freno_teclado = move_toward(_freno_teclado, freno_raw, (pc_suavizado_freno if freno_raw > _freno_teclado else pc_suavizado_freno * 1.5) * delta)
 
-	gas = (_gas_teclado if motor_encendido and combustible > 0 else 0.0)
+	var crucero_on: bool = bool(get_meta("crucero_activo", false))
+	var gas_efectivo: float = maxf(_gas_teclado, _gas_target) if crucero_on else _gas_teclado
+	gas = (gas_efectivo if motor_encendido and combustible > 0 else 0.0)
 	freno = _freno_teclado
 
 	# 4. Freno de mano (B toggle + Espacio momentáneo mientras se mantiene)

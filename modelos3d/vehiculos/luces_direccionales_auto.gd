@@ -196,6 +196,9 @@ func _actualizar_colores() -> void:
 	if _mat_glow != null:
 		_mat_glow.set_shader_parameter("color_luz", color_direccional)
 
+func toggle_izquierda() -> void:
+	toggle_direccional_izquierda()
+
 func toggle_direccional_izquierda() -> void:
 	_estacionarias_activas = false
 	_parpadeando_der = false
@@ -207,6 +210,15 @@ func toggle_derecha() -> void:
 	_parpadeando_izq = false
 	_parpadeando_der = not _parpadeando_der
 	_blink_timer = 0.0
+
+func set_emergencia(activo: bool) -> void:
+	_parpadeando_izq = false
+	_parpadeando_der = false
+	_estacionarias_activas = activo
+	_blink_timer = 0.0
+
+func toggle_emergencia() -> void:
+	toggle_estacionarias()
 
 func toggle_estacionarias() -> void:
 	_parpadeando_izq = false
@@ -223,10 +235,12 @@ func _physics_process(delta: float) -> void:
 	if Engine.is_editor_hint():
 		return
 
+	var sm_dir := get_node_or_null("/root/SettingsManager")
+	var en_modo_pc: bool = sm_dir != null and bool(sm_dir.get("modo_pc"))
 	var q_down := false
 	var e_down := false
 	var c_down := false
-	if conductor_presente:
+	if conductor_presente and not en_modo_pc:
 		q_down = Input.is_physical_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_Q) or Input.is_action_pressed("inclin-izq")
 		e_down = Input.is_physical_key_pressed(KEY_E) or Input.is_key_pressed(KEY_E) or Input.is_action_pressed("inclin-der")
 		c_down = Input.is_physical_key_pressed(KEY_C) or Input.is_key_pressed(KEY_C) or Input.is_action_pressed("crouch")

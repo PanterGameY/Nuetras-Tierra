@@ -15,6 +15,7 @@ func abrir_url_legal(clave: String) -> void:
 	OS.shell_open(url)
 
 signal modo_pc_cambiado(activo: bool)
+signal escala_atajos_pc_cambiada(escala: float)
 signal trafico_activo_cambiado(activo: bool)
 signal trafico_densidad_cambiada(densidad: int)
 
@@ -31,6 +32,7 @@ var dof_far_enabled: bool = false
 var city_optimizer_enabled: bool = true
 var city_optimizer_dist: float = 200.0
 var modo_pc: bool = false
+var escala_atajos_pc: float = 1.0
 var trafico_activo: bool = true
 var trafico_densidad: int = 2 # 0: Apagado, 1: Bajo (4), 2: Medio (8), 3: Alto (12)
 var _aa_layer: CanvasLayer = null
@@ -476,7 +478,9 @@ func _apply_controls(cfg: ConfigFile) -> void:
 		input_veh.set("pc_sensibilidad_velocidad", bool(cfg.get_value("controles_pc", "sensibilidad_velocidad", true)))
 		input_veh.set("pc_usar_gamepad", bool(cfg.get_value("controles_pc", "usar_gamepad", true)))
 		input_veh.set("pc_deadzone_gamepad", float(cfg.get_value("controles_pc", "deadzone_gamepad", 0.12)))
+	escala_atajos_pc = clampf(float(cfg.get_value("controles", "escala_atajos_pc", 1.0)), 0.6, 1.6)
 	modo_pc_cambiado.emit(modo_pc)
+	escala_atajos_pc_cambiada.emit(escala_atajos_pc)
 	_aplicar_modo_pc_en_arbol(get_tree().root, modo_pc)
 	aplicar_configuracion_camara(cfg)
 
@@ -536,6 +540,7 @@ func restablecer_controles() -> void:
 	cfg.set_value("controles", "retorno_volante", 3.5)
 	cfg.set_value("controles", "suavizado_pedales", 3.5)
 	cfg.set_value("controles", "modo_pc", es_plataforma_pc())
+	cfg.set_value("controles", "escala_atajos_pc", 1.0)
 	cfg.save(SAVE_PATH)
 	_apply_controls(cfg)
 

@@ -272,20 +272,42 @@ func _ready() -> void:
 	_configurar_opacidad_hud()
 
 	# Conectar Modo PC desde SettingsManager
+	_desactivar_foco_botones_hud(self)
 	var sm := get_node_or_null("/root/SettingsManager")
 	if sm:
 		if sm.has_signal("modo_pc_cambiado") and not sm.modo_pc_cambiado.is_connected(aplicar_modo_pc):
 			sm.modo_pc_cambiado.connect(aplicar_modo_pc)
+		if sm.has_signal("escala_atajos_pc_cambiada") and not sm.escala_atajos_pc_cambiada.is_connected(aplicar_escala_atajos_pc):
+			sm.escala_atajos_pc_cambiada.connect(aplicar_escala_atajos_pc)
 		aplicar_modo_pc(bool(sm.get("modo_pc")))
+
+func _desactivar_foco_botones_hud(nodo: Node) -> void:
+	if nodo is BaseButton:
+		(nodo as BaseButton).focus_mode = Control.FOCUS_NONE
+	for ch in nodo.get_children():
+		_desactivar_foco_botones_hud(ch)
 
 func aplicar_modo_pc(activo: bool) -> void:
 	if activo:
+		_desactivar_foco_botones_hud(self)
+		var vp_f := get_viewport()
+		if vp_f:
+			var fo := vp_f.gui_get_focus_owner()
+			if fo is BaseButton:
+				fo.release_focus()
 		if zona_direccion:
 			zona_direccion.visible = false
 			zona_direccion.process_mode = Node.PROCESS_MODE_DISABLED
 		if zona_pedales:
 			zona_pedales.visible = false
 			zona_pedales.process_mode = Node.PROCESS_MODE_DISABLED
+		if tab_menu:
+			tab_menu.visible = false
+		if boton_camara:
+			boton_camara.visible = false
+		if boton_salir:
+			boton_salir.visible = false
+		_cerrar_menu_cabina()
 		_apagar_bocina()
 	else:
 		if zona_direccion:
@@ -294,6 +316,12 @@ func aplicar_modo_pc(activo: bool) -> void:
 		if zona_pedales:
 			zona_pedales.visible = true
 			zona_pedales.process_mode = Node.PROCESS_MODE_INHERIT
+		if tab_menu:
+			tab_menu.visible = true
+		if boton_camara:
+			boton_camara.visible = true
+		if boton_salir:
+			boton_salir.visible = true
 	_actualizar_barra_teclas_pc(activo)
 
 var _barra_teclas_pc: Control = null
@@ -423,10 +451,10 @@ func _crear_tile_icono_pc(id: String, icon_path: String, tecla: String, fuente: 
 	_pc_tiles[id] = {"panel": panel, "danger": es_peligro}
 	return panel
 
-func _crear_keycap_wasd(id: String, texto: String, fuente: Font, ancho: float = 34.0) -> PanelContainer:
+func _crear_keycap_wasd(id: String, texto: String, fuente: Font, ancho: float = 34.0, numero_arriba: String = "") -> PanelContainer:
 	var p := PanelContainer.new()
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	p.custom_minimum_size = Vector2(ancho, 32.0)
+	p.custom_minimum_size = Vector2(ancho, 38.0 if not numero_arriba.is_empty() else 32.0)
 	p.add_theme_stylebox_override("panel", _pc_keycap_idle)
 	var lbl := Label.new()
 	lbl.text = texto
@@ -437,7 +465,25 @@ func _crear_keycap_wasd(id: String, texto: String, fuente: Font, ancho: float = 
 		lbl.add_theme_font_override("font", fuente)
 	lbl.add_theme_font_size_override("font_size", 13)
 	lbl.add_theme_color_override("font_color", Color(0.92, 0.94, 0.96, 0.95))
-	p.add_child(lbl)
+	if not numero_arriba.is_empty():
+		var vb := VBoxContainer.new()
+		vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vb.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb.add_theme_constant_override("separation", 0)
+		var lbl_num := Label.new()
+		lbl_num.text = numero_arriba
+		lbl_num.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl_num.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl_num.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if fuente:
+			lbl_num.add_theme_font_override("font", fuente)
+		lbl_num.add_theme_font_size_override("font_size", 9)
+		lbl_num.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
+		vb.add_child(lbl_num)
+		vb.add_child(lbl)
+		p.add_child(vb)
+	else:
+		p.add_child(lbl)
 	_pc_keycaps[id] = {"panel": p, "label": lbl}
 	return p
 
@@ -458,6 +504,7 @@ func _actualizar_barra_teclas_pc(activo: bool) -> void:
 
 		# ── Cluster inferior izquierdo: WASD + Marchas (1-4) + Freno mano (SPC) ──
 		var cluster_izq := HBoxContainer.new()
+		cluster_izq.name = "ClusterIzqPC"
 		cluster_izq.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		cluster_izq.anchor_left = 0.0
 		cluster_izq.anchor_top = 1.0
@@ -499,35 +546,13 @@ func _actualizar_barra_teclas_pc(activo: bool) -> void:
 		marchas_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		marchas_v.alignment = BoxContainer.ALIGNMENT_CENTER
 		marchas_v.add_theme_constant_override("separation", 4)
-		var m_top := HBoxContainer.new()
-		m_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		m_top.alignment = BoxContainer.ALIGNMENT_CENTER
-		m_top.add_theme_constant_override("separation", 6)
-		var tex_m := _cargar_tex_pc("res://interfaz/hud/conduccion/ico_marchas_pc.svg")
-		if tex_m:
-			var ic_m := TextureRect.new()
-			ic_m.texture = tex_m
-			ic_m.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			ic_m.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			ic_m.custom_minimum_size = Vector2(20, 20)
-			ic_m.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			m_top.add_child(ic_m)
-		var m_lbl_t := Label.new()
-		m_lbl_t.text = "1-4"
-		m_lbl_t.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		if fuente:
-			m_lbl_t.add_theme_font_override("font", fuente)
-		m_lbl_t.add_theme_font_size_override("font_size", 11)
-		m_lbl_t.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.95))
-		m_top.add_child(m_lbl_t)
-		marchas_v.add_child(m_top)
 
 		var m_row := HBoxContainer.new()
 		m_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		m_row.add_theme_constant_override("separation", 4)
 		var nombres_m := ["P", "R", "N", "D"]
 		for i in range(4):
-			var ml := _crear_keycap_wasd("M_" + str(i), nombres_m[i], fuente, 28.0)
+			var ml := _crear_keycap_wasd("M_" + str(i), nombres_m[i], fuente, 30.0, str(i + 1))
 			_pc_marchas_lbls[i] = _pc_keycaps["M_" + str(i)]
 			m_row.add_child(ml)
 		marchas_v.add_child(m_row)
@@ -560,7 +585,7 @@ func _actualizar_barra_teclas_pc(activo: bool) -> void:
 			["dir_izq",    BASE_ICO + "ico_dir_izq.svg",        "Q", false],
 			["dir_der",    BASE_ICO + "ico_dir_der.svg",        "E", false],
 			["emergencia", BASE_ICO + "ico_emergencia.svg",     "G", true],
-			["luces",      BASE_ICO + "ico_luces.svg",          "K", false],
+			["luces",      BASE_ICO + "ico_luces.svg",          "Z", false],
 			["plumillas",  BASE_ICO + "ico_plumillas.svg",      "L", false],
 			["crucero",    BASE_ICO + "ico_crucero.svg",        "C", false],
 			["dif",        BASE_ICO + "ico_diferencial.svg",    "U", false],
@@ -575,8 +600,29 @@ func _actualizar_barra_teclas_pc(activo: bool) -> void:
 		root_pc.add_child(dock)
 		add_child(root_pc)
 		_barra_teclas_pc = root_pc
+		cluster_izq.resized.connect(_reaplicar_escala_atajos_pc)
+		dock.resized.connect(_reaplicar_escala_atajos_pc)
 
 	_barra_teclas_pc.visible = visible
+	call_deferred("_reaplicar_escala_atajos_pc")
+
+func _reaplicar_escala_atajos_pc() -> void:
+	var sm := get_node_or_null("/root/SettingsManager")
+	var esc: float = clampf(float(sm.get("escala_atajos_pc")), 0.6, 1.6) if sm else 1.0
+	aplicar_escala_atajos_pc(esc)
+
+func aplicar_escala_atajos_pc(escala: float) -> void:
+	if not is_instance_valid(_barra_teclas_pc):
+		return
+	var esc: float = clampf(escala, 0.6, 1.6)
+	var cluster_izq := _barra_teclas_pc.get_node_or_null("ClusterIzqPC") as Control
+	if is_instance_valid(cluster_izq):
+		cluster_izq.pivot_offset = Vector2(0.0, cluster_izq.size.y)
+		cluster_izq.scale = Vector2(esc, esc)
+	var dock := _barra_teclas_pc.get_node_or_null("DockAccionesPC") as Control
+	if is_instance_valid(dock):
+		dock.pivot_offset = dock.size
+		dock.scale = Vector2(esc, esc)
 
 func _set_tile_activo_pc(id: String, activo: bool) -> void:
 	if not _pc_tiles.has(id):
@@ -766,7 +812,8 @@ func _configurar_gps_hud_inicial() -> void:
 		map_env.background_color = Color(0.07, 0.08, 0.11, 1.0)
 		map_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 		map_env.ambient_light_color = Color(0.85, 0.90, 0.95)
-		map_env.ambient_light_energy = 1.2
+		map_env.background_color = Color(0.045, 0.058, 0.082, 1.0)
+		map_env.ambient_light_energy = 1.45
 		_gps_camera.environment = map_env
 
 	if _gps_viewport:
@@ -774,12 +821,123 @@ func _configurar_gps_hud_inicial() -> void:
 	if _panel_gps:
 		_panel_gps.mouse_filter = Control.MOUSE_FILTER_STOP
 		_panel_gps.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		_estilizar_minimap_cockpit()
 		for ch in _panel_gps.get_children():
 			if ch is Control:
 				(ch as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
 		if not _panel_gps.gui_input.is_connected(_on_panel_gps_gui_input):
 			_panel_gps.gui_input.connect(_on_panel_gps_gui_input)
 	call_deferred("_asegurar_carreteras_en_capa_gps")
+
+var _lbl_brujula_gps: Label = null
+var _lbl_hint_gps: Label = null
+var _ultimo_deg_gps: int = -1
+
+func _estilizar_minimap_cockpit() -> void:
+	if not is_instance_valid(_panel_gps):
+		return
+	var fuente_gps := load("res://recursos/fonts/Moderniz.otf") as Font if ResourceLoader.exists("res://recursos/fonts/Moderniz.otf") else null
+
+	# Marco Automotive Glassmorphism para el minimapa
+	var sb_gps := StyleBoxFlat.new()
+	sb_gps.bg_color = Color(0.05, 0.06, 0.08, 0.92)
+	sb_gps.border_color = Color(0.78, 0.81, 0.85, 0.28)
+	sb_gps.set_border_width_all(1)
+	sb_gps.border_width_top = 2
+	sb_gps.set_corner_radius_all(12)
+	sb_gps.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	sb_gps.shadow_size = 8
+	sb_gps.shadow_offset = Vector2(0, 3)
+	_panel_gps.add_theme_stylebox_override("panel", sb_gps)
+
+	# Ocultar etiqueta vieja "NAVEGACIÓN" si existe para reemplazarla por barra cockpit limpia
+	for ch in _panel_gps.find_children("*", "Label", true, false):
+		var lb := ch as Label
+		if lb and lb != _icono_veh_gps and lb.name != "LblDestinoGPS" and ("NAVEG" in lb.text.to_upper()):
+			lb.visible = false
+
+	var hud_capa := _panel_gps.get_node_or_null("MinimapCockpitHUD") as Control
+	if is_instance_valid(hud_capa):
+		return
+	hud_capa = Control.new()
+	hud_capa.name = "MinimapCockpitHUD"
+	hud_capa.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_capa.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	# Pill superior izquierda: indicador GPS en vivo
+	var pill_nav := PanelContainer.new()
+	pill_nav.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_nav.anchor_left = 0.0
+	pill_nav.anchor_top = 0.0
+	pill_nav.offset_left = 8.0
+	pill_nav.offset_top = 8.0
+	var sb_pill := StyleBoxFlat.new()
+	sb_pill.bg_color = Color(0.05, 0.06, 0.08, 0.84)
+	sb_pill.border_color = Color(0.88, 0.68, 0.28, 0.45)
+	sb_pill.set_border_width_all(1)
+	sb_pill.set_corner_radius_all(6)
+	sb_pill.content_margin_left = 8.0
+	sb_pill.content_margin_right = 8.0
+	sb_pill.content_margin_top = 3.0
+	sb_pill.content_margin_bottom = 3.0
+	pill_nav.add_theme_stylebox_override("panel", sb_pill)
+	var lbl_nav := Label.new()
+	lbl_nav.text = "● GPS NAV"
+	lbl_nav.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if fuente_gps:
+		lbl_nav.add_theme_font_override("font", fuente_gps)
+	lbl_nav.add_theme_font_size_override("font_size", 10)
+	lbl_nav.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.96))
+	pill_nav.add_child(lbl_nav)
+	hud_capa.add_child(pill_nav)
+
+	# Pill superior derecha: brújula y rumbo dinámico
+	var pill_comp := PanelContainer.new()
+	pill_comp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_comp.anchor_left = 1.0
+	pill_comp.anchor_right = 1.0
+	pill_comp.anchor_top = 0.0
+	pill_comp.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	pill_comp.offset_right = -8.0
+	pill_comp.offset_top = 8.0
+	var sb_comp := sb_pill.duplicate() as StyleBoxFlat
+	sb_comp.border_color = Color(0.78, 0.81, 0.85, 0.28)
+	pill_comp.add_theme_stylebox_override("panel", sb_comp)
+	_lbl_brujula_gps = Label.new()
+	_lbl_brujula_gps.text = "N · 000°"
+	_lbl_brujula_gps.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if fuente_gps:
+		_lbl_brujula_gps.add_theme_font_override("font", fuente_gps)
+	_lbl_brujula_gps.add_theme_font_size_override("font_size", 10)
+	_lbl_brujula_gps.add_theme_color_override("font_color", Color(0.92, 0.94, 0.97, 0.95))
+	pill_comp.add_child(_lbl_brujula_gps)
+	hud_capa.add_child(pill_comp)
+
+	# Hint discreto inferior derecha para abrir mapa grande
+	var pill_hint := PanelContainer.new()
+	pill_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_hint.anchor_left = 1.0
+	pill_hint.anchor_right = 1.0
+	pill_hint.anchor_top = 1.0
+	pill_hint.anchor_bottom = 1.0
+	pill_hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	pill_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	pill_hint.offset_right = -8.0
+	pill_hint.offset_bottom = -8.0
+	var sb_hint := sb_comp.duplicate() as StyleBoxFlat
+	sb_hint.bg_color = Color(0.05, 0.06, 0.08, 0.78)
+	pill_hint.add_theme_stylebox_override("panel", sb_hint)
+	_lbl_hint_gps = Label.new()
+	_lbl_hint_gps.text = "M · MAPA" if _es_modo_pc() else "AMPLIAR"
+	_lbl_hint_gps.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if fuente_gps:
+		_lbl_hint_gps.add_theme_font_override("font", fuente_gps)
+	_lbl_hint_gps.add_theme_font_size_override("font_size", 9)
+	_lbl_hint_gps.add_theme_color_override("font_color", Color(0.76, 0.80, 0.86, 0.86))
+	pill_hint.add_child(_lbl_hint_gps)
+	hud_capa.add_child(pill_hint)
+
+	_panel_gps.add_child(hud_capa)
 
 func _asegurar_carreteras_en_capa_gps() -> void:
 	if not get_tree() or not get_tree().current_scene:
@@ -816,7 +974,7 @@ func _asegurar_carreteras_en_capa_gps() -> void:
 			_linea_gps_hud = Line2D.new()
 			_linea_gps_hud.name = "LineaRutaHUD"
 			_linea_gps_hud.width = 7.0
-			_linea_gps_hud.default_color = Color(0.22, 0.72, 1.0, 0.98)
+			_linea_gps_hud.default_color = Color(0.95, 0.74, 0.30, 0.98)
 			_linea_gps_hud.joint_mode = Line2D.LINE_JOINT_ROUND
 			_linea_gps_hud.begin_cap_mode = Line2D.LINE_CAP_ROUND
 			_linea_gps_hud.end_cap_mode = Line2D.LINE_CAP_ROUND
@@ -860,6 +1018,16 @@ func _actualizar_gps_hud(delta: float) -> void:
 	
 	if _icono_veh_gps:
 		_icono_veh_gps.rotation = wrapf(_gps_hud_yaw - target_yaw, -PI, PI)
+
+	if is_instance_valid(_lbl_brujula_gps):
+		var deg: int = int(round(fposmod(-rad_to_deg(target_yaw), 360.0))) % 360
+		if deg != _ultimo_deg_gps:
+			_ultimo_deg_gps = deg
+			var dirs: Array[String] = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"]
+			var idx_d: int = int(round(float(deg) / 45.0)) % 8
+			_lbl_brujula_gps.text = "%s · %03d°" % [dirs[idx_d], deg]
+	if is_instance_valid(_lbl_hint_gps):
+		_lbl_hint_gps.text = "M · MAPA" if _es_modo_pc() else "AMPLIAR"
 
 	_actualizar_linea_ruta_hud(_cel_ui_ref)
 
@@ -1188,18 +1356,38 @@ func _on_direccional_izquierda() -> void:
 	_ensure_direccionales()
 	if _direccionales and is_instance_valid(_direccionales):
 		if _direccionales.has_method("toggle_izquierda"):
-			_direccionales.toggle_izquierda()
+			_direccionales.call("toggle_izquierda")
+		elif _direccionales.has_method("toggle_direccional_izquierda"):
+			_direccionales.call("toggle_direccional_izquierda")
 		elif _direccionales.has_method("activar_izquierda"):
 			if _direccionales.get("parpadeando_izquierda"):
 				_direccionales.call("desactivar_izquierda")
 			else:
 				_direccionales.call("activar_izquierda")
-		_dir_izq_activa = bool(_direccionales.get("parpadeando_izquierda")) if "parpadeando_izquierda" in _direccionales else (not _dir_izq_activa)
-		_dir_der_activa = bool(_direccionales.get("parpadeando_derecha")) if "parpadeando_derecha" in _direccionales else false
+		if "parpadeando_izquierda" in _direccionales:
+			_dir_izq_activa = bool(_direccionales.get("parpadeando_izquierda"))
+			_dir_der_activa = bool(_direccionales.get("parpadeando_derecha")) if "parpadeando_derecha" in _direccionales else false
+		elif "_parpadeando_izq" in _direccionales:
+			_dir_izq_activa = bool(_direccionales.get("_parpadeando_izq"))
+			_dir_der_activa = bool(_direccionales.get("_parpadeando_der")) if "_parpadeando_der" in _direccionales else false
+		else:
+			_dir_izq_activa = not _dir_izq_activa
+			if _dir_izq_activa:
+				_dir_der_activa = false
 	else:
 		_dir_izq_activa = not _dir_izq_activa
 		if _dir_izq_activa:
 			_dir_der_activa = false
+	_emergencia_activa = false
+	if boton_emergencia:
+		boton_emergencia.set_pressed_no_signal(false)
+	if vehiculo:
+		if "direccional_izquierda" in vehiculo:
+			vehiculo.set("direccional_izquierda", _dir_izq_activa)
+		if "direccional_derecha" in vehiculo:
+			vehiculo.set("direccional_derecha", _dir_der_activa)
+		if "luces_emergencia" in vehiculo:
+			vehiculo.set("luces_emergencia", false)
 	if is_instance_valid(_get_iv()):
 		if _get_iv().has_method("set_direccional"):
 			_get_iv().set_direccional("izquierda")
@@ -1209,18 +1397,36 @@ func _on_direccional_derecha() -> void:
 	_ensure_direccionales()
 	if _direccionales and is_instance_valid(_direccionales):
 		if _direccionales.has_method("toggle_derecha"):
-			_direccionales.toggle_derecha()
+			_direccionales.call("toggle_derecha")
 		elif _direccionales.has_method("activar_derecha"):
 			if _direccionales.get("parpadeando_derecha"):
 				_direccionales.call("desactivar_derecha")
 			else:
 				_direccionales.call("activar_derecha")
-		_dir_der_activa = bool(_direccionales.get("parpadeando_derecha")) if "parpadeando_derecha" in _direccionales else (not _dir_der_activa)
-		_dir_izq_activa = bool(_direccionales.get("parpadeando_izquierda")) if "parpadeando_izquierda" in _direccionales else false
+		if "parpadeando_derecha" in _direccionales:
+			_dir_der_activa = bool(_direccionales.get("parpadeando_derecha"))
+			_dir_izq_activa = bool(_direccionales.get("parpadeando_izquierda")) if "parpadeando_izquierda" in _direccionales else false
+		elif "_parpadeando_der" in _direccionales:
+			_dir_der_activa = bool(_direccionales.get("_parpadeando_der"))
+			_dir_izq_activa = bool(_direccionales.get("_parpadeando_izq")) if "_parpadeando_izq" in _direccionales else false
+		else:
+			_dir_der_activa = not _dir_der_activa
+			if _dir_der_activa:
+				_dir_izq_activa = false
 	else:
 		_dir_der_activa = not _dir_der_activa
 		if _dir_der_activa:
 			_dir_izq_activa = false
+	_emergencia_activa = false
+	if boton_emergencia:
+		boton_emergencia.set_pressed_no_signal(false)
+	if vehiculo:
+		if "direccional_izquierda" in vehiculo:
+			vehiculo.set("direccional_izquierda", _dir_izq_activa)
+		if "direccional_derecha" in vehiculo:
+			vehiculo.set("direccional_derecha", _dir_der_activa)
+		if "luces_emergencia" in vehiculo:
+			vehiculo.set("luces_emergencia", false)
 	if is_instance_valid(_get_iv()):
 		if _get_iv().has_method("set_direccional"):
 			_get_iv().set_direccional("derecha")
@@ -1589,13 +1795,25 @@ func _procesar_control_crucero(_delta: float) -> void:
 
 func _on_emergencia_toggled(activo: bool) -> void:
 	_emergencia_activa = activo
+	if activo:
+		_dir_izq_activa = false
+		_dir_der_activa = false
 	_animar_toque_direccional(boton_emergencia, 0)
-	if vehiculo and "luces_emergencia" in vehiculo:
-		vehiculo.luces_emergencia = activo
+	if vehiculo:
+		if "luces_emergencia" in vehiculo:
+			vehiculo.set("luces_emergencia", activo)
+		if "direccional_izquierda" in vehiculo:
+			vehiculo.set("direccional_izquierda", activo)
+		if "direccional_derecha" in vehiculo:
+			vehiculo.set("direccional_derecha", activo)
 	_ensure_direccionales()
 	if _direccionales and is_instance_valid(_direccionales):
 		if _direccionales.has_method("set_emergencia"):
 			_direccionales.call("set_emergencia", activo)
+		elif _direccionales.has_method("toggle_estacionarias"):
+			var ya_act: bool = bool(_direccionales.get("_estacionarias_activas")) if "_estacionarias_activas" in _direccionales else false
+			if ya_act != activo:
+				_direccionales.call("toggle_estacionarias")
 		elif _direccionales.has_method("toggle_emergencia"):
 			_direccionales.call("toggle_emergencia")
 
@@ -2072,6 +2290,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 
+		# Evitar que Espacio (freno de mano) dispare ui_accept en botones del HUD
+		if k == KEY_SPACE:
+			get_viewport().set_input_as_handled()
+			return
+
 		if event.pressed and not event.echo:
 			match k:
 				KEY_V:
@@ -2080,18 +2303,38 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_F:
 					_on_boton_salir()
 					get_viewport().set_input_as_handled()
+				KEY_J:
+					var iv_fm = _get_iv()
+					var nuevo_fm: bool = not (is_instance_valid(iv_fm) and bool(iv_fm.get("freno_motor")))
+					if boton_freno_motor and boton_freno_motor.toggle_mode:
+						boton_freno_motor.set_pressed_no_signal(nuevo_fm)
+					_on_freno_motor_toggled(nuevo_fm)
+					get_viewport().set_input_as_handled()
 				KEY_Q:
 					_on_direccional_izquierda()
 					get_viewport().set_input_as_handled()
 				KEY_E:
 					_on_direccional_derecha()
 					get_viewport().set_input_as_handled()
-				KEY_K:
-					var nuevo_luces: bool = not _luces_activas
-					if boton_luces:
-						boton_luces.button_pressed = nuevo_luces
+				KEY_Z:
+					var faros_pc: Node = null
+					if is_instance_valid(vehiculo):
+						faros_pc = vehiculo.get_node_or_null("Luces/Luces delanteras")
+						if not is_instance_valid(faros_pc):
+							faros_pc = vehiculo.find_child("Luces delanteras", true, false)
+					if is_instance_valid(faros_pc) and faros_pc.has_method("alternar_luces"):
+						faros_pc.call("alternar_luces")
+						var nuevo_l: bool = (int(faros_pc.get("modo_luces")) > 0) if "modo_luces" in faros_pc else (not _luces_activas)
+						_luces_activas = nuevo_l
+						if boton_luces:
+							boton_luces.set_pressed_no_signal(nuevo_l)
+							boton_luces.text = "LUCES: ON" if nuevo_l else "LUCES: OFF"
 					else:
-						_on_luces_toggled(nuevo_luces)
+						var nuevo_luces: bool = not _luces_activas
+						if boton_luces:
+							boton_luces.button_pressed = nuevo_luces
+						else:
+							_on_luces_toggled(nuevo_luces)
 					get_viewport().set_input_as_handled()
 				KEY_L:
 					var nuevo_plu: bool = not _plumillas_activas
@@ -2108,11 +2351,7 @@ func _unhandled_input(event: InputEvent) -> void:
 						_on_emergencia_toggled(nuevo_em)
 					get_viewport().set_input_as_handled()
 				KEY_C:
-					var nuevo_cr: bool = not _crucero_activo
-					if boton_crucero:
-						boton_crucero.button_pressed = nuevo_cr
-					else:
-						_on_crucero_toggled(nuevo_cr)
+					_on_crucero_toggled(not _crucero_activo)
 					get_viewport().set_input_as_handled()
 				KEY_U:
 					var nuevo_dif: bool = not _diferencial_activo

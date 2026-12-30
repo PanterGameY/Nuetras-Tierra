@@ -918,6 +918,58 @@ func _setup_hud_button() -> void:
 		tw.tween_property(open_button, "scale", Vector2(1.0, 1.0), 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	)
 
+	# Badge indicador "ESC" al lado del botón TABLETA (solo visible en Modo PC)
+	var badge_esc := get_node_or_null("BadgeEscTabletaPC") as Button
+	if not is_instance_valid(badge_esc):
+		badge_esc = Button.new()
+		badge_esc.name = "BadgeEscTabletaPC"
+		badge_esc.text = "ESC"
+		badge_esc.focus_mode = Control.FOCUS_NONE
+		badge_esc.mouse_filter = Control.MOUSE_FILTER_STOP
+		badge_esc.z_index = 50
+		badge_esc.anchors_preset = Control.PRESET_TOP_RIGHT
+		badge_esc.anchor_left = 1.0
+		badge_esc.anchor_right = 1.0
+		badge_esc.offset_left = -150.0
+		badge_esc.offset_right = -90.0
+		badge_esc.offset_top = 88.0
+		badge_esc.offset_bottom = 116.0
+		badge_esc.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		if _font:
+			badge_esc.add_theme_font_override("font", _font)
+		badge_esc.add_theme_font_size_override("font_size", 12)
+		badge_esc.add_theme_color_override("font_color", Color(0.88, 0.68, 0.28, 0.98))
+		badge_esc.add_theme_color_override("font_hover_color", Color(1.0, 0.85, 0.45, 1.0))
+		var sb_esc := StyleBoxFlat.new()
+		sb_esc.bg_color = Color(0.06, 0.07, 0.08, 0.90)
+		sb_esc.border_color = Color(0.88, 0.68, 0.28, 0.80)
+		sb_esc.set_border_width_all(1)
+		sb_esc.border_width_bottom = 2
+		sb_esc.set_corner_radius_all(8)
+		sb_esc.shadow_color = Color(0.0, 0.0, 0.0, 0.40)
+		sb_esc.shadow_size = 4
+		badge_esc.add_theme_stylebox_override("normal", sb_esc)
+		var sb_esc_h := sb_esc.duplicate() as StyleBoxFlat
+		sb_esc_h.bg_color = Color(0.14, 0.13, 0.10, 0.95)
+		sb_esc_h.border_color = Color(0.95, 0.78, 0.36, 0.98)
+		badge_esc.add_theme_stylebox_override("hover", sb_esc_h)
+		badge_esc.add_theme_stylebox_override("pressed", sb_esc_h)
+		badge_esc.pressed.connect(func(): toggle_phone())
+		add_child(badge_esc)
+
+	var sm_pc := get_node_or_null("/root/SettingsManager")
+	if sm_pc:
+		if sm_pc.has_signal("modo_pc_cambiado") and not sm_pc.modo_pc_cambiado.is_connected(aplicar_modo_pc):
+			sm_pc.modo_pc_cambiado.connect(aplicar_modo_pc)
+		aplicar_modo_pc(bool(sm_pc.get("modo_pc")))
+	else:
+		badge_esc.visible = false
+
+func aplicar_modo_pc(activo: bool) -> void:
+	var badge_esc := get_node_or_null("BadgeEscTabletaPC") as Control
+	if is_instance_valid(badge_esc):
+		badge_esc.visible = activo and is_instance_valid(open_button) and open_button.visible
+
 func _actualizar_estilo_hud_boton(abierto: bool) -> void:
 	if not is_instance_valid(open_button):
 		return
@@ -5039,9 +5091,18 @@ func _setup_app_settings(_parent: Control, categoria_activa: String = "") -> voi
 				guardar_control.call("suavizado_pedales", v)
 			))
 
-			inner.add_child(_make_settings_toggle("MODO PC (SIN TACTIL)", bool(cfg.get_value("controles", "modo_pc", false)), func(on: bool):
+			var modo_pc_act: bool = bool(cfg.get_value("controles", "modo_pc", false))
+			var escala_atajos_pct: float = clampf(float(cfg.get_value("controles", "escala_atajos_pc", 1.0)) * 100.0, 60.0, 160.0)
+			var card_atajos_pc: Control = _make_settings_slider("TAMAÑO DE ATAJOS PC", 60.0, 160.0, 5.0, escala_atajos_pct, "%", func(v: float):
+				guardar_control.call("escala_atajos_pc", v / 100.0)
+			)
+			card_atajos_pc.visible = modo_pc_act
+
+			inner.add_child(_make_settings_toggle("MODO PC (SIN TACTIL)", modo_pc_act, func(on: bool):
+				card_atajos_pc.visible = on
 				guardar_control.call("modo_pc", on)
 			))
+			inner.add_child(card_atajos_pc)
 
 			inner.add_child(_make_settings_button("RESTABLECER CONTROLES POR DEFECTO", func():
 				if sm and sm.has_method("restablecer_controles"):

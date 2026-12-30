@@ -2,15 +2,12 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bnsob83y1mdpq"
+uid="uid://b54pt1vly0c57"
 path.s3tc="res://.godot/imported/acera_latinoamericana_prop_mat_bolardo_urbano_latino_albedo.png-22dd6e810c76c7fe6d91db02980765b0.s3tc.ctex"
 path.etc2="res://.godot/imported/acera_latinoamericana_prop_mat_bolardo_urbano_latino_albedo.png-22dd6e810c76c7fe6d91db02980765b0.etc2.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
-}
-generator_parameters={
-"md5": "107f8adf81cd1e3b94e967292af1be82"
 }
 
 [deps]

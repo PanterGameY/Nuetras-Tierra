@@ -191,6 +191,7 @@ func _ocultar_ui() -> void:
 
 func _construir_ui() -> void:
 	_ui_layer = CanvasLayer.new()
+	_ui_layer.add_to_group("ui_modal_pc")
 	_ui_layer.layer = 45
 	add_child(_ui_layer)
 

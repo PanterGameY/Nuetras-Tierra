@@ -187,6 +187,28 @@ func _usar_solo_screen_touch(event: InputEvent) -> bool:
 	return false
 
 # ─────────────────────────────────────────────────────────────
+#  CÁMARA LIBRE CON MOUSE CAPTURADO (MODO PC)
+# ─────────────────────────────────────────────────────────────
+func _input(event: InputEvent) -> void:
+	if not _es_modo_pc() or not is_visible_in_tree():
+		return
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		return
+	if event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		var rel: Vector2 = mm.relative * sensibilidad_rotacion
+		if rel.length_squared() > 0.0001:
+			emit_signal("camara_movida", rel)
+			_velocidad_inercia = Vector2.ZERO
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed:
+			if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+				emit_signal("camara_pinch", 35.0 * sensibilidad_pellizco)
+			elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				emit_signal("camara_pinch", -35.0 * sensibilidad_pellizco)
+
+# ─────────────────────────────────────────────────────────────
 #  GESTIÓN DE ENTRADAS (GUI INPUT)
 # ─────────────────────────────────────────────────────────────
 func _gui_input(event: InputEvent) -> void:

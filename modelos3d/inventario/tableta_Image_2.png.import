@@ -2,15 +2,12 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dm8bhgxpg4r5r"
+uid="uid://bsur3ptprpbl4"
 path.s3tc="res://.godot/imported/tableta_Image_2.png-cb707605866310ee33a80d4bec1af421.s3tc.ctex"
 path.etc2="res://.godot/imported/tableta_Image_2.png-cb707605866310ee33a80d4bec1af421.etc2.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
-}
-generator_parameters={
-"md5": "9c267b773e11c98daed0ec7a594108ea"
 }
 
 [deps]

@@ -3,11 +3,17 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cq57p3k6crw08"
-valid=false
+path.s3tc="res://.godot/imported/skin_texture_with_hair_1796023555947.jpg-b56e5472d976b4cefb293ba2124bc67d.s3tc.ctex"
+path.etc2="res://.godot/imported/skin_texture_with_hair_1796023555947.jpg-b56e5472d976b4cefb293ba2124bc67d.etc2.ctex"
+metadata={
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
+}
 
 [deps]
 
 source_file="res://modelos3d/personajes/Jugador/textures/textures/skin_texture_with_hair_1796023555947.jpg"
+dest_files=["res://.godot/imported/skin_texture_with_hair_1796023555947.jpg-b56e5472d976b4cefb293ba2124bc67d.s3tc.ctex", "res://.godot/imported/skin_texture_with_hair_1796023555947.jpg-b56e5472d976b4cefb293ba2124bc67d.etc2.ctex"]
 
 [params]
 

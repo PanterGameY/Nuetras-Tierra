@@ -439,7 +439,8 @@ func _ready():
 			if debug_interaction:
 				print("jugador3D: conectado a node_added")
 	
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE  # Juego táctil: nunca capturar el mouse
+	if not _es_modo_pc():
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE  # Juego táctil: nunca capturar el mouse
 	_crear_vigneta()
 
 	# Firestore: buscar nodo en la escena (o en /root) y conectar señales si está presente
@@ -632,20 +633,50 @@ func _en_campo_texto() -> bool:
 	return focus is LineEdit or focus is TextEdit
 
 func _hay_ui_modal_abierta() -> bool:
-	if get_tree() and get_tree().paused:
+	var tree := get_tree()
+	if tree and tree.paused:
 		return true
-	if is_instance_valid(celular) and ((celular.get("is_open") == true) or (celular.visible and celular.get("is_open") != false)):
+	if _en_campo_texto():
+		return true
+	if is_instance_valid(celular) and celular.get("is_open") == true:
 		return true
 	if is_instance_valid(tienda_ui) and tienda_ui.visible:
 		return true
-	if is_instance_valid(inventario) and inventario.visible:
-		return true
+	if is_instance_valid(inventario):
+		var inv_panel = inventario.get("panel_container")
+		if is_instance_valid(inv_panel) and inv_panel is CanvasItem:
+			if (inv_panel as CanvasItem).visible:
+				return true
+	var ms := get_node_or_null("/root/MenuSystem")
+	if ms:
+		if ms.has_method("es_menu_abierto") and bool(ms.call("es_menu_abierto")):
+			return true
+		var ov_soc = ms.get("_overlay_social")
+		if is_instance_valid(ov_soc) and ov_soc is CanvasLayer and (ov_soc as CanvasLayer).visible:
+			for ch in ov_soc.get_children():
+				if ch is CanvasItem and (ch as CanvasItem).visible:
+					return true
+	var sm := get_node_or_null("/root/SettingsManager")
+	if sm:
+		var inst_ui = sm.get("_instancia_ui")
+		if is_instance_valid(inst_ui) and inst_ui is CanvasItem and (inst_ui as CanvasItem).visible:
+			return true
+	if tree and tree.root:
+		var mapa_g := tree.root.find_child("ModalMapaGrande", true, false)
+		if is_instance_valid(mapa_g) and mapa_g is CanvasLayer and (mapa_g as CanvasLayer).visible:
+			return true
+		for nodo_mod in tree.get_nodes_in_group("ui_modal_pc"):
+			if is_instance_valid(nodo_mod):
+				if nodo_mod is CanvasLayer and (nodo_mod as CanvasLayer).visible:
+					return true
+				elif nodo_mod is CanvasItem and (nodo_mod as CanvasItem).visible:
+					return true
 	return false
 
 func _actualizar_modo_mouse_pc() -> void:
 	if not _es_modo_pc():
 		return
-	if _conduciendo or _hay_ui_modal_abierta() or Input.is_physical_key_pressed(KEY_ALT) or _pc_cursor_libre_manual:
+	if _hay_ui_modal_abierta() or Input.is_physical_key_pressed(KEY_ALT):
 		if Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	else:
@@ -660,11 +691,6 @@ func _input(e):
 
 	var en_pc: bool = _es_modo_pc()
 	var en_texto: bool = _en_campo_texto()
-
-	# En Modo PC, ESC siempre libera el cursor inmediatamente (sin bloquear el cierre de menús/celular)
-	if en_pc and (e.is_action_pressed("quit") or e.is_action_pressed("ui_cancel") or (e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_ESCAPE)):
-		_pc_cursor_libre_manual = true
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	
 	# Abrir/cerrar celular, tienda, inventario, objeto en mano (ignorar si se escribe texto)
 	if e is InputEventKey and e.pressed and not e.echo and not en_texto:
@@ -672,34 +698,33 @@ func _input(e):
 			if celular and celular.has_method("toggle_phone"):
 				celular.toggle_phone()
 				get_viewport().set_input_as_handled()
-		elif e.keycode == KEY_T:
-			if tienda_ui:
-				tienda_ui.toggle_tienda()
-				get_viewport().set_input_as_handled()
-		elif e.keycode == KEY_I:
-			if inventario and inventario.has_method("toggle_inventario"):
-				inventario.toggle_inventario()
-				get_viewport().set_input_as_handled()
-		elif e.keycode == KEY_G:
-			if item_en_mano_ctrl and item_en_mano_ctrl.tiene_item_equipado():
-				item_en_mano_ctrl.guardar_en_inventario()
-				get_viewport().set_input_as_handled()
-		elif e.keycode == KEY_E:
-			if item_en_mano_ctrl and item_en_mano_ctrl.tiene_item_equipado() and (not tienda_ui or not tienda_ui.visible):
-				item_en_mano_ctrl.usar_item()
-				get_viewport().set_input_as_handled()
+		elif not _conduciendo:
+			if e.keycode == KEY_T:
+				if tienda_ui:
+					tienda_ui.toggle_tienda()
+					get_viewport().set_input_as_handled()
+			elif e.keycode == KEY_I:
+				if inventario and inventario.has_method("toggle_inventario"):
+					inventario.toggle_inventario()
+					get_viewport().set_input_as_handled()
+			elif e.keycode == KEY_G:
+				if item_en_mano_ctrl and item_en_mano_ctrl.tiene_item_equipado():
+					item_en_mano_ctrl.guardar_en_inventario()
+					get_viewport().set_input_as_handled()
+			elif e.keycode == KEY_E:
+				if item_en_mano_ctrl and item_en_mano_ctrl.tiene_item_equipado() and (not tienda_ui or not tienda_ui.visible):
+					item_en_mano_ctrl.usar_item()
+					get_viewport().set_input_as_handled()
 
 	# Clic izquierdo para golpear / usar el objeto en mano (y recapturar mouse en Modo PC)
 	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-		if en_pc and not _conduciendo and not _hay_ui_modal_abierta() and not Input.is_physical_key_pressed(KEY_ALT):
+		if en_pc and not _hay_ui_modal_abierta() and not Input.is_physical_key_pressed(KEY_ALT):
 			_pc_cursor_libre_manual = false
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-		if item_en_mano_ctrl and item_en_mano_ctrl.tiene_item_equipado():
-			if not (tienda_ui and tienda_ui.visible) and not (celular and celular.visible):
+		if not _conduciendo and item_en_mano_ctrl and item_en_mano_ctrl.tiene_item_equipado():
+			if not (tienda_ui and tienda_ui.visible) and not (celular and celular.get("is_open") == true):
 				item_en_mano_ctrl.usar_item()
 	if _conduciendo:
-		if en_pc and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		return
 	if e is InputEventMouseMotion and (en_pc or not (_zona_camara_activa or solo_touch_camara)):
 		if en_pc and (Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or _hay_ui_modal_abierta() or Input.is_physical_key_pressed(KEY_ALT)):
@@ -843,7 +868,9 @@ func _physics_process(delta: float) -> void:
 				_vehiculo_actual.set_meta("_pos_segura_mapa", gv.asegurar_vehiculo_sobre_mapa(_vehiculo_actual, prev_seg_v))
 			_manterner_en_vehiculo(_vehiculo_actual)
 			# Cooldown tras subir para evitar que la misma pulsación de F que sube al jugador lo baje en el mismo frame
-			if _recien_subido_timer <= 0.0 and (Input.is_action_just_pressed("ui_cancel") or Input.is_action_just_pressed("interactuar")):
+			# En Modo PC, ESC (ui_cancel) NO baja al jugador del vehículo (solo F / interactuar)
+			var quiere_bajar: bool = Input.is_action_just_pressed("interactuar") or (not _es_modo_pc() and Input.is_action_just_pressed("ui_cancel"))
+			if _recien_subido_timer <= 0.0 and quiere_bajar:
 				_salir_del_vehiculo()
 		return
 	if _entrando_vehiculo:

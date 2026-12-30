@@ -108,6 +108,8 @@ func _ready() -> void:
 	if sm:
 		if sm.has_signal("modo_pc_cambiado") and not sm.modo_pc_cambiado.is_connected(aplicar_modo_pc):
 			sm.modo_pc_cambiado.connect(aplicar_modo_pc)
+		if sm.has_signal("escala_atajos_pc_cambiada") and not sm.escala_atajos_pc_cambiada.is_connected(aplicar_escala_atajos_pc):
+			sm.escala_atajos_pc_cambiada.connect(aplicar_escala_atajos_pc)
 		aplicar_modo_pc(bool(sm.get("modo_pc")))
 
 	# delay to allow other nodes (jugador) to exist
@@ -212,8 +214,24 @@ func _actualizar_hud_pie_pc(activo: bool) -> void:
 		root_pc.add_child(panel)
 		add_child(root_pc)
 		_barra_teclas_pie_pc = root_pc
+		panel.resized.connect(_reaplicar_escala_atajos_pc)
 
 	_barra_teclas_pie_pc.visible = visible
+	call_deferred("_reaplicar_escala_atajos_pc")
+
+func _reaplicar_escala_atajos_pc() -> void:
+	var sm := get_node_or_null("/root/SettingsManager")
+	var esc: float = clampf(float(sm.get("escala_atajos_pc")), 0.6, 1.6) if sm else 1.0
+	aplicar_escala_atajos_pc(esc)
+
+func aplicar_escala_atajos_pc(escala: float) -> void:
+	if not is_instance_valid(_barra_teclas_pie_pc):
+		return
+	var esc: float = clampf(escala, 0.6, 1.6)
+	var panel := _barra_teclas_pie_pc.get_node_or_null("BarraTeclasPiePC") as Control
+	if is_instance_valid(panel):
+		panel.pivot_offset = Vector2(panel.size.x * 0.5, panel.size.y)
+		panel.scale = Vector2(esc, esc)
 
 func aplicar_modo_pc(activo: bool) -> void:
 	if not controles:

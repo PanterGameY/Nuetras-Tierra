@@ -410,6 +410,9 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
 	if not activo:
 		return
+	var sm_l := get_node_or_null("/root/SettingsManager")
+	if sm_l != null and bool(sm_l.get("modo_pc")):
+		return
 	# Luces de emergencia / parqueo (ambas direccionales a la vez) — tecla H por defecto
 	if Input.is_action_just_pressed("luces_emergencia"):
 		luces_emergencia = not luces_emergencia

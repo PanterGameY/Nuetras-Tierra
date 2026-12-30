@@ -4,12 +4,11 @@ importer="scene"
 importer_version=1
 type="PackedScene"
 uid="uid://cps348td5su1r"
-path="res://.godot/imported/scene.gltf-63fa7df65e768e96d3ddff7d0611baaf.scn"
+valid=false
 
 [deps]
 
 source_file="res://modelos3d/personajes/Jugador/cabellos/scene.gltf"
-dest_files=["res://.godot/imported/scene.gltf-63fa7df65e768e96d3ddff7d0611baaf.scn"]
 
 [params]
 

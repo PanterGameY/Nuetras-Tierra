@@ -87,6 +87,15 @@ var _last_road_count: int = -1
 var _iconos_poi: Dictionary = {}
 var _pois_cacheados: Array[Dictionary] = []
 var _rutas_viales_cacheadas: Array[PackedVector2Array] = []
+var _intersecciones_viales_2d: Array[PackedVector2Array] = []
+var _zonas_agua_2d: Array[PackedVector2Array] = []
+var _zonas_asfalto_2d: Array[PackedVector2Array] = []
+var _edificios_2d: Array[Dictionary] = []
+var _vegetacion_2d: Array[Dictionary] = []
+var _geo_ciudad_escaneada: bool = false
+var _es_movil: bool = false
+var _sb_etiqueta_cache: StyleBoxFlat = null
+var _sb_coord_cache: StyleBoxFlat = null
 var _remote_players_cache: Array[Dictionary] = []
 var _remote_scan_timer: float = 0.0
 var _redraw_timer: float = 0.0
@@ -97,6 +106,20 @@ var _last_draw_pan: Vector2 = Vector2.INF
 
 
 func _ready() -> void:
+	_es_movil = OS.has_feature("android") or OS.has_feature("ios")
+	_sb_etiqueta_cache = StyleBoxFlat.new()
+	_sb_etiqueta_cache.bg_color = Color(0.05, 0.06, 0.085, 0.90)
+	_sb_etiqueta_cache.set_border_width_all(1)
+	_sb_etiqueta_cache.set_corner_radius_all(7)
+	_sb_etiqueta_cache.shadow_color = Color(0.0, 0.0, 0.0, 0.42)
+	_sb_etiqueta_cache.shadow_size = 3 if _es_movil else 4
+
+	_sb_coord_cache = StyleBoxFlat.new()
+	_sb_coord_cache.bg_color = Color(0.05, 0.06, 0.08, 0.84)
+	_sb_coord_cache.border_color = Color(0.78, 0.81, 0.85, 0.25)
+	_sb_coord_cache.set_border_width_all(1)
+	_sb_coord_cache.set_corner_radius_all(6)
+
 	_load_custom_fonts()
 	_cargar_iconos_poi()
 	_apply_glassmorphic_style()
@@ -113,6 +136,7 @@ func _ready() -> void:
 	_last_scene_ref = get_tree().current_scene if get_tree() else null
 	_escanear_pois_mundo()
 	_escanear_red_vial()
+	_escanear_geometria_ciudad()
 	_escanear_jugadores_remotos()
 
 	if not modo_embebido:
@@ -412,11 +436,14 @@ func _procesar_tap_mapa(tap_pos: Vector2) -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	_anim_time += delta
 	# Si cambió la escena/mapa activo, reescanear carreteras y POIs automáticamente
 	var cur_scene: Node = get_tree().current_scene if get_tree() else null
 	if cur_scene != _last_scene_ref:
 		_last_scene_ref = cur_scene
+		_geo_ciudad_escaneada = false
 		_escanear_red_vial()
 		_escanear_pois_mundo()
 		_escanear_jugadores_remotos()
@@ -448,7 +475,7 @@ func _process(delta: float) -> void:
 			or offset_paneo.distance_squared_to(_last_draw_pan) > 1.0
 			or _arrastrando
 		)
-		var intervalo := 0.05 if movio else 0.25
+		var intervalo := (0.065 if _es_movil else 0.05) if movio else (0.30 if _es_movil else 0.25)
 		if _redraw_timer >= intervalo:
 			_redraw_timer = 0.0
 			_last_draw_pos = player_pos_2d
@@ -523,7 +550,7 @@ func _escanear_red_vial() -> void:
 			for lane in lista_carriles:
 				if not is_instance_valid(lane):
 					continue
-				var lid := lane.get_instance_id()
+				var lid: int = lane.get_instance_id()
 				if nodos_vistos.has(lid):
 					continue
 				nodos_vistos[lid] = true
@@ -550,7 +577,7 @@ func _escanear_red_vial() -> void:
 			if ctrl_carr and "road_container" in ctrl_carr and is_instance_valid(ctrl_carr.road_container):
 				for seg in ctrl_carr.road_container.get_segments():
 					if seg and is_instance_valid(seg) and "curve" in seg and seg.curve:
-						var sid := seg.get_instance_id()
+						var sid: int = seg.get_instance_id()
 						if nodos_vistos.has(sid):
 							continue
 						nodos_vistos[sid] = true
@@ -581,8 +608,173 @@ func _escanear_red_vial() -> void:
 	var cambio := (nuevas_rutas.size() != _last_road_count) or (nuevas_rutas.is_empty() != _rutas_viales_cacheadas.is_empty())
 	_rutas_viales_cacheadas = nuevas_rutas
 	_last_road_count = nuevas_rutas.size()
+	_construir_conectores_cruces()
+	if not _geo_ciudad_escaneada or cambio:
+		_escanear_geometria_ciudad()
 	if cambio and map_viewport_container:
 		map_viewport_container.queue_redraw()
+
+
+func _construir_conectores_cruces() -> void:
+	_intersecciones_viales_2d.clear()
+	var max_ext: int = 140 if _es_movil else 220
+	var extremos: Array[Vector2] = []
+	for ruta in _rutas_viales_cacheadas:
+		if ruta.size() >= 2:
+			extremos.append(ruta[0])
+			extremos.append(ruta[ruta.size() - 1])
+			if extremos.size() >= max_ext:
+				break
+	var n := extremos.size()
+	for i in range(n):
+		var a: Vector2 = extremos[i]
+		for j in range(i + 1, n):
+			var b: Vector2 = extremos[j]
+			var d2 := a.distance_squared_to(b)
+			if d2 >= 4.0 and d2 <= 1936.0:
+				_intersecciones_viales_2d.append(PackedVector2Array([a, b]))
+
+
+func _extraer_huella_aabb_xz(nodo: Node3D) -> Dictionary:
+	var min_x := INF
+	var max_x := -INF
+	var min_z := INF
+	var max_z := -INF
+	var max_y := -INF
+	var min_y := INF
+	var encontro := false
+	var meshes: Array = nodo.find_children("*", "MeshInstance3D", true, false)
+	if nodo is MeshInstance3D:
+		meshes.append(nodo)
+	var max_m: int = 4 if _es_movil else 10
+	var limit := mini(meshes.size(), max_m)
+	for idx in range(limit):
+		var mi := meshes[idx] as MeshInstance3D
+		if not is_instance_valid(mi) or not mi.visible or mi.mesh == null:
+			continue
+		var aabb := mi.mesh.get_aabb()
+		if aabb.size.length_squared() < 0.01:
+			continue
+		var xf := mi.global_transform
+		for cx in range(2):
+			for cy in range(2):
+				for cz in range(2):
+					var corner := Vector3(
+						aabb.position.x + (aabb.size.x if cx == 1 else 0.0),
+						aabb.position.y + (aabb.size.y if cy == 1 else 0.0),
+						aabb.position.z + (aabb.size.z if cz == 1 else 0.0)
+					)
+					var w := xf * corner
+					min_x = minf(min_x, w.x)
+					max_x = maxf(max_x, w.x)
+					min_z = minf(min_z, w.z)
+					max_z = maxf(max_z, w.z)
+					min_y = minf(min_y, w.y)
+					max_y = maxf(max_y, w.y)
+					encontro = true
+	if not encontro:
+		return {}
+	var wx := max_x - min_x
+	var wz := max_z - min_z
+	var wy := maxf(max_y - min_y, 2.0)
+	if wx < 3.2 or wz < 3.2 or wx > 160.0 or wz > 160.0:
+		return {}
+	var poly := PackedVector2Array([
+		Vector2(min_x, min_z),
+		Vector2(max_x, min_z),
+		Vector2(max_x, max_z),
+		Vector2(min_x, max_z)
+	])
+	return {"poly": poly, "alto": clampf(wy, 2.5, 45.0)}
+
+
+func _escanear_geometria_ciudad() -> void:
+	_zonas_agua_2d.clear()
+	_zonas_asfalto_2d.clear()
+	_edificios_2d.clear()
+	_vegetacion_2d.clear()
+	var tree := get_tree()
+	if not tree or not tree.current_scene:
+		return
+	var escena := tree.current_scene
+
+	# 1. Cuerpos de agua reales
+	var ctrl_agua := escena.find_child("ControladorAgua", true, false)
+	if is_instance_valid(ctrl_agua):
+		for ch in ctrl_agua.find_children("*", "MeshInstance3D", true, false):
+			var mi := ch as MeshInstance3D
+			if is_instance_valid(mi) and mi.visible and mi.mesh != null:
+				var d_a := _extraer_huella_aabb_xz(mi)
+				if not d_a.is_empty():
+					_zonas_agua_2d.append(d_a["poly"] as PackedVector2Array)
+
+	# 2. Parqueaderos y zonas de concreto
+	var ctrl_est := escena.find_child("ControladorEstacionamientos", true, false)
+	if is_instance_valid(ctrl_est):
+		var ests = ctrl_est.get("_estacionamientos")
+		if ests is Array:
+			for est in ests:
+				if est is Dictionary and est.has("puntos") and est["puntos"] is Array:
+					var pts_p := PackedVector2Array()
+					for pt3 in est["puntos"]:
+						if pt3 is Vector3:
+							pts_p.append(_world_to_map(pt3 as Vector3))
+					if pts_p.size() >= 3:
+						_zonas_asfalto_2d.append(pts_p)
+
+	var ctrl_conc := escena.find_child("ControladorConcreto", true, false)
+	if is_instance_valid(ctrl_conc):
+		var zonas_c = ctrl_conc.get("_zonas")
+		if zonas_c is Array:
+			for zc in zonas_c:
+				if zc is Dictionary and zc.has("puntos") and zc["puntos"] is Array:
+					var pts_c := PackedVector2Array()
+					for pt3 in zc["puntos"]:
+						if pt3 is Vector3:
+							pts_c.append(_world_to_map(pt3 as Vector3))
+					if pts_c.size() >= 3:
+						_zonas_asfalto_2d.append(pts_c)
+
+	# 3. Edificios, casas, fábricas y bodegas reales (con presupuesto de tiempo para no trabar en móvil)
+	var t_ini := Time.get_ticks_msec()
+	var max_ed: int = 110 if _es_movil else 220
+	var presupuesto_ms: int = 14 if _es_movil else 28
+	var cont_obj := escena.find_child("ContenedorObjetos_Editor", true, false)
+	if is_instance_valid(cont_obj):
+		var count_ed := 0
+		for obj in cont_obj.get_children():
+			if count_ed >= max_ed or (Time.get_ticks_msec() - t_ini) >= presupuesto_ms:
+				break
+			if not (obj is Node3D) or not (obj as Node3D).visible:
+				continue
+			var nm := obj.name.to_lower()
+			if "arbol" in nm or "palma" in nm or "pino" in nm or "arbusto" in nm or "poste" in nm or "senal" in nm or "semaforo" in nm or "bolardo" in nm or "cono" in nm:
+				continue
+			var huella := _extraer_huella_aabb_xz(obj as Node3D)
+			if not huella.is_empty():
+				_edificios_2d.append(huella)
+				count_ed += 1
+
+	# 4. Zonas de vegetación / arboledas reales (muestreadas para rendimiento fluido)
+	var max_veg: int = 90 if _es_movil else 260
+	var cont_veg := escena.find_child("ContenedorMultiMesh_Vegetacion", true, false)
+	if is_instance_valid(cont_veg):
+		for mm_node in cont_veg.find_children("*", "MultiMeshInstance3D", true, false):
+			var mmi := mm_node as MultiMeshInstance3D
+			if not is_instance_valid(mmi) or mmi.multimesh == null:
+				continue
+			var total_inst: int = mmi.multimesh.instance_count
+			if total_inst <= 0:
+				continue
+			var paso_v: int = maxi(1, int(ceil(float(total_inst) / (60.0 if _es_movil else 130.0))))
+			var xf_mmi := mmi.global_transform
+			for i in range(0, total_inst, paso_v):
+				if _vegetacion_2d.size() >= max_veg:
+					break
+				var pos_w := (xf_mmi * mmi.multimesh.get_instance_transform(i)).origin
+				_vegetacion_2d.append({"pos": _world_to_map(pos_w), "radio": 11.0})
+
+	_geo_ciudad_escaneada = true
 
 
 func _on_traffic_network_rebuilt() -> void:
@@ -812,58 +1004,167 @@ func _on_map_draw() -> void:
 	var sz := map_viewport_container.size
 	var origin := sz * 0.5
 
-	# Fondo oscuro suave estilo iPad Pro Maps (cómodo a la vista)
-	map_viewport_container.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.055, 0.068, 0.092, 1.0), true)
+	# 1. Fondo cartográfico verde-pizarra oscuro (estilo GPS/GTA V Dark)
+	map_viewport_container.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.062, 0.080, 0.082, 1.0), true)
 
-	# Cuadrícula ultra sutil alineada al mundo
-	var step := maxf(32.0, 72.0 * zoom_factor)
+	# 2. Cuadrícula táctica de doble nivel (secundaria fina + principal con cruces)
+	var step := maxf(36.0, 76.0 * zoom_factor)
+	var major_step := step * 4.0
 	var off_grid := Vector2(fmod(origin.x - camera_center_2d.x * zoom_factor, step), fmod(origin.y - camera_center_2d.y * zoom_factor, step))
+	if off_grid.x < 0.0: off_grid.x += step
+	if off_grid.y < 0.0: off_grid.y += step
+	var off_maj := Vector2(fmod(origin.x - camera_center_2d.x * zoom_factor, major_step), fmod(origin.y - camera_center_2d.y * zoom_factor, major_step))
+	if off_maj.x < 0.0: off_maj.x += major_step
+	if off_maj.y < 0.0: off_maj.y += major_step
+
 	var gx := off_grid.x
 	while gx < sz.x:
-		map_viewport_container.draw_line(Vector2(gx, 0), Vector2(gx, sz.y), Color(0.32, 0.38, 0.48, 0.14), 1.0)
+		map_viewport_container.draw_line(Vector2(gx, 0.0), Vector2(gx, sz.y), Color(0.32, 0.40, 0.44, 0.07), 1.0)
 		gx += step
 	var gy := off_grid.y
 	while gy < sz.y:
-		map_viewport_container.draw_line(Vector2(0, gy), Vector2(sz.x, gy), Color(0.32, 0.38, 0.48, 0.14), 1.0)
+		map_viewport_container.draw_line(Vector2(0.0, gy), Vector2(sz.x, gy), Color(0.32, 0.40, 0.44, 0.07), 1.0)
 		gy += step
 
-	# Red vial con borde suave y calzada clara estilo Apple Maps Dark
+	var mx := off_maj.x
+	while mx < sz.x:
+		map_viewport_container.draw_line(Vector2(mx, 0.0), Vector2(mx, sz.y), Color(0.45, 0.55, 0.62, 0.12), 1.0)
+		mx += major_step
+	var my := off_maj.y
+	while my < sz.y:
+		map_viewport_container.draw_line(Vector2(0.0, my), Vector2(sz.x, my), Color(0.45, 0.55, 0.62, 0.12), 1.0)
+		my += major_step
+
+	# 2.5 Capas reales del terreno: vegetación, agua y plataformas de parqueo/concreto
+	var col_veg := Color(0.095, 0.175, 0.125, 0.44)
+	for vg in _vegetacion_2d:
+		var vp_s := _map_to_screen(vg["pos"] as Vector2, origin)
+		var vr: float = clampf(float(vg["radio"]) * zoom_factor, 4.0, 26.0)
+		if vp_s.x < -vr or vp_s.y < -vr or vp_s.x > sz.x + vr or vp_s.y > sz.y + vr:
+			continue
+		map_viewport_container.draw_circle(vp_s, vr, col_veg)
+
+	for poly_ag in _zonas_agua_2d:
+		var pa_scr := PackedVector2Array()
+		for pt in poly_ag:
+			pa_scr.append(_map_to_screen(pt, origin))
+		if pa_scr.size() >= 3:
+			map_viewport_container.draw_colored_polygon(pa_scr, Color(0.06, 0.22, 0.36, 0.94))
+			var pa_loop := pa_scr.duplicate()
+			pa_loop.append(pa_scr[0])
+			map_viewport_container.draw_polyline(pa_loop, Color(0.20, 0.48, 0.68, 0.55), 1.8, true)
+
+	for poly_asf in _zonas_asfalto_2d:
+		var pas_scr := PackedVector2Array()
+		for pt in poly_asf:
+			pas_scr.append(_map_to_screen(pt, origin))
+		if pas_scr.size() >= 3:
+			map_viewport_container.draw_colored_polygon(pas_scr, Color(0.115, 0.135, 0.165, 0.92))
+			var pas_loop := pas_scr.duplicate()
+			pas_loop.append(pas_scr[0])
+			map_viewport_container.draw_polyline(pas_loop, Color(0.28, 0.33, 0.42, 0.50), 1.4, true)
+
+	# 3. Red vial continua (tramos + conectores de cruce sin huecos)
+	var w_borde := clampf(22.0 * zoom_factor, 9.0, 34.0)
+	var w_calzada := clampf(16.0 * zoom_factor, 6.5, 25.0)
+	var w_centro := clampf(1.6 * zoom_factor, 1.1, 2.8)
+	var polylines_scr: Array[PackedVector2Array] = []
 	for lane_pts in _rutas_viales_cacheadas:
 		if lane_pts.size() >= 2:
 			var tr_pts := PackedVector2Array()
 			for pt in lane_pts:
 				tr_pts.append(_map_to_screen(pt, origin))
-			map_viewport_container.draw_polyline(tr_pts, Color(0.03, 0.04, 0.06, 0.88), clampf(7.5 * zoom_factor, 3.5, 16.0), true)
-			map_viewport_container.draw_polyline(tr_pts, Color(0.24, 0.30, 0.40, 0.90), clampf(4.2 * zoom_factor, 2.0, 10.0), true)
+			polylines_scr.append(tr_pts)
+	for inter_pts in _intersecciones_viales_2d:
+		if inter_pts.size() >= 2:
+			var tr_i := PackedVector2Array()
+			for pt in inter_pts:
+				tr_i.append(_map_to_screen(pt, origin))
+			polylines_scr.append(tr_i)
 
-	# Ruta activa GPS (halo ámbar suave + núcleo brillante unificado con la tableta)
+	# Pasada 1: contorno exterior / aceras
+	var col_borde := Color(0.032, 0.042, 0.056, 0.98)
+	for tr_pts in polylines_scr:
+		map_viewport_container.draw_polyline(tr_pts, col_borde, w_borde, true)
+		map_viewport_container.draw_circle(tr_pts[0], w_borde * 0.5, col_borde)
+		map_viewport_container.draw_circle(tr_pts[tr_pts.size() - 1], w_borde * 0.5, col_borde)
+
+	# Pasada 2: calzada principal luminosa
+	var col_calzada := Color(0.22, 0.26, 0.33, 0.98)
+	for tr_pts in polylines_scr:
+		map_viewport_container.draw_polyline(tr_pts, col_calzada, w_calzada, true)
+		map_viewport_container.draw_circle(tr_pts[0], w_calzada * 0.5, col_calzada)
+		map_viewport_container.draw_circle(tr_pts[tr_pts.size() - 1], w_calzada * 0.5, col_calzada)
+
+	# Pasada 3: línea central ámbar suave
+	if zoom_factor >= 0.35:
+		var col_linea_c := Color(0.88, 0.68, 0.28, 0.38)
+		for lane_pts in _rutas_viales_cacheadas:
+			if lane_pts.size() >= 2:
+				var tr_c := PackedVector2Array()
+				for pt in lane_pts:
+					tr_c.append(_map_to_screen(pt, origin))
+				map_viewport_container.draw_polyline(tr_c, col_linea_c, w_centro, true)
+
+	# 3.5 Edificios 2.5D reales con sombra proyectada y techo elevado (estilo Apple Maps / GTA V)
+	for ed in _edificios_2d:
+		var poly_w: PackedVector2Array = ed["poly"] as PackedVector2Array
+		var alto_ed: float = float(ed["alto"])
+		var elev_px: float = clampf(alto_ed * 0.22 * zoom_factor, 2.0, 10.0)
+		var base_scr := PackedVector2Array()
+		var shadow_scr := PackedVector2Array()
+		var roof_scr := PackedVector2Array()
+		var fuera := true
+		for pt in poly_w:
+			var ps := _map_to_screen(pt, origin)
+			if ps.x >= -40.0 and ps.y >= -40.0 and ps.x <= sz.x + 40.0 and ps.y <= sz.y + 40.0:
+				fuera = false
+			base_scr.append(ps)
+			shadow_scr.append(ps + Vector2(elev_px * 0.85, elev_px * 1.05))
+			roof_scr.append(ps + Vector2(-elev_px * 0.35, -elev_px * 0.65))
+		if fuera or base_scr.size() < 3:
+			continue
+		map_viewport_container.draw_colored_polygon(shadow_scr, Color(0.015, 0.02, 0.03, 0.50))
+		if not _es_movil:
+			map_viewport_container.draw_colored_polygon(base_scr, Color(0.11, 0.14, 0.19, 0.96))
+		map_viewport_container.draw_colored_polygon(roof_scr, Color(0.18, 0.22, 0.29, 0.98))
+		if not _es_movil:
+			var roof_loop := roof_scr.duplicate()
+			roof_loop.append(roof_scr[0])
+			map_viewport_container.draw_polyline(roof_loop, Color(0.45, 0.54, 0.68, 0.42), 1.2, true)
+
+	# 4. Ruta activa GPS (glow ámbar automotriz + núcleo brillante)
 	var ruta_2d := _obtener_ruta_3d_activa()
 	if ruta_2d.size() >= 2:
 		var r_pts := PackedVector2Array()
 		for pt in ruta_2d:
 			r_pts.append(_map_to_screen(pt, origin))
-		map_viewport_container.draw_polyline(r_pts, Color(0.88, 0.68, 0.28, 0.28), clampf(14.0 * zoom_factor, 8.0, 22.0), true)
-		map_viewport_container.draw_polyline(r_pts, Color(0.95, 0.75, 0.32, 0.98), clampf(5.8 * zoom_factor, 3.0, 10.0), true)
-		map_viewport_container.draw_polyline(r_pts, Color(1.00, 0.93, 0.72, 0.92), clampf(2.0 * zoom_factor, 1.2, 4.0), true)
+		var w_glow := clampf(16.0 * zoom_factor, 9.0, 24.0)
+		var w_core := clampf(6.2 * zoom_factor, 3.2, 11.0)
+		map_viewport_container.draw_polyline(r_pts, Color(0.88, 0.68, 0.28, 0.26), w_glow, true)
+		map_viewport_container.draw_polyline(r_pts, Color(0.95, 0.74, 0.30, 0.98), w_core, true)
+		map_viewport_container.draw_polyline(r_pts, Color(1.00, 0.94, 0.76, 0.92), clampf(2.2 * zoom_factor, 1.3, 4.0), true)
 
-	# POIs del mundo
+	# 5. POIs del mundo (pins con sombra, halo suave y pastilla moderna)
 	for poi in _pois_cacheados:
 		var scr_pos := _map_to_screen(poi["pos_2d"] as Vector2, origin)
 		if scr_pos.x < -60 or scr_pos.y < -60 or scr_pos.x > sz.x + 60 or scr_pos.y > sz.y + 60:
 			continue
 		var tipo: String = str(poi["tipo"])
 		var col: Color = COLORES_POI.get(tipo, Color.WHITE)
-		map_viewport_container.draw_circle(scr_pos, 15.0, Color(0.06, 0.07, 0.09, 0.90))
-		map_viewport_container.draw_arc(scr_pos, 15.0, 0.0, TAU, 24, col, 2.0)
+		map_viewport_container.draw_circle(scr_pos + Vector2(0.0, 3.0), 16.0, Color(0.0, 0.0, 0.0, 0.42))
+		map_viewport_container.draw_circle(scr_pos, 18.0, Color(col.r, col.g, col.b, 0.14))
+		map_viewport_container.draw_circle(scr_pos, 14.5, Color(0.06, 0.075, 0.10, 0.95))
+		map_viewport_container.draw_arc(scr_pos, 14.5, 0.0, TAU, 28, col, 2.0, true)
 		var tex: Texture2D = _iconos_poi.get(tipo, null) as Texture2D
 		if tex:
-			map_viewport_container.draw_texture_rect(tex, Rect2(scr_pos - Vector2(10, 10), Vector2(20, 20)), false, col)
+			map_viewport_container.draw_texture_rect(tex, Rect2(scr_pos - Vector2(9.5, 9.5), Vector2(19.0, 19.0)), false, col)
 		else:
-			map_viewport_container.draw_circle(scr_pos, 6.0, col)
-		if zoom_factor >= 0.55 and label_font:
-			_dibujar_etiqueta(scr_pos + Vector2(0, 26), str(poi["etiqueta"]), Color(0.85, 0.88, 0.92, 0.90), 13)
+			map_viewport_container.draw_circle(scr_pos, 5.5, col)
+		if zoom_factor >= 0.62 and label_font:
+			_dibujar_etiqueta(scr_pos + Vector2(0, 26), str(poi["etiqueta"]), Color(0.88, 0.91, 0.95, 0.92), 12)
 
-	# Checkpoints mejorados de mensajero y destino logístico
+	# 6. Checkpoints de mensajero y destino logístico
 	var checkpoints := _obtener_checkpoints_mensajero()
 	var pulso := 0.5 + 0.5 * sin(_anim_time * 4.5)
 	for cp in checkpoints:
@@ -871,9 +1172,10 @@ func _on_map_draw() -> void:
 		var es_act: bool = bool(cp["activo"])
 		var col_cp := Color(0.98, 0.72, 0.18, 1.0) if es_act else Color(0.42, 0.74, 0.96, 0.90)
 		if es_act:
-			map_viewport_container.draw_arc(cp_scr, 18.0 + pulso * 12.0, 0.0, TAU, 28, Color(col_cp.r, col_cp.g, col_cp.b, 0.65 - pulso * 0.45), 2.5)
-		map_viewport_container.draw_circle(cp_scr, 16.0, Color(0.08, 0.09, 0.11, 0.92))
-		map_viewport_container.draw_arc(cp_scr, 16.0, 0.0, TAU, 24, col_cp, 2.5)
+			map_viewport_container.draw_arc(cp_scr, 19.0 + pulso * 13.0, 0.0, TAU, 32, Color(col_cp.r, col_cp.g, col_cp.b, 0.65 - pulso * 0.45), 2.5, true)
+		map_viewport_container.draw_circle(cp_scr + Vector2(0.0, 3.0), 17.0, Color(0.0, 0.0, 0.0, 0.45))
+		map_viewport_container.draw_circle(cp_scr, 16.0, Color(0.07, 0.085, 0.11, 0.96))
+		map_viewport_container.draw_arc(cp_scr, 16.0, 0.0, TAU, 28, col_cp, 2.5, true)
 		var tex_cp: Texture2D = _iconos_poi.get("checkpoint", null) as Texture2D
 		if tex_cp:
 			map_viewport_container.draw_texture_rect(tex_cp, Rect2(cp_scr - Vector2(10, 10), Vector2(20, 20)), false, col_cp)
@@ -883,33 +1185,94 @@ func _on_map_draw() -> void:
 			var d_m := target_3d.global_position.distance_to(cp["pos_3d"] as Vector3)
 			dist_str = (" %.0fm" % d_m) if d_m < 1000.0 else (" %.1fkm" % (d_m / 1000.0))
 		var txt_cp := ("#%d%s" % [num_cp, dist_str]) if num_cp > 0 else (str(cp["titulo"]) + dist_str)
-		_dibujar_etiqueta(cp_scr + Vector2(0, -24), txt_cp, col_cp, 14)
+		_dibujar_etiqueta(cp_scr + Vector2(0, -28), txt_cp, col_cp, 13)
 
-	# Jugadores remotos con nombre
+	# 7. Jugadores remotos con halo cian y etiqueta pill
 	for rp in _remote_players_cache:
 		var rp_scr := _map_to_screen(rp["pos_2d"] as Vector2, origin)
 		var col_rp := Color(0.24, 0.88, 0.96, 1.0)
-		map_viewport_container.draw_circle(rp_scr, 9.0, Color(0.06, 0.07, 0.09, 0.95))
-		map_viewport_container.draw_circle(rp_scr, 6.0, col_rp)
-		map_viewport_container.draw_arc(rp_scr, 11.0, 0.0, TAU, 20, Color(col_rp.r, col_rp.g, col_rp.b, 0.65), 1.8)
-		_dibujar_etiqueta(rp_scr + Vector2(0, -20), str(rp["nombre"]), Color(0.84, 0.96, 1.0, 0.98), 14)
+		map_viewport_container.draw_circle(rp_scr, 15.0, Color(col_rp.r, col_rp.g, col_rp.b, 0.18))
+		map_viewport_container.draw_circle(rp_scr, 9.5, Color(0.05, 0.06, 0.08, 0.96))
+		map_viewport_container.draw_circle(rp_scr, 6.2, col_rp)
+		map_viewport_container.draw_arc(rp_scr, 11.5, 0.0, TAU, 24, Color(col_rp.r, col_rp.g, col_rp.b, 0.72), 1.8, true)
+		_dibujar_etiqueta(rp_scr + Vector2(0, -24), str(rp["nombre"]), Color(0.86, 0.97, 1.0, 0.98), 13)
 
-	# Jugador local (flecha + nombre bien legible en celular)
+	# 8. Jugador local (cono direccional + pulso radar + flecha con contorno + pill limpia)
 	var me_scr := _map_to_screen(player_pos_2d, origin)
-	var arrow_sz := 22.0
+	var col_me := Color(0.95, 0.74, 0.28, 1.0)
+	var cone_l := me_scr + Vector2(-26.0, -56.0).rotated(player_rotation_rad)
+	var cone_r := me_scr + Vector2(26.0, -56.0).rotated(player_rotation_rad)
+	map_viewport_container.draw_colored_polygon(PackedVector2Array([me_scr, cone_l, cone_r]), Color(0.95, 0.74, 0.28, 0.11))
+	map_viewport_container.draw_circle(me_scr, 24.0 + pulso * 6.0, Color(0.95, 0.74, 0.28, 0.14 - pulso * 0.06))
+	map_viewport_container.draw_arc(me_scr, 22.0 + pulso * 8.0, 0.0, TAU, 32, Color(0.95, 0.74, 0.28, 0.35 - pulso * 0.20), 1.6, true)
+
+	var arrow_sz := 19.0
 	var p1 := me_scr + Vector2(0, -arrow_sz).rotated(player_rotation_rad)
-	var p2 := me_scr + Vector2(-arrow_sz * 0.72, arrow_sz * 0.85).rotated(player_rotation_rad)
-	var p3 := me_scr + Vector2(0, arrow_sz * 0.45).rotated(player_rotation_rad)
-	var p4 := me_scr + Vector2(arrow_sz * 0.72, arrow_sz * 0.85).rotated(player_rotation_rad)
-	var col_me := Color(0.88, 0.68, 0.28, 1.0)
-	map_viewport_container.draw_circle(me_scr, 30.0, Color(0.88, 0.68, 0.28, 0.18))
-	map_viewport_container.draw_colored_polygon(PackedVector2Array([p1, p2, p3, p4]), col_me)
+	var p2 := me_scr + Vector2(-arrow_sz * 0.74, arrow_sz * 0.84).rotated(player_rotation_rad)
+	var p3 := me_scr + Vector2(0, arrow_sz * 0.42).rotated(player_rotation_rad)
+	var p4 := me_scr + Vector2(arrow_sz * 0.74, arrow_sz * 0.84).rotated(player_rotation_rad)
+	var pts_arrow := PackedVector2Array([p1, p2, p3, p4])
+	map_viewport_container.draw_colored_polygon(pts_arrow, col_me)
+	map_viewport_container.draw_polyline(PackedVector2Array([p1, p2, p3, p4, p1]), Color(0.04, 0.05, 0.07, 0.95), 2.2, true)
 
 	var mi_nombre := "TU"
 	var du := get_node_or_null("/root/DatosUsuario")
 	if du and "nombre_usuario" in du and not str(du.nombre_usuario).strip_edges().is_empty():
 		mi_nombre = str(du.nombre_usuario).strip_edges()
-	_dibujar_etiqueta(me_scr + Vector2(0, -34), mi_nombre, Color(0.98, 0.88, 0.54, 1.0), 21)
+	_dibujar_etiqueta(me_scr + Vector2(0, -34), mi_nombre, Color(0.98, 0.86, 0.46, 1.0), 16)
+
+	# 9. HUD táctico sobre el lienzo: Brújula N (arriba izquierda) + Barra de escala (abajo izquierda)
+	_dibujar_brujula_y_escala(sz)
+
+
+func _dibujar_brujula_y_escala(sz: Vector2) -> void:
+	var f: Font = label_font if label_font else ThemeDB.fallback_font
+	if f == null:
+		return
+	# Brújula Norte compacta
+	var c_pos := Vector2(36.0, 36.0)
+	map_viewport_container.draw_circle(c_pos, 20.0, Color(0.05, 0.06, 0.08, 0.86))
+	map_viewport_container.draw_arc(c_pos, 20.0, 0.0, TAU, 28, Color(0.78, 0.81, 0.85, 0.28), 1.4, true)
+	var n_tip := c_pos + Vector2(0.0, -13.0)
+	var n_l := c_pos + Vector2(-4.5, -2.0)
+	var n_r := c_pos + Vector2(4.5, -2.0)
+	map_viewport_container.draw_colored_polygon(PackedVector2Array([n_tip, n_l, n_r]), Color(0.92, 0.34, 0.30, 0.95))
+	var s_tip := c_pos + Vector2(0.0, 12.0)
+	map_viewport_container.draw_colored_polygon(PackedVector2Array([s_tip, n_l, n_r]), Color(0.70, 0.75, 0.82, 0.55))
+	var sz_n := f.get_string_size("N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
+	map_viewport_container.draw_string(f, c_pos + Vector2(-sz_n.x * 0.5, 29.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.88, 0.68, 0.28, 0.95))
+
+	# Barra de escala métrica dinámica (abajo izquierda)
+	var metros_barra := 100.0
+	var px_por_metro := zoom_factor
+	if px_por_metro > 0.001:
+		var raw_m := 96.0 / px_por_metro
+		if raw_m >= 500.0:
+			metros_barra = 500.0
+		elif raw_m >= 250.0:
+			metros_barra = 250.0
+		elif raw_m >= 100.0:
+			metros_barra = 100.0
+		elif raw_m >= 50.0:
+			metros_barra = 50.0
+		else:
+			metros_barra = 25.0
+	var ancho_px := clampf(metros_barra * px_por_metro, 42.0, 150.0)
+	var base_esc := Vector2(20.0, sz.y - 22.0)
+	var col_esc := Color(0.84, 0.88, 0.94, 0.82)
+	map_viewport_container.draw_line(base_esc, base_esc + Vector2(ancho_px, 0.0), col_esc, 2.0)
+	map_viewport_container.draw_line(base_esc + Vector2(0.0, -5.0), base_esc + Vector2(0.0, 2.0), col_esc, 2.0)
+	map_viewport_container.draw_line(base_esc + Vector2(ancho_px, -5.0), base_esc + Vector2(ancho_px, 2.0), col_esc, 2.0)
+	var txt_esc := "%d m" % int(metros_barra)
+	map_viewport_container.draw_string(f, base_esc + Vector2(0.0, -8.0), txt_esc, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.86, 0.90, 0.95, 0.88))
+
+	# Coordenadas actuales y zoom (abajo derecha, usando StyleBox cacheado)
+	var txt_coord := "X:%d  Z:%d  ·  %d%%" % [int(round(player_pos_2d.x)), int(round(player_pos_2d.y)), int(round(zoom_factor * 100.0))]
+	var sz_co := f.get_string_size(txt_coord, HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
+	var rect_co := Rect2(Vector2(sz.x - sz_co.x - 32.0, sz.y - 36.0), Vector2(sz_co.x + 18.0, 22.0))
+	if _sb_coord_cache:
+		map_viewport_container.draw_style_box(_sb_coord_cache, rect_co)
+	map_viewport_container.draw_string(f, Vector2(rect_co.position.x + 9.0, rect_co.position.y + 15.0), txt_coord, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.86, 0.90, 0.95, 0.92))
 
 
 func _dibujar_etiqueta(pos_centro: Vector2, texto: String, color_txt: Color, tam: int) -> void:
@@ -917,11 +1280,12 @@ func _dibujar_etiqueta(pos_centro: Vector2, texto: String, color_txt: Color, tam
 	if f == null or texto.is_empty():
 		return
 	var sz_t := f.get_string_size(texto, HORIZONTAL_ALIGNMENT_LEFT, -1, tam)
-	var pad := Vector2(8, 3)
+	var pad := Vector2(10.0, 5.0)
 	var rect := Rect2(pos_centro - Vector2(sz_t.x * 0.5 + pad.x, sz_t.y * 0.5 + pad.y), sz_t + pad * 2.0)
-	map_viewport_container.draw_rect(rect, Color(0.05, 0.06, 0.08, 0.86), true)
-	map_viewport_container.draw_rect(rect, Color(color_txt.r, color_txt.g, color_txt.b, 0.40), false, 1.0)
-	map_viewport_container.draw_string(f, pos_centro + Vector2(-sz_t.x * 0.5, sz_t.y * 0.32), texto, HORIZONTAL_ALIGNMENT_LEFT, -1, tam, color_txt)
+	if _sb_etiqueta_cache:
+		_sb_etiqueta_cache.border_color = Color(color_txt.r, color_txt.g, color_txt.b, 0.45)
+		map_viewport_container.draw_style_box(_sb_etiqueta_cache, rect)
+	map_viewport_container.draw_string(f, pos_centro + Vector2(-sz_t.x * 0.5, sz_t.y * 0.30), texto, HORIZONTAL_ALIGNMENT_LEFT, -1, tam, color_txt)
 
 
 func _on_vehicle_position_updated(_vehicle_id: String, pos_2d: Vector2, rotation_rad: float) -> void:

@@ -213,7 +213,11 @@ func desactivar_luz_por_path(path: NodePath) -> void:
         n.visible = false
 
 # Input: usar acciones `inclin-izq`/`inquin_izqui` para izquierda, `inclin-der`/`inquin-der` para derecha, y `crouch` para ambas
+# En Modo PC lo gestiona exclusivamente ui_vehiculo.gd (Q/E direccionales, G estacionarias, C crucero)
 func _input(event) -> void:
+    var sm := get_node_or_null("/root/SettingsManager")
+    if sm != null and bool(sm.get("modo_pc")):
+        return
     if event.is_action_pressed("inclin-izq"):
         toggle_izquierda()
     elif event.is_action_pressed("inclin-der"):

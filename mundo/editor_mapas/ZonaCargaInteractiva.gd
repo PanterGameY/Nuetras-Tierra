@@ -256,6 +256,7 @@ func _actualizar_texto_estado() -> void:
 
 func _construir_ui() -> void:
 	_ui_layer = CanvasLayer.new()
+	_ui_layer.add_to_group("ui_modal_pc")
 	_ui_layer.layer = 45
 	add_child(_ui_layer)
 
@@ -732,6 +733,7 @@ static func mostrar_notificacion_global(anfitrion: Node, subtitulo: String, titu
 	if not is_instance_valid(anfitrion):
 		return
 	var modal_layer := CanvasLayer.new()
+	modal_layer.add_to_group("ui_modal_pc")
 	modal_layer.layer = 55
 	anfitrion.add_child(modal_layer)
 
