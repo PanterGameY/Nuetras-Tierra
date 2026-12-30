@@ -53,6 +53,9 @@ async function syncSuggestionToForum(msg, botUserId) {
     }
 
     if (!bodyText && !images.length && !embedTitle) return false;
+    // Ignorar mensajes fijados automáticos, plantillas y respuestas muy cortas sin imagen
+    if (/stickied message|plantilla sugerencias|#\s*plantilla/i.test(bodyText + " " + embedTitle)) return false;
+    if (!images.length && bodyText.replace(/<@!?\d+>/g, "").trim().length < 12) return false;
 
     const firstLine = (embedTitle || bodyText.split(/\r?\n/)[0] || "Sugerencia de la comunidad")
       .replace(/\s+/g, " ")
