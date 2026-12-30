@@ -3022,7 +3022,13 @@ Responde SOLO en JSON válido con esta estructura exacta:
 });
 
 const discordTicketBot = DISCORD_BOT_TOKEN
-  ? createDiscordTicketBot({ token: DISCORD_BOT_TOKEN, store, saveStore, addLog })
+  ? createDiscordTicketBot({
+      token: DISCORD_BOT_TOKEN,
+      store,
+      saveStore,
+      addLog,
+      onBugReport: (payload) => broadcastWebPush(payload).catch(() => null),
+    })
   : null;
 
 setInterval(async () => {

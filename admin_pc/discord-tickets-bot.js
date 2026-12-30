@@ -1,6 +1,7 @@
 const {
   Client,
   GatewayIntentBits,
+  Partials,
   EmbedBuilder,
   ActionRowBuilder,
   StringSelectMenuBuilder,
@@ -12,10 +13,16 @@ const {
   TextInputBuilder,
   TextInputStyle,
 } = require("discord.js");
+const { execFile } = require("child_process");
 
 const TICKET_PANEL_CHANNEL_ID = process.env.DISCORD_PANEL_CHANNEL_ID || "1393794120710885376";
 const TICKET_CATEGORY_ID = process.env.DISCORD_SUPPORT_CATEGORY_ID || "1480385700216967168";
 const TICKET_LOGS_CHANNEL_ID = process.env.DISCORD_LOGS_CHANNEL_ID || "1524183790442778655";
+const MEDIA_CHANNEL_IDS = new Set(["1391998992333799459", "1475959386806550660"]); // multimedia + clips
+const CHANGELOG_CHANNEL_IDS = new Set(["1475957590902181919", "1475957788021882890"]); // changelogs-updates + actualizaciones
+const BUGS_CHANNEL_ID = "1487649117797879999"; // bugs
+const STATUS_CHANNEL_ID = "1475954263049109635"; // status
+const GAME_VERSION = process.env.NT_GAME_VERSION || "v0.0.11";
 const SUGGESTION_CHANNEL_IDS = new Set(
   (process.env.DISCORD_SUGGESTION_CHANNELS || "1474516682809671801,1574623778946814063,1534002888282476544")
     .split(",")
@@ -133,7 +140,10 @@ async function syncSuggestionToForum(msg, botUserId) {
     });
     if (res.ok) {
       console.log(`[ForoSync] Sugerencia sincronizada: ${topicId} (${titulo}) · imgs=${uniqueImages.length}`);
-      if (typeof msg.react === "function") msg.react("🌐").catch(() => null);
+      if (typeof msg.react === "function") {
+        msg.react("👍").catch(() => null);
+        msg.react("👎").catch(() => null);
+      }
       return true;
     }
     return false;
@@ -141,6 +151,177 @@ async function syncSuggestionToForum(msg, botUserId) {
     console.warn("[ForoSync] Error sincronizando sugerencia:", err.message);
     return false;
   }
+}
+
+async function upsertSupabaseCol(coleccion, id, datos) {
+  const res = await fetch(SUPABASE_REST_URL, {
+    method: "POST",
+    headers: {
+      apikey: SUPABASE_PUB_KEY,
+      Authorization: `Bearer ${SUPABASE_PUB_KEY}`,
+      "Content-Type": "application/json",
+      Prefer: "resolution=merge-duplicates,return=minimal",
+    },
+    body: JSON.stringify({ coleccion, id, datos }),
+  });
+  return res.ok;
+}
+
+function extractImagesFromMessage(msg) {
+  const images = [];
+  if (msg.attachments && typeof msg.attachments.values === "function") {
+    for (const att of msg.attachments.values()) {
+      const u = String(att.url || "").trim();
+      const ct = String(att.contentType || "").toLowerCase();
+      if (u && (ct.startsWith("image/") || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(u))) {
+        images.push(u);
+      }
+    }
+  }
+  const embed = Array.isArray(msg.embeds) && msg.embeds.length ? msg.embeds[0] : null;
+  if (embed && embed.image && embed.image.url) images.push(String(embed.image.url));
+  return [...new Set(images)];
+}
+
+function extractYouTubeUrl(text) {
+  const m = String(text || "").match(/https?:\/\/(?:www\.)?(?:youtube\.com\/(?:watch\?[^\s]+|shorts\/[^\s]+|live\/[^\s]+)|youtu\.be\/[^\s]+)/i);
+  return m ? m[0] : "";
+}
+
+async function syncMediaToWeb(msg, botUserId) {
+  try {
+    if (!msg || !MEDIA_CHANNEL_IDS.has(msg.channelId)) return false;
+    if (botUserId && msg.author?.id === botUserId) return false;
+    const raw = String(msg.content || "").trim();
+    const author = msg.member?.displayName || msg.author?.globalName || msg.author?.username || "Comunidad";
+    const ts = msg.createdTimestamp || Date.now();
+    const imgs = extractImagesFromMessage(msg);
+    const yt = extractYouTubeUrl(raw);
+    let synced = false;
+
+    if (imgs.length) {
+      const title = raw.replace(/https?:\/\/\S+/g, "").split(/\r?\n/)[0].trim().slice(0, 80) || "Captura de la comunidad";
+      for (let i = 0; i < imgs.length; i++) {
+        const id = `dc_${msg.id}_${i}`;
+        const ok = await upsertSupabaseCol("gallery_images", id, {
+          id,
+          url: imgs[i],
+          titulo: title,
+          categoria: msg.channelId === "1475959386806550660" ? "clips" : "comunidad",
+          autor: author,
+          createdAt: ts,
+          origen: "discord",
+        });
+        if (ok) synced = true;
+      }
+    }
+    if (yt) {
+      const title = raw.replace(/https?:\/\/\S+/g, "").split(/\r?\n/)[0].trim().slice(0, 80) || "Video de la comunidad";
+      const id = `dc_vid_${msg.id}`;
+      const ok = await upsertSupabaseCol("videos", id, {
+        id,
+        url: yt,
+        titulo: title,
+        autor: author,
+        createdAt: ts,
+        origen: "discord",
+      });
+      if (ok) synced = true;
+    }
+    if (synced) {
+      console.log(`[MediaSync] Multimedia sincronizada: ${msg.id} (imgs=${imgs.length}, yt=${Boolean(yt)})`);
+      if (typeof msg.react === "function") msg.react("📸").catch(() => null);
+    }
+    return synced;
+  } catch (err) {
+    console.warn("[MediaSync] Error:", err.message);
+    return false;
+  }
+}
+
+async function syncChangelogToWeb(msg, botUserId) {
+  try {
+    if (!msg || !CHANGELOG_CHANNEL_IDS.has(msg.channelId)) return false;
+    if (botUserId && msg.author?.id === botUserId) return false;
+    const embed = Array.isArray(msg.embeds) && msg.embeds.length ? msg.embeds[0] : null;
+    const body = String(msg.content || embed?.description || "").trim();
+    if (body.length < 15) return false;
+    const imgs = extractImagesFromMessage(msg);
+    const firstLine = (embed?.title || body.split(/\r?\n/)[0] || "Actualización").replace(/[*_#`>]/g, "").trim();
+    const title = firstLine.slice(0, 110);
+    const vMatch = (title + " " + body).match(/\bv?\d+\.\d+(?:\.\d+)?\b/i);
+    const version = vMatch ? (vMatch[0].startsWith("v") || vMatch[0].startsWith("V") ? vMatch[0] : "v" + vMatch[0]) : GAME_VERSION;
+    const nowIso = new Date(msg.createdTimestamp || Date.now()).toISOString();
+    const ts = msg.createdTimestamp || Date.now();
+    const author = msg.member?.displayName || msg.author?.globalName || msg.author?.username || "Panter Studio";
+
+    const updId = `dc_upd_${msg.id}`;
+    await upsertSupabaseCol("actualizaciones_studio", updId, {
+      id: updId,
+      title,
+      summary: body.replace(/[*_#`>]/g, "").replace(/\s+/g, " ").trim().slice(0, 200),
+      body,
+      version,
+      category: "Actualización",
+      image_url: imgs[0] || "",
+      author,
+      created_at: ts,
+      created_iso: nowIso,
+      origen: "discord",
+    });
+
+    const foroId = `t_dc_upd_${msg.id}`;
+    const foroBody = body + (imgs.length ? "\n\n" + imgs.map((u) => `[img]${u}[/img]`).join("\n") : "");
+    await upsertSupabaseCol("foro_temas", foroId, {
+      id: foroId,
+      titulo: title,
+      cuerpo: foroBody,
+      imagenes: imgs,
+      fijado: false,
+      cerrado: false,
+      vistas: 1,
+      prefijo: "ANUNCIO",
+      seccion: "anuncios",
+      origen: "discord",
+      autorRol: "founder_ceo",
+      autorUid: `discord_${msg.author?.id || "bot"}`,
+      autorNombre: author,
+      autorAvatar: msg.author?.displayAvatarURL?.({ size: 256 }) || "",
+      creadoEn: nowIso,
+      actualizadoEn: nowIso,
+      etiquetas: ["actualizacion", version],
+      reacciones: 0,
+      respuestas: 0,
+      autorMensajes: 1,
+      ultimaRespuestaEn: nowIso,
+      ultimaRespuestaAutor: author,
+    });
+    console.log(`[ChangelogSync] Publicado en Actualizaciones + Foro: ${updId} (${version})`);
+    if (typeof msg.react === "function") msg.react("🚀").catch(() => null);
+    return true;
+  } catch (err) {
+    console.warn("[ChangelogSync] Error:", err.message);
+    return false;
+  }
+}
+
+async function syncSuggestionVotes(reaction) {
+  try {
+    const msg = reaction.message.partial ? await reaction.message.fetch() : reaction.message;
+    if (!msg || !SUGGESTION_CHANNEL_IDS.has(msg.channelId)) return;
+    const up = msg.reactions.cache.get("👍")?.count || 0;
+    const down = msg.reactions.cache.get("👎")?.count || 0;
+    const net = Math.max(0, (up - (up > 0 ? 1 : 0)) - (down - (down > 0 ? 1 : 0)));
+    const topicId = `t_dc_${msg.id}`;
+    const getRes = await fetch(`${SUPABASE_REST_URL}?coleccion=eq.foro_temas&id=eq.${encodeURIComponent(topicId)}&select=datos`, {
+      headers: { apikey: SUPABASE_PUB_KEY, Authorization: `Bearer ${SUPABASE_PUB_KEY}` },
+    });
+    if (!getRes.ok) return;
+    const rows = await getRes.json();
+    if (!Array.isArray(rows) || !rows.length) return;
+    const datos = Object.assign({}, rows[0].datos || {}, { reacciones: net, votosUp: Math.max(0, up - 1), votosDown: Math.max(0, down - 1) });
+    await upsertSupabaseCol("foro_temas", topicId, datos);
+  } catch (_) {}
 }
 const GUILD_ID = process.env.DISCORD_GUILD_ID || "1391998991108935772";
 
@@ -169,7 +350,7 @@ function resolveSupportPersona(category) {
   return { name: "Equipo de Soporte • Nuestra Tierra", color: 0xe0ad47, avatar: "https://panterstudio.lat/recursos/iconos/bot.png" };
 }
 
-function createDiscordTicketBot({ token, store, saveStore, addLog }) {
+function createDiscordTicketBot({ token, store, saveStore, addLog, onBugReport }) {
   if (!token) return null;
   if (!Array.isArray(store.discord_tickets)) store.discord_tickets = [];
 
@@ -178,7 +359,9 @@ function createDiscordTicketBot({ token, store, saveStore, addLog }) {
       GatewayIntentBits.Guilds,
       GatewayIntentBits.GuildMessages,
       GatewayIntentBits.MessageContent,
+      GatewayIntentBits.GuildMessageReactions,
     ],
+    partials: [Partials.Message, Partials.Channel, Partials.Reaction],
   });
 
   function findTicketByChannel(channelId) {
@@ -350,9 +533,33 @@ function createDiscordTicketBot({ token, store, saveStore, addLog }) {
   });
 
   client.on("messageCreate", (msg) => {
-    // Sincroniza sugerencias/ideas (incluye embeds de otros bots e imágenes adjuntas) al Foro Web
+    // #3 / Foro: Sugerencias + votos 👍/👎
     if (SUGGESTION_CHANNEL_IDS.has(msg.channelId)) {
       syncSuggestionToForum(msg, client.user?.id).catch(() => null);
+      return;
+    }
+    // #1: Galería y Videos automáticos desde Discord
+    if (MEDIA_CHANNEL_IDS.has(msg.channelId)) {
+      syncMediaToWeb(msg, client.user?.id).catch(() => null);
+      return;
+    }
+    // #2: Changelogs y Actualizaciones -> actualizaciones.html + Foro
+    if (CHANGELOG_CHANNEL_IDS.has(msg.channelId)) {
+      syncChangelogToWeb(msg, client.user?.id).catch(() => null);
+      return;
+    }
+    // #4: Bugs -> Push en tiempo real a Panel Admin 2.0
+    if (msg.channelId === BUGS_CHANNEL_ID && !msg.author?.bot && typeof onBugReport === "function") {
+      const author = msg.member?.displayName || msg.author?.username || "Jugador";
+      const summary = String(msg.content || "Reporte con adjunto").slice(0, 140);
+      onBugReport({
+        title: `Reporte de bug · ${author}`,
+        body: summary,
+        image: "icons/ps_notif_reporte.png",
+        tag: `nt-bug-${msg.id}`,
+        actions: [{ action: "view_ticket", title: "Revisar" }],
+        data: { tab: "tickets" },
+      });
       return;
     }
     if (msg.author.bot) return;
@@ -368,7 +575,48 @@ function createDiscordTicketBot({ token, store, saveStore, addLog }) {
     saveStore();
   });
 
-  // Backfill único de las últimas sugerencias al iniciar el bot
+  // #3: Sincronización de votos (reacciones 👍 / 👎) al Foro
+  client.on("messageReactionAdd", (reaction) => {
+    syncSuggestionVotes(reaction).catch(() => null);
+  });
+  client.on("messageReactionRemove", (reaction) => {
+    syncSuggestionVotes(reaction).catch(() => null);
+  });
+
+  // #5: Estado del servidor en vivo en #ꜱᴛᴀᴛᴜꜱ
+  function updateLiveStatusEmbed() {
+    execFile("systemctl", ["is-active", "nt-dedicated.service"], async (err, stdout) => {
+      const online = !err && String(stdout || "").trim() === "active";
+      try {
+        const ch = await client.channels.fetch(STATUS_CHANNEL_ID);
+        if (!ch || !ch.send) return;
+        const embed = new EmbedBuilder()
+          .setTitle(online ? "🟢 Servidor Dedicado ONLINE" : "🔴 Servidor Dedicado OFFLINE")
+          .setDescription("Estado en tiempo real de **Nuestra Tierra Job Simulator** (Puerto `10567`).")
+          .addFields(
+            { name: "Versión", value: `\`${GAME_VERSION}\``, inline: true },
+            { name: "Estado 24/7", value: online ? "Activo ✅" : "En mantenimiento ⚠️", inline: true },
+            { name: "Enlaces", value: "[Web Oficial](https://panterstudio.lat) · [Foro](https://panterstudio.lat/pages/foro.html) · [Soporte](https://panterstudio.lat/pages/soporte.html)", inline: false }
+          )
+          .setColor(online ? 0x10b981 : 0xef4444)
+          .setFooter({ text: "Panter Studio • Actualizado automáticamente" })
+          .setTimestamp();
+
+        if (store.status_message_id) {
+          try {
+            const oldMsg = await ch.messages.fetch(store.status_message_id);
+            await oldMsg.edit({ embeds: [embed] });
+            return;
+          } catch (_) {}
+        }
+        const sent = await ch.send({ embeds: [embed] });
+        store.status_message_id = sent.id;
+        saveStore();
+      } catch (_) {}
+    });
+  }
+
+  // Backfill único al iniciar el bot
   client.once("ready", async () => {
     for (const chId of SUGGESTION_CHANNEL_IDS) {
       try {
@@ -380,6 +628,28 @@ function createDiscordTicketBot({ token, store, saveStore, addLog }) {
         }
       } catch (_) {}
     }
+    for (const chId of CHANGELOG_CHANNEL_IDS) {
+      try {
+        const ch = await client.channels.fetch(chId);
+        if (!ch || !ch.messages) continue;
+        const recent = await ch.messages.fetch({ limit: 5 });
+        for (const m of recent.values()) {
+          await syncChangelogToWeb(m, client.user?.id);
+        }
+      } catch (_) {}
+    }
+    for (const chId of MEDIA_CHANNEL_IDS) {
+      try {
+        const ch = await client.channels.fetch(chId);
+        if (!ch || !ch.messages) continue;
+        const recent = await ch.messages.fetch({ limit: 6 });
+        for (const m of recent.values()) {
+          await syncMediaToWeb(m, client.user?.id);
+        }
+      } catch (_) {}
+    }
+    updateLiveStatusEmbed();
+    setInterval(updateLiveStatusEmbed, 3 * 60 * 1000);
   });
 
   async function sendCleanReply(ch, persona, text) {
