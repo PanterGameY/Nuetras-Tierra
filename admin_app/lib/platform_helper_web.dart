@@ -1,3 +1,4 @@
+import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 
 Future<void> openExternalUrl(String url) async {
@@ -27,5 +28,50 @@ Future<void> saveSessionData(String baseUrl, String? cookie) async {
 Future<void> clearSessionData() async {
   try {
     web.window.localStorage.removeItem('nt_web_session');
+  } catch (_) {}
+}
+
+bool isWebNotifSupported() => true;
+
+String getWebNotifPermission() {
+  try {
+    return web.Notification.permission;
+  } catch (_) {
+    return 'unsupported';
+  }
+}
+
+Future<bool> requestWebNotifPermission() async {
+  try {
+    final perm = await web.Notification.requestPermission().toDart;
+    return perm.toDart == 'granted';
+  } catch (_) {
+    return false;
+  }
+}
+
+void showWebNotification(String title, String body, {String iconUrl = ''}) {
+  try {
+    if (web.Notification.permission != 'granted') return;
+    final opts = iconUrl.isNotEmpty
+        ? web.NotificationOptions(body: body, icon: iconUrl)
+        : web.NotificationOptions(body: body);
+    web.Notification(title, opts);
+  } catch (_) {}
+}
+
+bool loadBoolPref(String key, bool fallback) {
+  try {
+    final v = web.window.localStorage.getItem(key);
+    if (v == null) return fallback;
+    return v == '1';
+  } catch (_) {
+    return fallback;
+  }
+}
+
+void saveBoolPref(String key, bool value) {
+  try {
+    web.window.localStorage.setItem(key, value ? '1' : '0');
   } catch (_) {}
 }

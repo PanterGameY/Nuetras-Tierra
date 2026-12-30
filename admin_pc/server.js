@@ -1988,6 +1988,9 @@ const server = http.createServer(async (req, res) => {
         const trackedChannels = new Set();
 
         for (const t of store.tickets || []) {
+          const tEmail = t.player_email || t.correo || t.email || "";
+          const tUser = t.player_username || t.usuario || t.discord_username || t.player_name || "Conductor";
+          const tIcon = t.player_avatar || t.icono || t.avatar_url || "";
           unified.push({
             uid: `game:${t.id}`,
             id: t.id,
@@ -1995,14 +1998,16 @@ const server = http.createServer(async (req, res) => {
             sourceLabel: "Juego",
             category: t.category || "Soporte",
             subject: t.category || "Soporte In-Game",
-            player_name: t.player_name || "Conductor",
+            player_name: t.player_name || t.nombre || "Conductor",
+            player_username: tUser,
+            player_email: tEmail,
             avatar_url: resolveAvatarFromProfiles(ticketProfiles, {
               id: t.player_id || t.user_id,
               discordId: t.discord_id,
               discord: t.discord || t.discord_username,
-              email: t.email,
-              name: t.player_name,
-              existing: t.avatar_url,
+              email: tEmail,
+              name: t.player_name || t.nombre,
+              existing: tIcon,
             }),
             status: t.status || "abierto",
             assigned_to: t.assigned_to || "",

@@ -798,6 +798,16 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                             ),
                             const SizedBox(height: 10),
                             GlassButton(
+                              color: kAmber,
+                              outlined: true,
+                              onPressed: () => _mostrarDialogoConfiguracion(context),
+                              child: const Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [Icon(Icons.settings_outlined, size: 15), SizedBox(width: 6), Text('Configuración', style: TextStyle(fontSize: 12))],
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            GlassButton(
                               color: kCrimson,
                               outlined: true,
                               onPressed: widget.onLogout,
@@ -949,6 +959,10 @@ class _TicketsTabState extends State<TicketsTab> {
   bool _loadingChat = false;
   final _replyCtrl = TextEditingController();
   String _replyDraft = '';
+  Timer? _pollTimer;
+  bool _notifInitialized = false;
+  final Set<String> _knownUids = {};
+  final Map<String, int> _knownMsgCounts = {};
 
   static const _quickReplies = [
     ('👋 Saludo', '¡Hola! Gracias por comunicarte con Nuestra Tierra. En un momento revisamos tu caso.'),
@@ -964,6 +978,86 @@ class _TicketsTabState extends State<TicketsTab> {
   void initState() {
     super.initState();
     _load();
+    _pollTimer = Timer.periodic(const Duration(seconds: 12), (_) => _pollSilent());
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _replyCtrl.dispose();
+    super.dispose();
+  }
+
+  void _procesarNotificaciones(List<Map<String, dynamic>> lista) {
+    if (!_notifInitialized) {
+      for (final t in lista) {
+        final uid = (t['uid'] ?? '').toString();
+        final msgs = (t['messages'] as List?) ?? [];
+        _knownUids.add(uid);
+        _knownMsgCounts[uid] = msgs.length;
+      }
+      _notifInitialized = true;
+      return;
+    }
+    final webEnabled = loadBoolPref('nt_admin_notif_web', true);
+    final inAppEnabled = loadBoolPref('nt_admin_notif_inapp', true);
+    for (final t in lista) {
+      final uid = (t['uid'] ?? '').toString();
+      if (uid.isEmpty) continue;
+      final msgs = (t['messages'] as List?) ?? [];
+      final prevCount = _knownMsgCounts[uid] ?? 0;
+      final nombre = (t['player_name'] ?? 'Jugador').toString();
+      final usuario = (t['player_username'] ?? nombre).toString();
+      final avatar = (t['avatar_url'] ?? '').toString();
+      final subject = (t['subject'] ?? t['id'] ?? 'Ticket').toString();
+      if (!_knownUids.contains(uid)) {
+        _knownUids.add(uid);
+        _knownMsgCounts[uid] = msgs.length;
+        final title = 'Nuevo ticket · $subject';
+        final body = '$nombre (@$usuario) · ${t['sourceLabel'] ?? 'Juego'}';
+        if (webEnabled) showWebNotification(title, body, iconUrl: avatar);
+        if (inAppEnabled && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('🔔 $title — $body'),
+              backgroundColor: const Color(0xFF1E222B),
+            ),
+          );
+        }
+      } else if (msgs.length > prevCount) {
+        _knownMsgCounts[uid] = msgs.length;
+        final last = msgs.last;
+        final sender = last is Map ? (last['sender'] ?? last['role'] ?? '').toString() : '';
+        if (sender == 'player' || sender == 'user') {
+          final txt = last is Map ? (last['text'] ?? '').toString() : '';
+          final title = 'Nuevo mensaje en $subject';
+          final body = '$nombre: $txt';
+          if (webEnabled) showWebNotification(title, body, iconUrl: avatar);
+          if (inAppEnabled && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('💬 $title — $body'),
+                backgroundColor: const Color(0xFF1E222B),
+              ),
+            );
+          }
+        }
+      }
+    }
+  }
+
+  Future<void> _pollSilent() async {
+    if (!mounted || _loading) return;
+    try {
+      final res = await widget.api.getUnifiedTickets();
+      final lista = ((res['tickets'] as List?) ?? []).cast<Map<String, dynamic>>();
+      _procesarNotificaciones(lista);
+      if (mounted) {
+        setState(() {
+          _tickets = lista;
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _load() async {
@@ -971,6 +1065,7 @@ class _TicketsTabState extends State<TicketsTab> {
     try {
       final res = await widget.api.getUnifiedTickets();
       _tickets = ((res['tickets'] as List?) ?? []).cast<Map<String, dynamic>>();
+      _procesarNotificaciones(_tickets);
       if (_selected != null) {
         final match = _tickets.where((t) => t['uid'] == _selected!['uid']).toList();
         if (match.isNotEmpty) {
@@ -1181,11 +1276,18 @@ class _TicketsTabState extends State<TicketsTab> {
                                                 Text('${t['subject'] ?? t['id']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
                                                 const SizedBox(height: 5),
                                                 Text(
-                                                  '${t['player_name']} • ${t['sourceLabel']}${(t['assigned_to'] != null && t['assigned_to'].toString().isNotEmpty) ? ' • 👤 ${t['assigned_to']}' : ''}',
+                                                  '${t['player_name']}${(t['player_username'] != null && t['player_username'].toString().isNotEmpty && t['player_username'].toString() != t['player_name'].toString()) ? ' (@${t['player_username']})' : ''} • ${t['sourceLabel']}${(t['assigned_to'] != null && t['assigned_to'].toString().isNotEmpty) ? ' • 👤 ${t['assigned_to']}' : ''}',
                                                   maxLines: 1,
                                                   overflow: TextOverflow.ellipsis,
                                                   style: const TextStyle(color: Colors.white70, fontSize: 12),
                                                 ),
+                                                if ((t['player_email'] ?? '').toString().isNotEmpty)
+                                                  Text(
+                                                    '${t['player_email']}',
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: const TextStyle(color: Colors.white54, fontSize: 11),
+                                                  ),
                                               ],
                                             ),
                                           ),
@@ -3700,4 +3802,111 @@ class _StaffTabState extends State<StaffTab> {
       ],
     );
   }
+}
+
+Future<void> _mostrarDialogoConfiguracion(BuildContext context) async {
+  var webEnabled = loadBoolPref('nt_admin_notif_web', true);
+  var inAppEnabled = loadBoolPref('nt_admin_notif_inapp', true);
+  var perm = getWebNotifPermission();
+
+  await showDialog(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setStateDlg) => AlertDialog(
+        backgroundColor: const Color(0xFF141820),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0x38C7CFD9)),
+        ),
+        title: const Row(
+          children: [
+            Icon(Icons.settings_outlined, color: kAmber, size: 22),
+            SizedBox(width: 10),
+            Text('Configuración', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'NOTIFICACIONES Y ALERTAS',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: kAmber, letterSpacing: 1.0),
+              ),
+              const SizedBox(height: 10),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                activeColor: kAmber,
+                title: const Text('Alertas del navegador', style: TextStyle(fontSize: 14)),
+                subtitle: Text(
+                  isWebNotifSupported()
+                      ? (perm == 'granted'
+                          ? 'Permiso concedido'
+                          : (perm == 'denied' ? 'Permiso bloqueado en el navegador' : 'Te avisará al llegar un ticket nuevo'))
+                      : 'Disponible solo en navegador web',
+                  style: const TextStyle(fontSize: 11, color: Colors.white60),
+                ),
+                value: webEnabled,
+                onChanged: (v) async {
+                  if (v && isWebNotifSupported() && perm != 'granted') {
+                    final ok = await requestWebNotifPermission();
+                    perm = getWebNotifPermission();
+                    webEnabled = ok;
+                  } else {
+                    webEnabled = v;
+                  }
+                  saveBoolPref('nt_admin_notif_web', webEnabled);
+                  setStateDlg(() {});
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                activeColor: kAmber,
+                title: const Text('Alertas dentro del panel', style: TextStyle(fontSize: 14)),
+                subtitle: const Text('Muestra un aviso rápido al llegar reportes o mensajes', style: TextStyle(fontSize: 11, color: Colors.white60)),
+                value: inAppEnabled,
+                onChanged: (v) {
+                  inAppEnabled = v;
+                  saveBoolPref('nt_admin_notif_inapp', inAppEnabled);
+                  setStateDlg(() {});
+                },
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.notifications_active_outlined, size: 16, color: kAmber),
+                      label: const Text('Probar alerta', style: TextStyle(color: kAmber)),
+                      onPressed: () {
+                        showWebNotification(
+                          'Prueba de alerta · Panel Admin',
+                          'Así se notificarán los nuevos tickets y reportes.',
+                        );
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('🔔 Prueba de alerta enviada.'),
+                            backgroundColor: Color(0xFF1E222B),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: kAmber, foregroundColor: Colors.black),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('LISTO', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    ),
+  );
 }
