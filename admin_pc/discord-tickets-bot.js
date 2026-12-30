@@ -600,17 +600,21 @@ function createDiscordTicketBot({ token, store, saveStore, addLog, onBugReport }
       try {
         const ch = await client.channels.fetch(STATUS_CHANNEL_ID);
         if (!ch || !ch.send) return;
+        const nowUnix = Math.floor(Date.now() / 1000);
+        const playersLabel = online
+          ? (players === 1 ? "`🟢 1 en línea`" : `\`🟢 ${players} en línea\``)
+          : "`🔴 0 en línea`";
         const embed = new EmbedBuilder()
           .setImage(
             online
               ? "https://panterstudio.lat/recursos/imagenes/status_online.png"
               : "https://panterstudio.lat/recursos/imagenes/status_offline.png"
           )
-          .addFields({
-            name: "👥 Jugadores conectados",
-            value: `**${players}**`,
-            inline: true,
-          })
+          .addFields(
+            { name: "👥 Jugadores", value: playersLabel, inline: true },
+            { name: "🏷️ Versión", value: `\`${GAME_VERSION}\``, inline: true },
+            { name: "🔄 Actualizado", value: `<t:${nowUnix}:R>`, inline: true }
+          )
           .setColor(online ? 0x10b981 : 0xef4444)
           .setTimestamp();
 
