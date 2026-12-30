@@ -271,6 +271,23 @@ function renderAnnouncements() {
   `).join("");
 }
 
+function getTicketProfile(t) {
+  const nombre = t.nombre || t.player_name || "Conductor";
+  const usuario = t.usuario || t.player_username || nombre;
+  const correo = t.correo || t.player_email || "";
+  const rawIcon = t.icono || t.player_avatar || "";
+  const iconoUrl = /^https?:\/\//i.test(rawIcon) ? rawIcon : "";
+  const initials = String(nombre).trim().slice(0, 2).toUpperCase() || "NT";
+  return { nombre, usuario, correo, iconoUrl, initials };
+}
+
+function renderAvatarChip(p, size = 28) {
+  if (p.iconoUrl) {
+    return `<img src="${esc(p.iconoUrl)}" alt="${esc(p.nombre)}" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover;border:1px solid rgba(224,173,71,0.55);flex-shrink:0;" onerror="this.style.display='none'">`;
+  }
+  return `<span style="width:${size}px;height:${size}px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:${Math.max(10, Math.round(size * 0.4))}px;font-weight:700;background:rgba(224,173,71,0.18);color:#e0ad47;border:1px solid rgba(224,173,71,0.45);flex-shrink:0;">${esc(p.initials)}</span>`;
+}
+
 function renderTickets() {
   if (!document.getElementById("tickets-list")) return;
   const s = state.store;
@@ -278,20 +295,27 @@ function renderTickets() {
   const q = document.getElementById("ticket-search").value.trim().toLowerCase();
   const filtered = s.tickets.filter((t) => {
     if (statusFilter !== "todos" && t.status !== statusFilter) return false;
-    if (q && !(`${t.id} ${t.player_name} ${t.category}`).toLowerCase().includes(q)) return false;
+    const p = getTicketProfile(t);
+    if (q && !(`${t.id} ${p.nombre} ${p.usuario} ${p.correo} ${t.category}`).toLowerCase().includes(q)) return false;
     return true;
   });
 
   document.getElementById("tickets-list").innerHTML = filtered.length
-    ? filtered.map((t) => `
+    ? filtered.map((t) => {
+        const p = getTicketProfile(t);
+        return `
       <div class="list-item clickable ${t.id === state.selectedTicketId ? "selected" : ""}" onclick="selectTicket('${esc(t.id)}')">
-        <div class="item-top">
-          <span class="item-title">${esc(t.id)} · ${esc(t.player_name)}</span>
+        <div class="item-top" style="gap:8px;align-items:center;">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+            ${renderAvatarChip(p, 26)}
+            <span class="item-title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.id)} · ${esc(p.nombre)}</span>
+          </div>
           <span class="chip ${t.status === "abierto" ? "amber" : t.status === "cerrado" ? "crimson" : "green"}">${esc(t.status.replace("_", " "))}</span>
         </div>
+        <div class="item-sub">@${esc(p.usuario)}${p.correo ? ` · ${esc(p.correo)}` : ""}</div>
         <div class="item-sub">${esc(t.category)} · ${fmtTime(t.updated_at)}</div>
-      </div>
-    `).join("")
+      </div>`;
+      }).join("")
     : `<div class="list-item"><div class="item-sub">Sin tickets para mostrar.</div></div>`;
 
   const active = s.tickets.find((t) => t.id === state.selectedTicketId);
@@ -299,9 +323,10 @@ function renderTickets() {
   document.getElementById("ticket-active-view").classList.toggle("hidden", !active);
   if (!active) return;
 
+  const ap = getTicketProfile(active);
   document.getElementById("detail-ticket-id").textContent = active.id;
   document.getElementById("detail-ticket-priority").textContent = active.priority;
-  document.getElementById("detail-ticket-meta").textContent = `${active.player_name} · ${active.category}`;
+  document.getElementById("detail-ticket-meta").innerHTML = `<span style="display:inline-flex;align-items:center;gap:8px;vertical-align:middle;">${renderAvatarChip(ap, 24)} <strong>${esc(ap.nombre)}</strong> <span>@${esc(ap.usuario)}</span>${ap.correo ? ` · <span>${esc(ap.correo)}</span>` : ""} · <span>${esc(active.category)}</span></span>`;
   document.getElementById("detail-ticket-status").value = active.status;
   const msgs = document.getElementById("detail-ticket-messages");
   msgs.innerHTML = (active.messages || []).map((m) => `
@@ -425,9 +450,128 @@ function renderSettings() {
   document.getElementById("set-discord-logs").value = state.store.settings.discord_logs_webhook || "";
 }
 
+// ── Notificaciones web en vivo para nuevos tickets y respuestas de jugadores ──
+const _notifState = {
+  initialized: false,
+  knownIds: new Set(),
+  knownMsgCounts: new Map(),
+  enabled: localStorage.getItem("panteradmin_notif_enabled") === "1",
+};
+
+function updateNotifButton() {
+  const btn = document.getElementById("btn-toggle-notif");
+  if (!btn) return;
+  const supported = typeof window !== "undefined" && "Notification" in window;
+  if (!supported) {
+    btn.textContent = "🔔 Solo en app";
+    return;
+  }
+  const granted = Notification.permission === "granted" && _notifState.enabled;
+  btn.textContent = granted ? "🔔 Alertas ON" : "🔔 Alertas";
+  btn.classList.toggle("btn-amber", granted);
+}
+
+function playTicketChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    [587.33, 880].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + idx * 0.11 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.11);
+      osc.stop(now + idx * 0.11 + 0.3);
+    });
+  } catch {}
+}
+
+function notifyTicket(title, body, ticketId, iconUrl) {
+  playTicketChime();
+  toast(`${title} — ${body}`, "info");
+  if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted" && _notifState.enabled) {
+    try {
+      const n = new Notification(title, {
+        body,
+        icon: iconUrl || undefined,
+        tag: `ticket-${ticketId}`,
+      });
+      n.onclick = () => {
+        window.focus();
+        state.selectedTicketId = ticketId;
+        switchView("tickets");
+        renderTickets();
+        n.close();
+      };
+    } catch {}
+  }
+}
+
+function checkNewTicketNotifications(tickets) {
+  if (!Array.isArray(tickets)) return;
+  if (!_notifState.initialized) {
+    for (const t of tickets) {
+      _notifState.knownIds.add(t.id);
+      _notifState.knownMsgCounts.set(t.id, (t.messages || []).filter((m) => m.sender === "player").length);
+    }
+    _notifState.initialized = true;
+    return;
+  }
+  for (const t of tickets) {
+    const p = getTicketProfile(t);
+    const playerMsgs = (t.messages || []).filter((m) => m.sender === "player");
+    const prevCount = _notifState.knownMsgCounts.get(t.id) || 0;
+    if (!_notifState.knownIds.has(t.id)) {
+      _notifState.knownIds.add(t.id);
+      _notifState.knownMsgCounts.set(t.id, playerMsgs.length);
+      const preview = playerMsgs.length ? playerMsgs[playerMsgs.length - 1].text : t.category;
+      notifyTicket(`Nuevo ticket · ${t.id}`, `${p.nombre} (@${p.usuario}): ${String(preview).slice(0, 90)}`, t.id, p.iconoUrl);
+    } else if (playerMsgs.length > prevCount) {
+      _notifState.knownMsgCounts.set(t.id, playerMsgs.length);
+      const last = playerMsgs[playerMsgs.length - 1];
+      notifyTicket(`Mensaje en ${t.id}`, `${p.nombre} (@${p.usuario}): ${String(last.text || "").slice(0, 90)}`, t.id, p.iconoUrl);
+    }
+  }
+}
+
 async function enterApp() {
   document.getElementById("auth-screen").classList.add("hidden");
   document.getElementById("app-shell").classList.remove("hidden");
+  const notifBtn = document.getElementById("btn-toggle-notif");
+  if (notifBtn && !notifBtn.dataset.bound) {
+    notifBtn.dataset.bound = "1";
+    notifBtn.addEventListener("click", async () => {
+      if (typeof window === "undefined" || !("Notification" in window)) {
+        toast("Tu navegador no soporta notificaciones nativas.", "info");
+        return;
+      }
+      if (Notification.permission === "granted") {
+        _notifState.enabled = !_notifState.enabled;
+        localStorage.setItem("panteradmin_notif_enabled", _notifState.enabled ? "1" : "0");
+        updateNotifButton();
+        toast(_notifState.enabled ? "Notificaciones de tickets activadas." : "Notificaciones silenciadas.", "info");
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      _notifState.enabled = perm === "granted";
+      localStorage.setItem("panteradmin_notif_enabled", _notifState.enabled ? "1" : "0");
+      updateNotifButton();
+      if (_notifState.enabled) {
+        playTicketChime();
+        toast("¡Notificaciones activadas! Te avisaremos al llegar un reporte.", "success");
+      } else {
+        toast("Permiso de notificaciones denegado en el navegador.", "error");
+      }
+    });
+  }
+  updateNotifButton();
   await refreshBootstrap();
   switchView("dashboard");
   await syncLive(false);
@@ -443,6 +587,7 @@ async function refreshBootstrap() {
   if (!state.selectedTicketId && state.store.tickets.length) {
     state.selectedTicketId = state.store.tickets[0].id;
   }
+  checkNewTicketNotifications(state.store.tickets);
   renderAll();
 }
 

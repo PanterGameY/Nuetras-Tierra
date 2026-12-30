@@ -60,6 +60,10 @@ func _formatear_bbcode_negritas(texto: String) -> String:
 
 # ─── Nodos de UI ──────────────────────────────────────────────────────────────
 var _status_btn: Button = null
+var _mis_tickets_btn: Button = null
+var _lista_tickets_scroll: ScrollContainer = null
+var _lista_tickets_vbox: VBoxContainer = null
+var _tickets_cache: Array = []
 var _tel_hbox: HBoxContainer = null
 var _form_scroll: ScrollContainer = null
 var _chat_container: VBoxContainer = null
@@ -251,6 +255,26 @@ func _construir_interfaz_pantalla_completa() -> void:
 	if _font_moderniz: title_lbl.add_theme_font_override("font", _font_moderniz)
 	header_hbox.add_child(title_lbl)
 
+	_mis_tickets_btn = Button.new()
+	_mis_tickets_btn.text = "MIS TICKETS"
+	_mis_tickets_btn.custom_minimum_size = Vector2(220, 50)
+	_mis_tickets_btn.focus_mode = Control.FOCUS_NONE
+	if _font_moderniz: _mis_tickets_btn.add_theme_font_override("font", _font_moderniz)
+	_mis_tickets_btn.add_theme_font_size_override("font_size", 18)
+	_mis_tickets_btn.add_theme_color_override("font_color", C_BORDER_ORANGE)
+	var st_mt := StyleBoxFlat.new()
+	st_mt.bg_color = Color(0.08, 0.09, 0.11, 0.85)
+	st_mt.set_corner_radius_all(10)
+	st_mt.set_border_width_all(1)
+	st_mt.border_color = C_BORDER_ORANGE
+	_mis_tickets_btn.add_theme_stylebox_override("normal", st_mt)
+	var st_mth := st_mt.duplicate() as StyleBoxFlat
+	st_mth.bg_color = Color(0.24, 0.18, 0.08, 0.94)
+	_mis_tickets_btn.add_theme_stylebox_override("hover", st_mth)
+	_mis_tickets_btn.add_theme_stylebox_override("pressed", st_mth)
+	_mis_tickets_btn.pressed.connect(_alternar_vista_mis_tickets)
+	header_hbox.add_child(_mis_tickets_btn)
+
 	_status_btn = Button.new()
 	_status_btn.text = "CONECTANDO..."
 	_status_btn.flat = true
@@ -308,6 +332,18 @@ func _construir_interfaz_pantalla_completa() -> void:
 				sm.call("abrir_url_legal", clave)
 		)
 		legal_hbox.add_child(lb)
+
+	# ─── VISTA 1.5: MIS TICKETS GUARDADOS (HISTORIAL + EN VIVO) ──────────────
+	_lista_tickets_scroll = ScrollContainer.new()
+	_lista_tickets_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_lista_tickets_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_lista_tickets_scroll.visible = false
+	root_vbox.add_child(_lista_tickets_scroll)
+
+	_lista_tickets_vbox = VBoxContainer.new()
+	_lista_tickets_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lista_tickets_vbox.add_theme_constant_override("separation", 12)
+	_lista_tickets_scroll.add_child(_lista_tickets_vbox)
 
 	# ─── VISTA 1: FORMULARIO PANTALLA COMPLETA ────────────────────────────────
 	_form_scroll = ScrollContainer.new()
@@ -805,6 +841,24 @@ func _obtener_telemetria_jugador() -> Dictionary:
 	var DU = get_node_or_null("/root/DatosUsuario")
 	if DU:
 		if "nombre_usuario" in DU and DU.nombre_usuario != "": data["name"] = DU.nombre_usuario
+		if "id_usuario" in DU and DU.id_usuario != "":
+			data["username"] = str(DU.id_usuario)
+		elif "discord_username" in DU and DU.discord_username != "":
+			data["username"] = str(DU.discord_username)
+		else:
+			data["username"] = str(data.get("name", "Conductor"))
+		if "id_publico_numero" in DU:
+			data["public_id"] = int(DU.id_publico_numero)
+		if "email_usuario" in DU and DU.email_usuario != "":
+			data["email"] = str(DU.email_usuario)
+		else:
+			data["email"] = ""
+		if "avatar_path" in DU and DU.avatar_path != "":
+			data["avatar"] = str(DU.avatar_path)
+		elif "tarjeta_url" in DU and DU.tarjeta_url != "":
+			data["avatar"] = str(DU.tarjeta_url)
+		else:
+			data["avatar"] = ""
 		if "firebase_uid" in DU and DU.firebase_uid != "": data["uid"] = DU.firebase_uid
 		if "nivel" in DU: data["level"] = DU.nivel
 		if "dinero" in DU: data["money"] = DU.dinero
@@ -920,10 +974,14 @@ func _procesar_mensaje_servidor(raw_text: String) -> void:
 		"ticket_created":
 			_active_ticket_id = str(parsed.get("ticket_id", ""))
 			_is_ticket_open = true
+			if is_instance_valid(_create_btn):
+				_create_btn.disabled = false
+				_create_btn.text = "ENVIAR TICKET"
+			_guardar_ticket_local(_active_ticket_id, _ultimo_mensaje_inicial)
 			_limpiar_mensajes_chat()
 			_mostrar_vista_chat()
 			_actualizar_banner_estado(false, "")
-			_agregar_burbuja_sistema("¡Ticket #" + _active_ticket_id + " creado con éxito! Esperando que el equipo de soporte lo atienda en Discord.")
+			_agregar_burbuja_sistema("¡Ticket #" + _active_ticket_id + " creado en vivo! Un miembro del equipo lo atenderá.")
 			if _ultimo_mensaje_inicial != "":
 				_agregar_burbuja_jugador("Tú", _ultimo_mensaje_inicial)
 
@@ -1051,39 +1109,96 @@ func _on_crear_ticket_pressed() -> void:
 		_iniciar_conexion_soporte()
 		await get_tree().create_timer(1.5).timeout
 
-	if not _ws_peer or _ws_peer.get_ready_state() != WebSocketPeer.STATE_OPEN:
-		_abrir_ticket_local(desc)
-		return
-
 	var tele = _obtener_telemetria_jugador()
 
 	var payload = {
 		"action": "ticket_create",
 		"discord_category_id": DISCORD_CATEGORY_ID,
-		"player_name": tele["name"],
-		"player_id": tele["uid"],
+		"player_name": tele.get("name", "Conductor"),
+		"player_username": tele.get("username", tele.get("name", "Conductor")),
+		"player_public_id": tele.get("public_id", 0),
+		"player_id": tele.get("uid", ""),
+		"player_email": tele.get("email", ""),
+		"player_avatar": tele.get("avatar", ""),
 		"category": _selected_category,
 		"priority": _selected_priority,
-		"level": tele["level"],
-		"money": tele["money"],
-		"emeralds": tele["emeralds"],
-		"vehicle": tele["vehicle"],
-		"is_driving": tele["is_driving"],
-		"position": tele["position"],
-		"platform": tele["platform"],
-		"licenses_str": tele["licenses_str"],
-		"vehicles_owned_str": tele["vehicles_owned_str"],
-		"transactions": tele["transactions"],
+		"level": tele.get("level", 0),
+		"money": tele.get("money", 0),
+		"emeralds": tele.get("emeralds", 0),
+		"vehicle": tele.get("vehicle", "Ninguno"),
+		"is_driving": tele.get("is_driving", false),
+		"position": tele.get("position", "(0, 0)"),
+		"platform": tele.get("platform", OS.get_name()),
+		"licenses_str": tele.get("licenses_str", "Básica"),
+		"vehicles_owned_str": tele.get("vehicles_owned_str", "Ninguno"),
+		"transactions": tele.get("transactions", []),
 		"message": desc
 	}
 
+	if not _ws_peer or _ws_peer.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		_enviar_ticket_http_fallback(payload, desc)
+		return
+
 	_enviar_ws(payload)
 
-	# Watchdog de seguridad: Si en 4 segundos no llega respuesta del servidor, abrir ticket local
+	# Watchdog: si en 4 segundos no responde WS, enviar en vivo vía HTTP al servidor VPS
 	get_tree().create_timer(4.0).timeout.connect(func():
 		if not _is_ticket_open and is_instance_valid(_create_btn) and _create_btn.disabled:
-			_abrir_ticket_local(desc)
+			_enviar_ticket_http_fallback(payload, desc)
 	)
+
+func _guardar_ticket_local(tid: String, desc: String) -> void:
+	if tid.is_empty():
+		return
+	var cfg := ConfigFile.new()
+	cfg.load("user://soporte_tickets.cfg")
+	cfg.set_value(tid, "category", _selected_category)
+	cfg.set_value(tid, "priority", _selected_priority)
+	cfg.set_value(tid, "message", desc)
+	cfg.set_value(tid, "timestamp", Time.get_datetime_string_from_system(true))
+	cfg.save("user://soporte_tickets.cfg")
+
+func _enviar_ticket_http_fallback(payload: Dictionary, desc: String) -> void:
+	var urls_http: Array[String] = []
+	if OS.has_feature("editor") or OS.is_debug_build() or OS.get_name() == "Windows":
+		urls_http = ["http://127.0.0.1:8080/tickets", "https://panterstudio.lat/nt-ws/tickets", "http://85.239.244.153:8080/tickets"]
+	else:
+		urls_http = ["https://panterstudio.lat/nt-ws/tickets", "http://85.239.244.153:8080/tickets"]
+	var http := HTTPRequest.new()
+	add_child(http)
+	var body_str := JSON.stringify(payload)
+	var headers := PackedStringArray(["Content-Type: application/json"])
+	var idx_box := [0]
+	var intentar := func(self_fn: Callable):
+		if idx_box[0] >= urls_http.size():
+			http.queue_free()
+			_abrir_ticket_local(desc)
+			return
+		var err := http.request(urls_http[idx_box[0]], headers, HTTPClient.METHOD_POST, body_str)
+		if err != OK:
+			idx_box[0] += 1
+			self_fn.call(self_fn)
+	http.request_completed.connect(func(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray):
+		if code >= 200 and code < 300:
+			var parsed = JSON.parse_string(body.get_string_from_utf8())
+			if parsed is Dictionary and bool(parsed.get("ok", false)):
+				_active_ticket_id = str(parsed.get("ticket_id", ""))
+				_is_ticket_open = true
+				if is_instance_valid(_create_btn):
+					_create_btn.disabled = false
+					_create_btn.text = "ENVIAR TICKET"
+				_guardar_ticket_local(_active_ticket_id, desc)
+				_limpiar_mensajes_chat()
+				_mostrar_vista_chat()
+				_actualizar_banner_estado(false, "")
+				_agregar_burbuja_sistema("¡Ticket #" + _active_ticket_id + " guardado en vivo en el servidor!")
+				_agregar_burbuja_jugador("Tú", desc)
+				http.queue_free()
+				return
+		idx_box[0] += 1
+		intentar.call(intentar)
+	)
+	intentar.call(intentar)
 
 func _abrir_ticket_local(desc: String) -> void:
 	var tid := "NT-" + str(randi_range(1000, 9999))
@@ -1093,18 +1208,12 @@ func _abrir_ticket_local(desc: String) -> void:
 		_create_btn.disabled = false
 		_create_btn.text = "ENVIAR TICKET"
 
-	var cfg := ConfigFile.new()
-	cfg.load("user://soporte_tickets.cfg")
-	cfg.set_value(tid, "category", _selected_category)
-	cfg.set_value(tid, "priority", _selected_priority)
-	cfg.set_value(tid, "message", desc)
-	cfg.set_value(tid, "timestamp", Time.get_datetime_string_from_system(true))
-	cfg.save("user://soporte_tickets.cfg")
+	_guardar_ticket_local(tid, desc)
 
 	_mostrar_vista_chat()
-	_actualizar_banner_estado(true, "SOPORTE NT")
+	_actualizar_banner_estado(false, "")
 	_agregar_burbuja_jugador("TU", desc)
-	_agregar_burbuja_sistema("Ticket %s registrado en categoria %s (%s)." % [tid, _selected_category, DISCORD_CATEGORY_ID])
+	_agregar_burbuja_sistema("Ticket %s guardado localmente (sin conexión al servidor)." % tid)
 
 func _on_input_text_changed(new_text: String) -> void:
 	if not _is_ticket_open or _active_ticket_id == "":
@@ -1126,12 +1235,218 @@ func _on_mensaje_enviado(texto: String) -> void:
 
 	_msg_input.text = ""
 	_agregar_burbuja_jugador("Tú", msg)
+	_anexar_mensaje_local(_active_ticket_id, "player", "Tú", msg)
 
-	_enviar_ws({
-		"action": "ticket_send_msg",
-		"ticket_id": _active_ticket_id,
-		"message": msg
-	})
+	if _ws_peer and _ws_peer.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		_enviar_ws({
+			"action": "ticket_message",
+			"ticket_id": _active_ticket_id,
+			"message": msg
+		})
+	else:
+		_enviar_mensaje_http_fallback(_active_ticket_id, msg)
+
+func _anexar_mensaje_local(tid: String, sender: String, author: String, text: String) -> void:
+	if tid.is_empty():
+		return
+	var cfg := ConfigFile.new()
+	cfg.load("user://soporte_tickets.cfg")
+	var arr: Array = cfg.get_value(tid, "messages", [])
+	arr.append({"sender": sender, "author": author, "text": text, "ts": int(Time.get_unix_time_from_system() * 1000)})
+	cfg.set_value(tid, "messages", arr)
+	cfg.save("user://soporte_tickets.cfg")
+
+func _obtener_urls_base_http() -> Array[String]:
+	if OS.has_feature("editor") or OS.is_debug_build() or OS.get_name() == "Windows":
+		return ["http://127.0.0.1:8080", "https://panterstudio.lat/nt-ws", "http://85.239.244.153:8080"]
+	return ["https://panterstudio.lat/nt-ws", "http://85.239.244.153:8080"]
+
+func _enviar_mensaje_http_fallback(tid: String, msg: String) -> void:
+	if tid.is_empty():
+		return
+	var bases := _obtener_urls_base_http()
+	var http := HTTPRequest.new()
+	add_child(http)
+	var body_str := JSON.stringify({"message": msg})
+	var headers := PackedStringArray(["Content-Type: application/json"])
+	var idx_box := [0]
+	var intentar := func(self_fn: Callable):
+		if idx_box[0] >= bases.size():
+			http.queue_free()
+			return
+		var err := http.request("%s/tickets/%s/message" % [bases[idx_box[0]], tid], headers, HTTPClient.METHOD_POST, body_str)
+		if err != OK:
+			idx_box[0] += 1
+			self_fn.call(self_fn)
+	http.request_completed.connect(func(_res: int, code: int, _hdrs: PackedStringArray, _body: PackedByteArray):
+		if code >= 200 and code < 300:
+			http.queue_free()
+			return
+		idx_box[0] += 1
+		intentar.call(intentar)
+	)
+	intentar.call(intentar)
+
+func _alternar_vista_mis_tickets() -> void:
+	if not is_instance_valid(_lista_tickets_scroll):
+		return
+	var mostrar := not _lista_tickets_scroll.visible
+	_lista_tickets_scroll.visible = mostrar
+	if mostrar:
+		if is_instance_valid(_form_scroll): _form_scroll.visible = false
+		if is_instance_valid(_chat_container): _chat_container.visible = false
+		_mis_tickets_btn.text = "NUEVO TICKET"
+		_cargar_y_renderizar_mis_tickets()
+	else:
+		_mis_tickets_btn.text = "MIS TICKETS"
+		_mostrar_vista_formulario()
+
+func _cargar_tickets_locales() -> Array:
+	var out: Array = []
+	var cfg := ConfigFile.new()
+	if cfg.load("user://soporte_tickets.cfg") != OK:
+		return out
+	for sec in cfg.get_sections():
+		if sec == "activo":
+			continue
+		var msgs: Array = cfg.get_value(sec, "messages", [])
+		var msg_ini := str(cfg.get_value(sec, "message", ""))
+		if msgs.is_empty() and msg_ini != "":
+			msgs = [{"sender": "player", "author": "Tú", "text": msg_ini, "ts": 0}]
+		out.append({
+			"id": sec,
+			"category": str(cfg.get_value(sec, "category", "ASISTENCIA GENERAL")),
+			"priority": str(cfg.get_value(sec, "priority", "NORMAL")),
+			"status": str(cfg.get_value(sec, "status", "abierto")),
+			"timestamp": str(cfg.get_value(sec, "timestamp", "")),
+			"messages": msgs
+		})
+	out.reverse()
+	return out
+
+func _cargar_y_renderizar_mis_tickets() -> void:
+	_tickets_cache = _cargar_tickets_locales()
+	_renderizar_lista_tickets(_tickets_cache)
+	# Sincronizar en vivo con la VPS para ver respuestas y estado actualizado
+	var tele := _obtener_telemetria_jugador()
+	var ids_arr: Array[String] = []
+	for t in _tickets_cache:
+		ids_arr.append(str(t.get("id", "")))
+	var qs := "player_id=%s&player_email=%s&ids=%s" % [
+		str(tele.get("uid", "")).uri_encode(),
+		str(tele.get("email", "")).uri_encode(),
+		",".join(ids_arr).uri_encode()
+	]
+	var bases := _obtener_urls_base_http()
+	var http := HTTPRequest.new()
+	add_child(http)
+	var idx_box := [0]
+	var intentar := func(self_fn: Callable):
+		if idx_box[0] >= bases.size():
+			http.queue_free()
+			return
+		var err := http.request("%s/tickets?%s" % [bases[idx_box[0]], qs])
+		if err != OK:
+			idx_box[0] += 1
+			self_fn.call(self_fn)
+	http.request_completed.connect(func(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray):
+		if code >= 200 and code < 300:
+			var parsed = JSON.parse_string(body.get_string_from_utf8())
+			if parsed is Dictionary and parsed.get("tickets") is Array:
+				var remotos: Array = parsed["tickets"]
+				if not remotos.is_empty():
+					var cfg := ConfigFile.new()
+					cfg.load("user://soporte_tickets.cfg")
+					for rt in remotos:
+						if not (rt is Dictionary): continue
+						var rtid := str(rt.get("id", ""))
+						if rtid.is_empty(): continue
+						cfg.set_value(rtid, "category", str(rt.get("category", "ASISTENCIA GENERAL")))
+						cfg.set_value(rtid, "priority", str(rt.get("priority", "NORMAL")))
+						cfg.set_value(rtid, "status", str(rt.get("status", "abierto")))
+						if rt.get("messages") is Array:
+							cfg.set_value(rtid, "messages", rt["messages"])
+					cfg.save("user://soporte_tickets.cfg")
+					_tickets_cache = remotos
+					_renderizar_lista_tickets(_tickets_cache)
+				http.queue_free()
+				return
+		idx_box[0] += 1
+		intentar.call(intentar)
+	)
+	intentar.call(intentar)
+
+func _renderizar_lista_tickets(lista: Array) -> void:
+	if not is_instance_valid(_lista_tickets_vbox):
+		return
+	for ch in _lista_tickets_vbox.get_children():
+		ch.queue_free()
+	var tit := Label.new()
+	tit.text = "MIS TICKETS (%d)" % lista.size()
+	if _font_moderniz: tit.add_theme_font_override("font", _font_moderniz)
+	tit.add_theme_font_size_override("font_size", 26)
+	tit.add_theme_color_override("font_color", C_BORDER_ORANGE)
+	_lista_tickets_vbox.add_child(tit)
+	if lista.is_empty():
+		var vacio := Label.new()
+		vacio.text = "Aún no tienes tickets guardados. Crea uno en la pestaña principal."
+		vacio.add_theme_font_size_override("font_size", 20)
+		vacio.add_theme_color_override("font_color", C_TEXT_DIM)
+		_lista_tickets_vbox.add_child(vacio)
+		return
+	for t in lista:
+		if not (t is Dictionary): continue
+		var tid := str(t.get("id", ""))
+		var cat := str(t.get("category", "SOPORTE"))
+		var est := str(t.get("status", "abierto")).to_upper().replace("_", " ")
+		var msgs: Array = t.get("messages", [])
+		var ult := ""
+		if not msgs.is_empty() and msgs[-1] is Dictionary:
+			ult = str(msgs[-1].get("text", "")).substr(0, 90)
+		var btn := Button.new()
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size = Vector2(0, 92)
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.text = "  %s  ·  %s  [%s]\n  %s" % [tid, cat, est, ult]
+		btn.add_theme_font_size_override("font_size", 20)
+		if _font_moderniz: btn.add_theme_font_override("font", _font_moderniz)
+		btn.add_theme_color_override("font_color", C_TEXT_MAIN)
+		var st := StyleBoxFlat.new()
+		st.bg_color = Color(0.09, 0.10, 0.12, 0.90)
+		st.set_corner_radius_all(12)
+		st.set_border_width_all(1)
+		st.border_color = C_GREEN if est == "EN PROCESO" else (C_RED if est == "CERRADO" else C_BORDER_ORANGE)
+		btn.add_theme_stylebox_override("normal", st)
+		var sth := st.duplicate() as StyleBoxFlat
+		sth.bg_color = Color(0.16, 0.18, 0.22, 0.96)
+		btn.add_theme_stylebox_override("hover", sth)
+		var t_copy: Dictionary = t.duplicate(true)
+		btn.pressed.connect(func(): _abrir_ticket_existente(t_copy))
+		_lista_tickets_vbox.add_child(btn)
+
+func _abrir_ticket_existente(t: Dictionary) -> void:
+	_active_ticket_id = str(t.get("id", ""))
+	_is_ticket_open = (str(t.get("status", "abierto")) != "cerrado")
+	if is_instance_valid(_lista_tickets_scroll):
+		_lista_tickets_scroll.visible = false
+	if is_instance_valid(_mis_tickets_btn):
+		_mis_tickets_btn.text = "MIS TICKETS"
+	_limpiar_mensajes_chat()
+	_mostrar_vista_chat()
+	_actualizar_banner_estado(str(t.get("status", "abierto")) == "en_proceso", "SOPORTE NT")
+	var msgs: Array = t.get("messages", [])
+	for m in msgs:
+		if not (m is Dictionary): continue
+		var sender := str(m.get("sender", "player"))
+		var author := str(m.get("author", "Soporte" if sender == "staff" else "Tú"))
+		var text := str(m.get("text", ""))
+		if sender == "staff":
+			_agregar_burbuja_soporte(author, text)
+		else:
+			_agregar_burbuja_jugador(author, text)
+	if _ws_peer and _ws_peer.get_ready_state() == WebSocketPeer.STATE_OPEN and _active_ticket_id != "":
+		_enviar_ws({"action": "ticket_reconnect", "ticket_id": _active_ticket_id})
 
 func _on_cerrar_ticket_pressed() -> void:
 	if not _is_ticket_open:

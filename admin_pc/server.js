@@ -993,6 +993,15 @@ const server = http.createServer(async (req, res) => {
               } else {
                 existing.status = rt.status || existing.status;
                 existing.updated_at = Math.max(existing.updated_at || 0, rt.updated_at || 0);
+                if (rt.player_name) existing.player_name = rt.player_name;
+                if (rt.player_username) existing.player_username = rt.player_username;
+                if (rt.player_email) existing.player_email = rt.player_email;
+                if (rt.player_avatar) existing.player_avatar = rt.player_avatar;
+                if (rt.player_public_id) existing.player_public_id = rt.player_public_id;
+                if (rt.nombre) existing.nombre = rt.nombre;
+                if (rt.usuario) existing.usuario = rt.usuario;
+                if (rt.correo) existing.correo = rt.correo;
+                if (rt.icono) existing.icono = rt.icono;
                 if (Array.isArray(rt.messages) && rt.messages.length > (existing.messages || []).length) {
                   existing.messages = rt.messages;
                 }
