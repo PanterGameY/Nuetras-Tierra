@@ -16,6 +16,7 @@ signal rotacion_cambiada(valor: float)
 @export var velocidad_fade: float = 10.0
 
 var _btn_encender: Control = null
+var _barra_direccionales: Control = null
 var _iv_cache: Node = null
 var _actualizando_desde_iv: bool = false
 
@@ -48,6 +49,7 @@ func _ready() -> void:
 	var canvas = _get_canvas_layer()
 	if canvas:
 		_btn_encender = canvas.find_child("BtnEncender", true, false) as Control
+		_barra_direccionales = canvas.find_child("BarraDireccionalesBg", true, false) as Control
 
 func _get_canvas_layer() -> CanvasLayer:
 	var n = get_parent()
@@ -95,6 +97,11 @@ func _input(event: InputEvent) -> void:
 					if _btn_encender.get_global_rect().has_point(event.position):
 						return
 
+				# Excluir barra de direccionales/estacionarias/crucero sobre el volante
+				if _barra_direccionales and _barra_direccionales.is_visible_in_tree():
+					if _barra_direccionales.get_global_rect().has_point(event.position):
+						return
+
 				var pos_local: Vector2 = _a_local(event.position)
 				if _zona_valida(pos_local):
 					dedo_activo = event.index
@@ -125,6 +132,9 @@ func _input(event: InputEvent) -> void:
 					var boton_bocina = get_node_or_null("Bocina") as Control
 					if boton_bocina and boton_bocina.is_visible_in_tree():
 						if boton_bocina.get_global_rect().has_point(event.position):
+							return
+					if _barra_direccionales and _barra_direccionales.is_visible_in_tree():
+						if _barra_direccionales.get_global_rect().has_point(event.position):
 							return
 					var pos_local: Vector2 = _a_local(event.position)
 					if _zona_valida(pos_local):
@@ -176,8 +186,8 @@ func _soltar_volante() -> void:
 func _zona_valida(local_pos: Vector2) -> bool:
 	var centro = size / 2.0
 	var dist = local_pos.distance_to(centro)
-	# Permitir interacción en todo el disco del volante con margen amplio para pulgar móvil
-	var radio_max = max(size.x, size.y) * 0.72
+	# Permitir interacción en el disco del volante sin invadir la barra superior de direccionales
+	var radio_max = min(size.x, size.y) * 0.52
 	return dist > zona_muerta_centro and dist <= radio_max
 
 func _obtener_angulo(pos: Vector2) -> float:

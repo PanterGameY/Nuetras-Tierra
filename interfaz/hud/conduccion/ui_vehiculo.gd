@@ -226,8 +226,8 @@ func _ready() -> void:
 	# Conectar nuevos botones de consola y cabina
 	if boton_emergencia and not boton_emergencia.toggled.is_connected(_on_emergencia_toggled):
 		boton_emergencia.toggled.connect(_on_emergencia_toggled)
-	if boton_luces and not boton_luces.toggled.is_connected(_on_luces_toggled):
-		boton_luces.toggled.connect(_on_luces_toggled)
+	if boton_luces and not boton_luces.pressed.is_connected(_alternar_luces_vehiculo):
+		boton_luces.pressed.connect(_alternar_luces_vehiculo)
 	if boton_crucero and not boton_crucero.toggled.is_connected(_on_crucero_toggled):
 		boton_crucero.toggled.connect(_on_crucero_toggled)
 	if boton_plumillas and not boton_plumillas.toggled.is_connected(_on_plumillas_toggled):
@@ -676,6 +676,7 @@ func _on_visibility_changed() -> void:
 	if visible:
 		_desactivar_ui_pie()
 		_sincronizar_estado_motor()
+		_sincronizar_estado_luces()
 		_actualizar_color_botones()
 		_actualizar_testigos_tablero()
 		var sm := get_node_or_null("/root/SettingsManager")
@@ -1468,15 +1469,26 @@ func _actualizar_animacion_direccionales() -> void:
 	if _direccionales and is_instance_valid(_direccionales):
 		if "parpadeando_izquierda" in _direccionales:
 			_dir_izq_activa = bool(_direccionales.get("parpadeando_izquierda"))
+		elif "_parpadeando_izq" in _direccionales:
+			_dir_izq_activa = bool(_direccionales.get("_parpadeando_izq"))
 		if "parpadeando_derecha" in _direccionales:
 			_dir_der_activa = bool(_direccionales.get("parpadeando_derecha"))
-		_emergencia_activa = _dir_izq_activa and _dir_der_activa
+		elif "_parpadeando_der" in _direccionales:
+			_dir_der_activa = bool(_direccionales.get("_parpadeando_der"))
+		if "_estacionarias_activas" in _direccionales:
+			_emergencia_activa = bool(_direccionales.get("_estacionarias_activas"))
+		else:
+			_emergencia_activa = _dir_izq_activa and _dir_der_activa
 		if "estado_izquierda" in _direccionales:
 			fase_izq = bool(_direccionales.get("estado_izquierda"))
+		elif "_energia_dir_izq" in _direccionales:
+			fase_izq = float(_direccionales.get("_energia_dir_izq")) > 0.01
 		else:
 			fase_izq = _dir_izq_activa
 		if "estado_derecha" in _direccionales:
 			fase_der = bool(_direccionales.get("estado_derecha"))
+		elif "_energia_dir_der" in _direccionales:
+			fase_der = float(_direccionales.get("_energia_dir_der")) > 0.01
 		else:
 			fase_der = _dir_der_activa
 	else:
@@ -1562,10 +1574,12 @@ func _ensure_bocina() -> void:
 
 func _ensure_direccionales() -> void:
 	if _direccionales and is_instance_valid(_direccionales):
-		return
-	if vehiculo:
+		if not vehiculo or not is_instance_valid(vehiculo) or vehiculo.is_ancestor_of(_direccionales):
+			return
+	_direccionales = null
+	if vehiculo and is_instance_valid(vehiculo):
 		_direccionales = _buscar_nodo_recursivo(vehiculo, "Direccionales")
-	if _direccionales == null:
+	if _direccionales == null and is_inside_tree():
 		_direccionales = _buscar_nodo_recursivo(get_tree().get_root(), "Direccionales")
 
 func _buscar_nodo_recursivo(nodo: Node, nombre: String) -> Node:
@@ -1817,11 +1831,75 @@ func _on_emergencia_toggled(activo: bool) -> void:
 		elif _direccionales.has_method("toggle_emergencia"):
 			_direccionales.call("toggle_emergencia")
 
+func _buscar_faros_vehiculo() -> Node:
+	if not is_instance_valid(vehiculo):
+		return null
+	var faros: Node = vehiculo.get_node_or_null("Luces/LucesDelanteras")
+	if not is_instance_valid(faros):
+		faros = vehiculo.get_node_or_null("Luces/Luces delanteras")
+	if not is_instance_valid(faros):
+		faros = vehiculo.find_child("LucesDelanteras", true, false)
+	if not is_instance_valid(faros):
+		faros = vehiculo.find_child("Luces delanteras", true, false)
+	return faros
+
+func _actualizar_ui_luces(modo: int, mostrar_toast: bool = false) -> void:
+	_luces_activas = (modo > 0)
+	var texto := "LUCES: OFF"
+	var texto_toast := "LUCES: APAGADAS"
+	if modo == 1:
+		texto = "LUCES: BAJAS"
+		texto_toast = "LUCES: BAJAS"
+	elif modo >= 2:
+		texto = "LUCES: ALTAS"
+		texto_toast = "LUCES: ALTAS"
+	if boton_luces:
+		boton_luces.set_pressed_no_signal(_luces_activas)
+		boton_luces.text = texto
+	if testigo_luces:
+		testigo_luces.text = "LUX"
+		testigo_luces.add_theme_color_override("font_color", Color(0.90, 0.74, 0.36, 1.0) if _luces_activas else Color(0.42, 0.45, 0.48, 0.45))
+	if mostrar_toast and label_toast_hud:
+		label_toast_hud.text = texto_toast
+		label_toast_hud.visible = true
+		if _tween_toast and _tween_toast.is_valid():
+			_tween_toast.kill()
+		_tween_toast = create_tween()
+		_tween_toast.tween_property(label_toast_hud, "modulate:a", 1.0, 0.15)
+		_tween_toast.tween_interval(1.2)
+		_tween_toast.tween_property(label_toast_hud, "modulate:a", 0.0, 0.30)
+		_tween_toast.tween_callback(func(): label_toast_hud.visible = false)
+
+func _sincronizar_estado_luces() -> void:
+	var faros: Node = _buscar_faros_vehiculo()
+	if is_instance_valid(faros) and "modo_luces" in faros:
+		_actualizar_ui_luces(int(faros.get("modo_luces")), false)
+	else:
+		_actualizar_ui_luces(1 if _luces_activas else 0, false)
+
+func _alternar_luces_vehiculo() -> void:
+	var faros: Node = _buscar_faros_vehiculo()
+	if is_instance_valid(faros) and faros.has_method("alternar_luces"):
+		faros.call("alternar_luces")
+		var modo_nuevo: int = int(faros.get("modo_luces")) if "modo_luces" in faros else (0 if _luces_activas else 1)
+		_actualizar_ui_luces(modo_nuevo, true)
+		return
+	var nuevo_activo: bool = not _luces_activas
+	_on_luces_toggled(nuevo_activo)
+	_actualizar_ui_luces(1 if nuevo_activo else 0, true)
+
 func _on_luces_toggled(activo: bool) -> void:
+	var faros: Node = _buscar_faros_vehiculo()
+	if is_instance_valid(faros) and faros.has_method("encender_luces"):
+		var modo_obj: int = 1 if activo else 0
+		faros.call("encender_luces", modo_obj)
+		_actualizar_ui_luces(modo_obj, true)
+		return
 	_luces_activas = activo
 	if vehiculo and vehiculo.has_method("_activar_luces"):
 		vehiculo.call("_activar_luces", activo)
 	if boton_luces:
+		boton_luces.set_pressed_no_signal(activo)
 		boton_luces.text = "LUCES: ON" if activo else "LUCES: OFF"
 
 func _on_diferencial_toggled(activo: bool) -> void:
@@ -2317,24 +2395,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					_on_direccional_derecha()
 					get_viewport().set_input_as_handled()
 				KEY_Z:
-					var faros_pc: Node = null
-					if is_instance_valid(vehiculo):
-						faros_pc = vehiculo.get_node_or_null("Luces/Luces delanteras")
-						if not is_instance_valid(faros_pc):
-							faros_pc = vehiculo.find_child("Luces delanteras", true, false)
-					if is_instance_valid(faros_pc) and faros_pc.has_method("alternar_luces"):
-						faros_pc.call("alternar_luces")
-						var nuevo_l: bool = (int(faros_pc.get("modo_luces")) > 0) if "modo_luces" in faros_pc else (not _luces_activas)
-						_luces_activas = nuevo_l
-						if boton_luces:
-							boton_luces.set_pressed_no_signal(nuevo_l)
-							boton_luces.text = "LUCES: ON" if nuevo_l else "LUCES: OFF"
-					else:
-						var nuevo_luces: bool = not _luces_activas
-						if boton_luces:
-							boton_luces.button_pressed = nuevo_luces
-						else:
-							_on_luces_toggled(nuevo_luces)
+					_alternar_luces_vehiculo()
 					get_viewport().set_input_as_handled()
 				KEY_L:
 					var nuevo_plu: bool = not _plumillas_activas
